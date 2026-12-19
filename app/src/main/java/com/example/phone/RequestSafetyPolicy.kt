@@ -30,6 +30,10 @@ object RequestSafetyPolicy {
 
   internal fun withoutQuotedText(text: String): String = text.replace(quotes, " ")
 
+  /** Whether [order], a part already known to belong to a phone order, holds a condition word outside quotes. */
+  internal fun hasCondition(order: String): Boolean =
+    conditionClause.containsMatchIn(PhoneCommandParser.normalize(withoutQuotedText(order)))
+
   /** Literal payloads written between quotes, without the quotes. */
   internal fun quotedTexts(text: String): List<String> = quotes.findAll(text).map { it.value.substring(1, it.value.length - 1) }.toList()
 
@@ -169,26 +173,177 @@ object RequestSafetyPolicy {
     // condition on a phone action. Prohibitions still apply; the classification decides the destination.
     if (DestinationCues.futureTask(text) || DestinationCues.indirectQuestion(text)) return commandProhibition(text)
     val s = PhoneCommandParser.normalize(withoutQuotedText(text))
-    if (text.trimStart().firstOrNull() in listOf('"', '“', '«') ||
-      // Rioplatense forms too: «suponete que…», «imaginate…», «supongamos…».
-      hypotheticalHead.containsMatchIn(s))
+    // A quotation or a hypothesis only matters when it holds a phone order («suponete que apagás el wifi», «"apagá la
+    // luz", dijo»): that order must never run as if it had been asked. Without one it is content for a question
+    // («imaginate un mundo sin internet», «"Cuando llegue el invierno" de quién es»), and the classification decides.
+    if ((text.trimStart().firstOrNull() in listOf('"', '“', '«') ||
+        // Rioplatense forms too: «suponete que…», «imaginate…», «supongamos…».
+        hypotheticalHead.containsMatchIn(s)) && mentionsPhoneOrder(text))
       return Refusal("El pedido parece una cita o una hipótesis. Indicá qué querés hacer ahora.", RejectionReason.UNSAFE_OR_HYPOTHETICAL)
     commandProhibition(text)?.let { return it }
-    val command = PhoneCommandParser.canonicalRequest(s)
     // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
     // «No molestar hasta que llegue a casa» (1.48.0): only that exact form, with a known condition, is not refused.
     // A written «cuándo», with its accent, asks a question («consultar cuándo es mi turno»): it is never the
     // conjunction of a condition. Any other condition word still blocks.
     // Generated content («escribí un cuento que empiece con cuando llegó») and a request relayed to someone («decile a
     // Ana que me avise cuando llegue») carry their own «cuando»: it belongs to the text, not to the order.
-    val conditionText = withoutPayload(PhoneCommandParser.normalize(withoutQuotedText(text.replace(interrogativeWhen, " "))))
-    if (conditionClause.containsMatchIn(withoutArrivalWhen(PhoneCommandParser.canonicalRequest(conditionText), conditionText)) &&
-      !UntilParser.accepts(command))
-      return Refusal("El pedido contiene una condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
-        RejectionReason.BLOCKING_CONDITION)
+    // A condition word is grammar, not intent: it only holds something back when it governs a phone order
+    // ([holdsPhoneOrder]). «Cuando abre el museo», «cuando vence mi próxima factura», «si llueve, ¿conviene salir en
+    // bici?» or «cuando llegue a casa revisá mis correos» order nothing on the phone: the classification decides where
+    // they go. «Apagá el wifi cuando llegue a casa» would run a phone action now that was asked for later: it is held
+    // here, before any provider. Whatever reading proposes a phone action later is held by [executionCondition].
+    conditionedSyntax(text)?.let { (conditionText, conditioned) ->
+      // «Cuándo llego a casa si llueve»: the arrival question taken out of [conditioned] is itself the phone order.
+      if (conditioned != conditionText || holdsPhoneOrder(conditioned)) return conditionRefusal
+    }
     if (routeRestriction.containsMatchIn(s))
       return Refusal("Esa restricción de ruta no está disponible. No se omitió ni se ejecutó el pedido.", RejectionReason.UNAVAILABLE)
     return null
+  }
+
+  /**
+   * The syntax of [text] (outside quotes and payloads, interrogative «cuándo» removed) and the same without an arrival
+   * question, when it holds a condition word that no accepted form explains («no molestar hasta que llegue a casa»).
+   */
+  private fun conditionedSyntax(text: String): Pair<String, String>? {
+    val conditionText = withoutPayload(PhoneCommandParser.normalize(withoutQuotedText(text.replace(interrogativeWhen, " "))))
+    val conditioned = withoutArrivalWhen(PhoneCommandParser.canonicalRequest(conditionText), conditionText)
+    if (!conditionClause.containsMatchIn(conditioned)) return null
+    if (UntilParser.accepts(PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(withoutQuotedText(text))))) return null
+    return conditionText to conditioned
+  }
+
+  /**
+   * Execution conditions, apart from interpretation (docs/ENRUTAMIENTO-SEMANTICO.md, «Intención y lenguaje»): whether
+   * what [text] asks depends on something that has not happened yet («si fuera de noche, prendería la linterna»,
+   * «seguí contando el tiempo si no llegué»). It never decides the destination: a question or a task for ChatGPT or
+   * the agent may still go. It only keeps a phone action from running now: [GeminiCoordinator] applies it to any local
+   * action a reading proposes (the grammar, a rule, a learned phrase or a model), and the request is held with this
+   * refusal. Questions, indirect questions and watches over an external event hold no phone action by themselves.
+   */
+  fun executionCondition(text: String): Refusal? {
+    if (isExplicitQuery(text) || isQuestion(text) || WeatherIntentParser.isQuery(text) ||
+      DestinationCues.futureTask(text) || DestinationCues.indirectQuestion(text) || DestinationCues.timedNotice(text)) return null
+    return conditionedSyntax(text)?.let { conditionRefusal }
+  }
+
+  /** What the person reads: the concrete limitation, and that nothing ran. */
+  private val conditionRefusal = Refusal("Todavía no puedo esperar a que se cumpla una condición para hacer una acción del teléfono. No se ejecutó nada; pedímela cuando quieras que la haga.",
+    RejectionReason.BLOCKING_CONDITION)
+
+  // Intent versus language. Which words a request uses (a «cuando», a «si», a quote, a hypothesis) never decides by
+  // itself: what is checked is whether a phone order is governed by them. A subordinate clause's own verb is part of
+  // the condition («cuando abre el museo», «si baja el dólar»), never an order.
+  private val subordinateLead = Regex("(?:^|\\s)(?:cuando|si|hasta que|a menos que|siempre que|en caso de que|" +
+    "con tal de que|salvo que|salvo si|excepto que|excepto si|a no ser que|sin que|apenas|en cuanto|ni bien)\\s+")
+
+  /**
+   * Whether [syntax] (normalized, outside quotes and payloads) orders a phone action besides its conditions: a clause
+   * that starts with an order, the part before a subordinate conjunction, or an order that follows a subordinate
+   * clause's own verb («cuando llegue a casa apagá el wifi»). An order the phone reads as a task for ChatGPT or the
+   * agent («revisá mis correos») is not a phone order.
+   */
+  internal fun holdsPhoneOrder(syntax: String): Boolean = clauses(syntax).any { clause ->
+    val lead = subordinateLead.find(clause)
+    if (lead == null) return@any ordersFrom(words(clause), 0)
+    ordersFrom(words(clause.substring(0, lead.range.first)), 0) || subordinateOrders(clause.substring(lead.range.last + 1))
+  }
+
+  /**
+   * [rest] is what follows a subordinate conjunction («llegue a casa apagá el wifi»): its first word is the
+   * subordinate's own verb; any later word that starts a phone order («apagá el wifi») is an order it governs. A later
+   * conjunction starts another subordinate, read the same way.
+   */
+  internal fun subordinateOrders(rest: String): Boolean {
+    val parts = clauses(rest)
+    val first = parts.firstOrNull() ?: return false
+    if (parts.drop(1).any(::holdsPhoneOrder)) return true
+    val nested = subordinateLead.find(first)
+    val own = words(if (nested == null) first else first.substring(0, nested.range.first))
+    return ordersFrom(own, ownVerb(own) + 1) || nested != null && subordinateOrders(first.substring(nested.range.last + 1))
+  }
+
+  // Before the subordinate's own verb: a time («si mañana hace frío») or a subject with its article («si el dólar baja»).
+  private val leadingAdverbs = setOf("manana", "hoy", "ahora", "ya", "despues", "luego", "pronto", "temprano", "tarde",
+    "nunca", "otra", "vez", "esta", "noche", "todavia", "de", "nuevo", "no")
+  private val articles = setOf("el", "la", "los", "las", "mi", "mis", "tu", "tus", "su", "sus", "un", "una", "este", "esta", "ese", "esa")
+
+  /** The index of the subordinate's own verb in [own], the words after its conjunction. */
+  private fun ownVerb(own: List<String>): Int {
+    var index = 0
+    while (index < own.size - 1 && own[index] in leadingAdverbs) index++
+    if (index < own.size - 2 && own[index] in articles) index += 2
+    return index
+  }
+
+  private fun words(text: String) = PhoneCommandParser.normalize(text).split(' ').filter(String::isNotBlank)
+
+  // After an article, a possessive, a preposition or «que» a verb form is a noun or belongs to another clause: «una
+  // muestra», «la lista», «el programa», «qué hacer».
+  private val nounContext = setOf("un", "una", "unos", "unas", "el", "la", "los", "las", "lo", "mi", "mis", "tu", "tus",
+    "su", "sus", "de", "del", "al", "a", "en", "con", "por", "para", "sin", "sobre", "este", "esta", "ese", "esa", "esos",
+    "esas", "nuevo", "nueva", "nuevos", "nuevas", "otro", "otra", "que", "cual", "proximo", "proxima", "ultimo", "ultima",
+    "primer", "primera", "muy", "mas", "se")
+
+  /** Whether an order of the phone starts at a word of [words] from index [from] on. */
+  private fun ordersFrom(words: List<String>, from: Int): Boolean = (from until words.size).any { i ->
+    if (i > 0 && words[i - 1] in nounContext) return@any false
+    val rest = words.drop(i).joinToString(" ")
+    (startsOrder(rest) || messageOrder.containsMatchIn(rest) || words.size - i >= 2 && startsAction(rest)) && isPhoneOrder(rest)
+  }
+
+  // A message for someone, a note or a reminder, made on the phone: «escribí un mail a Juan», «mandale un audio a
+  // Ana», «anotá comprar pan», «recordame llamar a mamá».
+  private val messageOrder = Regex("^(?:escrib(?:i|ile)|manda(?:le)?|envia(?:le)?|decile|avisale|contestale|respondele|" +
+    "responde|anota(?:me)?|apunta(?:me)?|recordame|agendame)\\b")
+
+  private fun isPhoneOrder(text: String): Boolean {
+    val folded = PhoneCommandParser.normalize(text)
+    val head = PhoneCommandParser.leadingWord.find(PhoneCommandParser.canonicalRequest(folded))?.groupValues?.get(1)
+    return folded.isNotBlank() && head !in askingVerbs && (startsAction(folded) || messageOrder.containsMatchIn(folded)) &&
+      DestinationCues.recognized(folded) == null
+  }
+
+  // «Decime», «mostrame», «buscá»: they ask for an answer, which a condition cannot leave half done.
+  private val askingVerbs = setOf("decime", "mostra", "ver", "consulta", "lee", "busca", "encontra", "lista")
+
+  /**
+   * Whether a quotation or hypothesis mentions a phone order anywhere, quoted text included: «"apagá la luz"»,
+   * «suponete que apagás el wifi» (the indicative «apagás» names the order the hypothesis is about).
+   */
+  /**
+   * An order headed by a command verb (never a bare noun the phrase registry knows, such as «luz»), also in the
+   * conditional mood of a hypothesis about it («prendería la linterna», «pararías la música»).
+   */
+  private fun startsOrder(text: String): Boolean {
+    val syntax = PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(text))
+    val head = PhoneCommandParser.leadingWord.find(syntax)?.groupValues?.get(1)
+    return when (head) {
+      "para" -> stopTarget.containsMatchIn(syntax)
+      else -> head?.let(PhoneCommandParser::canonicalVerb) != null || parameterizedHead.containsMatchIn(syntax) ||
+        head != null && conditionalMood.find(head)?.let { PhoneCommandParser.canonicalVerb(it.groupValues[1]) } != null
+    }
+  }
+
+  private val conditionalMood = Regex("^([a-z]{3,}r)(?:ia|ias|iamos|ian)$")
+
+  // First-person forms too common outside an order: «paso a buscarte», «tomo un café», «termino el trabajo».
+  private val everydayVerbs = setOf("pasa", "para", "toma", "deja", "lista", "ver", "volve", "hace", "lee", "termina", "lleva")
+
+  internal fun mentionsPhoneOrder(text: String): Boolean {
+    if (quotedTexts(text).any { startsAction(PhoneCommandParser.normalize(it)) }) return true
+    val words = PhoneCommandParser.normalize(text).split(' ').filter(String::isNotBlank)
+    return words.indices.any { i ->
+      val word = words[i]
+      // «apagás», «prendés», «apago», «pongo»: the hypothesis names the order in the first or second person.
+      val stem = word.dropLast(1)
+      val indicative = word.length > 3 && when {
+        word.endsWith("as") || word.endsWith("es") -> PhoneCommandParser.canonicalVerb(stem) != null
+        word.endsWith("o") -> listOf("a", "e", "i").any { (PhoneCommandParser.canonicalVerb(stem + it) ?: "pasa") !in everydayVerbs }
+        else -> false
+      }
+      indicative || i > 0 && startsOrder(words.drop(i).joinToString(" "))
+    }
   }
 
   // «Escribí un cuento que…», «redactame un mail sobre…»: everything after the generated piece's content marker is

@@ -228,6 +228,9 @@ class SpeculationTrack(
 ) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
   companion object Key : kotlin.coroutines.CoroutineContext.Key<SpeculationTrack>
 
+  /** The operation's id, for the request's call ledger ([com.example.ai.AiRequestCalls]). */
+  val opId: String get() = op.id
+
   private val startedAt = clock()
   @Volatile private var callAt: Long? = null
   @Volatile private var finishedAt: Long? = null

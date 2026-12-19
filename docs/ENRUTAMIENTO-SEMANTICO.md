@@ -14,7 +14,8 @@ outbox del Dot por Slack.
 
 En `GeminiCoordinator.interpretUnchecked`, de arriba abajo; la primera que responde gana:
 
-1. **Seguridad:** prohibiciones, retractaciones, hipótesis, condiciones sobre acciones (`RequestSafetyPolicy`).
+1. **Seguridad:** prohibiciones, retractaciones, y citas, hipótesis o condiciones **que gobiernan una orden del
+   teléfono** (`RequestSafetyPolicy`). Las palabras solas no rechazan nada: ver «Intención y lenguaje».
    «No le preguntes a ChatGPT…» o «nunca se lo mandes al Dot» son prohibiciones aunque sigan con una pregunta
    (`DestinationCues.forbidsDelivery`). Un pedido **mixto** («bajá el volumen y revisá mis correos») se rechaza
    entero con `RejectionReason.MIXED`: ni se ejecuta la parte local ni se delega todo.
@@ -40,6 +41,60 @@ En `GeminiCoordinator.interpretUnchecked`, de arriba abajo; la primera que respo
 
 Una acción local incompleta («Poné una alarma para mañana») pide su dato en el teléfono. Una acción local fallida o
 dudosa nunca se convierte en externa.
+
+## Intención y lenguaje
+
+Una estructura gramatical no es una razón para rechazar un pedido. Un «cuando», un «si», una negación, una cita, una
+hipótesis, la falta de tildes o de signos de interrogación son la forma en que se dice algo, no lo que se pide.
+`RequestSafetyPolicy` separa:
+
+- **Interpretación:** qué pide la persona. Lo deciden las lecturas de siempre (la gramática, el catálogo, las reglas,
+  lo aprendido, Decisions), no la presencia de una palabra.
+- **Destino:** teléfono, ChatGPT, el agente o por decidir. Una condición nunca lo decide.
+- **Condición de ejecución:** si lo que se pide depende de algo que todavía no pasó. Solo detiene **acciones del
+  teléfono**: una consulta o una tarea con condición sigue su camino.
+- **Permisos y confirmaciones:** los del ejecutor, sin cambios.
+
+**Orden del teléfono gobernada.** Una condición, una cita o una hipótesis detienen el pedido antes de cualquier modelo
+solo si gobiernan una orden del teléfono (`holdsPhoneOrder`, `mentionsPhoneOrder`): una cláusula que empieza con una
+orden («apagá el wifi cuando llegue a casa»), lo que precede a la conjunción, o una orden después del verbo propio de
+la subordinada («cuando llegue a casa apagá el wifi»). El primer verbo después de «cuando» o «si» es el de la
+condición («cuando **abre** el museo», «si **baja** el dólar»), nunca una orden. Una forma verbal después de un
+artículo, un posesivo, una preposición o «que» es un sustantivo u otra cláusula («una **muestra**», «la **lista**»).
+Una orden que el teléfono reconoce como tarea del agente o consulta («revisá mis correos») no es una orden del teléfono.
+Las hipótesis cuentan también la primera y segunda persona y el condicional («supongamos que **apago** el wifi»,
+«**prendería** la linterna»).
+
+**Compuerta de ejecución.** Si ninguna orden del teléfono aparece en las palabras, el pedido sigue. Pero si cualquier
+lectura posterior (una regla local, una frase aprendida, la extracción o el respaldo) propone una acción del teléfono
+para un pedido con condición pendiente, `GeminiCoordinator.interpret` la retiene con
+`RequestSafetyPolicy.executionCondition` y no se ejecuta («si fuera de noche, prendería la linterna», «seguí contando
+el tiempo si no llegué»). Es un único punto por el que pasan el panel, la voz, la pill, Insto Main, el contenido
+compartido y el Laboratorio. Las asociaciones exactas que la persona enseñó siguen fuera de esa compuerta, como antes.
+Un aviso a una hora o tras un tiempo («avisame cuando pasen diez minutos») no es una condición: es el temporizador o el
+recordatorio (`DestinationCues.timedNotice`).
+
+**Recuperación.** Lo que no se puede hacer en el teléfono no se rechaza si otra vía lo resuelve: una consulta va a
+ChatGPT, una tarea al agente, una acción incompleta pide solo el dato que falta, un destino ambiguo ofrece la tarjeta
+de elección. Lo único que se rechaza por condición es una acción del teléfono condicionada, y el mensaje dice la
+limitación real: «Todavía no puedo esperar a que se cumpla una condición para hacer una acción del teléfono. No se
+ejecutó nada; pedímela cuando quieras que la haga.»
+
+| Dicho | Antes | Ahora |
+| --- | --- | --- |
+| «cuando abre el museo», «cuando sale el próximo tren» | Rechazado (condición) | ChatGPT |
+| «cuando vence mi próxima factura» | Rechazado (condición) | Agente |
+| «si llueve, ¿conviene salir en bici?» | Rechazado (condición) | ChatGPT |
+| «imaginate un mundo sin internet» | Rechazado (hipótesis) | ChatGPT |
+| «"Cuando llegue el invierno" de quién es» | Rechazado (cita) | ChatGPT |
+| «si baja el dólar avisame», «cuando llegue a casa revisá mis correos» | Rechazado (condición) | Agente |
+| «avisame cuando pasen diez minutos» | Rechazado (condición) | Temporizador |
+| «apagá el wifi cuando llegue a casa», «si fuera de noche, prendería la linterna» | Rechazado | Retenido (igual) |
+| «suponete que apagás el wifi», «"apagá la luz", dijo» | Rechazado | Retenido (igual) |
+
+Pruebas: `IntentVersusLanguageTest` (los ejemplos del pedido y un corpus rioplatense con y sin tildes, sin signos,
+errores de transcripción, preguntas indirectas y condicionales), más las de negaciones, condiciones y rutas que ya
+existían.
 
 ## Categorías de Decisions
 
@@ -343,15 +398,27 @@ la apertura hasta el envío; dividido por clics más gestos da el promedio), `ch
 `chatgpt.assist.write_failed`, `chatgpt.assist.already_sent`, `chatgpt.assist.prepared` y
 `chatgpt.assist.taken_over`. No son estados de entrega.
 
-**Diagnóstico para compartir.** Cada intento deja un informe (`ChatGptTraceStore`, solo el último): resultado,
-versión de ChatGPT, Android y modelo del teléfono, tiempos desde la apertura (ventana, caja, consulta en la caja,
-fin), escrituras, si Enviar se encontró por posición, cuántas miradas encontraron la ventana de ChatGPT y, si
+**Clic aceptado no es enviado.** `chatgpt.send.click` cuenta que Android aceptó el clic, no que la consulta salió.
+Después de un clic, un toque alternativo, un clic fallido o una consulta que salió sola, una verificación **pasiva**
+(`ChatGptHandoffDriver.Observation`) mira ChatGPT cada 250 ms durante hasta 4 s: solo lee la pantalla, nunca escribe,
+hace clic ni toca, así que no puede enviar dos veces. Registra `chatgpt.send.observed` (una copia nueva de la consulta
+apareció en la conversación), `chatgpt.send.box_emptied` (la caja se vació pero no se vio la copia),
+`chatgpt.send.still_in_box` (la consulta siguió en la caja) o `chatgpt.send.unobserved` (ChatGPT dejó la pantalla, o
+llegó otro pedido o se detuvo el servicio). Nada de esto cambia el estado visible: la consulta sigue «Derivada», sin
+tarjetas, alertas ni confirmaciones nuevas. Si la consulta siguió en la caja, queda ahí para enviarla a mano.
+
+**Diagnóstico para compartir.** Cada intento deja un informe (`ChatGptTraceStore`, historial rotativo de los últimos
+30 intentos; la actualización de un intento reemplaza su propia entrada): id técnico aleatorio, resultado y lo
+observado después, método (clic de accesibilidad o toque alternativo), versión de ChatGPT, Android y modelo del
+teléfono, tiempos desde la apertura (ventana, caja, consulta en la caja, Enviar habilitado, clic y si Android lo
+aceptó, toque despachado y si Android lo completó o canceló, verificación, fin), escrituras, si Enviar se encontró por posición, cuántas miradas encontraron la ventana de ChatGPT y, si
 alguna no, qué ventanas listaba Android (tipo, paquete, foco, capa), y la estructura de la última pantalla vista
 (`ChatGptComposer.describe`: campos y controles con clic, sus ids, banderas y posiciones). Nunca la consulta ni la
 conversación: un campo muestra solo su largo y si es la consulta, y una etiqueta solo si es corta y no es parte de la
 consulta. En Ajustes → Agente → Enrutamiento automático aparece siempre el estado (último intento o ninguno, y si la
 accesibilidad de Insto está conectada) y **Compartir
-diagnóstico**, que abre el menú de compartir de Android: Insto no lo envía a ningún lado.
+diagnóstico**, que abre el menú de compartir de Android con el último intento completo y una línea por cada intento
+anterior (fecha, id, resultado, tiempos, versiones). Insto no lo envía a ningún lado.
 
 **Búsqueda.** «Buscá en ChatGPT…» sigue abriendo el enlace de búsqueda (`ChatGptDelivery.searchIntent`) sin envío
 automático: es una búsqueda web que ChatGPT ejecuta al abrir el enlace, no un mensaje del compositor.
@@ -378,7 +445,10 @@ con Gboard, la Accesibilidad de Insto activa y la última versión de ChatGPT:
 6. **Ajuste de consultas apagado**: la consulta queda escrita y no se envía.
 7. **Tocar ChatGPT** mientras abre: Insto no envía.
 8. **Dos consultas seguidas**: cada una se envía una vez y en su orden.
-9. **Latencia**: anotar `chatgpt.send.latency_ms` y la cantidad de envíos (Centro de salud → contadores) antes y
+9. **Verificación posterior**: después de cada envío, «Compartir diagnóstico» debe decir «consulta vista en la
+   conversación». Si dice «la consulta siguió en la caja» o «caja vacía…», anotar el caso: es la evidencia que
+   distingue un clic aceptado de un envío real en ese teléfono.
+10. **Latencia**: anotar `chatgpt.send.latency_ms` y la cantidad de envíos (Centro de salud → contadores) antes y
    después de cada serie, para obtener el promedio de apertura → envío. Anotar también si hubo
    `chatgpt.send.gesture` (el clic falló) o `chatgpt.assist.no_send`.
 

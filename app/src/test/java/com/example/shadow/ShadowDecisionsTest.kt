@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -46,7 +47,15 @@ class ShadowDecisionsTest {
     override fun review(id: String, verdict: ShadowVerdict?) {
       records.replaceAll { if (it.id == id) it.copy(verdict = verdict) else it }
     }
-    override fun clear() { records.clear(); today = ShadowDay(today.day) }
+    @Volatile var gen = 0L
+    override fun clear() { synchronized(this) { gen++; records.clear(); today = ShadowDay(today.day) } }
+    override fun generation() = gen
+    override fun settle(generation: Long, day: String, reserved: Int, tokens: Int, record: ShadowRecord?) = synchronized(this) {
+      if (generation != gen) return@synchronized false
+      if (today.day == day) today = today.copy(tokens = maxOf(0, today.tokens - reserved + tokens))
+      record?.let { records += it }
+      true
+    }
   }
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -60,9 +69,11 @@ class ShadowDecisionsTest {
     SemanticDecision(choice, .97, .97, .96, .96), "gemini-decision-2", fallback = null, requests = 1, millis = 5,
     notes = notes)
 
-  private fun runner(ledger: ShadowLedger, roll: Int = 0, online: Boolean = true,
+  private fun runner(ledger: ShadowLedger, roll: Int = 0, online: Boolean = true, maxConcurrent: Int = 1,
+    day: () -> String = { "2026-12-17" }, yieldToInteractive: suspend () -> Unit = {},
     classify: suspend (String) -> DecisionsAnswer) =
-    ShadowRunner(ledger, scope, { online }, classify, clock = { now }, roll = { roll }, today = { "2026-12-17" })
+    ShadowRunner(ledger, scope, { online }, classify, clock = { now }, roll = { roll }, today = { day() },
+      maxConcurrent = maxConcurrent, yieldToInteractive = yieldToInteractive)
 
   private val classic = SemanticDecision("torch_on", .99, .99, .99, .99)
 
@@ -160,18 +171,20 @@ class ShadowDecisionsTest {
     assertEquals(3, shadow.skipped.values.sum())
   }
 
-  @Test fun theModeEndsByItselfWhenItsDurationIsOver() {
+  @Test fun theModeEndsByItselfWhenItsDurationIsOver() = runBlocking {
     val ledger = MemoryLedger(on)
     ShadowRunner(ledger, scope, { true }, { answer("torch_on") }, clock = { now + 3 * ShadowSettings.DAY_MILLIS },
       roll = { 0 }, today = { "2026-12-20" })
       .offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+    // Decided off the caller's thread: it may read and write the settings.
+    withTimeout(5_000) { while (ledger.settings.enabled) yield() }
     assertFalse(ledger.settings.enabled)
     assertTrue(ledger.records.isEmpty())
   }
 
   @Test fun theDailyLimitHoldsUnderConcurrentOffers() = runBlocking {
-    val ledger = MemoryLedger(on.copy(dailyMax = 10))
-    val shadow = runner(ledger) { answer("torch_on") }
+    val ledger = MemoryLedger(on.copy(dailyMax = 10, dailyTokens = 50_000))
+    val shadow = runner(ledger, maxConcurrent = 40) { answer("torch_on") }
     (1..40).map { Thread { shadow.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null) } }
       .onEach(Thread::start).forEach(Thread::join)
     settle(ledger, 10)
@@ -197,6 +210,154 @@ class ShadowDecisionsTest {
     // Inside a simulation (the Lab) nothing is offered.
     Simulation.run { coordinator.interpret(InterpretationRequest("necesito luz acá"), PhoneRoute.Instinct) }
     Thread.sleep(50)
+    assertEquals(1, asked.get())
+  }
+
+  // --- Límites, borrado, medianoche y apagado (consolidación de Decisions 2)
+
+  /** Concurrent comparisons reserve their tokens before the call: together they can never pass the daily budget. */
+  @Test fun concurrentComparisonsCannotPassTheTokenBudget() = runBlocking {
+    val ledger = MemoryLedger(on.copy(dailyMax = 100, dailyTokens = 5_000))
+    val release = CompletableDeferred<Unit>()
+    val asked = AtomicInteger()
+    val shadow = runner(ledger, maxConcurrent = 40) { asked.incrementAndGet(); release.await(); answer("torch_on") }
+    (1..40).map { Thread { shadow.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null) } }
+      .onEach(Thread::start).forEach(Thread::join)
+    Thread.sleep(100)
+    // 5 000 tokens hold three reservations of 1 500: the fourth would not fit.
+    assertEquals(5_000 / ShadowRunner.DEFAULT_RESERVE, asked.get())
+    assertTrue(ledger.today.tokens <= 5_000)
+    release.complete(Unit)
+    settle(ledger, asked.get())
+  }
+
+  /** At most one comparison at a time by default: another offer is skipped, never queued. */
+  @Test fun onlyOneComparisonRunsAtATime() = runBlocking {
+    val ledger = MemoryLedger(on)
+    val release = CompletableDeferred<Unit>()
+    val asked = AtomicInteger()
+    val shadow = runner(ledger) { asked.incrementAndGet(); release.await(); answer("torch_on") }
+    shadow.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+    withTimeout(5_000) { while (asked.get() == 0) yield() }
+    shadow.offer(InterpretationRequest("apagá la linterna"), classic, AiModelConfig(), null)
+    withTimeout(5_000) { while (shadow.skipped[ShadowSkip.BUSY] == null) yield() }
+    release.complete(Unit)
+    settle(ledger, 1)
+    assertEquals(1, asked.get())
+    assertEquals(1, ledger.today.runs)
+  }
+
+  /** A comparison that answers after the records were deleted never brings its result back. */
+  @Test fun aLateResultNeverReappearsAfterClearing() = runBlocking {
+    val ledger = MemoryLedger(on)
+    val release = CompletableDeferred<Unit>()
+    val asked = AtomicInteger()
+    val shadow = runner(ledger) { asked.incrementAndGet(); release.await(); answer("torch_off") }
+    ShadowDecisions.runner = null // the store is cleared directly, as if the runner had not cancelled it in time
+    shadow.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+    withTimeout(5_000) { while (asked.get() == 0) yield() }
+    ledger.clear()
+    release.complete(Unit)
+    Thread.sleep(100)
+    assertTrue(ledger.records.isEmpty())
+    assertEquals(0, ledger.today.tokens)
+  }
+
+  /** Clearing through the shadow entry point also cancels what is in flight. */
+  @Test fun clearingCancelsTheComparisonInFlight() = runBlocking {
+    val ledger = MemoryLedger(on)
+    val started = CompletableDeferred<Unit>()
+    val finished = AtomicInteger()
+    val shadow = runner(ledger) { started.complete(Unit); kotlinx.coroutines.delay(10_000); finished.incrementAndGet(); answer("x") }
+    ShadowDecisions.runner = shadow
+    shadow.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+    withTimeout(5_000) { started.await() }
+    ShadowDecisions.clear(ledger)
+    Thread.sleep(100)
+    assertEquals(0, finished.get())
+    assertTrue(ledger.records.isEmpty())
+  }
+
+  /** Turning the mode off stops the comparisons in flight; nothing is recorded afterwards. */
+  @Test fun turningItOffStopsWhatIsInFlight() = runBlocking {
+    val ledger = MemoryLedger(on)
+    val started = CompletableDeferred<Unit>()
+    val finished = AtomicInteger()
+    val shadow = runner(ledger) { started.complete(Unit); kotlinx.coroutines.delay(10_000); finished.incrementAndGet(); answer("x") }
+    ShadowDecisions.runner = shadow
+    shadow.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+    withTimeout(5_000) { started.await() }
+    ShadowDecisions.save(ledger, ledger.settings.copy(enabled = false))
+    Thread.sleep(100)
+    assertEquals(0, finished.get())
+    assertTrue(ledger.records.isEmpty())
+    // Waiting for an interactive request when it was turned off: nothing is sent, and the reservation goes back.
+    val gate = CompletableDeferred<Unit>()
+    val asked = AtomicInteger()
+    ledger.settings = on
+    val waiting = runner(ledger, yieldToInteractive = { gate.await() }) { asked.incrementAndGet(); answer("x") }
+    val before = ledger.today.tokens
+    waiting.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+    withTimeout(5_000) { while (ledger.today.tokens == before) yield() }
+    ledger.settings = ledger.settings.copy(enabled = false)
+    gate.complete(Unit)
+    withTimeout(5_000) { while (ledger.today.tokens != before) yield() }
+    assertEquals(0, asked.get())
+  }
+
+  /** A comparison begun before midnight settles nothing on the next day's budget. */
+  @Test fun aComparisonAcrossMidnightNeverTouchesTheNextDay() = runBlocking {
+    val ledger = MemoryLedger(on)
+    var day = "2026-12-17"
+    val release = CompletableDeferred<Unit>()
+    val asked = AtomicInteger()
+    val shadow = runner(ledger, day = { day }) { asked.incrementAndGet(); release.await(); answer("torch_on") }
+    shadow.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+    withTimeout(5_000) { while (asked.get() == 0) yield() }
+    // Midnight: the new day starts empty.
+    day = "2026-12-18"
+    ledger.today = ShadowDay(day)
+    release.complete(Unit)
+    settle(ledger, 1)
+    assertEquals(ShadowDay("2026-12-18"), ledger.today)
+  }
+
+  /** Each side keeps the model and the architecture that answered it; a different model is said, never hidden. */
+  @Test fun eachSideKeepsItsModelAndArchitecture() = runBlocking {
+    val ledger = MemoryLedger(on)
+    val decision1 = SemanticDecision("torch_on", .99, .99, .99, .99, model = "gemini-decision-1")
+    runner(ledger) { answer("torch_on").copy(architecture = DecisionsArchitecture.MULTIDIMENSIONAL) }
+      .offer(InterpretationRequest("prendé la linterna"), decision1, AiModelConfig(), null)
+    settle(ledger, 1)
+    val record = ledger.records.single()
+    assertEquals("gemini-decision-1", record.classic.model)
+    assertEquals("CLASSIC", record.classic.architecture)
+    assertEquals("gemini-decision-2", record.multi!!.model)
+    assertEquals("MULTIDIMENSIONAL", record.multi!!.architecture)
+    assertEquals(false, record.sameModel)
+    val report = ShadowReport.text(ledger.records, on)
+    assertTrue(report, report.contains("modelos distintos 1 (cambian modelo y arquitectura a la vez)"))
+    assertEquals(ledger.records, ShadowRecords.decode(ShadowRecords.encode(ledger.records)))
+    // A record written before the models were kept says nothing: unknown, never assumed equal.
+    val old = record.copy(classic = record.classic.copy(model = null, architecture = null))
+    assertNull(old.sameModel)
+  }
+
+  /** The shadow's own request waits while an interactive request asks a provider. */
+  @Test fun anInteractiveRequestGoesFirst() = runBlocking {
+    val ledger = MemoryLedger(on)
+    val asked = AtomicInteger()
+    val interactive = CompletableDeferred<Unit>()
+    val running = CompletableDeferred<Unit>()
+    val main = scope.launch { com.example.ai.InteractivePriority.interactive { running.complete(Unit); interactive.await() } }
+    running.await()
+    ShadowRunner(ledger, scope, { true }, { asked.incrementAndGet(); answer("torch_on") }, clock = { now },
+      roll = { 0 }, today = { "2026-12-17" }).offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+    Thread.sleep(100)
+    assertEquals(0, asked.get())
+    interactive.complete(Unit)
+    main.join()
+    settle(ledger, 1)
     assertEquals(1, asked.get())
   }
 

@@ -32,6 +32,8 @@ class ArchitectureComparison(
   private val models: List<Model>,
   private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
   private val sleep: suspend (Long) -> Unit = { delay(it) },
+  /** Holds the next request while an interactive one waits for a provider ([com.example.ai.InteractivePriority]). */
+  private val yieldToInteractive: suspend () -> Unit = { com.example.ai.InteractivePriority.awaitIdle() },
   private val tokensPerMinute: Int = TOKENS_PER_MINUTE,
   /** What the run is waiting for, null once it asks again: for the screen. */
   private val waiting: (String?) -> Unit = {},
@@ -91,6 +93,8 @@ class ArchitectureComparison(
       var answer: Answer? = null
       while (answer == null) {
         pace(window, lastTokens[model.name] ?: 0)
+        // A request the person waits for goes first: the comparison holds its next one meanwhile.
+        yieldToInteractive()
         val began = clock()
         val (result, trace) = com.example.ai.AiCallTrace.traced { model.classify(cases[case].text) }
         val millis = clock() - began

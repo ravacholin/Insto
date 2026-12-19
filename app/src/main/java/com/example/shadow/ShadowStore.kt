@@ -51,11 +51,26 @@ class ShadowStore internal constructor(private val dir: File, private val clock:
     write(records().map { if (it.id == id) it.copy(verdict = verdict) else it })
   }
 
+  @Volatile private var generation = 0L
+
+  override fun generation(): Long = generation
+
   override fun clear() = synchronized(lock) {
+    generation++
     DurableFiles.delete(recordsFile)
     DurableFiles.delete(dayFile)
     Unit
   }
+
+  override fun settle(generation: Long, day: String, reserved: Int, tokens: Int, record: ShadowRecord?): Boolean =
+    synchronized(lock) {
+      if (generation != this.generation) return@synchronized false
+      val stored = day(day)
+      // day(day) is a fresh, empty day when the stored one is another: then today's file is not touched.
+      if (dayFile.isFile && stored.runs > 0) saveDay(stored.copy(tokens = maxOf(0, stored.tokens - reserved + tokens)))
+      record?.let(::add)
+      true
+    }
 
   companion object {
     const val SETTINGS_FILE = "shadow-settings.json"

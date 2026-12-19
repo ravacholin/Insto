@@ -74,7 +74,27 @@ Por eso se mantiene la regla actual: un error de cuota **no** reintenta con el o
 se usa solo cuando Google rechaza el modelo mismo. Cambiarlo requeriría medir con claves reales que las cuotas son
 independientes en la práctica, sin multiplicar los pedidos ni esconder un límite agotado.
 
+## Prioridad
+
+Las clasificaciones interactivas (`GeminiCoordinator.classify`) se marcan con `InteractivePriority.interactive`. Mientras
+hay una en curso, el modo sombra y el Laboratorio esperan (como máximo 30 s) antes de su próxima llamada: comparten la
+clave y la cuota por minuto, y un pedido que la persona espera no debe quedar detrás de un experimento. No agrega
+llamadas ni cambia modelos.
+
+## Llamadas por pedido
+
+`AiCallLedger` registra, por cada pedido interactivo que usó IA (los últimos 30, solo en memoria), cada solicitud HTTP
+con su función (`CLASSIFICATION`, `EXTRACTION`, `VERIFICATION`, `ALTERNATIVE`), proveedor, modelo, latencia, tokens y
+resultado: **útil** (respondió), **fallida**, **cancelada** (se abandonó mientras esperaba) o **desperdiciada** (una
+extracción anticipada que respondió y no se usó). Lo registra el transporte (`GeminiTransport`), así que cuenta
+exactamente lo que salió del teléfono. Nunca guarda textos, claves ni respuestas. Los totales van a los contadores
+locales (`ai.call.useful`, `ai.call.failed`, `ai.call.cancelled`, `ai.call.wasted`) y el resumen por función, proveedor y
+modelo aparece en Centro de salud → Operaciones anticipadas. El Laboratorio y la sombra (`Simulation.run`) no se
+cuentan.
+
 ## Pendiente
+
+- Medir con claves reales las llamadas por pedido (`AiCallLedger`) y cuántas extracciones anticipadas se desperdician.
 
 - Medir con claves reales la latencia y los tokens de la extracción reducida frente a la completa (Laboratorio).
 - Correr `PillPipelineBenchmarkTest` antes y después en el mismo entorno. No se corrió en este cambio.

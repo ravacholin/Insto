@@ -61,6 +61,8 @@ class ChatGptHandoffDriverTest {
     /** A write that Android accepts but ChatGPT never shows. */
     var writeShows = true
     var clickEmptiesBox = false
+    /** A click Android accepts but ChatGPT ignores: accepted is not sent. */
+    var clickSends = true
     /** Send without a label (found by its place), and where it is. */
     var unlabelledSend = false
     var sendBounds = UiNode.Box(920, 1960, 1040, 2040)
@@ -106,7 +108,7 @@ class ChatGptHandoffDriverTest {
         }
         override fun click(index: Int): Boolean {
           clicks++
-          if (clickWorks) send() else if (clickEmptiesBox) send()
+          if (clickWorks) { if (clickSends) send() } else if (clickEmptiesBox) send()
           return clickWorks
         }
         override fun close() {}
@@ -127,8 +129,10 @@ class ChatGptHandoffDriverTest {
   private val events = mutableListOf<ChatGptHandoffDriver.Event>()
   private val latencies = mutableListOf<Long?>()
   private val traces = mutableListOf<ChatGptTrace>()
+  private val observations = mutableListOf<ChatGptHandoffDriver.Observation>()
+  /** As [ChatGptTraceStore] keeps them: an attempt's later update replaces its own entry. */
   private val driver = ChatGptHandoffDriver(screen, clock, { event, latency -> events += event; latencies += latency },
-    { traces += it })
+    { trace -> traces.removeAll { it.id == trace.id }; traces += trace }, { observations += it })
 
   @Before fun clean() { ChatGptHandoff.pending?.let { ChatGptHandoff.end(it.id) } }
   @After fun reset() { ChatGptHandoff.pending?.let { ChatGptHandoff.end(it.id) } }
@@ -136,9 +140,12 @@ class ChatGptHandoffDriverTest {
   private fun arm(text: String = query, autoSend: Boolean = true, image: Boolean = false): ChatGptHandoff.Pending =
     ChatGptHandoff.arm(text, autoSend, clock.now(), requiresImage = image).also { driver.start(it.id) }
 
+  /** The attempt is over; only the passive check after a send may still look, and it ends by itself. */
   private fun assertOver() {
     assertNull(ChatGptHandoff.pending)
     assertFalse(driver.active)
+    if (driver.verifyingNow) clock.advance(ChatGptHandoffDriver.VERIFY_MS + 100)
+    assertFalse(driver.verifyingNow)
     assertTrue("nothing stays scheduled", clock.tasks.isEmpty())
   }
 
@@ -547,7 +554,7 @@ class ChatGptHandoffDriverTest {
     assertFalse(trace.sendByPosition)
     val text = ChatGptTraceStore.format(trace, "1.2026.350", device = "motorola edge", android = "16 (API 36)")
     assertFalse(text, text.contains(query))
-    assertTrue(text, text.contains("Resultado: enviada con el clic de accesibilidad"))
+    assertTrue(text, text.contains("Resultado: clic de accesibilidad en Enviar aceptado"))
     assertTrue(text, text.contains("← Enviar"))
     assertTrue(text, text.contains("Lectura de la ventana de ChatGPT: nodos"))
   }
@@ -572,5 +579,102 @@ class ChatGptHandoffDriverTest {
     val text = ChatGptTraceStore.format(trace, "x", "y", "z")
     assertTrue(text, text.contains("Última mirada sin ChatGPT, ventanas: app com.android.launcher3"))
     assertTrue(text, text.contains("(ChatGPT no estuvo en primer plano)"))
+  }
+
+  @Test fun `an accepted click is confirmed only when the query shows in the conversation`() {
+    screen.box = query
+    arm()
+    clock.runDue()
+    assertNull("not yet looked", traces.single().observation)
+    clock.advance(ChatGptHandoffDriver.VERIFY_POLL_MS)
+    assertEquals(listOf(ChatGptHandoffDriver.Observation.IN_CONVERSATION), observations)
+    val trace = traces.single()
+    assertEquals(ChatGptHandoffDriver.Observation.IN_CONVERSATION, trace.observation)
+    assertEquals(true, trace.clickAccepted)
+    assertTrue(trace.sendFoundMs != null && trace.clickMs != null && trace.observedMs!! >= trace.clickMs!!)
+    assertTrue(trace.id.isNotEmpty())
+    assertOver()
+  }
+
+  @Test fun `an accepted click that ChatGPT ignores is never sent again, only reported`() {
+    screen.box = query
+    screen.clickSends = false
+    arm()
+    clock.runDue()
+    repeat(10) { driver.kick() }
+    clock.advance(ChatGptHandoffDriver.VERIFY_MS + 1_000)
+    assertEquals(1, screen.clicks)
+    assertTrue(screen.taps.isEmpty())
+    assertEquals(0, screen.writes.size)
+    assertEquals(listOf(ChatGptHandoffDriver.Event.CLICKED), events)
+    assertEquals(listOf(ChatGptHandoffDriver.Observation.STILL_IN_BOX), observations)
+    val text = ChatGptTraceStore.format(traces.single(), "x", "y", "z")
+    assertTrue(text, text.contains("la consulta siguió en la caja"))
+    assertFalse(text, text.contains(query))
+    assertOver()
+  }
+
+  @Test fun `leaving ChatGPT right after the click leaves the send unverified, not failed`() {
+    screen.box = query
+    screen.clickSends = false
+    arm()
+    clock.runDue()
+    screen.visible = false
+    clock.advance(ChatGptHandoffDriver.VERIFY_MS + 500)
+    assertEquals(listOf(ChatGptHandoffDriver.Observation.NOT_VISIBLE), observations)
+    assertEquals(1, screen.clicks)
+    assertOver()
+  }
+
+  @Test fun `a new request cuts the check short and is sent on its own`() {
+    screen.box = query
+    screen.clickSends = false
+    arm()
+    clock.runDue()
+    screen.box = "segunda"
+    arm(text = "segunda")
+    assertEquals(listOf(ChatGptHandoffDriver.Observation.INTERRUPTED), observations)
+    clock.runDue()
+    assertEquals(2, screen.clicks)
+    assertEquals(2, traces.size)
+  }
+
+  @Test fun `the tap's late answer is added to the same trace`() {
+    screen.box = query
+    screen.clickWorks = false
+    arm()
+    clock.runDue()
+    clock.advance(100)
+    screen.tapDone?.invoke(true)
+    val trace = traces.single()
+    assertEquals(ChatGptHandoffDriver.Event.GESTURE, trace.event)
+    assertEquals(false, trace.clickAccepted)
+    assertEquals(true, trace.gestureCompleted)
+    assertTrue(trace.gestureMs != null && trace.gestureDoneMs!! >= trace.gestureMs!!)
+    assertEquals(1, screen.taps.size)
+    assertOver()
+  }
+
+  @Test fun `the history keeps the last thirty attempts, one entry per attempt, without texts`() {
+    var entries = emptyList<ChatGptTraceStore.Entry>()
+    repeat(ChatGptTraceStore.MAX + 5) {
+      entries = ChatGptTraceStore.rotate(entries, ChatGptTraceStore.Entry("id$it", it * 1_000L, "informe $it", "línea $it"))
+    }
+    assertEquals(ChatGptTraceStore.MAX, entries.size)
+    assertEquals("id5", entries.first().id)
+    entries = ChatGptTraceStore.rotate(entries, ChatGptTraceStore.Entry("id34", 99_000L, "actualizado", "línea nueva"))
+    assertEquals(ChatGptTraceStore.MAX, entries.size)
+    assertEquals("actualizado", entries.last().report)
+    assertEquals(entries, ChatGptTraceStore.decode(ChatGptTraceStore.encode(entries)))
+    val shared = ChatGptTraceStore.history(entries)
+    assertTrue(shared, shared.startsWith("actualizado"))
+    assertTrue(shared, shared.contains("Intentos anteriores (29 de los últimos 30"))
+    screen.box = query
+    arm()
+    clock.runDue()
+    clock.advance(ChatGptHandoffDriver.VERIFY_MS)
+    val line = ChatGptTraceStore.line(traces.single(), "1.2026.350", "16")
+    assertFalse(line, line.contains(query))
+    assertTrue(line, line.contains("consulta vista en la conversación"))
   }
 }

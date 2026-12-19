@@ -85,7 +85,7 @@ internal fun ArchitectureLabSection() {
 
   fun saveShadow(value: ShadowSettings) {
     shadow = value
-    scope.launch(Dispatchers.IO) { store.saveSettings(value) }
+    scope.launch(Dispatchers.IO) { com.example.shadow.ShadowDecisions.save(store, value) }
   }
 
   fun report(current: ArchitectureComparison.Progress) {
@@ -260,7 +260,7 @@ internal fun ArchitectureLabSection() {
     confirmButton = { TextButton(onClick = {
       askDelete = false
       scope.launch {
-        withContext(Dispatchers.IO) { store.clear() }
+        withContext(Dispatchers.IO) { com.example.shadow.ShadowDecisions.clear(store) }
         records = emptyList()
         notice = "Datos del modo sombra borrados."
       }

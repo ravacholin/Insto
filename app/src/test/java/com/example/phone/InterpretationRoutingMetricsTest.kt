@@ -259,10 +259,14 @@ class InterpretationRoutingMetricsTest {
     assertTrue("Healthy providers: speculation must not spend more Groq calls than needed",
       healthyDefault.counts.groq < healthyAlways.counts.groq)
     for (summary in results.values) {
-      val total = summary.counts.decisions + summary.counts.extraction + summary.counts.groq + summary.counts.verify
+      // What speculation spends (extraction, Groq, verification) never exceeds ALWAYS. Decisions is not speculative:
+      // its calls are the breaker's, and a policy that waits longer per request (no parallel fallback) reaches the end
+      // of a recovery window sooner, so one more half-open probe is the breaker working, not speculation.
+      val spent = summary.counts.extraction + summary.counts.groq + summary.counts.verify
       val always = results.getValue(summary.label.substringBefore(' ') to FallbackSpeculation.ALWAYS)
-      val alwaysTotal = always.counts.decisions + always.counts.extraction + always.counts.groq + always.counts.verify
-      assertTrue(summary.label, total <= alwaysTotal)
+      val alwaysSpent = always.counts.extraction + always.counts.groq + always.counts.verify
+      assertTrue(summary.label, spent <= alwaysSpent)
+      assertTrue(summary.label, summary.counts.decisions <= always.counts.decisions + 1)
     }
   }
 

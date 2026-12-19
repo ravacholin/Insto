@@ -83,7 +83,7 @@ object BackupInventory {
     Item("assistant_routing", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null,
       "palabras de envío directo al agente, alias de consultas del clima, enrutamiento automático y preferencias de destino"),
     Item("chatgpt_trace", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null,
-      "último intento de envío en ChatGPT, sin textos, para «Compartir diagnóstico»"),
+      "últimos 30 intentos de envío en ChatGPT, sin textos, para «Compartir diagnóstico»"),
     k("contact_name", Class.CONFIG, BackupCategory.ASSISTANT, "contacto fijado de WhatsApp (Instinct, hasta la mudanza)"),
     k("contact_phone", Class.CONFIG, BackupCategory.ASSISTANT, "contacto fijado de WhatsApp (Instinct, hasta la mudanza)"),
     // 1.73.0: the driving mode is gone. Its keys are only named by the migration that removes them; never in a backup.

@@ -57,6 +57,7 @@ enum class ShadowSkip(val label: String) {
   LOCAL_ONLY("Solo local"), MULTIDIMENSIONAL("ya usa la multidimensional"), CANCELLED("pedido cancelado"),
   OFFLINE("sin conexión"), DAILY_LIMIT("límite diario de comparaciones"), TOKEN_LIMIT("límite diario de tokens"),
   SENSITIVE("contenido sensible"), SAMPLED_OUT("fuera de la muestra"),
+  BUSY("otra comparación en curso"),
 }
 
 /** What the gate looks at for one request; all of it is known when the main path finished. */
@@ -71,8 +72,11 @@ data class ShadowRequest(
 )
 
 object ShadowGate {
-  /** Null: compare. [roll]: a uniform 0..99, drawn by the caller so tests choose it. */
-  fun skip(settings: ShadowSettings, today: ShadowDay, request: ShadowRequest, now: Long, roll: Int): ShadowSkip? = when {
+  /**
+   * Null: compare. [roll]: a uniform 0..99, drawn by the caller so tests choose it. [reserve]: the tokens this
+   * comparison would reserve; it is skipped if they do not fit in what is left of today's budget.
+   */
+  fun skip(settings: ShadowSettings, today: ShadowDay, request: ShadowRequest, now: Long, roll: Int, reserve: Int = 0): ShadowSkip? = when {
     !settings.enabled -> ShadowSkip.OFF
     settings.expired(now) -> ShadowSkip.EXPIRED
     request.simulation -> ShadowSkip.SIMULATION
@@ -81,7 +85,7 @@ object ShadowGate {
     request.cancelled -> ShadowSkip.CANCELLED
     !request.online -> ShadowSkip.OFFLINE
     today.runs >= settings.dailyMax -> ShadowSkip.DAILY_LIMIT
-    today.tokens >= settings.dailyTokens -> ShadowSkip.TOKEN_LIMIT
+    today.tokens >= settings.dailyTokens || today.tokens + reserve > settings.dailyTokens -> ShadowSkip.TOKEN_LIMIT
     request.hasSourceContext || ShadowSensitivity.isSensitive(request.text) -> ShadowSkip.SENSITIVE
     roll >= settings.ratePercent -> ShadowSkip.SAMPLED_OUT
     else -> null

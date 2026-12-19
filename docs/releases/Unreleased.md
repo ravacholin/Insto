@@ -1,5 +1,21 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Las palabras ya no rechazan pedidos:** «cuando abre el museo», «cuando vence mi próxima factura», «si llueve,
+  ¿conviene salir en bici?», «imaginate un mundo sin internet» o «si baja el dólar avisame» ya no se rechazan por tener
+  un «cuando», un «si», una cita o una hipótesis: van a ChatGPT o al agente según corresponda. Una acción del teléfono
+  con condición («apagá el wifi cuando llegue a casa») sigue sin ejecutarse, ahora con cualquier lectura que la
+  proponga, y el mensaje dice por qué. Ver
+  [`docs/ENRUTAMIENTO-SEMANTICO.md`](../ENRUTAMIENTO-SEMANTICO.md#intención-y-lenguaje).
+- **Modo sombra más firme y llamadas a IA a la vista:** la sombra reserva su presupuesto antes de llamar y lo devuelve
+  si no llega a hacerlo, compara de a una, cede el paso a los pedidos que estás esperando, se corta al borrar o apagar,
+  no suma al día siguiente y separa en el informe los pares con el mismo modelo de los que cambian modelo y
+  arquitectura a la vez. El Centro de salud muestra las llamadas a IA de los últimos pedidos por función, proveedor y
+  modelo: útiles, fallidas, canceladas y desperdiciadas, sin textos. Ver
+  [`docs/RENDIMIENTO-DECISIONS.md`](../RENDIMIENTO-DECISIONS.md#llamadas-por-pedido).
+- **ChatGPT: clic aceptado no es enviado:** después de enviar, Insto solo mira (sin volver a tocar nada) si la
+  consulta apareció en la conversación, y lo anota en el diagnóstico. «Compartir diagnóstico» incluye ahora los
+  últimos 30 intentos con sus etapas, sin textos. La consulta sigue «Derivada»: sin estados ni avisos nuevos. Ver
+  [`docs/ENRUTAMIENTO-SEMANTICO.md`](../ENRUTAMIENTO-SEMANTICO.md#envío-automático-en-chatgpt).
 - **ChatGPT envía solo:** con «Enviar consultas en ChatGPT automáticamente» activo y la Accesibilidad de Insto, una
   consulta derivada aparece enviada en ChatGPT sin tocar Enviar. Insto reconoce mejor la caja y el botón (inglés y
   español, teclado abierto o cerrado, varios campos), compara consultas largas completas (sin el límite de 512

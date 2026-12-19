@@ -161,6 +161,25 @@ errores. La comparación (`ShadowRunner`):
 
 El límite diario se cuenta antes de la llamada, bajo un candado, para que dos pedidos simultáneos no lo excedan.
 
+### Límites de ejecución
+
+- **Reserva de presupuesto:** cada comparación reserva una comparación y los tokens estimados (el máximo observado, o
+  1 500 si todavía no hay datos) antes de lanzar. Al terminar se liquida con los tokens reales; si no llegó a llamar
+  (cancelada antes, apagada, borrada), la reserva se devuelve.
+- **Una a la vez:** con una comparación en curso, la siguiente se salta (`otra comparación en curso`).
+- **Fuera del recorrido principal:** la decisión, la reserva y el disco corren en el ámbito propio de la sombra, no en
+  el hilo del pedido.
+- **Prioridad interactiva:** antes de llamar, espera a que no haya una clasificación interactiva en curso
+  (`InteractivePriority`, como máximo 30 s). El Laboratorio hace lo mismo antes de cada frase.
+- **Borrar y apagar:** «Borrar» sube una generación del almacén y cancela lo que esté en curso; un resultado tardío de
+  la generación anterior no se registra ni toca el uso del día. Apagar el modo cancela lo que esté en curso.
+- **Medianoche:** una comparación que empezó un día se liquida en ese día; nunca suma al siguiente.
+- **Modelo por lado:** cada registro guarda el modelo y la arquitectura de cada lado (la clásica, el modelo que
+  respondió; si no lo informa, el configurado). El informe separa los pares con **el mismo modelo** (solo cambia la
+  arquitectura) de los pares con **modelos distintos** (cambian modelo y arquitectura a la vez): Decision 1 clásica
+  frente a Decision 2 multidimensional no se presenta como una comparación de arquitectura sola.
+- La sombra nunca ejecuta ni modifica el resultado del pedido.
+
 ### Revisión e informe
 
 Las diferencias se pueden marcar como acierto de la clásica, de la multidimensional, de ambas o de ninguna. La
