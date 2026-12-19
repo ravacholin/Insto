@@ -88,4 +88,11 @@ class DictationHandoffTest {
     assertFalse(PanelDictationDelivery.homeMayRecord(dictationActive = false, mode = FloatingMode.LISTENING))
     assertFalse(PanelDictationDelivery.homeMayRecord(dictationActive = false, mode = FloatingMode.RECORDING))
   }
+
+  /** 2026-12 consolidation: the panel never opens the microphone while Inicio records a voice note or a dictation runs. */
+  @Test fun `the panel listens only when neither the orb nor a dictation holds the microphone`() {
+    assertTrue(PanelDictationDelivery.panelMayListen(dictationActive = false, homeRecording = false))
+    assertFalse(PanelDictationDelivery.panelMayListen(dictationActive = false, homeRecording = true))
+    assertFalse(PanelDictationDelivery.panelMayListen(dictationActive = true, homeRecording = false))
+  }
 }
