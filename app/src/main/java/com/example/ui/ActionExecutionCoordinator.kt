@@ -100,6 +100,19 @@ internal class ActionExecutionCoordinator(
   fun run(request: Request, onAdmitted: () -> Boolean, isCurrent: () -> Boolean,
     canLaunch: () -> Boolean, publish: (Update) -> Unit) {
     val ticket = ledger.admit(request.session, request.command) ?: return
+    try {
+      runAdmitted(ticket, request, onAdmitted, isCurrent, canLaunch, publish)
+    } catch (error: Throwable) {
+      // Whatever failed after admission (the panel's own callback, the history, a publish), the ticket is settled:
+      // an open ticket would refuse every later action of this request as a duplicate. Nothing was dispatched unless
+      // a path below already recorded it, and a recorded ticket is never overwritten (complete() returns false).
+      ledger.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
+      throw error
+    }
+  }
+
+  private fun runAdmitted(ticket: ActionExecutionLedger.Ticket, request: Request, onAdmitted: () -> Boolean,
+    isCurrent: () -> Boolean, canLaunch: () -> Boolean, publish: (Update) -> Unit) {
     if (!onAdmitted()) {
       ledger.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
       return

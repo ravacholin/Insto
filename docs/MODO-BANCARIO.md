@@ -85,6 +85,12 @@ Después de `disableSelf()` el gestor comprueba cada 250 ms (hasta 5 s) que el s
 `ENABLED_ACCESSIBILITY_SERVICES` ni haya instancia conectada. Recién entonces pasa a `PAUSED`, arma la alarma y muestra
 la notificación.
 
+Si la instancia acepta el pedido pero muere antes de contestar (Android la mata, la persona apaga el servicio en el
+mismo momento), nada volvía a mirar la pausa: quedaba en `DEACTIVATING` y una app bancaria que Insto iba a abrir
+esperaba para siempre. Desde la consolidación de 2026-12, a los 5,25 s (el límite de desactivación más un paso) corre la
+última comprobación como si la respuesta hubiera llegado: `PAUSED` si Android ya sacó el servicio, error
+`DISABLE_FAILED` si sigue habilitado, y la apertura pendiente sale una sola vez. Una respuesta tardía ya no cambia nada.
+
 ## Notificación y temporizador
 
 - Canal `banking-mode`, importancia baja, `setOnlyAlertOnce`: ni el inicio ni el vencimiento interrumpen a la

@@ -50,9 +50,14 @@ class ActionExecutionLedger {
   private var sequence = 0L
   private val last = LinkedHashMap<PhoneCommand, Pair<Long, DispatchState>>()
 
-  fun open(session: Long, command: PhoneCommand): Ticket = Ticket(session, command, ++sequence)
+  @Synchronized fun open(session: Long, command: PhoneCommand): Ticket = Ticket(session, command, ++sequence)
 
-  fun admit(session: Long, command: PhoneCommand): Ticket? {
+  /**
+   * One action at a time per request: null while [session] has a ticket not yet completed. Synchronized with
+   * [complete], which a worker may call (a background dispatch settles there), so the check and the admission are
+   * one step.
+   */
+  @Synchronized fun admit(session: Long, command: PhoneCommand): Ticket? {
     if (active?.session == session) return null
     return open(session, command).also { active = it }
   }
