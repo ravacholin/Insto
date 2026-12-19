@@ -1,24 +1,14 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.lazy.rememberLazyListState
-import com.example.ui.theme.scrollFade
-import android.content.Intent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import com.example.ui.theme.CarbonDialog
 import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
-import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,10 +23,6 @@ import com.example.R
 import com.example.assist.ScreenshotSettings
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsSwitch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-
-private data class InstalledApp(val packageName: String, val label: String)
 
 @Composable
 internal fun ScreenshotSettingsSection() {
@@ -45,19 +31,8 @@ internal fun ScreenshotSettingsSection() {
   var enabled by remember { mutableStateOf(settings.enabled()) }
   var chatGptAutoSend by remember { mutableStateOf(settings.chatGptAutoSend()) }
   var excluded by remember { mutableStateOf(settings.excludedPackages()) }
-  var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
+  val apps = rememberInstalledApps()
   var picking by remember { mutableStateOf(false) }
-  LaunchedEffect(Unit) {
-    apps = withContext(Dispatchers.IO) {
-      runCatching {
-        val pm = context.packageManager
-        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-          .map { InstalledApp(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
-          .filter { it.packageName != context.packageName }
-          .distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
-      }.getOrDefault(emptyList())
-    }
-  }
   fun label(pkg: String) = apps.firstOrNull { it.packageName == pkg }?.label ?: pkg
 
   SettingsSwitch(stringResource(R.string.settings_screen_switch), enabled, {
@@ -84,30 +59,9 @@ internal fun ScreenshotSettingsSection() {
     Text(stringResource(R.string.settings_screen_excluded_add))
   }
 
-  if (picking) {
-    var query by remember { mutableStateOf("") }
-    CarbonDialog(
-      onDismissRequest = { picking = false },
-      title = { Text(stringResource(R.string.settings_screen_pick_title)) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          CarbonTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.settings_screen_pick_search)) })
-          val shown = apps.filter { it.packageName !in excluded && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
-          val listState = rememberLazyListState()
-          LazyColumn(Modifier.heightIn(max = 360.dp).scrollFade(listState), state = listState) {
-            items(shown, key = { it.packageName }) { app ->
-              TextButton(onClick = {
-                excluded = excluded + app.packageName
-                settings.setExcludedPackages(excluded)
-                picking = false
-              }, modifier = Modifier.fillMaxWidth()) { Text(app.label, Modifier.fillMaxWidth()) }
-            }
-          }
-        }
-      },
-      confirmButton = {},
-      dismissButton = { TextButton(onClick = { picking = false }) { Text(stringResource(R.string.overlay_cancel)) } },
-    )
-  }
+  if (picking) InstalledAppPickerDialog(apps, excluded, onPick = { app ->
+    excluded = excluded + app.packageName
+    settings.setExcludedPackages(excluded)
+    picking = false
+  }, onDismiss = { picking = false })
 }

@@ -27,6 +27,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -51,7 +52,10 @@ class BankingModeFlowTest {
   private val alarms = FakeBankingAlarms()
   private val notices = FakeBankingNotices()
   private val clock = VirtualBankingClock()
-  private val manager = BankingModeManager(storage, service, alarms, notices, { clock.now }, clock)
+  private val foreground = FakeBankingForeground()
+  private val mp = BankingAutoConfig.MERCADO_PAGO
+  private val manager = BankingModeManager(storage, service, alarms, notices, { clock.now }, clock,
+    autoConfig = { BankingAutoConfig(true, setOf(mp), BankingAutoConfig.DEFAULT_GRACE_MS) }, foreground = foreground)
   private lateinit var vm: MainViewModel
 
   @Before fun install() {
@@ -130,6 +134,52 @@ class BankingModeFlowTest {
       assertNull(alarms.at)
       assertNull(notices.shown)
     }
+  }
+
+  /** Mercado Pago as the launcher shows it: a MAIN/LAUNCHER activity labelled «Mercado Pago». */
+  private fun installMercadoPago() {
+    val activity = android.content.pm.ActivityInfo().apply {
+      packageName = mp; name = "$mp.Main"; enabled = true; exported = true; nonLocalizedLabel = "Mercado Pago"
+      applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = mp; enabled = true }
+    }
+    val pm = shadowOf(app.packageManager)
+    pm.installPackage(android.content.pm.PackageInfo().apply { packageName = mp; applicationInfo = activity.applicationInfo })
+    pm.addOrUpdateActivity(activity)
+    pm.addIntentFilterForActivity(android.content.ComponentName(mp, activity.name),
+      android.content.IntentFilter(android.content.Intent.ACTION_MAIN).apply { addCategory(android.content.Intent.CATEGORY_LAUNCHER) })
+  }
+
+  @Test fun mercadoPagoFromInstoAndFromTheLauncherTurnsBothKeysAutomatic() {
+    installMercadoPago()
+    showBoth()
+    bothSay(BankingButton.AVAILABLE)
+
+    // «Abrí Mercado Pago» to Insto: nothing opens until Android dropped the service.
+    compose.runOnIdle {
+      val result = com.example.phone.PhoneActionExecutor(app).execute(com.example.phone.PhoneCommand.OpenApp("Mercado Pago", mp))
+      assertEquals(com.example.phone.PhoneActionOutcome.HANDOFF, result.outcome)
+      assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(1, service.calls.size)
+      service.answer()
+      assertEquals(mp, shadowOf(app).nextStartedActivity?.component?.packageName)
+    }
+    bothSay(BankingButton.AUTO)
+    compose.onNodeWithTag("overlay_banking_button_auto", useUnmergedTree = true).assertExists()
+    compose.onNodeWithTag("inicio_banking_button_auto", useUnmergedTree = true).assertExists()
+
+    // Turned back on by the person; later Mercado Pago from the launcher, seen by the service.
+    compose.runOnIdle {
+      service.status = AccessibilityStatus(enabled = true, connected = true)
+      manager.onServiceConnected()
+    }
+    bothSay(BankingButton.AVAILABLE)
+    compose.onNodeWithTag("overlay_banking_button_auto", useUnmergedTree = true).assertDoesNotExist()
+    compose.runOnIdle {
+      foreground.sample = ForegroundSample.Bank(mp)
+      assertTrue(manager.onAppInFront(mp))
+      service.answer()
+    }
+    bothSay(BankingButton.AUTO)
   }
 
   @Test fun aServiceAlreadyOffIsShownOnBothKeysAndExplained() {

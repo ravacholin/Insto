@@ -12,6 +12,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -68,7 +69,7 @@ fun BankingModeButton(
     BankingButton.AVAILABLE -> quiet
     BankingButton.SERVICE_OFF, BankingButton.NOT_CONNECTED -> InstoCarbon.Content.disabled
     BankingButton.DEACTIVATING, BankingButton.PAUSED, BankingButton.EXPIRED, BankingButton.REACTIVATING,
-    BankingButton.ERROR -> InstoCarbon.Content.signal
+    BankingButton.ERROR, BankingButton.AUTO, BankingButton.AUTO_ENDED -> InstoCarbon.Content.signal
   }
   val reduced = rememberReducedMotion()
   val tint by animateColorAsState(target, if (reduced) snap() else tween(InstoMotion.SHORT_MS, easing = InstoMotion.Emphasized),
@@ -82,7 +83,15 @@ fun BankingModeButton(
     enabled = button != BankingButton.DEACTIVATING,
     modifier = modifier.testTag(testTag),
   ) {
-    InstoGlyphs.Money(BankingModeText.description(button), tint = tint)
+    // An automatic pause wears a dot in the glyph's corner: same key, same colour, told apart from the manual one.
+    val auto = snapshot.record?.trigger == com.example.banking.BankingTrigger.AUTO
+    androidx.compose.foundation.layout.Box {
+      InstoGlyphs.Money(BankingModeText.description(button), tint = tint)
+      if (auto) androidx.compose.foundation.Canvas(
+        Modifier.align(androidx.compose.ui.Alignment.TopEnd).size(InstoGlyphs.Grid / 4)
+          .testTag("${testTag}_auto"),
+      ) { drawCircle(tint) }
+    }
   }
 }
 

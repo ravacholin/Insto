@@ -19,6 +19,7 @@ class BankingModeReceiver : BroadcastReceiver() {
       when (intent.action) {
         BankingModeAndroid.ACTION_EXPIRE -> manager.expire(intent.getStringExtra(BankingModeAndroid.EXTRA_ID))
         BankingModeAndroid.ACTION_EXTEND -> manager.extend()
+        BankingModeAndroid.ACTION_CHECK -> manager.checkForeground()
         // Boot, update, clock: the pause is read again; an end already past is noticed, one ahead is armed again.
         else -> manager.expire(null)
       }

@@ -165,7 +165,8 @@ class PhoneActionExecutor(
     if (matches.size > 1) return PhoneActionResult("Encontré varias aplicaciones. Elegí una.", appOptions = matches.take(20), outcome = PhoneActionOutcome.NEEDS_INPUT)
     val target = matches.single()
     val intent = context.packageManager.getLaunchIntentForPackage(target.packageName) ?: return PhoneActionResult("Esa aplicación no se puede abrir.", outcome = PhoneActionOutcome.REJECTED)
-    launch(intent)
+    // Modo banco automático: a banking app of the list opens only once Insto's accessibility is really off.
+    com.example.banking.BankingModeAndroid.launchAfterPause(context, target.packageName) { launch(intent) }
     return PhoneActionResult("Abriendo ${target.label}.", outcome = PhoneActionOutcome.HANDOFF, launchedAppPackage = target.packageName)
   }
 
