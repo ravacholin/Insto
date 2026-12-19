@@ -14,7 +14,8 @@ outbox del Dot por Slack.
 
 En `GeminiCoordinator.interpretUnchecked`, de arriba abajo; la primera que responde gana:
 
-1. **Seguridad:** prohibiciones, retractaciones, hipótesis, condiciones sobre acciones (`RequestSafetyPolicy`).
+1. **Seguridad:** prohibiciones, retractaciones, y citas, hipótesis o condiciones **que gobiernan una orden del
+   teléfono** (`RequestSafetyPolicy`). Las palabras solas no rechazan nada: ver «Intención y lenguaje».
    «No le preguntes a ChatGPT…» o «nunca se lo mandes al Dot» son prohibiciones aunque sigan con una pregunta
    (`DestinationCues.forbidsDelivery`). Un pedido **mixto** («bajá el volumen y revisá mis correos») se rechaza
    entero con `RejectionReason.MIXED`: ni se ejecuta la parte local ni se delega todo.
@@ -40,6 +41,60 @@ En `GeminiCoordinator.interpretUnchecked`, de arriba abajo; la primera que respo
 
 Una acción local incompleta («Poné una alarma para mañana») pide su dato en el teléfono. Una acción local fallida o
 dudosa nunca se convierte en externa.
+
+## Intención y lenguaje
+
+Una estructura gramatical no es una razón para rechazar un pedido. Un «cuando», un «si», una negación, una cita, una
+hipótesis, la falta de tildes o de signos de interrogación son la forma en que se dice algo, no lo que se pide.
+`RequestSafetyPolicy` separa:
+
+- **Interpretación:** qué pide la persona. Lo deciden las lecturas de siempre (la gramática, el catálogo, las reglas,
+  lo aprendido, Decisions), no la presencia de una palabra.
+- **Destino:** teléfono, ChatGPT, el agente o por decidir. Una condición nunca lo decide.
+- **Condición de ejecución:** si lo que se pide depende de algo que todavía no pasó. Solo detiene **acciones del
+  teléfono**: una consulta o una tarea con condición sigue su camino.
+- **Permisos y confirmaciones:** los del ejecutor, sin cambios.
+
+**Orden del teléfono gobernada.** Una condición, una cita o una hipótesis detienen el pedido antes de cualquier modelo
+solo si gobiernan una orden del teléfono (`holdsPhoneOrder`, `mentionsPhoneOrder`): una cláusula que empieza con una
+orden («apagá el wifi cuando llegue a casa»), lo que precede a la conjunción, o una orden después del verbo propio de
+la subordinada («cuando llegue a casa apagá el wifi»). El primer verbo después de «cuando» o «si» es el de la
+condición («cuando **abre** el museo», «si **baja** el dólar»), nunca una orden. Una forma verbal después de un
+artículo, un posesivo, una preposición o «que» es un sustantivo u otra cláusula («una **muestra**», «la **lista**»).
+Una orden que el teléfono reconoce como tarea del agente o consulta («revisá mis correos») no es una orden del teléfono.
+Las hipótesis cuentan también la primera y segunda persona y el condicional («supongamos que **apago** el wifi»,
+«**prendería** la linterna»).
+
+**Compuerta de ejecución.** Si ninguna orden del teléfono aparece en las palabras, el pedido sigue. Pero si cualquier
+lectura posterior (una regla local, una frase aprendida, la extracción o el respaldo) propone una acción del teléfono
+para un pedido con condición pendiente, `GeminiCoordinator.interpret` la retiene con
+`RequestSafetyPolicy.executionCondition` y no se ejecuta («si fuera de noche, prendería la linterna», «seguí contando
+el tiempo si no llegué»). Es un único punto por el que pasan el panel, la voz, la pill, Insto Main, el contenido
+compartido y el Laboratorio. Las asociaciones exactas que la persona enseñó siguen fuera de esa compuerta, como antes.
+Un aviso a una hora o tras un tiempo («avisame cuando pasen diez minutos») no es una condición: es el temporizador o el
+recordatorio (`DestinationCues.timedNotice`).
+
+**Recuperación.** Lo que no se puede hacer en el teléfono no se rechaza si otra vía lo resuelve: una consulta va a
+ChatGPT, una tarea al agente, una acción incompleta pide solo el dato que falta, un destino ambiguo ofrece la tarjeta
+de elección. Lo único que se rechaza por condición es una acción del teléfono condicionada, y el mensaje dice la
+limitación real: «Todavía no puedo esperar a que se cumpla una condición para hacer una acción del teléfono. No se
+ejecutó nada; pedímela cuando quieras que la haga.»
+
+| Dicho | Antes | Ahora |
+| --- | --- | --- |
+| «cuando abre el museo», «cuando sale el próximo tren» | Rechazado (condición) | ChatGPT |
+| «cuando vence mi próxima factura» | Rechazado (condición) | Agente |
+| «si llueve, ¿conviene salir en bici?» | Rechazado (condición) | ChatGPT |
+| «imaginate un mundo sin internet» | Rechazado (hipótesis) | ChatGPT |
+| «"Cuando llegue el invierno" de quién es» | Rechazado (cita) | ChatGPT |
+| «si baja el dólar avisame», «cuando llegue a casa revisá mis correos» | Rechazado (condición) | Agente |
+| «avisame cuando pasen diez minutos» | Rechazado (condición) | Temporizador |
+| «apagá el wifi cuando llegue a casa», «si fuera de noche, prendería la linterna» | Rechazado | Retenido (igual) |
+| «suponete que apagás el wifi», «"apagá la luz", dijo» | Rechazado | Retenido (igual) |
+
+Pruebas: `IntentVersusLanguageTest` (los ejemplos del pedido y un corpus rioplatense con y sin tildes, sin signos,
+errores de transcripción, preguntas indirectas y condicionales), más las de negaciones, condiciones y rutas que ya
+existían.
 
 ## Categorías de Decisions
 

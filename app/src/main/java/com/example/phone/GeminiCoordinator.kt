@@ -137,8 +137,8 @@ class GeminiCoordinator(
       // these words: it answers before the safety heuristics, the local grammar and every model, and the semantic
       // guard does not second-guess it. The executor still applies its permissions and confirmations.
       val taught = corrected(request, local)
-      val result = taught ?: SemanticCommandGuard.review(request,
-        withContext(fallbackTiming + config) { interpretUnchecked(request, local, stage) })
+      val result = taught ?: heldByCondition(request, SemanticCommandGuard.review(request,
+        withContext(fallbackTiming + config) { interpretUnchecked(request, local, stage) }))
       currentCoroutineContext().ensureActive()
       fallbackTiming.millis?.let { GeminiDiagnostics.observe("ai.fallback", GeminiDiagnostics.resultCode(result), it) }
       onTerminal(result, (System.nanoTime() - began) / 1_000_000L)
@@ -148,6 +148,17 @@ class GeminiCoordinator(
         it.add(InterpretationStage.LOCAL, (System.nanoTime() - began) / 1_000_000L - (it.providerMillis() - providersBefore))
       }
     }
+  }
+
+  /**
+   * Execution conditions (docs/ENRUTAMIENTO-SEMANTICO.md, «Intención y lenguaje»): a condition never decided the
+   * destination, so a question or a task with one reached its reading. A phone action that reading proposes for a
+   * request that makes it depend on something that has not happened («si fuera de noche, prendería la linterna») is
+   * held here, whichever reading proposed it, and never runs now. A draft's answer is the draft's own business.
+   */
+  private fun heldByCondition(request: InterpretationRequest, result: InterpretationResult): InterpretationResult {
+    if (request.draft != null || result !is InterpretationResult.Direct && result !is InterpretationResult.Plan) return result
+    return RequestSafetyPolicy.executionCondition(request.text)?.asResult() ?: result
   }
 
   private suspend fun interpretUnchecked(

@@ -181,6 +181,19 @@ object DestinationCues {
   }
 
   /**
+   * «Avisame cuando pasen diez minutos», «recordame cuando sean las 5»: a notice at a time or after a while. Its
+   * «cuando» is a time the phone's timer, alarm or reminder keeps, not a condition left to happen.
+   */
+  fun timedNotice(text: String): Boolean {
+    val folded = fold(text)
+    val rest = timedLead.find(folded)?.let { folded.substring(it.range.last + 1) } ?: return false
+    return rest.isNotBlank() && clockCondition.containsMatchIn(rest) && !conditionWords.containsMatchIn(rest) && !hasAction(rest)
+  }
+
+  private val timedLead = Regex("^(?:avisa(?:me|nos)|recorda(?:me|nos)|despertame|alerta(?:me|nos)) (?:cuando|apenas|en cuanto|ni bien)\\b")
+  private val conditionWords = Regex("\\b(?:si|salvo|excepto|a menos que|siempre que)\\b")
+
+  /**
    * «¿Podés averiguar si tengo facturas impagas?», «a ver si me conseguís mesa», «consultá cuándo es mi turno»: that
    * «si» or «cuándo» introduces what to find out, not a condition on an action. Only without a phone action after it.
    */
@@ -192,11 +205,12 @@ object DestinationCues {
     return !hasAction(rest)
   }
 
-  /** Whether a clause of [folded] (also after «y», «e», «después», «luego») is a phone action. */
-  private fun hasAction(folded: String): Boolean = RequestSafetyPolicy.clauses(folded)
-    .flatMap { it.split(joined) }.any { RequestSafetyPolicy.startsAction(fold(it)) }
-
-  private val joined = Regex("\\s+(?:y|e|despues|luego|y despues|y luego)\\s+")
+  /**
+   * Whether [folded], what follows «cuando» or «si», governs a phone action. Its first word is the subordinate's own
+   * verb («si baja el dólar», «cuando abran las entradas»), never an order; a later order is («si hay wifi y prendé la
+   * linterna»). The same reading as [RequestSafetyPolicy.refusal]'s.
+   */
+  private fun hasAction(folded: String): Boolean = RequestSafetyPolicy.subordinateOrders(folded)
 
   /** «No le preguntes a ChatGPT…», «nunca se lo mandes al Dot»: a forbidden delivery, which is never made. */
   fun forbidsDelivery(text: String, agent: String = AgentIdentity.current): Boolean =

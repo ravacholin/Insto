@@ -40,7 +40,8 @@ object RouteParser {
     missingDestination.matchEntire(text)?.let { return route("", readMode(it.groupValues[1])) }
     val match = question.matchEntire(text) ?: return null
     val place = match.groupValues[2]
-    if (RequestSafetyPolicy.refusal("ruta $place") != null) return null
+    // The route is the phone order: a condition inside its place («a casa si llueve») holds it.
+    if (RequestSafetyPolicy.refusal("ruta $place") != null || RequestSafetyPolicy.hasCondition(place)) return null
     val mode = readMode(match.groupValues[1].ifEmpty { match.groupValues[3] })
     return route(place, mode)
   }

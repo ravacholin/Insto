@@ -1,5 +1,11 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Las palabras ya no rechazan pedidos:** «cuando abre el museo», «cuando vence mi próxima factura», «si llueve,
+  ¿conviene salir en bici?», «imaginate un mundo sin internet» o «si baja el dólar avisame» ya no se rechazan por tener
+  un «cuando», un «si», una cita o una hipótesis: van a ChatGPT o al agente según corresponda. Una acción del teléfono
+  con condición («apagá el wifi cuando llegue a casa») sigue sin ejecutarse, ahora con cualquier lectura que la
+  proponga, y el mensaje dice por qué. Ver
+  [`docs/ENRUTAMIENTO-SEMANTICO.md`](../ENRUTAMIENTO-SEMANTICO.md#intención-y-lenguaje).
 - **ChatGPT envía solo:** con «Enviar consultas en ChatGPT automáticamente» activo y la Accesibilidad de Insto, una
   consulta derivada aparece enviada en ChatGPT sin tocar Enviar. Insto reconoce mejor la caja y el botón (inglés y
   español, teclado abierto o cerrado, varios campos), compara consultas largas completas (sin el límite de 512

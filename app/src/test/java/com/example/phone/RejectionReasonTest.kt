@@ -37,7 +37,7 @@ class RejectionReasonTest {
     assertEquals(RequestSafetyPolicy.PROHIBITED, prohibition.message)
     val condition = rejected("prendé la linterna cuando llegue")
     assertEquals(RejectionReason.BLOCKING_CONDITION, condition.reason)
-    assertEquals("El pedido contiene una condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.", condition.message)
+    assertEquals("Todavía no puedo esperar a que se cumpla una condición para hacer una acción del teléfono. No se ejecutó nada; pedímela cuando quieras que la haga.", condition.message)
 
     val route = rejected("llevame a Retiro sin peajes")
     assertEquals(RejectionReason.UNAVAILABLE, route.reason)
