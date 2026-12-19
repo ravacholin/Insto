@@ -32,8 +32,11 @@ class ArchitectureComparison(
   private val models: List<Model>,
   private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
   private val sleep: suspend (Long) -> Unit = { delay(it) },
-  /** Holds the next request while an interactive one waits for a provider ([com.example.ai.InteractivePriority]). */
-  private val yieldToInteractive: suspend () -> Unit = { com.example.ai.InteractivePriority.awaitIdle() },
+  /**
+   * Holds the next request while an interactive one is in progress ([com.example.ai.InteractivePriority]); false
+   * when the wait ran out with one still going: the run waits again, never asks next to it.
+   */
+  private val yieldToInteractive: suspend () -> Boolean = { com.example.ai.InteractivePriority.awaitIdle() },
   private val tokensPerMinute: Int = TOKENS_PER_MINUTE,
   /** What the run is waiting for, null once it asks again: for the screen. */
   private val waiting: (String?) -> Unit = {},
@@ -93,11 +96,19 @@ class ArchitectureComparison(
       var answer: Answer? = null
       while (answer == null) {
         pace(window, lastTokens[model.name] ?: 0)
-        // A request the person waits for goes first: the comparison holds its next one meanwhile.
-        yieldToInteractive()
+        // A request the person waits for goes first: the comparison holds its next one meanwhile, however long it
+        // lasts. Waiting for the person is not a provider failure: it never counts towards [MAX_WAITS].
+        if (!yieldToInteractive()) {
+          waiting("Un pedido en curso tiene prioridad. Esperando que termine…")
+          try { while (!yieldToInteractive()) Unit } finally { waiting(null) }
+        }
         val began = clock()
-        val (result, trace) = com.example.ai.AiCallTrace.traced { model.classify(cases[case].text) }
+        val (result, trace) = com.example.ai.AiCallTrace.traced {
+          com.example.ai.InteractivePriority.background { model.classify(cases[case].text) }
+        }
         val millis = clock() - began
+        // Not sent: an interactive request began between the wait and the send. Ask the same phrase again.
+        if (result.exceptionOrNull() is com.example.ai.InteractivePriority.Busy) continue
         if (trace.tokens > 0) window.addLast(clock() to trace.tokens)
         val classified = result.getOrNull()
         if (classified != null) {

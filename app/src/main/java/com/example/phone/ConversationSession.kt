@@ -276,6 +276,8 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     private fun looksLikeRequest(s: String) = Regex("\\b(?:prende|apaga|pone|baja|subi|abri|agenda|llama|lleva|inicia)").containsMatchIn(s)
     /** Split only structural separators outside quotes. An unknown second step remains visible and rejects the plan. */
     fun splitSteps(input: String): List<String> {
+      // «Apagá la linterna, digo, prendela»: a correction is one request, never two steps that contradict each other.
+      if (PhoneCommandParser.hasMidCorrection(maskQuotes(input))) return listOf(input)
       val syntax = maskQuotes(input)
       val separators = Regex("\\s*[,;]\\s*|\\s+(?:y después|y despues|y luego|después|despues|luego|y)\\s+", RegexOption.IGNORE_CASE)
       // 'y' within quantities, titles and a time is not a separator unless followed by a command-like verb.

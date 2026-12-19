@@ -50,8 +50,50 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
   internal var shortcutRoutes: ((String, PhoneRoute) -> PhoneRoute)? = null
 
   fun parse(text: String): PhoneRoute {
-    val native = parseNative(text)
+    val native = selfCorrected(text, withoutInterjections(text, parseNative(text)))
     return shortcutRoutes?.invoke(text, native) ?: native
+  }
+
+  /**
+   * 2026-12: «che, apagá la linterna», «dale, subile al volumen», «prendé la linterna, dale». An interjection around a
+   * request never turns it into a failure: only a request the grammar could not read is read again without it, and the
+   * new reading is kept only when it is an action or a question for its missing datum. A request it already read, and
+   * a lone «dale» (a reply), stay as they were.
+   */
+  private fun withoutInterjections(text: String, native: PhoneRoute): PhoneRoute {
+    if (native !is PhoneRoute.Instinct && native !is PhoneRoute.Unsupported && native !is PhoneRoute.Clarify) return native
+    val stripped = text.replace(leadingInterjection, "").replace(trailingInterjection, "").trim()
+    if (stripped == text.trim() || stripped.isEmpty()) return native
+    val again = parseNative(stripped)
+    // A question for a datum is kept only over a failure: «un timer de diez minutos, gracias» had its datum all along.
+    return when {
+      again is PhoneRoute.Local -> again
+      again is PhoneRoute.Clarify && native !is PhoneRoute.Clarify -> again
+      else -> native
+    }
+  }
+
+  /**
+   * 2026-12: a correction in the middle of the request («un timer de cinco, no, de diez minutos», «apagá la linterna,
+   * digo, prendela»). The grammar reads one clause; reading the first would run the action the person just took back,
+   * and reading both asked for a datum that was said. The interpreter reads the whole correction instead. Free text
+   * (a message, an event's title) keeps its reading: a «no» inside it is content.
+   */
+  private fun selfCorrected(text: String, route: PhoneRoute): PhoneRoute {
+    if (!hasMidCorrection(text)) return route
+    return when (route) {
+      is PhoneRoute.Clarify, is PhoneRoute.Unsupported -> PhoneRoute.Instinct
+      is PhoneRoute.Local -> if (route.command.correctable()) PhoneRoute.Instinct else route
+      else -> route
+    }
+  }
+
+  private fun PhoneCommand.correctable(): Boolean = when (this) {
+    is PhoneCommand.Timer, is PhoneCommand.Alarm, is PhoneCommand.Volume, is PhoneCommand.Torch,
+    is PhoneCommand.Stopwatch, is PhoneCommand.Media, is PhoneCommand.Settings, is PhoneCommand.TemporaryMode,
+    is PhoneCommand.OpenApp, is PhoneCommand.Camera, is PhoneCommand.ClockList, is PhoneCommand.TimerControl,
+    is PhoneCommand.Navigate, is PhoneCommand.Route, is PhoneCommand.MapSearch, is PhoneCommand.Dial -> true
+    else -> false
   }
 
   private fun parseNative(text: String): PhoneRoute {
@@ -121,7 +163,13 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     if (PhoneCommandParserPatterns.r10.matches(s)) return PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.DOWN))
     val volume = PhoneCommandParserPatterns.r11.matchEntire(s)
     if (volume != null) {
-      val n = number(volume.groupValues[1])
+      // «al máximo», «al mínimo», «a la mitad»: the level is said, not a number.
+      val n = when (volume.groupValues[1].trim()) {
+        "maximo", "todo", "full" -> 100
+        "minimo" -> 0
+        "la mitad", "mitad" -> 50
+        else -> number(volume.groupValues[1])
+      }
       return if (n != null && n in 0..100) PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.SET, n))
         else PhoneRoute.Clarify("Indicá un volumen entre cero y cien por ciento.", "volume")
     }
@@ -221,6 +269,14 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     private val chatGptSearchPrefix = Regex("^(\\p{L}[\\p{L}\\p{M}]*)(?:\\s*:\\s*|\\s+)")
     private const val COURTESY = "(?:por (?:favor|fa)|porfa)"
     private val politeness = Regex("^$COURTESY[,\\s]+[¿¡]*\\s*")
+    /** «che, …», «dale, …», «bueno, …»: an interjection before the request, never the request itself. */
+    private val leadingInterjection = Regex("^\\s*[¡¿]*(?:che|dale|bueno|ok|okey|eh|ey|hola|mir[aá]|escuch[aá])\\s*[,:]?\\s+",
+      RegexOption.IGNORE_CASE)
+    /** «…, dale», «…, che», «…, gracias» after the request. */
+    private val trailingInterjection = Regex("[,\\s]+(?:dale|che|gracias)[.!]*\\s*$", RegexOption.IGNORE_CASE)
+    /** «…, no, …», «…, digo, …», «…, perdón, …», «…, mejor dicho …»: a correction after a clause, not a leading «No, …». */
+    private val midCorrection = Regex("\\p{L}[^,;]*[,;]\\s*(?:(?:no|perd[oó]n|digo|mejor dicho)\\s*[,;]|(?:perd[oó]n|digo|mejor dicho)\\s+)\\s*\\S",
+      RegexOption.IGNORE_CASE)
     internal val courtesySuffix = Regex("[,\\s]+$COURTESY[.!?]*$", RegexOption.IGNORE_CASE)
     private val requestPrefix = Regex(
       "^(?:(?:quiero|necesito|deseo|quisiera|me gustaria)(?:\\s+que)?|(?:me\\s+)?(?:podes|puedes|podrias|podras|podria|puede))[,\\s]+[¿¡]*\\s*"
@@ -232,7 +288,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
       "apaga" to "apagues apague apaguen apagar apaga apagame",
       "activa" to "actives active activen activar activa",
       "desactiva" to "desactives desactive desactiven desactivar desactiva",
-      "pone" to "pongas ponga pongan poner pon pone poneme ponme pones",
+      "pone" to "pongas ponga pongan poner pon pone poneme ponme pones ponele",
       "ponlo" to "ponlo ponelo ponerlo pongaslo pongalo",
       "configura" to "configures configure configurar configura configurame",
       "programa" to "programes programe programar programa",
@@ -334,6 +390,9 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
       return verb + request.substring(head.value.length)
     }
     fun normalize(text: String): String = normalize(text, punctuation)
+    /** Whether [text] corrects itself after a first clause (see [midCorrection]). */
+    internal fun hasMidCorrection(text: String): Boolean =
+      (text.indexOf(',') >= 0 || text.indexOf(';') >= 0) && midCorrection.containsMatchIn(text)
     internal fun normalizeForClock(text: String): String = normalize(text, clockPunctuation)
     private fun normalize(text: String, punctuation: Regex): String =
       Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)

@@ -126,7 +126,7 @@ enum class GeminiFailureKind(val label: String) {
   INVALID_REQUEST("Pedido inválido"), TIMEOUT("Tiempo de espera agotado")
 }
 
-class DecisionException(
+open class DecisionException(
   message: String,
   val kind: GeminiFailureKind = GeminiFailureKind.NETWORK,
 ) : Exception(message) {

@@ -70,7 +70,7 @@ class ShadowDecisionsTest {
     notes = notes)
 
   private fun runner(ledger: ShadowLedger, roll: Int = 0, online: Boolean = true, maxConcurrent: Int = 1,
-    day: () -> String = { "2026-12-17" }, yieldToInteractive: suspend () -> Unit = {},
+    day: () -> String = { "2026-12-17" }, yieldToInteractive: suspend () -> Boolean = { true },
     classify: suspend (String) -> DecisionsAnswer) =
     ShadowRunner(ledger, scope, { online }, classify, clock = { now }, roll = { roll }, today = { day() },
       maxConcurrent = maxConcurrent, yieldToInteractive = yieldToInteractive)
@@ -295,7 +295,7 @@ class ShadowDecisionsTest {
     val gate = CompletableDeferred<Unit>()
     val asked = AtomicInteger()
     ledger.settings = on
-    val waiting = runner(ledger, yieldToInteractive = { gate.await() }) { asked.incrementAndGet(); answer("x") }
+    val waiting = runner(ledger, yieldToInteractive = { gate.await(); true }) { asked.incrementAndGet(); answer("x") }
     val before = ledger.today.tokens
     waiting.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
     withTimeout(5_000) { while (ledger.today.tokens == before) yield() }
@@ -388,5 +388,37 @@ class ShadowDecisionsTest {
     val many = (0 until 600).map { ShadowRecord("$it", now + it, "m", side, side, 1, 1) }
     assertEquals(ShadowRecords.MAX, ShadowRecords.retain(many, now + 600).size)
     assertTrue(ShadowRecords.retain(many, now + ShadowRecords.RETENTION_MILLIS + 1_000).isEmpty())
+  }
+
+  /** An interactive request still in progress when the wait runs out: the comparison is skipped and costs nothing. */
+  @Test fun aWaitThatRunsOutWithAnInteractiveRequestSkipsTheComparison() = runBlocking {
+    val ledger = MemoryLedger(on)
+    val asked = AtomicInteger()
+    val before = ledger.today.tokens
+    val shadow = runner(ledger, yieldToInteractive = { false }) { asked.incrementAndGet(); answer("x") }
+    shadow.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+    withTimeout(5_000) { while (shadow.skipped[ShadowSkip.INTERACTIVE] == null) yield() }
+    withTimeout(5_000) { while (ledger.today.tokens != before) yield() }
+    assertEquals(0, asked.get())
+    assertTrue(ledger.records.isEmpty())
+  }
+
+  /** An interactive request that began after the wait: the transport refuses the shadow's call before it leaves. */
+  @Test fun aCallRefusedForAnInteractiveRequestRecordsNothing() = runBlocking {
+    val ledger = MemoryLedger(on)
+    val before = ledger.today.tokens
+    val shadow = runner(ledger) { com.example.ai.InteractivePriority.admitBackground(0); answer("x") }
+    val gate = CompletableDeferred<Unit>()
+    val interactive = scope.launch { com.example.ai.InteractivePriority.interactive { gate.await() } }
+    withTimeout(5_000) { while (com.example.ai.InteractivePriority.inFlight == 0) yield() }
+    try {
+      shadow.offer(InterpretationRequest("prendé la linterna"), classic, AiModelConfig(), null)
+      withTimeout(5_000) { while (shadow.skipped[ShadowSkip.INTERACTIVE] == null) yield() }
+      withTimeout(5_000) { while (ledger.today.tokens != before) yield() }
+      assertTrue(ledger.records.isEmpty())
+    } finally {
+      gate.complete(Unit)
+      interactive.join()
+    }
   }
 }

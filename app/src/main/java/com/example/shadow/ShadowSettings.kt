@@ -58,6 +58,7 @@ enum class ShadowSkip(val label: String) {
   OFFLINE("sin conexión"), DAILY_LIMIT("límite diario de comparaciones"), TOKEN_LIMIT("límite diario de tokens"),
   SENSITIVE("contenido sensible"), SAMPLED_OUT("fuera de la muestra"),
   BUSY("otra comparación en curso"),
+  INTERACTIVE("un pedido en curso tenía prioridad"),
 }
 
 /** What the gate looks at for one request; all of it is known when the main path finished. */

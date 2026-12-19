@@ -103,6 +103,8 @@ enum class AiFailure(val label: String) {
     fun of(error: Throwable): AiFailure = when (error) {
       is TimeoutCancellationException -> TIMEOUT
       is CancellationException -> CANCELLED
+      // An experimental request held for an interactive one: nothing was sent, no other model is asked in its place.
+      is InteractivePriority.Busy -> CANCELLED
       is DecisionException -> of(error.kind, error.operationalCode)
       is com.example.phone.GeminiTransport.ModelUnavailable -> MODEL_MISSING
       is AiBudgetExhausted -> BUDGET_EXHAUSTED

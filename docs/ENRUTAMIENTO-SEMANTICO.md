@@ -217,6 +217,23 @@ exacto con `correction = true` que se consulta en el paso 3b, antes de la lectur
 usar Insto y las estructuras («Siempre mandá este tipo de pedidos al Dot») siguen en el paso 6. Ver
 [`docs/APRENDIZAJE.md`](APRENDIZAJE.md).
 
+### Interjecciones y rectificaciones (consolidación 2026-12)
+
+- **Interjecciones** alrededor del pedido («Che, apagá la linterna», «Bueno, prendé la linterna», «Prendé la linterna,
+  dale», «… diez minutos, gracias»): si la gramática no leyó el pedido, o pidió un dato que ya estaba, se lee otra vez
+  sin la interjección y solo se acepta una acción (o una pregunta por un dato, si antes era una falla). Un «dale»,
+  «che» o «bueno» solos siguen siendo respuestas, nunca acciones; «dale play» sigue siendo reproducir.
+- **Rectificaciones a mitad de frase** («un timer de cinco, no, de diez minutos», «apagá la linterna, digo,
+  prendela», «llevame a Retiro, no, a Palermo»): la gramática no ejecuta la primera cláusula ni la parte en dos pasos
+  (`ConversationSession.splitSteps` la deja entera). Va al intérprete, que lee la corrección completa. Antes la primera
+  pedía un dato ya dicho, la segunda se rechazaba sin consultar a nadie y «prendé la linterna, no, apagala» podía
+  prender la linterna. El texto libre (un mensaje, el título de un evento) conserva su lectura: un «no» ahí es contenido.
+- **Volumen por nivel**: «al máximo», «al mínimo», «a la mitad».
+- **«Ponele»** se lee como «poné».
+
+`RioplatenseCorpusTest` (JVM) fija estos casos, más negaciones, condiciones, preguntas y pedidos compuestos, y cuenta
+cuántas veces se consultó a Decisions en cada uno.
+
 ## Diagnóstico
 
 `LocalCounters` cuenta, sin texto: decisiones por destino explícito, aprendido, regla local, Decisions o respaldo;

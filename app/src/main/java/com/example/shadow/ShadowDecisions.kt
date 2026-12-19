@@ -86,8 +86,11 @@ internal class ShadowRunner(
   private val today: (Long) -> String = { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date(it)) },
   private val newId: () -> String = { java.util.UUID.randomUUID().toString().replace("-", "").take(16) },
   private val maxConcurrent: Int = 1,
-  /** Waits, before the shadow's own request, until no interactive request is waiting for a provider. */
-  private val yieldToInteractive: suspend () -> Unit = { com.example.ai.InteractivePriority.awaitIdle() },
+  /**
+   * Waits, before the shadow's own request, until no interactive request is in progress; false when one still is
+   * after the wait ([com.example.ai.InteractivePriority.awaitIdle]): the comparison is then skipped, never sent.
+   */
+  private val yieldToInteractive: suspend () -> Boolean = { com.example.ai.InteractivePriority.awaitIdle() },
 ) {
   /** Skips by reason since the process started; for the report only. */
   val skipped = java.util.concurrent.ConcurrentHashMap<ShadowSkip, Int>()
@@ -153,16 +156,26 @@ internal class ShadowRunner(
     generation: Long, reserved: Int) {
     var called = false
     try {
-      // Interactive requests first: the shadow's own request waits until none is waiting for a provider.
-      yieldToInteractive()
-      // Turned off or cleared while waiting: nothing is sent, and the reservation goes back.
-      if (!ledger.settings().enabled || ledger.generation() != generation) {
+      // Interactive requests first: the shadow's own request waits until none is in progress, and is skipped when the
+      // wait runs out with one still going (it never runs next to it).
+      val idle = yieldToInteractive()
+      // Turned off or cleared while waiting, or still busy: nothing is sent, and the reservation goes back.
+      if (!idle || !ledger.settings().enabled || ledger.generation() != generation) {
+        if (!idle) skipped.merge(ShadowSkip.INTERACTIVE, 1, Int::plus)
         ledger.settle(generation, day, reserved, 0, null)
         return
       }
       called = true
-      val (result, trace) = Simulation.run { AiCallTrace.traced { classify(text) } }
+      // Each HTTP request is admitted again right before it leaves: an interactive request that began after the wait
+      // above still goes first (com.example.ai.InteractivePriority.admitBackground).
+      val (result, trace) = Simulation.run { AiCallTrace.traced { com.example.ai.InteractivePriority.background { classify(text) } } }
       kotlinx.coroutines.currentCoroutineContext().ensureActive()
+      if (result.exceptionOrNull() is com.example.ai.InteractivePriority.Busy) {
+        // Not sent: it says nothing about the phrase. Only what a request already spent stays counted.
+        skipped.merge(ShadowSkip.INTERACTIVE, 1, Int::plus)
+        ledger.settle(generation, day, reserved, trace.tokens, null)
+        return
+      }
       val answer = result.getOrNull()
       val multi = answer?.decision?.let {
         ShadowSide(it.choice, it.probability, it.confidence, it.unconditional, model = answer.model,

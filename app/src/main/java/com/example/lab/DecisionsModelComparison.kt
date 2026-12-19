@@ -98,9 +98,17 @@ class DecisionsModelComparison(private val models: List<Model>) {
   data class Observed(val case: Case, val answer: Classified?, val millis: Long, val http: Int = 0, val tokens: Int = 0)
 
   private suspend fun observe(model: Model, case: Case, clock: () -> Long): Observed {
-    val began = clock()
-    val (result, trace) = com.example.ai.AiCallTrace.traced { model.classify(case.text) }
-    return Observed(case, result.getOrNull(), clock() - began, trace.httpCalls, trace.tokens)
+    // A request the person waits for goes first ([com.example.ai.InteractivePriority]); its wait is not latency.
+    while (true) {
+      while (!com.example.ai.InteractivePriority.awaitIdle()) Unit
+      val began = clock()
+      val (result, trace) = com.example.ai.AiCallTrace.traced {
+        com.example.ai.InteractivePriority.background { model.classify(case.text) }
+      }
+      // Not sent: an interactive request began right before. The same phrase is asked again.
+      if (result.exceptionOrNull() is com.example.ai.InteractivePriority.Busy) continue
+      return Observed(case, result.getOrNull(), clock() - began, trace.httpCalls, trace.tokens)
+    }
   }
 
   companion object {
