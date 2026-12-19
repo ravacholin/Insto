@@ -26,6 +26,22 @@ Un emulador sirve para comprobar que los recorridos andan, no para medir: sus ti
 
 Se registran p50, p90, p95 y p99 cuando hay muestras suficientes; Macrobenchmark los informa con 15 repeticiones.
 
+### Medición JVM de la consolidación (2026-12-19)
+
+`PillPipelineBenchmarkTest` (JVM + Robolectric, Linux de 4 núcleos, OpenJDK 21.0.13), `main` b18d493 contra la rama,
+cada uno solo y alternados dos veces en la misma máquina. Mediana de 30 iteraciones (p90 entre paréntesis):
+
+| Etapa | `main` (corridas 1 y 2) | rama (corridas 1 y 2) |
+| --- | --- | --- |
+| Interpretación local, 131 textos | 26,1 ms (40,7) · 29,4 ms (47,6) — 199 y 224 µs por texto | 23,2 ms (35,1) · 24,8 ms (37,4) — 177 y 190 µs por texto |
+| Apertura simulada del ViewModel | 7,4 ms (11,6) · 6,1 ms (12,8) | 5,2 ms (9,0) · 7,2 ms (10,9) |
+| Ejecución de un temporizador | 2,4 ms (3,2) · 3,2 ms (3,8) | 2,2 ms (3,9) · 3,1 ms (4,2) |
+
+Lecturas locales del corpus: 66 de 131 en ambos. Las diferencias están dentro del ruido de la máquina: la conclusión es
+que las reglas nuevas de interjecciones y rectificaciones no agregan un costo medible, no que algo se aceleró. No son
+latencias de un teléfono. Una corrida junto con otras 134 pruebas dio el doble en las tres etapas, también en las que
+no cambiaron: por eso se miden solas.
+
 ## Macrobenchmark y Baseline Profile
 
 - **`app`, tipo de build `benchmark`:** el mismo R8 y los mismos recursos que release. Lo hace `profileable` un

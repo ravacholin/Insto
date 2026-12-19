@@ -63,9 +63,8 @@ open class InstoApplication:Application() {
   com.example.ai.AiModelCenter.loader = {
     com.example.data.AssistantPreferencesRepository(this@InstoApplication).getCurrentPreferences().aiModels
   }
-  BackgroundScope.scope.launch {
-   runCatching { com.example.data.AssistantPreferencesRepository(this@InstoApplication).preferencesFlow.collect { } }
-  }
+  // Kept current by [preferencesCache] below: every value it reads publishes the configuration (2026-12: a second,
+  // empty collector of the same store used to map every change twice).
   // 1.45.0: the scenes' names for the grammar and the default travel mode, read once off the main thread.
   BackgroundScope.scope.launch {
    runCatching { com.example.phone.SceneStore(this@InstoApplication).warm() }
