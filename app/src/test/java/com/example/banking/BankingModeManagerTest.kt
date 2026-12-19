@@ -48,7 +48,36 @@ class BankingModeManagerTest {
     assertEquals("p1" to paused.expiresAt, alarms.at)
     assertEquals(paused, notices.shown)
     assertEquals(BankingButton.PAUSED, manager.state.value.button)
+    // The watchdog for an answer that never comes ends without touching a pause that was answered.
+    clock.advance(BankingModePolicy.DEACTIVATE_TIMEOUT_MS)
+    assertEquals(paused, storage.record)
     assertEquals(0, clock.pending)
+  }
+
+  /**
+   * The instance accepted the request and died before answering: after the deactivation limit the pause settles from
+   * what Android says, and a banking app Insto was about to open is launched instead of waiting forever.
+   */
+  @Test fun anAnswerThatNeverComesStillSettlesThePauseAndItsWaitingLaunch() {
+    val manager = manager()
+    manager.start()
+    assertEquals(BankingPhase.DEACTIVATING, storage.record?.phase)
+    // Android removed the service without the instance ever calling back.
+    service.status = AccessibilityStatus(false, false)
+    clock.advance(BankingModePolicy.DEACTIVATE_TIMEOUT_MS + BankingModeManager.VERIFY_STEP_MS)
+    assertEquals(BankingPhase.PAUSED, storage.record?.phase)
+    assertEquals(0, clock.pending)
+    // A late answer changes nothing.
+    service.answer()
+    assertEquals(BankingPhase.PAUSED, storage.record?.phase)
+  }
+
+  @Test fun anAnswerThatNeverComesWithTheServiceStillOnIsAnError() {
+    val manager = manager()
+    manager.start()
+    clock.advance(BankingModePolicy.DEACTIVATE_TIMEOUT_MS + BankingModeManager.VERIFY_STEP_MS)
+    assertEquals(BankingPhase.ERROR, storage.record?.phase)
+    assertEquals(BankingError.DISABLE_FAILED, storage.record?.error)
   }
 
   @Test fun repeatedTapsWhileDeactivatingOrPausedStartNothingNew() {

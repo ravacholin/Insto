@@ -97,13 +97,16 @@ class GeminiCoordinator(
       val failure = (value as? InterpretationResult.Failure)?.kind ?: (result.exceptionOrNull() as? DecisionException)?.kind
       if (failure != null || value == null) track.failed(quota = failure == GeminiFailureKind.QUOTA)
       else track.used()
+      // Its answers were read by the request ([com.example.ai.AiRequestCalls]); a failed one stays as it was settled.
+      calls?.used(track.opId)
       return result.getOrThrow()
     }
 
     fun cancel() {
       if (!awaited) if (deferred.isCompleted) track.unused() else track.discarded()
-      // An answer that arrived and was never used cost its call for nothing ([com.example.ai.AiRequestCalls]).
-      if (!awaited && deferred.isCompleted) calls?.wasted(track.opId)
+      // An answer that arrived and was never used cost its call for nothing ([com.example.ai.AiRequestCalls]): also
+      // one that arrived but was still being read, or arrives after this; a call still waiting ends up cancelled.
+      if (!awaited) calls?.wasted(track.opId)
       deferred.cancel()
     }
   }
@@ -623,11 +626,9 @@ class GeminiCoordinator(
     try {
       val result = try {
         timedStage(InterpretationStage.DECISIONS) { providerStage(4_000) {
-          // The person waits for this one: the Lab and the shadow mode hold their requests meanwhile.
-          com.example.ai.forAiFunction(com.example.ai.AiFunction.CLASSIFICATION) {
-            if (Simulation.running) router.classify(request)
-            else com.example.ai.InteractivePriority.interactive { router.classify(request) }
-          }
+          // The person waits for the whole interpretation, marked interactive by PanelInterpreter: the Lab and the
+          // shadow mode hold their requests meanwhile (com.example.ai.InteractivePriority).
+          com.example.ai.forAiFunction(com.example.ai.AiFunction.CLASSIFICATION) { router.classify(request) }
         } }
       } catch (_: TimeoutCancellationException) {
         currentCoroutineContext().ensureActive()
@@ -637,6 +638,8 @@ class GeminiCoordinator(
       try {
         router.policy.validate(result)
       } catch (_: IllegalArgumentException) {
+        // It arrived but failed the policy's validation: discarded, not used ([com.example.ai.AiRequestCalls]).
+        com.example.ai.AiRequestCalls.current()?.discardLast(com.example.ai.AiFunction.CLASSIFICATION)
         throw DecisionException("Invalid Decisions response", GeminiFailureKind.INVALID_RESPONSE)
       }
       breaker.complete(attempt, null)

@@ -36,7 +36,10 @@ class ProviderDivergenceTest {
     assertNotExecuted("No prendas la linterna", listOf(PhoneCommand.Torch(true)), "negation turned affirmative")
     assertNotExecuted("Necesito luz acá", listOf(PhoneCommand.Torch(true), PhoneCommand.Timer(600)), "added an action")
     assertNotExecuted("Avisame en diez minutos", listOf(PhoneCommand.Timer(300)), "changed an explicit parameter")
-    assertNotExecuted("Che, apagá el bluetooth", listOf(PhoneCommand.Torch(false)), "another device")
+    // With the interjection removed the grammar reads the request itself: the provider's other device never runs.
+    val bluetooth = resolve("Che, apagá el bluetooth", listOf(PhoneCommand.Torch(false)))
+    assertTrue("$bluetooth", bluetooth is InterpretationResult.Direct &&
+      bluetooth.command == PhoneCommand.Settings("bluetooth"))
     assertNotExecuted("Necesito que el wifi se apague", listOf(PhoneCommand.Volume(VolumeOp.DOWN)), "another device")
     assertNotExecuted("¿Qué es una linterna?", listOf(PhoneCommand.Torch(true)), "general query turned into an operation")
     // The local plan for both steps wins; the provider's one-step proposal is never what runs.

@@ -76,25 +76,45 @@ independientes en la práctica, sin multiplicar los pedidos ni esconder un lími
 
 ## Prioridad
 
-Las clasificaciones interactivas (`GeminiCoordinator.classify`) se marcan con `InteractivePriority.interactive`. Mientras
-hay una en curso, el modo sombra y el Laboratorio esperan (como máximo 30 s) antes de su próxima llamada: comparten la
-clave y la cuota por minuto, y un pedido que la persona espera no debe quedar detrás de un experimento. No agrega
-llamadas ni cambia modelos.
+Desde la consolidación de 2026-12 la marca cubre **toda la interpretación** (`PanelInterpreter.interpret`:
+clasificación, verificación, extracción y alternativas), no solo la clasificación: entre dos etapas de un mismo pedido no
+se cuela ningún experimento. El modo sombra y el Laboratorio (`ArchitectureComparison` y la comparación de modelos de
+Decisions) esperan hasta 30 s a que no haya un pedido interactivo:
+
+- `InteractivePriority.awaitIdle()` devuelve si quedó libre. Antes volvía igual al vencer el plazo y el experimento
+  salía al lado del pedido. Ahora la sombra omite la comparación (motivo «un pedido en curso tenía prioridad», sin
+  gastar su reserva) y el Laboratorio sigue esperando, sin contarlo como una espera del proveedor.
+- Cada solicitud HTTP experimental (las que corren dentro de `InteractivePriority.background`) se vuelve a admitir en
+  `GeminiTransport` justo antes de salir (`admitBackground`). Si en el medio empezó un pedido interactivo, espera; si el
+  plazo vence, no envía nada (`InteractivePriority.Busy`, que `AiRecovery` trata como cancelación: ningún otro modelo la
+  reemplaza y no cuenta para el circuito).
+- Las cuotas siguen separadas: los experimentos corren dentro de `Simulation.run`, con sus propios circuitos, y la
+  sombra con su presupuesto diario de tokens y su reserva. No agrega llamadas ni cambia modelos.
 
 ## Llamadas por pedido
 
 `AiCallLedger` registra, por cada pedido interactivo que usó IA (los últimos 30, solo en memoria), cada solicitud HTTP
 con su función (`CLASSIFICATION`, `EXTRACTION`, `VERIFICATION`, `ALTERNATIVE`), proveedor, modelo, latencia, tokens y
-resultado: **útil** (respondió), **fallida**, **cancelada** (se abandonó mientras esperaba) o **desperdiciada** (una
-extracción anticipada que respondió y no se usó). Lo registra el transporte (`GeminiTransport`), así que cuenta
-exactamente lo que salió del teléfono. Nunca guarda textos, claves ni respuestas. Los totales van a los contadores
-locales (`ai.call.useful`, `ai.call.failed`, `ai.call.cancelled`, `ai.call.wasted`) y el resumen por función, proveedor y
-modelo aparece en Centro de salud → Operaciones anticipadas. El Laboratorio y la sombra (`Simulation.run`) no se
-cuentan.
+resultado. Lo registra el transporte (`GeminiTransport`), así que cuenta exactamente lo que salió del teléfono. Desde
+2026-12 el resultado distingue:
+
+| Resultado | Cuándo | Contador |
+| --- | --- | --- |
+| **usada** | la etapa que la pidió devolvió su respuesta, o se esperó la extracción anticipada | `ai.call.useful` |
+| **descartada** | llegó, pero no pasó la validación (JSON, esquema, política de Decisions) | `ai.call.discarded` |
+| **desperdiciada** | anticipada y nunca usada, también si su respuesta llegó después de descartarla | `ai.call.wasted` |
+| **cancelada** | el pedido la abandonó, antes o después de que llegara la respuesta | `ai.call.cancelled` |
+| **fallida** | el proveedor falló o la rechazó | `ai.call.failed` |
+| **recibida sin uso registrado** | respondió y nadie dijo qué pasó con ella (no debería quedar ninguna) | `ai.call.received` |
+
+Antes toda respuesta recibida contaba como útil, aunque el validador la descartara. Una llamada que termina después
+de cerrado su pedido (una especulación cancelada mientras estaba en vuelo) se agrega igual a ese pedido y se cuenta
+cuando termina: antes se perdía. Nunca guarda textos, claves ni respuestas. El resumen por función, proveedor y modelo
+aparece en Centro de salud → Operaciones anticipadas. El Laboratorio y la sombra (`Simulation.run`) no se cuentan.
 
 ## Pendiente
 
 - Medir con claves reales las llamadas por pedido (`AiCallLedger`) y cuántas extracciones anticipadas se desperdician.
 
 - Medir con claves reales la latencia y los tokens de la extracción reducida frente a la completa (Laboratorio).
-- Correr `PillPipelineBenchmarkTest` antes y después en el mismo entorno. No se corrió en este cambio.
+- Medir con claves reales cuántas respuestas se descartan por validación en cada función.

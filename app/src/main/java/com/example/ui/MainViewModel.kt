@@ -1755,6 +1755,11 @@ class MainViewModel @JvmOverloads constructor(
   private fun startFloatingListening(onDispatched: () -> Unit, followUp: Boolean) {
     val state = floatingState.value
     if (state.mode == FloatingMode.SENDING || state.attachment != null || dictationController.active) return
+    // One owner of the microphone: a voice note Inicio is recording keeps it; the panel says so and opens nothing.
+    if (!PanelDictationDelivery.panelMayListen(dictationController.active, home.isRecording)) {
+      floatingState.value = state.copy(error = PanelDictationDelivery.MICROPHONE_BUSY)
+      return
+    }
     followUpDispatched = onDispatched
     if (!followUp) followUps.manual()
     dropUnlock()

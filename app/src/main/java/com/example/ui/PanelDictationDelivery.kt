@@ -230,6 +230,13 @@ internal class PanelDictationDelivery(
      */
     fun homeMayRecord(dictationActive: Boolean, mode: FloatingMode): Boolean =
       !dictationActive && mode != FloatingMode.LISTENING && mode != FloatingMode.RECORDING
+
+    /**
+     * The other direction (2026-12 consolidation): the panel may open the microphone only while neither a dictation
+     * nor Inicio's orb holds it. Before, a panel opened over a voice note in progress recorded next to it, and Android
+     * silenced one of the two without telling either.
+     */
+    fun panelMayListen(dictationActive: Boolean, homeRecording: Boolean): Boolean = !dictationActive && !homeRecording
     const val MICROPHONE_BUSY = "El micrófono ya está en uso en Insto. Terminá eso y volvé a grabar."
     const val DICTATION_CHANGED = "El dictado cambió desde que elegiste el destino. Elegilo de nuevo; no se envió nada."
     const val NO_MICROPHONE = "Sin permiso del micrófono no puedo desgrabar. Permitilo y tocá el lápiz de nuevo."

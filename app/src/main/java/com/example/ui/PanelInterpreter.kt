@@ -100,8 +100,14 @@ internal class PanelInterpreter(
   suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
     val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
     val began = clock()
-    // One ledger per request: which AI calls it made and what became of each (com.example.ai.AiCallLedger).
-    val result = com.example.ai.AiCallLedger.request { withContext(timings) { coordinator.interpret(request, local, stage) } }
+    // One ledger per request: which AI calls it made and what became of each (com.example.ai.AiCallLedger). The whole
+    // interpretation is interactive (com.example.ai.InteractivePriority): no experiment starts between its stages.
+    val result = com.example.ai.AiCallLedger.request {
+      withContext(timings) {
+        if (com.example.phone.Simulation.running) coordinator.interpret(request, local, stage)
+        else com.example.ai.InteractivePriority.interactive { coordinator.interpret(request, local, stage) }
+      }
+    }
     val latency = clock() - began
     val aiStage = AiStage.of(timings.snapshot().keys)
     LocalCounters.add(LocalCounters.Key.REQUESTS_INTERPRETED)

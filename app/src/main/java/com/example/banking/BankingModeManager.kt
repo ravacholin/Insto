@@ -257,9 +257,17 @@ class BankingModeManager(
   private fun disableNow(begun: BankingRecord) {
     // Outside the lock: each screen closes its own panel (microphone, capture, pending request) on this thread.
     for (releaser in releasers) runCatching { releaser.releaseForBankingMode() }.onFailure(swallowed)
-    val asked = runCatching { accessibility.disable { called -> onDisableCalled(begun.id, called) } }
-      .onFailure(swallowed).getOrDefault(false)
-    if (!asked) onDisableCalled(begun.id, false)
+    val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+    val asked = runCatching {
+      accessibility.disable { called -> if (answered.compareAndSet(false, true)) onDisableCalled(begun.id, called) }
+    }.onFailure(swallowed).getOrDefault(false)
+    if (!asked) { if (answered.compareAndSet(false, true)) onDisableCalled(begun.id, false); return }
+    // The instance accepted but may die before it answers (Android killed it, the person turned it off): without an
+    // answer nothing would ever settle the pause, and a launch waiting for it ([beforeLaunch]) would wait forever.
+    // After the deactivation limit the last check runs as if the answer had come; a late answer then finds it settled.
+    delays.after(BankingModePolicy.DEACTIVATE_TIMEOUT_MS + VERIFY_STEP_MS) {
+      if (answered.compareAndSet(false, true)) verify(begun.id, attempt = VERIFY_ATTEMPTS)
+    }
   }
 
   private fun onDisableCalled(id: String, called: Boolean) {

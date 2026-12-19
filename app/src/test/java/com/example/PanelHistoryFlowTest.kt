@@ -214,4 +214,30 @@ class PanelHistoryFlowTest {
     val released = ActionResources.acquire(command)
     try { assertNotNull(released) } finally { released?.close() }
   }
+
+  /**
+   * The panel's own callback failed right after admission: the ticket is settled, so the next action of the same
+   * request is admitted instead of being refused forever as a duplicate, and nothing was dispatched.
+   */
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test fun aFailureAfterAdmissionNeverLeavesTheTicketOpen() = runTest {
+    val ledger = ActionExecutionLedger()
+    val command = PhoneCommand.Torch(true)
+    var dispatches = 0
+    val coordinator = ActionExecutionCoordinator(app, this, backgroundScope, ledger,
+      execute = { dispatches++; PhoneActionResult("Se pidió encender la linterna") }, readBeforeDispatch = {},
+      clock = { testScheduler.currentTime }, recordLatency = { _, _ -> })
+    val request = ActionExecutionCoordinator.Request(1, command, true, null, false, null)
+    val failed = runCatching {
+      coordinator.run(request, { throw IllegalStateException("panel callback") }, { true }, { true }, {})
+    }.exceptionOrNull()
+    assertTrue(failed is IllegalStateException)
+    assertEquals(0, dispatches)
+    assertEquals(com.example.session.DispatchState.NOT_DISPATCHED, ledger.lastState(command))
+    val updates = mutableListOf<ActionExecutionCoordinator.Update>()
+    coordinator.run(request, { true }, { true }, { true }, updates::add)
+    runCurrent()
+    assertEquals(1, dispatches)
+    (updates.last() as ActionExecutionCoordinator.Update.Completed).reservation?.close()
+  }
 }

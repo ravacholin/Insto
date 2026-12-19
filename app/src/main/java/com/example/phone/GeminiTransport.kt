@@ -74,6 +74,8 @@ internal object GeminiTransport {
     val deadline = com.example.ai.AiDeadline.current()
     if (deadline != null && deadline.remaining() < com.example.ai.AiBudgets.MIN_ATTEMPT_MILLIS) throw DecisionException(
       "Se agotó el tiempo del pedido. El pedido se conserva.", GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED)
+    // An experimental call (Lab, shadow mode) leaves only while no interactive request is in progress.
+    com.example.ai.InteractivePriority.admitBackground()
     val circuit = if (transport == null || circuits !== quotas && circuits !== simulationQuotas)
       circuits.circuit(provider, model ?: url, token) else null
     val attempt = circuit?.acquire()
@@ -96,7 +98,8 @@ internal object GeminiTransport {
     val trace = currentCoroutineContext()[com.example.ai.AiCallTrace]
     // The request's own ledger ([com.example.ai.AiRequestCalls]): function, model, provider and outcome, never text.
     val calls = currentCoroutineContext()[com.example.ai.AiRequestCalls]
-    val purpose = currentCoroutineContext()[com.example.ai.AiCallPurpose]?.function
+    val stage = currentCoroutineContext()[com.example.ai.AiCallPurpose]
+    val purpose = stage?.function
     val speculative = currentCoroutineContext()[SpeculationTrack]?.opId
     val sent = System.nanoTime()
     fun traced(failure: com.example.ai.AiFailure?, answer: String? = null, cancelled: Boolean = false) {
@@ -109,8 +112,9 @@ internal object GeminiTransport {
         when {
           cancelled -> com.example.ai.AiRequestCalls.Outcome.CANCELLED
           failure != null -> com.example.ai.AiRequestCalls.Outcome.FAILED
-          else -> com.example.ai.AiRequestCalls.Outcome.USEFUL
-        }, speculative))
+          // Settled by whoever reads it: used, discarded by a validation, or wasted ([com.example.ai.forAiFunction]).
+          else -> com.example.ai.AiRequestCalls.Outcome.RECEIVED
+        }, speculative, stage))
     }
     return try {
       val result = withTimeoutOrNull(limit) {

@@ -112,6 +112,9 @@ internal class HomePanel(
 
   fun startRecording(lockedHandsFree: Boolean = false): Boolean = mainRecording.startRecording(lockedHandsFree)
 
+  /** Inicio's orb holds the microphone now (a voice note recording). */
+  val isRecording: Boolean get() = recorder.isRecording
+
   fun cancelRecording() = mainRecording.cancelRecording()
 
   fun stopAndSendRecording(onComplete: (Boolean) -> Unit = {}) = mainRecording.stopAndSendRecording(onComplete)

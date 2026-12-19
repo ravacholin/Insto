@@ -1,6 +1,7 @@
 package com.example.phone
 
 import java.io.File
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,10 +18,34 @@ object ReliabilityFiles {
   /** Tests only. */
   internal fun reset() { dir = null }
 
-  /** Runs [work] off the caller's thread; a failure is dropped (these records never break what they observe). */
-  fun later(work: () -> Unit) {
-    val queued = runCatching { com.example.BackgroundScope.submit(com.example.WorkPriority.MAINTENANCE) { runCatching(work) } }
-    if (queued.getOrDefault(false) != true) runCatching(work)
+  /**
+   * Runs [work] off the caller's thread; a failure is dropped (these records never break what they observe). [key]
+   * names what [work] writes: [work] saves a snapshot of what is in memory when it runs, so a write of the same [key]
+   * still waiting covers this one too (the queue merges them).
+   *
+   * 2026-12: when the maintenance queue is full the write no longer runs on the caller's thread (it may be the main
+   * one, and the queue is full exactly when the phone is busiest). It runs once, [RETRY_MILLIS] later, off it; what it
+   * writes is still in memory meanwhile.
+   */
+  fun later(key: String, work: () -> Unit) {
+    val queued = runCatching { submit(key) { runCatching(work) } }.getOrDefault(false)
+    if (queued) return
+    // Already counted by the queue as refused («Fondo: tareas no urgentes rechazadas»).
+    if (!deferred.add(key)) return
+    runCatching { defer { deferred.remove(key); runCatching(work) } }.onFailure { deferred.remove(key) }
+  }
+
+  const val RETRY_MILLIS = 5_000L
+  private val deferred: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+  /** The maintenance queue; tests replace it to see a full queue. */
+  @androidx.annotation.VisibleForTesting internal var submit: (String, () -> Unit) -> Boolean = { key, work ->
+    com.example.BackgroundScope.submit(com.example.WorkPriority.MAINTENANCE, "reliability:$key") { work() }
+  }
+
+  /** What runs a refused write later, off the caller's thread; tests replace it with virtual time. */
+  @androidx.annotation.VisibleForTesting internal var defer: (() -> Unit) -> Unit = { work ->
+    com.example.BackgroundScope.scope.launch { kotlinx.coroutines.delay(RETRY_MILLIS); work() }
   }
 }
 
@@ -61,7 +86,7 @@ object SwallowedFailures {
         all[area] = Entry((old.times + now).filter { now - it < WINDOW_MILLIS }.takeLast(MAX_TIMES), name ?: old.lastClass, now)
       }
     }
-    ReliabilityFiles.later { persist() }
+    ReliabilityFiles.later(FILE) { persist() }
   }
 
   /** Each area with its count in the last 24 hours and the last exception class. Reads the file; off the main thread. */
@@ -138,7 +163,7 @@ object DataIntegrity {
     if (fileName == FILE) return
     SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error, now)
     synchronized(lock) { pending += Event(fileName, kind, now) }
-    ReliabilityFiles.later { flush() }
+    ReliabilityFiles.later(FILE) { flush() }
   }
 
   /** The latest events, newest first. Off the main thread. */

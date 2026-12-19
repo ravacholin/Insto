@@ -93,6 +93,21 @@ class BankingModeAutoManagerTest {
     assertEquals(BankingTrigger.AUTO, storage.record?.trigger)
   }
 
+  /** The instance never answers: the banking app still opens after the deactivation limit, once, never before. */
+  @Test fun openedFromInstoWithoutAnAnswerOpensOnceAfterTheLimit() {
+    val manager = manager()
+    val launched = mutableListOf<Boolean>()
+    manager.beforeLaunch(mp) { launched += it }
+    clock.advance(BankingModePolicy.DEACTIVATE_TIMEOUT_MS)
+    assertTrue("not before the limit", launched.isEmpty())
+    service.status = AccessibilityStatus(false, false)
+    clock.advance(BankingModeManager.VERIFY_STEP_MS)
+    assertEquals(listOf(true), launched)
+    assertEquals(BankingPhase.PAUSED, storage.record?.phase)
+    service.answer()
+    assertEquals(listOf(true), launched)
+  }
+
   @Test fun openedFromInstoWhileTheLauncherAlreadyStartedTheSamePauseWaitsForIt() {
     val manager = manager()
     manager.onAppInFront(mp)
