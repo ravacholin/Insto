@@ -30,6 +30,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Modo banco automático: which app is in front (package names and times only), to notice that the person left
+         the banking app. A special access the person grants in Android's «Acceso de uso»; never privileged. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- «Callar alarma con la voz» (1.25.0): listening while an alarm rings, and its full-screen offer. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />

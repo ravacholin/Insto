@@ -35,8 +35,25 @@ internal class FakeBankingService(var status: AccessibilityStatus = Accessibilit
 internal class FakeBankingAlarms : BankingAlarms {
   var at: Pair<String, Long>? = null
   var schedules = 0
+  var check: Long? = null
+  var checks = 0
   override fun schedule(id: String, at: Long) { this.at = id to at; schedules++ }
   override fun cancel() { at = null }
+  override fun scheduleCheck(at: Long) { check = at; checks++ }
+  override fun cancelCheck() { check = null }
+}
+
+/** Android's usage events: [sample] is what the next look finds; [available] is the usage access. */
+internal class FakeBankingForeground(var available: Boolean = true, var sample: ForegroundSample = ForegroundSample.Unchanged) :
+  BankingForeground {
+  var looks = 0
+  override fun available() = available
+  override fun sample(banks: Set<String>, from: Long, now: Long): ForegroundSample {
+    looks++
+    if (!available) return ForegroundSample.Unknown
+    val s = sample
+    return if (s is ForegroundSample.Bank && s.app !in banks) ForegroundSample.Other(now) else s
+  }
 }
 
 internal class FakeBankingNotices(var allowedValue: Boolean = true) : BankingNotices {

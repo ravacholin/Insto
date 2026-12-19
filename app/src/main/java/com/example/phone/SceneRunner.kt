@@ -321,7 +321,9 @@ class SceneRunner(context: Context) {
         is SceneStep.OpenApp -> {
           val launch = app.packageManager.getLaunchIntentForPackage(step.packageName)
             ?: return failed("${step.label} ya no está instalada.")
-          app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          com.example.banking.BankingModeAndroid.launchAfterPause(app, step.packageName) {
+            app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          }
           ok()
         }
         is SceneStep.WhatsApp -> {

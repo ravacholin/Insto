@@ -80,6 +80,7 @@ import kotlinx.coroutines.withContext
 internal object SettingsKeys {
   const val ASSISTANT = "assistant"
   const val ACCESSIBILITY = "accessibility"
+  const val BANKING = "banking"
   const val HEALTH = "health"
   const val PROPOSALS = "proposals"
   /** WhatsApp y puesta a punto (1.63.0): the contact, the orb and what is still to turn on, from the old home. */
@@ -246,6 +247,11 @@ internal fun AssistantSettingsScreen(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         AutoSendDiagnostics(prefs.preferredFlavor)
+      },
+      SettingsEntry(SettingsKeys.BANKING, "Modo banco",
+        if (remember { com.example.banking.BankingModeAndroid.BankingAutoSettings(context).config().enabled }) "Automático con apps bancarias"
+        else "Solo manual: 2 minutos") {
+        BankingModeSettingsSection()
       },
       SettingsEntry("panel", "Panel",
         if (prefs.confirmHold) "Mantener para confirmar: activo" else "Mantener para confirmar: desactivado") {

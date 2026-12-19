@@ -25,6 +25,27 @@ interface BankingAccessibility {
 interface BankingAlarms {
   fun schedule(id: String, at: Long)
   fun cancel()
+  /**
+   * The next look at the app in front during an automatic pause: inexact and non-waking (a screen off waits for the
+   * next wake-up), one at a time. Only while an automatic pause runs; cancelled with it.
+   */
+  fun scheduleCheck(at: Long) = Unit
+  fun cancelCheck() = Unit
+}
+
+/** Which app is in front, from Android's usage events ([ForegroundSample]); needs the usage access the person grants. */
+interface BankingForeground {
+  /** Whether Android gave Insto usage access (Ajustes › Acceso de uso). */
+  fun available(): Boolean
+  /** The app in front among [banks], from the usage events of [from]..[now]. */
+  fun sample(banks: Set<String>, from: Long, now: Long): ForegroundSample
+
+  companion object {
+    val NONE = object : BankingForeground {
+      override fun available() = false
+      override fun sample(banks: Set<String>, from: Long, now: Long) = ForegroundSample.Unknown
+    }
+  }
 }
 
 /** The pause's ongoing notification. [show] is false when Android does not let Insto post it. */
@@ -74,8 +95,13 @@ class BankingModeManager(
   private val newId: () -> String = { java.util.UUID.randomUUID().toString() },
   /** Notes a failure that is handled but worth counting (Centro de salud); never thrown. */
   private val swallowed: (Throwable) -> Unit = {},
+  /** Ajustes › Modo banco, read at each decision (no copy to keep in sync). */
+  private val autoConfig: () -> BankingAutoConfig = { BankingAutoConfig.OFF },
+  private val foreground: BankingForeground = BankingForeground.NONE,
 ) {
   private val lock = Any()
+  /** Insto's own launches of a banking app waiting for pause [id] to be confirmed ([beforeLaunch]); under [lock]. */
+  private val waiters = mutableMapOf<String, MutableList<(Boolean) -> Unit>>()
   private val releasers = java.util.concurrent.CopyOnWriteArraySet<BankingReleaser>()
   private val _state = MutableStateFlow(BankingSnapshot(null, AccessibilityStatus(false, false), BankingButton.SERVICE_OFF))
   val state: StateFlow<BankingSnapshot> = _state.asStateFlow()
@@ -87,9 +113,103 @@ class BankingModeManager(
   fun refresh(): BankingSnapshot = synchronized(lock) {
     val now = clock()
     val stored = readSafely()
-    val settled = BankingModePolicy.settle(stored, accessibility.status(), now)
-    commit(stored, settled, now)
+    val settled = BankingModePolicy.settle(promoted(stored, null, now), accessibility.status(), now)
+    commit(stored, observed(settled, now), now)
+  }.also { releaseWaiters() }
+
+  /** The check alarm of an automatic pause: is the banking app still in front? */
+  fun checkForeground(): BankingSnapshot = refresh()
+
+  /**
+   * A window of [app] came to the front (the accessibility service, main thread; only its package name is read). True
+   * when [app] is a banking app of Ajustes › Modo banco with the automatic mode on: the pause starts (or a manual one
+   * becomes automatic) and the service ignores the event.
+   */
+  fun onAppInFront(app: String): Boolean {
+    val config = runCatching(autoConfig).onFailure(swallowed).getOrDefault(BankingAutoConfig.OFF)
+    if (!config.enabled || app !in config.packages) return false
+    startAuto(app, null)
+    return true
   }
+
+  /** Whether Insto must pause its service before opening [app] ([beforeLaunch]). */
+  fun pausesBefore(app: String): Boolean =
+    runCatching(autoConfig).onFailure(swallowed).getOrDefault(BankingAutoConfig.OFF).let { it.enabled && app in it.packages }
+
+  /**
+   * Insto was asked to open [app] (main thread). For a banking app of the list the pause starts first and [ready] runs
+   * once Android dropped the service, or the attempt ended (error, timeout, the service came back), never before:
+   * the banking app must not find the service still listed. [ready] gets whether Android no longer lists it. For any
+   * other app, or with the automatic mode off, [ready] runs at once.
+   */
+  fun beforeLaunch(app: String, ready: (Boolean) -> Unit) {
+    if (!pausesBefore(app)) { ready(serviceOff()); return }
+    startAuto(app, ready)
+  }
+
+  private fun startAuto(app: String, waiter: ((Boolean) -> Unit)?) {
+    var waiting = false
+    val begun = synchronized(lock) {
+      val now = clock()
+      val stored = readSafely()
+      val status = accessibility.status()
+      val settled = BankingModePolicy.settle(stored, status, now)
+      val next = when (val decision = BankingModePolicy.startAuto(settled, status, now, newId(), app)) {
+        BankingModePolicy.Start.AlreadyActive, is BankingModePolicy.Start.Rejected -> { commit(stored, settled, now); settled }
+        is BankingModePolicy.Start.Upgrade -> { commit(stored, decision.record, now); decision.record }
+        is BankingModePolicy.Start.Begin -> {
+          // Persisted first, as a tap: a process death from here on is recovered as this pause.
+          val written = runCatching { storage.write(decision.record) }.onFailure(swallowed).isSuccess
+          if (!written) null else {
+            publish(decision.record, now)
+            if (waiter != null) { waitFor(decision.record.id, waiter); waiting = true }
+            return@synchronized decision.record
+          }
+        }
+      }
+      // Already being deactivated (a tap, or the same app a moment ago): the launch waits for that pause.
+      if (waiter != null && next?.phase == BankingPhase.DEACTIVATING) { waitFor(next.id, waiter); waiting = true }
+      null
+    }
+    if (begun != null) { disableNow(begun); return }
+    // Nothing to wait for (already paused, refused, or the record could not be written): Android decides now.
+    if (waiter != null && !waiting) runCatching { waiter(serviceOff()) }.onFailure(swallowed)
+  }
+
+  private fun waitFor(id: String, waiter: (Boolean) -> Unit) {
+    waiters.getOrPut(id) { mutableListOf() } += waiter
+  }
+
+  /** Runs the launches whose pause is no longer being deactivated (confirmed, failed, interrupted or gone). */
+  private fun releaseWaiters() {
+    val due = synchronized(lock) {
+      if (waiters.isEmpty()) return
+      val record = readSafely()
+      val ids = waiters.keys.filter { record == null || record.id != it || record.phase != BankingPhase.DEACTIVATING }
+      ids.flatMap { waiters.remove(it).orEmpty() }
+    }
+    if (due.isEmpty()) return
+    val off = serviceOff()
+    for (ready in due) runCatching { ready(off) }.onFailure(swallowed)
+  }
+
+  private fun serviceOff(): Boolean =
+    runCatching { accessibility.status() }.getOrNull()?.let { !it.enabled && !it.connected } ?: false
+
+  /**
+   * An automatic pause checked against the app in front. Usage events are read only for an automatic pause running,
+   * and only package names and times.
+   */
+  private fun observed(record: BankingRecord?, now: Long): BankingRecord? {
+    if (record == null || record.trigger != BankingTrigger.AUTO || record.phase != BankingPhase.PAUSED) return record
+    val config = runCatching(autoConfig).onFailure(swallowed).getOrDefault(BankingAutoConfig.OFF)
+    val sample = sample(config.packages + listOfNotNull(record.app), record.startedAt, now)
+    return BankingModePolicy.observe(record, sample, config.graceMs, now)
+  }
+
+  private fun sample(banks: Set<String>, startedAt: Long, now: Long): ForegroundSample =
+    runCatching { foreground.sample(banks, maxOf(startedAt - 1_000L, now - BankingModePolicy.LOOKBACK_MS), now) }
+      .onFailure(swallowed).getOrDefault(ForegroundSample.Unknown)
 
   /**
    * A tap on a money button (main thread). Starting persists [BankingPhase.DEACTIVATING], lets every screen release
@@ -111,7 +231,7 @@ class BankingModeManager(
       val now = clock()
       val stored = readSafely()
       when (val decision = BankingModePolicy.start(stored, accessibility.status(), now, newId())) {
-        BankingModePolicy.Start.AlreadyActive -> return BankingTapResult()
+        BankingModePolicy.Start.AlreadyActive, is BankingModePolicy.Start.Upgrade -> return BankingTapResult()
         is BankingModePolicy.Start.Rejected -> {
           publish(stored, now)
           return BankingTapResult(message = BankingModeText.explanation(decision.button))
@@ -127,14 +247,19 @@ class BankingModeManager(
         }
       }
     }
+    disableNow(begun)
+    // Without the notification the pause still runs; the way back is the money button or Android's settings.
+    val noticed = runCatching { notices.allowed() }.getOrDefault(false)
+    return BankingTapResult(message = if (noticed) null else BankingModeText.NOTIFICATIONS_OFF)
+  }
+
+  /** Pause [begun] was persisted: every screen lets go, then the service quiets down and calls `disableSelf()`. */
+  private fun disableNow(begun: BankingRecord) {
     // Outside the lock: each screen closes its own panel (microphone, capture, pending request) on this thread.
     for (releaser in releasers) runCatching { releaser.releaseForBankingMode() }.onFailure(swallowed)
     val asked = runCatching { accessibility.disable { called -> onDisableCalled(begun.id, called) } }
       .onFailure(swallowed).getOrDefault(false)
     if (!asked) onDisableCalled(begun.id, false)
-    // Without the notification the pause still runs; the way back is the money button or Android's settings.
-    val noticed = runCatching { notices.allowed() }.getOrDefault(false)
-    return BankingTapResult(message = if (noticed) null else BankingModeText.NOTIFICATIONS_OFF)
   }
 
   private fun onDisableCalled(id: String, called: Boolean) {
@@ -144,6 +269,7 @@ class BankingModeManager(
         val stored = readSafely()
         commit(stored, BankingModePolicy.disableFailed(stored, id, accessibility.status(), now), now)
       }
+      releaseWaiters()
       return
     }
     verify(id, attempt = 1)
@@ -160,7 +286,7 @@ class BankingModeManager(
         is BankingModePolicy.Verify.Done -> { commit(stored, result.record, now); false }
       }
     }
-    if (wait) delays.after(VERIFY_STEP_MS) { verify(id, attempt + 1) }
+    if (wait) delays.after(VERIFY_STEP_MS) { verify(id, attempt + 1) } else releaseWaiters()
   }
 
   /** «+2 minutos» from the notification (or a voice of the future): true when the pause got longer. */
@@ -176,8 +302,22 @@ class BankingModeManager(
   fun expire(id: String?): BankingSnapshot = synchronized(lock) {
     val now = clock()
     val stored = readSafely()
-    val settled = BankingModePolicy.settle(stored, accessibility.status(), now)
-    commit(stored, BankingModePolicy.expire(settled, id, now), now)
+    val settled = BankingModePolicy.settle(promoted(stored, id, now), accessibility.status(), now)
+    commit(stored, observed(BankingModePolicy.expire(settled, id, now), now), now)
+  }.also { releaseWaiters() }
+
+  /**
+   * The manual timer's end, seen before anything settles it: with the automatic mode on and a banking app of the list
+   * in front (Android's usage events: the service is off, so only they know), the pause becomes automatic instead of
+   * ending under the bank. Usage events are read only at that moment.
+   */
+  private fun promoted(record: BankingRecord?, id: String?, now: Long): BankingRecord? {
+    if (record == null || (id != null && record.id != id) || record.trigger != BankingTrigger.MANUAL ||
+      record.phase != BankingPhase.PAUSED || record.expiresAt > now) return record
+    val config = runCatching(autoConfig).onFailure(swallowed).getOrDefault(BankingAutoConfig.OFF)
+    if (!config.enabled || config.packages.isEmpty()) return record
+    val bank = (sample(config.packages, record.startedAt, now) as? ForegroundSample.Bank)?.app ?: return record
+    return BankingModePolicy.expire(record, id, now, bankInFront = bank)
   }
 
   /** «Reactivar accesibilidad»: true when the person should be taken to Android's page. */
@@ -206,7 +346,7 @@ class BankingModeManager(
     val stored = readSafely()
     commit(stored, BankingModePolicy.connected(stored, now), now)
     stored != null
-  }
+  }.also { releaseWaiters() }
 
   /** Writes [next] when it differs from [stored], then makes the alarm, the notice and the buttons match it. */
   private fun commit(stored: BankingRecord?, next: BankingRecord?, now: Long): BankingSnapshot {
@@ -216,9 +356,17 @@ class BankingModeManager(
   }
 
   private fun effects(record: BankingRecord?, now: Long) {
+    // The look at the app in front: only while an automatic pause runs, and only with usage access.
+    val check = BankingModePolicy.nextCheck(record,
+      runCatching(autoConfig).getOrDefault(BankingAutoConfig.OFF).graceMs, now)
+    if (check != null && runCatching { foreground.available() }.getOrDefault(false)) {
+      runCatching { alarms.scheduleCheck(check) }.onFailure(swallowed)
+    } else runCatching { alarms.cancelCheck() }.onFailure(swallowed)
     when (record?.phase) {
       BankingPhase.PAUSED, BankingPhase.REACTIVATING -> {
-        if (record.expiresAt > now) runCatching { alarms.schedule(record.id, record.expiresAt) }.onFailure(swallowed)
+        // An automatic pause has no end on the clock: no expiry alarm.
+        if (record.trigger == BankingTrigger.MANUAL && record.expiresAt > now)
+          runCatching { alarms.schedule(record.id, record.expiresAt) }.onFailure(swallowed)
         else runCatching { alarms.cancel() }.onFailure(swallowed)
         runCatching { notices.show(record, now) }.onFailure(swallowed)
       }

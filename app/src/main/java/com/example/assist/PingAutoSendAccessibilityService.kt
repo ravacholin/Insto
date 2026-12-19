@@ -163,6 +163,10 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     val pkg = event.packageName?.toString()
 
     if (pkg == null) return
+    // Modo banco automático: a banking app of Ajustes › Modo banco came to the front. Only its package name is read,
+    // never its windows; the pause starts at once (this instance quiets down and calls disableSelf()).
+    if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != packageName &&
+      runCatching { com.example.banking.BankingModeAndroid.onAppInFront(this, pkg) }.getOrDefault(false)) return
     if (pkg == ChatGptComposer.PACKAGE && ChatGptHandoff.pending != null) {
       // A touch of the person's own ends the handoff (Insto's own click and tap come after it ended); any other change
       // of ChatGPT's window only brings the next look forward.
