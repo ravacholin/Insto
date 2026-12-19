@@ -18,6 +18,8 @@ data class SemanticDecision(
   val runnerUp: Double = 0.0,
   /** The multidimensional answers this decision was combined from ([MultidimensionalPolicy]); null for the classic one. */
   val dimensions: DecisionDimensions? = null,
+  /** The model that actually answered, when the client says it (not the configured one); null for tests and oracles. */
+  val model: String? = null,
 )
 
 

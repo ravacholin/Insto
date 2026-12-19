@@ -73,6 +73,10 @@ internal fun SpeculationSection() {
     "cuota agotada, las reduce solo; sigue probando de vez en cuando y las retoma cuando vuelven a servir. " +
     "Últimas ${com.example.phone.SpeculationPolicy.WINDOW} de cada una.", style = MaterialTheme.typography.bodySmall)
   lines?.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+  // What the last requests cost in AI calls, by function, provider and model (process memory only, no text).
+  com.example.ai.AiCallLedger.recent().takeIf { it.isNotEmpty() }?.let {
+    Text(com.example.ai.AiCallLedger.summary(it), style = MaterialTheme.typography.bodySmall)
+  }
 }
 
 /** Centro de salud: local counters per day (accessibility events, mailbox polls by origin, HTTP exchanges). */

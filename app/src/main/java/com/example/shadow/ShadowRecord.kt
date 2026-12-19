@@ -4,8 +4,13 @@ import com.example.lab.DecisionsModelComparison
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One architecture's answer: the category and the numbers the policy reads. */
-data class ShadowSide(val choice: String, val probability: Double, val confidence: Double, val unconditional: Double) {
+/**
+ * One side's answer: the category and the numbers the policy reads, and who gave it. [model]: the model that answered
+ * (the configured one when the classic side's client did not say); [architecture]: CLASSIC or MULTIDIMENSIONAL. Both
+ * null in records written before they were kept: unknown, never assumed.
+ */
+data class ShadowSide(val choice: String, val probability: Double, val confidence: Double, val unconditional: Double,
+  val model: String? = null, val architecture: String? = null) {
   val route: DecisionsModelComparison.Route get() = DecisionsModelComparison.route(choice)
 }
 
@@ -27,6 +32,16 @@ data class ShadowRecord(
   val agrees: Boolean get() = multi != null && com.example.phone.CapabilityCatalog.canonical(multi.choice) ==
     com.example.phone.CapabilityCatalog.canonical(classic.choice)
   val discrepancy: Boolean get() = multi != null && !agrees
+  /**
+   * Both sides were answered by the same model, so the comparison isolates the architecture. False when the models
+   * differ (Decision 1 classic against Decision 2 multidimensional compares model and architecture at once); null when
+   * a side does not say.
+   */
+  val sameModel: Boolean? get() {
+    val classicModel = classic.model ?: return null
+    val multiModel = multi?.model ?: return null
+    return classicModel == multiModel
+  }
 }
 
 object ShadowRecords {
@@ -38,9 +53,12 @@ object ShadowRecords {
     records.filter { now - it.at < RETENTION_MILLIS }.sortedBy { it.at }.takeLast(MAX)
 
   private fun side(s: ShadowSide) = JSONObject().put("choice", s.choice).put("p", s.probability)
-    .put("c", s.confidence).put("u", s.unconditional)
+    .put("c", s.confidence).put("u", s.unconditional).put("model", s.model ?: JSONObject.NULL)
+    .put("arch", s.architecture ?: JSONObject.NULL)
 
-  private fun side(o: JSONObject) = ShadowSide(o.getString("choice"), o.getDouble("p"), o.getDouble("c"), o.getDouble("u"))
+  private fun side(o: JSONObject) = ShadowSide(o.getString("choice"), o.getDouble("p"), o.getDouble("c"), o.getDouble("u"),
+    o.optString("model").takeUnless { o.isNull("model") || it.isEmpty() },
+    o.optString("arch").takeUnless { o.isNull("arch") || it.isEmpty() })
 
   fun encode(records: List<ShadowRecord>): String = JSONObject().put("v", 1).put("records", JSONArray(records.map { r ->
     JSONObject().put("id", r.id).put("at", r.at).put("model", r.model).put("classic", side(r.classic))

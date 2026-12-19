@@ -53,7 +53,8 @@ class GeminiDecisionsClient internal constructor(
     models: ((com.example.ai.AiModelConfig) -> List<String>)? = null,
   ) : this(key, transport, mode, null, DecisionsModels.availability, models)
 
-  override suspend fun classify(text: String): SemanticDecision = classifyDetailed(text).decision
+  override suspend fun classify(text: String): SemanticDecision =
+    classifyDetailed(text).let { it.decision.copy(model = it.model) }
 
   /** [classify] plus the model that answered, for the connection test, the health probe and the lab. */
   internal suspend fun classifyDetailed(text: String): DecisionsAnswer {

@@ -94,12 +94,23 @@ internal object GeminiTransport {
     }
     // Only a traced call ([com.example.ai.AiCallTrace]) records anything: what was sent, never what it said.
     val trace = currentCoroutineContext()[com.example.ai.AiCallTrace]
+    // The request's own ledger ([com.example.ai.AiRequestCalls]): function, model, provider and outcome, never text.
+    val calls = currentCoroutineContext()[com.example.ai.AiRequestCalls]
+    val purpose = currentCoroutineContext()[com.example.ai.AiCallPurpose]?.function
+    val speculative = currentCoroutineContext()[SpeculationTrack]?.opId
     val sent = System.nanoTime()
-    fun traced(failure: com.example.ai.AiFailure?, answer: String? = null) {
-      trace?.record(com.example.ai.AiCallTrace.Attempt(
-        if (provider == Provider.GROQ) com.example.ai.AiProvider.GROQ else com.example.ai.AiProvider.GEMINI,
-        traceModel ?: url.substringAfterLast('/'), (System.nanoTime() - sent) / 1_000_000, failure,
-        answer?.let(com.example.ai.AiCallTrace::tokens)))
+    fun traced(failure: com.example.ai.AiFailure?, answer: String? = null, cancelled: Boolean = false) {
+      val aiProvider = if (provider == Provider.GROQ) com.example.ai.AiProvider.GROQ else com.example.ai.AiProvider.GEMINI
+      val modelId = traceModel ?: url.substringAfterLast('/')
+      val millis = (System.nanoTime() - sent) / 1_000_000
+      val tokens = answer?.let(com.example.ai.AiCallTrace::tokens)
+      if (!cancelled) trace?.record(com.example.ai.AiCallTrace.Attempt(aiProvider, modelId, millis, failure, tokens))
+      calls?.record(com.example.ai.AiRequestCalls.Call(purpose, aiProvider, modelId, millis, tokens?.total ?: 0,
+        when {
+          cancelled -> com.example.ai.AiRequestCalls.Outcome.CANCELLED
+          failure != null -> com.example.ai.AiRequestCalls.Outcome.FAILED
+          else -> com.example.ai.AiRequestCalls.Outcome.USEFUL
+        }, speculative))
     }
     return try {
       val result = withTimeoutOrNull(limit) {
@@ -140,6 +151,7 @@ internal object GeminiTransport {
       traced(null, result)
       result
     } catch (error: CancellationException) {
+      traced(null, cancelled = true)
       throw error
     } catch (error: ModelUnavailable) {
       complete(ProviderCircuit.Outcome.Neutral)

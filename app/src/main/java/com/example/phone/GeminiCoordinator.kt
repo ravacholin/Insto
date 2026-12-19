@@ -80,6 +80,7 @@ class GeminiCoordinator(
   private class Speculative(
     val deferred: Deferred<Result<InterpretationResult>>,
     private val track: SpeculationTrack,
+    private val calls: com.example.ai.AiRequestCalls?,
   ) {
     @Volatile private var awaited = false
 
@@ -101,6 +102,8 @@ class GeminiCoordinator(
 
     fun cancel() {
       if (!awaited) if (deferred.isCompleted) track.unused() else track.discarded()
+      // An answer that arrived and was never used cost its call for nothing ([com.example.ai.AiRequestCalls]).
+      if (!awaited && deferred.isCompleted) calls?.wasted(track.opId)
       deferred.cancel()
     }
   }
@@ -113,7 +116,7 @@ class GeminiCoordinator(
         block()
       } finally { track.finished() }
     }
-    return Speculative(operation, track)
+    return Speculative(operation, track, coroutineContext[com.example.ai.AiRequestCalls])
   }
 
   /**
@@ -448,7 +451,9 @@ class GeminiCoordinator(
     GeminiDiagnostics.verification()
     fun timeout() = VerificationResult.Failed(GeminiTransport.failure("Groq", ProviderHttp.FailureKind.TIMEOUT).asFailure())
     return try {
-      timedStage(InterpretationStage.VERIFICATION) { providerStage(1_500) { provider.confirm(request, choice) } } ?: timeout()
+      timedStage(InterpretationStage.VERIFICATION) { providerStage(1_500) {
+        com.example.ai.forAiFunction(com.example.ai.AiFunction.VERIFICATION) { provider.confirm(request, choice) }
+      } } ?: timeout()
     } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
       timeout()
@@ -617,7 +622,13 @@ class GeminiCoordinator(
     GeminiDiagnostics.decision()
     try {
       val result = try {
-        timedStage(InterpretationStage.DECISIONS) { providerStage(4_000) { router.classify(request) } }
+        timedStage(InterpretationStage.DECISIONS) { providerStage(4_000) {
+          // The person waits for this one: the Lab and the shadow mode hold their requests meanwhile.
+          com.example.ai.forAiFunction(com.example.ai.AiFunction.CLASSIFICATION) {
+            if (Simulation.running) router.classify(request)
+            else com.example.ai.InteractivePriority.interactive { router.classify(request) }
+          }
+        } }
       } catch (_: TimeoutCancellationException) {
         currentCoroutineContext().ensureActive()
         null
@@ -875,7 +886,11 @@ class GeminiCoordinator(
   ): InterpretationResult {
     val result = try {
       withContext(choice?.let(::ExpectedChoice) ?: kotlin.coroutines.EmptyCoroutineContext) {
-        providerStage(timeout) { provider.interpret(request) }
+        providerStage(timeout) {
+          com.example.ai.forAiFunction(if (fallback) com.example.ai.AiFunction.ALTERNATIVE else com.example.ai.AiFunction.EXTRACTION) {
+            provider.interpret(request)
+          }
+        }
       }
     } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
