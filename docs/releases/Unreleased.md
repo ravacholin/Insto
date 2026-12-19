@@ -12,6 +12,10 @@
   arquitectura a la vez. El Centro de salud muestra las llamadas a IA de los últimos pedidos por función, proveedor y
   modelo: útiles, fallidas, canceladas y desperdiciadas, sin textos. Ver
   [`docs/RENDIMIENTO-DECISIONS.md`](../RENDIMIENTO-DECISIONS.md#llamadas-por-pedido).
+- **ChatGPT: clic aceptado no es enviado:** después de enviar, Insto solo mira (sin volver a tocar nada) si la
+  consulta apareció en la conversación, y lo anota en el diagnóstico. «Compartir diagnóstico» incluye ahora los
+  últimos 30 intentos con sus etapas, sin textos. La consulta sigue «Derivada»: sin estados ni avisos nuevos. Ver
+  [`docs/ENRUTAMIENTO-SEMANTICO.md`](../ENRUTAMIENTO-SEMANTICO.md#envío-automático-en-chatgpt).
 - **ChatGPT envía solo:** con «Enviar consultas en ChatGPT automáticamente» activo y la Accesibilidad de Insto, una
   consulta derivada aparece enviada en ChatGPT sin tocar Enviar. Insto reconoce mejor la caja y el botón (inglés y
   español, teclado abierto o cerrado, varios campos), compara consultas largas completas (sin el límite de 512

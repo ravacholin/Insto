@@ -398,15 +398,27 @@ la apertura hasta el envío; dividido por clics más gestos da el promedio), `ch
 `chatgpt.assist.write_failed`, `chatgpt.assist.already_sent`, `chatgpt.assist.prepared` y
 `chatgpt.assist.taken_over`. No son estados de entrega.
 
-**Diagnóstico para compartir.** Cada intento deja un informe (`ChatGptTraceStore`, solo el último): resultado,
-versión de ChatGPT, Android y modelo del teléfono, tiempos desde la apertura (ventana, caja, consulta en la caja,
-fin), escrituras, si Enviar se encontró por posición, cuántas miradas encontraron la ventana de ChatGPT y, si
+**Clic aceptado no es enviado.** `chatgpt.send.click` cuenta que Android aceptó el clic, no que la consulta salió.
+Después de un clic, un toque alternativo, un clic fallido o una consulta que salió sola, una verificación **pasiva**
+(`ChatGptHandoffDriver.Observation`) mira ChatGPT cada 250 ms durante hasta 4 s: solo lee la pantalla, nunca escribe,
+hace clic ni toca, así que no puede enviar dos veces. Registra `chatgpt.send.observed` (una copia nueva de la consulta
+apareció en la conversación), `chatgpt.send.box_emptied` (la caja se vació pero no se vio la copia),
+`chatgpt.send.still_in_box` (la consulta siguió en la caja) o `chatgpt.send.unobserved` (ChatGPT dejó la pantalla, o
+llegó otro pedido o se detuvo el servicio). Nada de esto cambia el estado visible: la consulta sigue «Derivada», sin
+tarjetas, alertas ni confirmaciones nuevas. Si la consulta siguió en la caja, queda ahí para enviarla a mano.
+
+**Diagnóstico para compartir.** Cada intento deja un informe (`ChatGptTraceStore`, historial rotativo de los últimos
+30 intentos; la actualización de un intento reemplaza su propia entrada): id técnico aleatorio, resultado y lo
+observado después, método (clic de accesibilidad o toque alternativo), versión de ChatGPT, Android y modelo del
+teléfono, tiempos desde la apertura (ventana, caja, consulta en la caja, Enviar habilitado, clic y si Android lo
+aceptó, toque despachado y si Android lo completó o canceló, verificación, fin), escrituras, si Enviar se encontró por posición, cuántas miradas encontraron la ventana de ChatGPT y, si
 alguna no, qué ventanas listaba Android (tipo, paquete, foco, capa), y la estructura de la última pantalla vista
 (`ChatGptComposer.describe`: campos y controles con clic, sus ids, banderas y posiciones). Nunca la consulta ni la
 conversación: un campo muestra solo su largo y si es la consulta, y una etiqueta solo si es corta y no es parte de la
 consulta. En Ajustes → Agente → Enrutamiento automático aparece siempre el estado (último intento o ninguno, y si la
 accesibilidad de Insto está conectada) y **Compartir
-diagnóstico**, que abre el menú de compartir de Android: Insto no lo envía a ningún lado.
+diagnóstico**, que abre el menú de compartir de Android con el último intento completo y una línea por cada intento
+anterior (fecha, id, resultado, tiempos, versiones). Insto no lo envía a ningún lado.
 
 **Búsqueda.** «Buscá en ChatGPT…» sigue abriendo el enlace de búsqueda (`ChatGptDelivery.searchIntent`) sin envío
 automático: es una búsqueda web que ChatGPT ejecuta al abrir el enlace, no un mensaje del compositor.
@@ -433,7 +445,10 @@ con Gboard, la Accesibilidad de Insto activa y la última versión de ChatGPT:
 6. **Ajuste de consultas apagado**: la consulta queda escrita y no se envía.
 7. **Tocar ChatGPT** mientras abre: Insto no envía.
 8. **Dos consultas seguidas**: cada una se envía una vez y en su orden.
-9. **Latencia**: anotar `chatgpt.send.latency_ms` y la cantidad de envíos (Centro de salud → contadores) antes y
+9. **Verificación posterior**: después de cada envío, «Compartir diagnóstico» debe decir «consulta vista en la
+   conversación». Si dice «la consulta siguió en la caja» o «caja vacía…», anotar el caso: es la evidencia que
+   distingue un clic aceptado de un envío real en ese teléfono.
+10. **Latencia**: anotar `chatgpt.send.latency_ms` y la cantidad de envíos (Centro de salud → contadores) antes y
    después de cada serie, para obtener el promedio de apertura → envío. Anotar también si hubo
    `chatgpt.send.gesture` (el clic falló) o `chatgpt.assist.no_send`.
 

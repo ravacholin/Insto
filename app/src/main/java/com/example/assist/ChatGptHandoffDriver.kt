@@ -19,13 +19,22 @@ import com.example.phone.LocalCounters
  * Fail towards the person: whatever cannot be verified (another draft in the box, no Send, ChatGPT gone, the deadline)
  * ends the attempt quietly with the query left in ChatGPT to send by hand. Nothing of the screen or the query is
  * logged; [report] gets only what happened ([Event]).
+ *
+ * An accepted click is not a sent query. After the send (or a query that left by itself) a passive check looks at
+ * ChatGPT for up to [VERIFY_MS] ([Observation]): it only reads the screen, never writes, clicks or taps, so it can never
+ * send a second time. What it sees goes only to the counters and the trace: the visible state stays «Derivada».
  */
 internal class ChatGptHandoffDriver(
   private val screen: ChatGptScreen,
   private val scheduler: HandoffScheduler,
   private val report: (Event, latencyMs: Long?) -> Unit = ChatGptSendDiagnostics::record,
-  /** Once per attempt, at its end: how it went and the screen's structure, never a text ([ChatGptTrace]). */
+  /**
+   * How it went and the screen's structure, never a text ([ChatGptTrace]). Called at the end of the attempt and again,
+   * with the same [ChatGptTrace.id], when the passive check (or a late gesture result) adds what it saw.
+   */
   private val trace: (ChatGptTrace) -> Unit = {},
+  /** What the passive check saw after a send, for the local counters ([ChatGptSendDiagnostics.observed]). */
+  private val observed: (Observation) -> Unit = ChatGptSendDiagnostics::observed,
 ) {
   /** What happened, for the local counters: never shown as a delivery state, never with content. */
   enum class Event {
@@ -55,6 +64,20 @@ internal class ChatGptHandoffDriver(
     NO_SEND,
   }
 
+  /** What the passive check after a send saw on ChatGPT's screen. Evidence for the diagnosis, never a delivery state. */
+  enum class Observation {
+    /** A new copy of the query appeared in the conversation: it went out. */
+    IN_CONVERSATION,
+    /** The box emptied, but no new copy of the query was seen in the conversation in time. */
+    BOX_EMPTIED,
+    /** The query was still in the box when the check ended. */
+    STILL_IN_BOX,
+    /** ChatGPT left the screen before anything could be seen. */
+    NOT_VISIBLE,
+    /** Another request or the service stopping cut the check short. */
+    INTERRUPTED,
+  }
+
   private inner class Attempt(val pending: ChatGptHandoff.Pending) : Runnable {
     var nextAt = Long.MAX_VALUE
     var running = false
@@ -81,6 +104,19 @@ internal class ChatGptHandoffDriver(
     var looksWithout = 0
     var lastMiss: String? = null
     var lastStats: String? = null
+    /** Technical id of the attempt, random, for the history: never derived from the query. */
+    val id: String = java.util.UUID.randomUUID().toString().take(8)
+    /** Stages (monotonic times, null: not reached). */
+    var sendFoundAt: Long? = null
+    var clickAt: Long? = null
+    var clickAccepted: Boolean? = null
+    var gestureAt: Long? = null
+    var gestureCompleted: Boolean? = null
+    var gestureDoneAt: Long? = null
+    var observation: Observation? = null
+    var observedAt: Long? = null
+    var event: Event? = null
+    var endedAt: Long = 0L
 
     override fun run() {
       if (attempt !== this) return
@@ -95,10 +131,60 @@ internal class ChatGptHandoffDriver(
 
   private var attempt: Attempt? = null
 
+  /**
+   * The passive check after a send: reads ChatGPT's screen a few times, never acts on it. One at a time; a new
+   * request or [stop] ends it ([Observation.INTERRUPTED]).
+   */
+  private inner class Verification(val of: Attempt, val baseline: Int) : Runnable {
+    val until = scheduler.now() + VERIFY_MS
+    var nextAt = Long.MAX_VALUE
+    var sawBox = false
+    var emptied = false
+    var missingSince: Long? = null
+
+    override fun run() {
+      if (verifying !== this) return
+      nextAt = Long.MAX_VALUE
+      val now = scheduler.now()
+      val found = look(now)
+      when {
+        found != null -> finishVerification(this, found)
+        now >= until -> finishVerification(this, when {
+          emptied -> Observation.BOX_EMPTIED
+          sawBox -> Observation.STILL_IN_BOX
+          else -> Observation.NOT_VISIBLE
+        })
+        else -> { nextAt = now + VERIFY_POLL_MS; scheduler.post(VERIFY_POLL_MS, this) }
+      }
+    }
+
+    /** Only reads: no write, click or tap is reachable from here. */
+    private fun look(now: Long): Observation? {
+      val window = screen.open(textLimit(of.pending)) ?: run {
+        val since = missingSince ?: now.also { missingSince = it }
+        return if (!sawBox && !emptied && now - since >= LEFT_MS) Observation.NOT_VISIBLE else null
+      }
+      missingSince = null
+      window.use {
+        val inspection = ChatGptComposer.inspect(window.nodes, of.pending.text)
+        if (inspection.copies > baseline) return Observation.IN_CONVERSATION
+        when {
+          inspection.composer == null || inspection.text == ChatGptComposer.Text.EMPTY -> emptied = true
+          inspection.text == ChatGptComposer.Text.MATCHES -> sawBox = true
+          else -> emptied = true
+        }
+      }
+      return null
+    }
+  }
+
+  private var verifying: Verification? = null
+
   /** Starts handoff [id] (the current one), replacing any earlier attempt: it can no longer act. */
   fun start(id: Long) {
     attempt?.let { scheduler.cancel(it) }
     attempt = null
+    verifying?.let { finishVerification(it, Observation.INTERRUPTED) }
     val pending = ChatGptHandoff.pending?.takeIf { it.id == id } ?: return
     val fresh = Attempt(pending)
     attempt = fresh
@@ -108,6 +194,10 @@ internal class ChatGptHandoffDriver(
 
   /** ChatGPT changed its window: look sooner than the next scheduled look, never later. */
   fun kick() {
+    verifying?.let { check ->
+      val due = scheduler.now() + EVENT_MS
+      if (check.nextAt > due) { scheduler.cancel(check); check.nextAt = due; scheduler.post(EVENT_MS, check) }
+    }
     val current = attempt ?: return
     if (current.running) return
     val due = scheduler.now() + EVENT_MS
@@ -125,6 +215,7 @@ internal class ChatGptHandoffDriver(
 
   /** The service is going away (or interrupted): nothing stays scheduled, and the handoff ends. */
   fun stop() {
+    verifying?.let { finishVerification(it, Observation.INTERRUPTED) }
     val current = attempt
     if (current != null) {
       scheduler.cancel(current)
@@ -135,8 +226,11 @@ internal class ChatGptHandoffDriver(
     }
   }
 
-  /** Whether an attempt is in progress (tests). */
+  /** Whether an attempt is in progress (tests). The passive check after a send is not one: it can no longer act. */
   internal val active: Boolean get() = attempt != null
+
+  /** Whether the passive check after a send is still looking (tests). */
+  internal val verifyingNow: Boolean get() = verifying != null
 
   private fun schedule(current: Attempt, delayMs: Long) {
     current.nextAt = scheduler.now() + delayMs
@@ -154,15 +248,42 @@ internal class ChatGptHandoffDriver(
     if (ChatGptHandoff.end(current.pending.id)) done(current, event, null)
   }
 
-  private fun done(current: Attempt, event: Event, latency: Long?) {
+  private fun done(current: Attempt, event: Event, latency: Long?, baseline: Int? = null) {
     report(event, latency)
+    current.event = event
+    current.endedAt = scheduler.now()
+    emit(current)
+    // Something may have gone out: look, only look, whether it shows in the conversation.
+    if (event in MAY_HAVE_SENT) {
+      val check = Verification(current, baseline ?: current.baseline ?: 0)
+      verifying = check
+      check.nextAt = scheduler.now() + VERIFY_POLL_MS
+      scheduler.post(VERIFY_POLL_MS, check)
+    }
+  }
+
+  private fun finishVerification(check: Verification, observation: Observation) {
+    scheduler.cancel(check)
+    if (verifying === check) verifying = null
+    if (check.of.observation != null) return
+    check.of.observation = observation
+    check.of.observedAt = scheduler.now()
+    runCatching { observed(observation) }
+    emit(check.of)
+  }
+
+  private fun emit(current: Attempt) {
+    val event = current.event ?: return
     val pending = current.pending
     fun since(at: Long?) = at?.let { it - pending.armedAt }
     runCatching {
       trace(ChatGptTrace(event, pending.requiresImage, pending.autoSend, since(current.windowAt), since(current.seenAt),
-        since(current.matchedAt), scheduler.now() - pending.armedAt, current.writes, current.positional != null,
+        since(current.matchedAt), current.endedAt - pending.armedAt, current.writes, current.positional != null,
         ChatGptComposer.describe(current.lastNodes, pending.text), current.looksWithWindow, current.looksWithout,
-        current.lastMiss, current.lastStats))
+        current.lastMiss, current.lastStats, id = current.id, sendFoundMs = since(current.sendFoundAt),
+        clickMs = since(current.clickAt), clickAccepted = current.clickAccepted, gestureMs = since(current.gestureAt),
+        gestureCompleted = current.gestureCompleted, gestureDoneMs = since(current.gestureDoneAt),
+        observation = current.observation, observedMs = since(current.observedAt)))
     }
   }
 
@@ -233,6 +354,7 @@ internal class ChatGptHandoffDriver(
             current.positional = null
             return POLL_FAST_MS
           }
+          if (current.sendFoundAt == null) current.sendFoundAt = now
           if (inspection.sendByPosition) {
             val place = window.nodes[send].bounds
             if (current.positional != place) { current.positional = place; return POLL_FAST_MS }
@@ -252,23 +374,33 @@ internal class ChatGptHandoffDriver(
     clear(current)
     if (!ChatGptHandoff.end(pending.id)) return
     val latency = scheduler.now() - pending.armedAt
-    if (window.click(send)) { done(current, Event.CLICKED, latency); return }
+    current.clickAt = scheduler.now()
+    val accepted = window.click(send)
+    current.clickAccepted = accepted
+    if (accepted) { done(current, Event.CLICKED, latency, baseline); return }
     val again = screen.open(textLimit(pending))
-    if (again == null) { done(current, Event.CLICK_FAILED, null); return }
+    if (again == null) { done(current, Event.CLICK_FAILED, null, baseline); return }
     again.use {
       current.lastNodes = again.nodes
       val inspection = ChatGptComposer.inspect(again.nodes, pending.text)
       // The query already left the box: the click did more than it said. No tap.
       if (inspection.composer != null && (inspection.text == ChatGptComposer.Text.EMPTY || inspection.copies > baseline)) {
-        done(current, Event.ALREADY_SENT, latency); return
+        done(current, Event.ALREADY_SENT, latency, baseline); return
       }
       val button = inspection.send
-      if (button == null || !inspection.readyToSend(pending.requiresImage)) { done(current, Event.CLICK_FAILED, null); return }
-      val dispatched = screen.tap(again.nodes[button].bounds) { completed ->
-        // Late: the attempt is over whatever this says; only counted.
-        if (!completed) report(Event.GESTURE_CANCELLED, null)
+      if (button == null || !inspection.readyToSend(pending.requiresImage)) {
+        done(current, Event.CLICK_FAILED, null, baseline); return
       }
-      done(current, if (dispatched) Event.GESTURE else Event.CLICK_FAILED, if (dispatched) latency else null)
+      current.gestureAt = scheduler.now()
+      val dispatched = screen.tap(again.nodes[button].bounds) { completed ->
+        // Late: the attempt is over whatever this says; only counted and added to its trace.
+        current.gestureCompleted = completed
+        current.gestureDoneAt = scheduler.now()
+        if (!completed) report(Event.GESTURE_CANCELLED, null)
+        emit(current)
+      }
+      if (!dispatched) current.gestureAt = null
+      done(current, if (dispatched) Event.GESTURE else Event.CLICK_FAILED, if (dispatched) latency else null, baseline)
     }
   }
 
@@ -292,6 +424,11 @@ internal class ChatGptHandoffDriver(
     const val LEFT_MS = 1_500L
     const val OWN_ACTION_MS = 400L
     const val TEXT_MARGIN = 16
+    /** How long the passive check after a send looks for the query in the conversation, and how often. */
+    const val VERIFY_MS = 4_000L
+    const val VERIFY_POLL_MS = 250L
+    /** Outcomes after which the query may have left: only these get the passive check. */
+    val MAY_HAVE_SENT = setOf(Event.CLICKED, Event.GESTURE, Event.ALREADY_SENT, Event.CLICK_FAILED)
   }
 }
 
@@ -317,6 +454,19 @@ internal data class ChatGptTrace(
   val lastMiss: String? = null,
   /** [ChatGptScreen.Window.stats] of the last look of ChatGPT's window. */
   val readStats: String? = null,
+  /** Random technical id of the attempt (the same in its later updates); never derived from the query. */
+  val id: String = "",
+  /** Stages from the launch: Send found enabled, the click (and whether Android accepted it), the alternative tap. */
+  val sendFoundMs: Long? = null,
+  val clickMs: Long? = null,
+  val clickAccepted: Boolean? = null,
+  val gestureMs: Long? = null,
+  /** Android's late answer to the tap: completed or cancelled (null: none yet). */
+  val gestureCompleted: Boolean? = null,
+  val gestureDoneMs: Long? = null,
+  /** What the passive check after the send saw (null: not checked, or still looking). */
+  val observation: ChatGptHandoffDriver.Observation? = null,
+  val observedMs: Long? = null,
 )
 
 /** The driver's [ChatGptHandoffDriver.Event]s as local counters ([LocalCounters]): counts and a latency sum, no text. */
@@ -325,6 +475,15 @@ internal object ChatGptSendDiagnostics {
     LocalCounters.add(key(event))
     if (latencyMs != null && latencyMs >= 0) LocalCounters.add(LocalCounters.Key.CHATGPT_SEND_LATENCY_MS, latencyMs)
   }
+
+  /** What the passive check saw after a send: counts only. */
+  fun observed(observation: ChatGptHandoffDriver.Observation) = LocalCounters.add(when (observation) {
+    ChatGptHandoffDriver.Observation.IN_CONVERSATION -> LocalCounters.Key.CHATGPT_SEND_OBSERVED
+    ChatGptHandoffDriver.Observation.BOX_EMPTIED -> LocalCounters.Key.CHATGPT_SEND_BOX_EMPTIED
+    ChatGptHandoffDriver.Observation.STILL_IN_BOX -> LocalCounters.Key.CHATGPT_SEND_STILL_IN_BOX
+    ChatGptHandoffDriver.Observation.NOT_VISIBLE, ChatGptHandoffDriver.Observation.INTERRUPTED ->
+      LocalCounters.Key.CHATGPT_SEND_UNOBSERVED
+  })
 
   /** The service was not connected when ChatGPT opened: the query stays in ChatGPT for the person. */
   fun serviceOff() = LocalCounters.add(LocalCounters.Key.CHATGPT_ASSIST_SERVICE_OFF)
