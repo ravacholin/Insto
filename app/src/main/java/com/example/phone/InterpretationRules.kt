@@ -63,6 +63,8 @@ internal object InterpretationRules {
    */
   fun heldByCondition(request: InterpretationRequest, result: InterpretationResult): InterpretationResult {
     if (request.draft != null || result !is InterpretationResult.Direct && result !is InterpretationResult.Plan) return result
+    // The condition was the reading Decisions reviewed and cleared; the plan is confirmed before it runs.
+    if (result is InterpretationResult.Plan && result.reviewed) return result
     return RequestSafetyPolicy.executionCondition(request.text)?.asResult() ?: result
   }
 

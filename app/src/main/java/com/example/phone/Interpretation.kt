@@ -88,7 +88,12 @@ sealed interface InterpretationResult {
   ) : InterpretationResult
   /** [source]: the request the local grammar understood, when it differs from the text the user wrote. */
   data class Clarification(val prompt: String, val context: String, val source: String? = null) : InterpretationResult
-  data class Plan(val commands: List<PhoneCommand>, val fallback: Boolean = false, val draft: DraftPlan? = null) : InterpretationResult
+  /**
+   * [reviewed]: the phone's own reading held the wording back (a condition word) and Decisions read an explicit request
+   * for now ([SemanticRefusalReview]). Always confirmed by the person; never a learned phrase.
+   */
+  data class Plan(val commands: List<PhoneCommand>, val fallback: Boolean = false, val draft: DraftPlan? = null,
+    val reviewed: Boolean = false) : InterpretationResult
   data class Incomplete(val draft: DraftPlan, val prompt: String = draft.prompt(), val fallback: Boolean = false,
     val failure: Failure? = null) : InterpretationResult
   /** [message] is what the user sees; [reason] lets callers and metrics tell the cases apart without parsing it. */

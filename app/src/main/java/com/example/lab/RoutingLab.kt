@@ -174,7 +174,8 @@ class RoutingLab(
       return base(text, chosen, Origin.SEARCH, LabDecision.CHATGPT, Destination.CHATGPT)
         .copy(reason = "Abriría la búsqueda de ChatGPT con «$query».", delivery = "Se abre sin preguntar.", notes = notes)
     }
-    com.example.phone.RequestSafetyPolicy.refusal(text)?.let { return refused(text, chosen, it) }
+    com.example.phone.RequestSafetyPolicy.refusal(text)?.takeUnless { coordinator(watch).reviewsRefusal(it) }
+      ?.let { return refused(text, chosen, it) }
     val local = reading.route
     val result = try {
       coordinator(watch).interpret(InterpretationRequest(text, now = now()), local)

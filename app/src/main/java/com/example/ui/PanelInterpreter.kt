@@ -97,6 +97,12 @@ internal class PanelInterpreter(
   suspend fun correctionFor(text: String): com.example.phone.ResolvedCorrection =
     coordinator.correctionFor(InterpretationRequest(text))
 
+  /**
+   * Whether a refusal of the wording waits for Decisions' review in the interpretation instead of ending the turn
+   * here (docs/INTERPRETACION-HIBRIDA.md, «Rechazos»): the same rule the coordinator applies.
+   */
+  fun reviewsRefusal(refusal: com.example.phone.RequestSafetyPolicy.Refusal): Boolean = coordinator.reviewsRefusal(refusal)
+
   suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
     val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
     val began = clock()
@@ -155,7 +161,8 @@ internal class PanelInterpreter(
   fun prepareLearning(request: InterpretationRequest, local: PhoneRoute, result: InterpretationResult): InterpretationRequest? {
     val direct = (result as? InterpretationResult.Direct)
     val inferred = direct?.takeIf { !it.learned && !it.contextual && local !is PhoneRoute.Local }
-    val proposed = (result as? InterpretationResult.Plan)?.commands?.singleOrNull() ?: inferred?.command
+    // A plan Decisions reviewed against the parser's refusal is confirmed, never learned as a phrase.
+    val proposed = (result as? InterpretationResult.Plan)?.takeUnless { it.reviewed }?.commands?.singleOrNull() ?: inferred?.command
     if (direct?.learned == true) {
       direct.pattern?.let(learned::savePatternUse) ?: learned.saveUse(request, direct.command)
     }

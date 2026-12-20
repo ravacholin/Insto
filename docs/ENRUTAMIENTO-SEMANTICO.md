@@ -92,6 +92,12 @@ ejecutó nada; pedímela cuando quieras que la haga.»
 | «apagá el wifi cuando llegue a casa», «si fuera de noche, prendería la linterna» | Rechazado | Retenido (igual) |
 | «suponete que apagás el wifi», «"apagá la luz", dijo» | Rechazado | Retenido (igual) |
 
+**Revisión semántica (2026-12).** Una condición o una forma de cita leídas por el parser son una inferencia sobre la
+forma, no la última palabra: con Decisions disponible, «si podés, prendé la linterna» o «cuando puedas, apagá el wifi»
+se revisan con preguntas especializadas antes de rechazarse, y si Decisions lee un pedido explícito para ahora el
+resultado es un plan que la persona confirma. Una condición real, una prohibición o cualquier falla dejan el rechazo
+igual. Ver [`INTERPRETACION-HIBRIDA.md`](INTERPRETACION-HIBRIDA.md).
+
 Pruebas: `IntentVersusLanguageTest` (los ejemplos del pedido y un corpus rioplatense con y sin tildes, sin signos,
 errores de transcripción, preguntas indirectas y condicionales), más las de negaciones, condiciones y rutas que ya
 existían.

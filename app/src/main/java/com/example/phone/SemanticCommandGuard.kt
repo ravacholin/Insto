@@ -37,7 +37,11 @@ object SemanticCommandGuard {
       is InterpretationResult.Plan -> result.commands to true
       else -> return result
     }
-    val verdict = check(request.text, commands, request.now, grounded && request.sourceContext == null)
+    // A plan Decisions reviewed against a condition word is the order without that clause: its steps and data are the
+    // order's ([SemanticRefusalReview]); the clause it dropped holds no order by construction.
+    val text = (result as? InterpretationResult.Plan)?.takeIf { it.reviewed }
+      ?.let { RequestSafetyPolicy.orderWithoutCondition(request.text) } ?: request.text
+    val verdict = check(text, commands, request.now, grounded && request.sourceContext == null)
     return when (verdict) {
       Verdict.Accepted -> result
       is Verdict.NeedsClarification -> InterpretationResult.Clarification(verdict.prompt, verdict.context)
