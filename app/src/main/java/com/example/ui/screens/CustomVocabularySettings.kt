@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,7 +12,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +45,7 @@ internal fun CustomVocabularySection() {
   val context = LocalContext.current
   val store = remember { CustomVocabularyStore.of(context) }
   val scope = rememberCoroutineScope()
-  val updated by CustomVocabularyStore.updates.collectAsState()
+  val updated by CustomVocabularyStore.updates.collectAsStateWithLifecycle()
   var dictionary by remember { mutableStateOf<CustomVocabularyStore.Dictionary?>(null) }
   suspend fun reload() { dictionary = withContext(Dispatchers.IO) { runCatching { store.load() }.getOrNull() } }
   LaunchedEffect(updated) { reload() }

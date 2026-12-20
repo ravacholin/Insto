@@ -9,8 +9,6 @@ import android.os.Looper
 import androidx.core.content.FileProvider
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** Owns the one retained frame. A close during JPEG encoding lets that read finish before recycling it. */
@@ -64,7 +62,9 @@ internal object ScreenshotFiles {
 
   private fun ttl(file: File) = if (file.name.startsWith(CHATGPT_PREFIX)) CHATGPT_TTL_MS else SHARE_TTL_MS
   private val handler = Handler(Looper.getMainLooper())
-  private val io = CoroutineScope(Dispatchers.IO)
+  // The process's supervised background scope: a failure of one cleanup (or of the start's migration) never cancels
+  // the scope and with it every later expiry, which would leave staged captures and ChatGPT's grants behind.
+  private val io get() = com.example.BackgroundScope.scope
 
   fun directory(context: Context) = File(context.cacheDir, "instinct_screenshots")
 
@@ -87,7 +87,7 @@ internal object ScreenshotFiles {
 
   fun cleanOnStart(context: Context) {
     io.launch {
-      ScreenshotSettings(context).migrate()
+      runCatching { ScreenshotSettings(context).migrate() }
       android.util.AtomicFile(File(context.noBackupFilesDir, "screen-actions-metrics.json")).delete()
       directory(context).listFiles()?.forEach { file ->
         if (file.isFile) runCatching { cleanup(context, file, uri(context, file)) }

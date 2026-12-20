@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -7,7 +8,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,7 +29,7 @@ import org.json.JSONObject
 @Composable
 internal fun MusicResolutionsSection() {
   val context = LocalContext.current.applicationContext
-  val revision by SpotifyDiagnostics.changes.collectAsState()
+  val revision by SpotifyDiagnostics.changes.collectAsStateWithLifecycle()
   var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
   var open by remember { mutableStateOf(false) }
   LaunchedEffect(revision) {
