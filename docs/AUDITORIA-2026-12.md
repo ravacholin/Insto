@@ -649,3 +649,78 @@ como garantía falsa: la ejecución única de ese cierre la cubren las pruebas d
 - Pruebas instrumentadas en un dispositivo: no hay KVM ni teléfono.
 - La regla de protección de `main`: solo la puede configurar el dueño
   ([protección de main](ANDROID-CI.md#protección-de-main)).
+
+## Refactorización arquitectónica (2026-12-20)
+
+Parte de `3f94556` (merge del #341). Se auditó el estado que dejaron las etapas anteriores para no rehacerlas: la
+voz (`PanelCapture`, `PanelTranscription`, `VoiceRequestProcessor`), la ejecución (`ActionExecutionCoordinator`,
+`ActionResultFlow`), el enrutamiento (`RequestRoutingCoordinator`) y la interfaz de Inicio ya están separados y con
+pruebas. La implementación canónica de cada capacidad local ya vive en `PhoneActionExecutor` (la linterna y el
+volumen no tienen otra; la restauración de `InstinctUndoActions` y `TemporaryModeManager` es un caso legítimo
+distinto). Este PR se concentra en lo que seguía duplicado o acoplado.
+
+| Cambio | Antes | Después |
+| --- | --- | --- |
+| Entregas externas (`PanelExternalRouting`) | ~400 líneas en `MainViewModel`: decisión automática, tarjeta de destino, registro por intento, ChatGPT, agente, seguimientos («¿ya respondió?», «eso era para ChatGPT»), correcciones | Un controlador con un `Host` de 11 operaciones. `MainViewModel.kt`: 2.616 → 2.231 líneas; la API pública no cambia |
+| Lectura léxica por pedido | `GeminiCoordinator` y `LearnedPhraseStore.key` normalizaban el texto hasta 4 veces, lo dividían en pasos hasta 3 y evaluaban «pedido general» hasta 3 | `InterpretationRequest` las calcula una vez, perezosas y fuera de la igualdad |
+| `ConversationSession.splitSteps` | Compilaba 3 expresiones regulares y enmascaraba las comillas 2 veces por llamada | Expresiones compiladas una vez |
+| Sondeos de WhatsApp (accesibilidad) | Dos copias (texto y audio) | `scheduleSendPoll` |
+| Liberación de lo pendiente (accesibilidad) | Copiada con diferencias en `onInterrupt`, `onDestroy` y la pausa del Modo banco; `onInterrupt` dejaba el sondeo y su intento con el pedido anterior | `dropSendPoll`, `dropVolumeHold`, `dropFullscreenCheck`; el Modo banco conserva sus pasos |
+| Limpieza de capturas (`ScreenshotFiles`) | `CoroutineScope(Dispatchers.IO)` sin supervisor: una falla cancelaba toda expiración posterior | `BackgroundScope.scope` |
+| Flujos de proceso en Compose | 7 `collectAsState` sin ciclo de vida | `collectAsStateWithLifecycle` |
+
+### Arquitectura resultante del panel
+
+```
+AssistSurface / InicioScreen (Compose)
+        │  StateFlow<FloatingAssistantState>, acciones
+        ▼
+MainViewModel ── coordinador de interfaz y del turno
+  ├─ FloatingSessionController   generación, captura, audio retenido, job
+  ├─ PanelCapture / PanelTranscription / VoiceRequestProcessor   micrófono → texto
+  ├─ PanelDeliveryInput → RequestRoutingCoordinator   seguridad, rectificación, clasificación local
+  ├─ PanelInterpreter → GeminiCoordinator   aprendidas, contexto, Decisions 2, extracción, validación
+  │      └─ InterpretationRequest   lectura léxica única del pedido
+  ├─ ActionExecutionCoordinator → PhoneActionExecutor   ticket, reserva, resultado, historial
+  ├─ PanelConfirmations / PanelActionPrompts / PanelWorkflows   confirmaciones, permisos, secuencias
+  ├─ PanelExternalRouting (nuevo)   ChatGPT, agente, tarjeta de destino, RoutedRequests, seguimientos
+  │      └─ InstinctChatPanel → AgentTransport → DotOutbox   entrega durable
+  └─ paneles locales (notas, recordatorios, Ahora, clima, feriados, contexto…)
+```
+
+### Medición (`PillPipelineBenchmarkTest`)
+
+JVM + Robolectric, Linux de 4 núcleos, OpenJDK 21.0.13. `main` en un worktree aparte y la rama en el árbol de trabajo,
+cada corrida sola y alternadas (main, rama, main, rama). Mediana de 30 iteraciones (p90 entre paréntesis):
+
+| Etapa | `main` (corridas 1 y 2) | rama (corridas 1 y 2) |
+| --- | --- | --- |
+| Interpretación local, 131 textos | 32,0 ms (51,2) · 39,0 ms (60,6) | 34,5 ms (59,9) · 34,6 ms (48,6) |
+| Apertura simulada del ViewModel | 7,3 ms (12,0) · 8,1 ms (13,1) | 7,9 ms (11,6) · 7,9 ms (11,7) |
+| Ejecución de un temporizador | 3,3 ms (4,0) · 3,8 ms (4,7) | 3,1 ms (5,4) · 4,0 ms (5,1) |
+| Consulta de correcciones | 0,079 ms (0,188) · 0,077 ms (0,148) | 0,091 ms (0,186) · 0,089 ms (0,177) |
+
+Lecturas locales del corpus: 66 de 131 en todas. Las diferencias están dentro del ruido de la máquina (las dos
+corridas de `main` difieren un 22 %): la conclusión es que la extracción no agrega costo medible. El benchmark
+interpreta con el parser local y no pasa por `GeminiCoordinator`, así que no mide la lectura léxica compartida.
+
+### Pendiente (no hecho en este PR)
+
+- **Spotify.** `SpotifyAccount.kt` ya separa credenciales (`SpotifyTokens`), servicio (`SpotifyService`) y fachada.
+  Sacar la resolución de música y la gestión de dispositivos de `SpotifyService` exige exponer `Authorized` y el
+  presupuesto del pedido; se dejó para un PR propio con sus pruebas de recuperación.
+- **Omniremote, Instinct y el outbox.** Auditados sin cambios: sin hilos sueltos ni scopes sin supervisor; la
+  idempotencia sigue en `InstinctExecutionJournal` y `DotOutbox`.
+- **Pill del servicio de accesibilidad.** La superposición (~300 líneas de vistas y animaciones) puede pasar a una
+  clase propia; no cambia la robustez y se dejó fuera para no mezclarla con los automatismos.
+- **Colectores de `floatingState` en `MainViewModel`.** Son tres (foco de audio, bloqueo del historial, propuestas en
+  espera). Unirlos cambia el orden de despacho que comprueban pruebas existentes; queda para una medición propia.
+
+### Validación en un teléfono
+
+- Tarjeta de destino: elegir ChatGPT, el agente, audio, editar, cancelar y «Siempre a…»; la actividad registra un
+  intento por elección.
+- «¿Ya respondió?», «eso era para ChatGPT», «la próxima vez mandalo al Dot» y la pulsación larga sobre la etiqueta.
+- Envío automático de WhatsApp (texto y audio) y una interrupción de TalkBack durante el sondeo; Modo banco manual y
+  automático con un envío armado.
+- Capturas compartidas con ChatGPT: el archivo desaparece del caché al vencer.
