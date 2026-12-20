@@ -129,19 +129,12 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
    */
   private fun pauseForBankingMode(): Boolean {
     bankingPause = true
-    autoSendPoll?.let { mainHandler.removeCallbacks(it) }
-    autoSendPoll = null
-    pollingRequestId = -1L
-    textAttempt = null
-    shareAttempt = null
-    volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
-    volumeHoldRunnable = null
+    dropSendPoll()
+    dropVolumeHold()
     volumeHoldTriggered = false
-    HotkeyHoldTracker.reset()
     AutoSendCoordinator.disarm()
     chatGpt.stop()
-    fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
-    fullscreenCheck = null
+    dropFullscreenCheck()
     mainHandler.removeCallbacksAndMessages(null)
     checkingScreenshot = null
     ScreenCapture.clear()
@@ -285,17 +278,31 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   private fun scheduleTextSendPoll(pkg: String, request: Long) {
     if (pollingRequestId == request) return
+    textAttempt = TextSendAttempt(request)
+    scheduleSendPoll(pkg, request, { AutoSendCoordinator.textLaunchCommittedRequestId },
+      "No se pudo acceder al chat visible de WhatsApp.") { root -> tryTextTouch(root, pkg, request) }
+  }
+
+  private fun scheduleShareSendPoll(pkg: String, request: Long) {
+    if (pollingRequestId == request) return
+    shareAttempt = ShareSendAttempt(request)
+    scheduleSendPoll(pkg, request, { AutoSendCoordinator.shareLaunchCommittedRequestId },
+      "No se pudo acceder a la vista de audio de WhatsApp.") { root -> handleAutoClickSend(root, pkg) }
+  }
+
+  /**
+   * The one poll of an armed WhatsApp send (text or audio): it looks at the window only once the launch of [request] was
+   * committed, and stops by itself as soon as the coordinator moved to another request or disarmed. Replaces any
+   * earlier poll, so a late tick of a previous request never acts.
+   */
+  private fun scheduleSendPoll(pkg: String, request: Long, committed: () -> Long, unreachable: String,
+    step: (AccessibilityNodeInfo) -> Unit) {
     autoSendPoll?.let { mainHandler.removeCallbacks(it) }
     pollingRequestId = request
-    textAttempt = TextSendAttempt(request)
     val poll = object : Runnable {
       override fun run() {
         if (AutoSendCoordinator.requestId != request || !AutoSendCoordinator.isArmedFor(pkg)) return
-        if (AutoSendCoordinator.textLaunchCommittedRequestId == request) {
-          if (!withWhatsAppWindow(pkg) { root -> tryTextTouch(root, pkg, request) }) {
-            AutoSendCoordinator.textWaitReason = "No se pudo acceder al chat visible de WhatsApp."
-          }
-        }
+        if (committed() == request && !withWhatsAppWindow(pkg, step)) AutoSendCoordinator.textWaitReason = unreachable
         if (AutoSendCoordinator.requestId == request && AutoSendCoordinator.isArmedFor(pkg)) schedulePoll(this, POLL_MS)
       }
     }
@@ -303,24 +310,25 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     schedulePoll(poll, FIRST_POLL_MS)
   }
 
-  private fun scheduleShareSendPoll(pkg: String, request: Long) {
-    if (pollingRequestId == request) return
+  /** Drops the armed send's poll and its attempt: nothing of an earlier request can run after this. */
+  private fun dropSendPoll() {
     autoSendPoll?.let { mainHandler.removeCallbacks(it) }
-    pollingRequestId = request
-    shareAttempt = ShareSendAttempt(request)
-    val poll = object : Runnable {
-      override fun run() {
-        if (AutoSendCoordinator.requestId != request || !AutoSendCoordinator.isArmedFor(pkg)) return
-        if (AutoSendCoordinator.shareLaunchCommittedRequestId == request) {
-          if (!withWhatsAppWindow(pkg) { root -> handleAutoClickSend(root, pkg) }) {
-            AutoSendCoordinator.textWaitReason = "No se pudo acceder a la vista de audio de WhatsApp."
-          }
-        }
-        if (AutoSendCoordinator.requestId == request && AutoSendCoordinator.isArmedFor(pkg)) schedulePoll(this, POLL_MS)
-      }
-    }
-    autoSendPoll = poll
-    schedulePoll(poll, FIRST_POLL_MS)
+    autoSendPoll = null
+    pollingRequestId = -1L
+    textAttempt = null
+    shareAttempt = null
+  }
+
+  /** A volume key still held when the service stops or pauses must not open the assistant afterwards. */
+  private fun dropVolumeHold() {
+    volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
+    volumeHoldRunnable = null
+    HotkeyHoldTracker.reset()
+  }
+
+  private fun dropFullscreenCheck() {
+    fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
+    fullscreenCheck = null
   }
 
   /** The keyboard can own rootInActiveWindow; also inspect the focused application window. */
@@ -471,10 +479,9 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   override fun onInterrupt() {
-    autoSendPoll?.let { mainHandler.removeCallbacks(it) }
-    volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
-    volumeHoldRunnable = null
-    HotkeyHoldTracker.reset()
+    // The coordinator is disarmed below: the poll and its attempt go with it, not only the posted tick.
+    dropSendPoll()
+    dropVolumeHold()
     AutoSendCoordinator.disarm()
     chatGpt.stop()
   }
@@ -495,17 +502,13 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   override fun onDestroy() {
-    autoSendPoll?.let { mainHandler.removeCallbacks(it) }
+    dropSendPoll()
     chatGpt.stop()
-    // A volume key still held when the service stops must not open the assistant afterwards.
-    volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
-    volumeHoldRunnable = null
+    dropVolumeHold()
     releaseConnection()
-    fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
-    fullscreenCheck = null
+    dropFullscreenCheck()
     // The service is going away: no exit animation, the window must be gone now.
     removeFloatingPill(animate = false)
-    HotkeyHoldTracker.reset()
     // Confirmation checks and the return to the previous app were posted without a handle: drop them with the service.
     mainHandler.removeCallbacksAndMessages(null)
     serviceScope.cancel()
