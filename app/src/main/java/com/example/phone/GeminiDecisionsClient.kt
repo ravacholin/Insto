@@ -45,7 +45,11 @@ class GeminiDecisionsClient internal constructor(
   private val models: ((com.example.ai.AiModelConfig) -> List<String>)? = null,
   /** The Lab's comparison asks one architecture whatever is configured; null reads it from the request's configuration. */
   private val pinnedArchitecture: com.example.ai.DecisionsArchitecture? = null,
+  /** Where requests are counted ([DecisionsUsage]); null: the shared one for real requests, none for a test seam. */
+  usage: DecisionsUsage? = null,
 ) : DecisionClassifier {
+  private val usage = usage ?: if (transport == null) DecisionsUsage.shared else null
+
   constructor(
     key: () -> String?,
     transport: Interceptor? = null,
@@ -130,14 +134,23 @@ class GeminiDecisionsClient internal constructor(
       }
       val remaining = if (requests == 0) budget else budget - elapsed()
       if (remaining <= 0) throw DecisionException("Decisions tardó demasiado. El pedido se conserva.", GeminiFailureKind.TIMEOUT)
+      val outgoing = request(model).toString()
+      val tokens = DecisionsUsage.tokens(outgoing)
+      // Experimental work (Lab, shadow) leaves only within its share of the quota; the person's requests always do.
+      if (usage?.admit(currentCoroutineContext()[com.example.ai.InteractivePriority.Background] != null, tokens) == false) {
+        LocalCounters.add(LocalCounters.Key.DECISIONS_BACKGROUND_DEFERRED)
+        throw com.example.ai.InteractivePriority.Busy()
+      }
+      val sentAt = System.nanoTime()
       try {
         requests++
         requested += model
         GeminiDiagnostics.decisionsRequest()
-        val body = GeminiTransport.post(credential, request(model).toString(), DecisionsModels.ENDPOINT, transport, remaining,
+        val body = GeminiTransport.post(credential, outgoing, DecisionsModels.ENDPOINT, transport, remaining,
           modelRejected = if (last) null else DecisionsModels::isModelRejection, modelRejectionNeedsDetail = true,
           // Each model has its own quota: one model's «cuota agotada» suspends that model, not the other.
           model = model)
+        usage?.record(tokens + DecisionsUsage.tokens(body), (System.nanoTime() - sentAt) / 1_000_000L)
         val value = try { parse(JSONObject(body)) } catch (_: Exception) {
           throw DecisionException("Respuesta inválida de Decisions. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
         }
@@ -148,12 +161,16 @@ class GeminiDecisionsClient internal constructor(
           if (pinned == null) com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.CLASSIFICATION, model, it.millis, fallback?.label)
         }
       } catch (_: GeminiTransport.ModelUnavailable) {
+        usage?.record(tokens, null)
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Open(DecisionsModels.MODEL_RECOVERY_MILLIS))
         GeminiDiagnostics.decisionsModelRejected()
         fallback = DecisionsFallbackReason.MODEL_REJECTED
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
+        // A failure after the answer was counted (an invalid body) is not counted twice.
+        if (error !is DecisionException || error.kind != GeminiFailureKind.INVALID_RESPONSE)
+          usage?.record(tokens, null, quota = (error as? DecisionException)?.kind == GeminiFailureKind.QUOTA)
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Neutral)
         (error as? DecisionException)?.let { GeminiDiagnostics.decisionsFailure(it.kind) }
         if (pinned == null) com.example.ai.AiFunctionStats.failed(com.example.ai.AiFunction.CLASSIFICATION)

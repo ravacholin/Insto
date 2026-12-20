@@ -69,8 +69,13 @@ Verificado el 16/12/2026 en la documentación oficial (aistudio.google.com/docs/
 
 - **Automático (recomendado):** los modelos recomendados. Usa el respaldo cuando el principal no está disponible.
   Elige el modelo de pedidos complejos cuando el pedido tiene varios pasos o un borrador en curso.
+- **Inteligente:** los mismos modelos y respaldos que Automático. Cuando Insto duda, hace hasta dos preguntas
+  especializadas más a Decisions por pedido (reconsiderar una clasificación dudosa, revisar un plan de varios pasos).
+  Más consultas, mismos umbrales, confirmaciones y permisos ([INTERPRETACION-HIBRIDA.md](INTERPRETACION-HIBRIDA.md)).
+  Automático y Personalizado hacen como mucho una; Rápido y Solo local, ninguna.
 - **Rápido:** los mismos modelos, con el razonamiento más bajo que acepta cada uno. Desactiva la interpretación
-  alternativa, que es una llamada adicional. Fija Whisper Turbo. **La verificación semántica sigue activa.**
+  alternativa, que es una llamada adicional, y las preguntas especializadas de segunda lectura. Fija Whisper Turbo.
+  **La verificación semántica sigue activa.**
 - **Solo local:** clasificación, extracción y pedidos complejos usan solo las reglas del teléfono, y la transcripción
   usa solo Vosk. Lo que necesita un modelo remoto (reescritura, contexto, transcripción en directo) queda desactivado
   y lo dice. Solo cambian los modelos que usa Insto: lo que mandás a ChatGPT o a tu agente sigue llegando a ellos.

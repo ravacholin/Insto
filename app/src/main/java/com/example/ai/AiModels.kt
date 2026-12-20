@@ -179,16 +179,37 @@ data class AiFunctionChoice(
   val reasoning: AiReasoning?,
 )
 
-/** The four profiles of Ajustes › Voz e IA › Modelos de IA. */
+/** The profiles of Ajustes › Voz e IA › Modelos de IA. */
 enum class AiProfile(val id: String, val label: String, val description: String) {
   AUTO("auto", "Automático (recomendado)",
     "Insto elige el modelo de cada función según la tarea, la disponibilidad y la latencia."),
+  /**
+   * The recommended models, with more semantic help when Insto doubts (docs/INTERPRETACION-HIBRIDA.md, «Etapa 3»):
+   * up to two reconsiderations per request and a Decisions review of plans with several steps. More requests to
+   * Decisions, never lower thresholds and never more permissions.
+   */
+  SMART("smart", "Inteligente",
+    "Como Automático, y cuando duda vuelve a leer el pedido con preguntas especializadas y revisa los planes de " +
+      "varios pasos. Hace más consultas a Gemini Decisions."),
   FAST("fast", "Rápido",
     "Prioriza el teléfono y los modelos más rápidos, con el menor razonamiento y sin segundas opiniones."),
   LOCAL_ONLY("local", "Solo local",
     "Nada sale del teléfono hacia servicios de IA. Lo que necesita un modelo remoto queda sin hacer."),
   CUSTOM("custom", "Personalizado",
     "Elegís modelo, respaldo y razonamiento de cada función.");
+
+  /**
+   * The extra specialized questions one request may ask Decisions when it doubts (a reconsideration, a plan review;
+   * [com.example.phone.RecoveryBudget]): none in Rápido («sin segundas opiniones») and Solo local, two in Inteligente.
+   */
+  val semanticBudget: Int get() = when (this) {
+    SMART -> 2
+    FAST, LOCAL_ONLY -> 0
+    AUTO, CUSTOM -> 1
+  }
+
+  /** Whether Decisions reviews plans of several steps ([com.example.phone.PlanReview]); only Inteligente. */
+  val reviewsPlans: Boolean get() = this == SMART
 
   companion object {
     fun of(id: String?): AiProfile? = entries.firstOrNull { it.id == id }
@@ -302,7 +323,7 @@ object AiModelPlanner {
   fun plan(function: AiFunction, config: AiModelConfig): AiPlan {
     val owner = function.sharesCallWith ?: function
     return when (config.profile) {
-      AiProfile.AUTO -> steps(owner, AiModelCatalog.recommended(owner), function)
+      AiProfile.AUTO, AiProfile.SMART -> steps(owner, AiModelCatalog.recommended(owner), function)
       AiProfile.CUSTOM -> steps(owner, config.choice(owner), function)
       AiProfile.FAST -> fast(owner, function)
       AiProfile.LOCAL_ONLY -> local(owner, function)

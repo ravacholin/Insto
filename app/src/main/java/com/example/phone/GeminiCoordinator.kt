@@ -79,8 +79,10 @@ class GeminiCoordinator(
    * resolution (tests, the Lab); the executor keeps asking the person or saying nothing matched, as before.
    */
   private val entityCandidates: (suspend (SemanticEntityResolver.Kind) -> List<SemanticEntityResolver.Candidate>)? = null,
-  /** Semantic reconsiderations a request may make ([RecoveryBudget]); the Inteligente profile allows more. */
-  private val recoveryLimit: () -> Int = { 1 },
+  /** Specialized questions a request may add when it doubts ([RecoveryBudget]); by profile ([com.example.ai.AiProfile]). */
+  private val recoveryLimit: suspend () -> Int = { com.example.ai.AiModelCenter.requestConfig().profile.semanticBudget },
+  /** Whether Decisions reviews plans of several steps ([PlanReview]); only the Inteligente profile. */
+  private val reviewsPlans: suspend () -> Boolean = { com.example.ai.AiModelCenter.requestConfig().profile.reviewsPlans },
 ) {
   private val externalPolicy: ExternalRoutingPolicy = externalPolicy ?: ExternalRoutingPolicy(router.policy)
 
@@ -91,6 +93,7 @@ class GeminiCoordinator(
   private val validator = ProposalValidator(router)
   private val refusalReview = SemanticRefusalReview(providers, breaker)
   private val recovery = SemanticRecoveryCoordinator(router, providers, breaker, operationalContext)
+  private val planReview = PlanReview(providers, breaker)
 
   /**
    * Whether [refusal], a reading of the wording only, is reviewed by Decisions before it is final
@@ -171,10 +174,11 @@ class GeminiCoordinator(
       // these words: it answers before the safety heuristics, the local grammar and every model, and the semantic
       // guard does not second-guess it. The executor still applies its permissions and confirmations.
       val taught = corrected(request, local)
+      val budget = currentCoroutineContext()[RecoveryBudget] ?: RecoveryBudget(recoveryLimit())
       val result = taught ?: heldByCondition(request, SemanticCommandGuard.review(request,
-        withContext(fallbackTiming + config + (currentCoroutineContext()[RecoveryBudget] ?: RecoveryBudget(recoveryLimit()))) {
-          interpretUnchecked(request, local, stage)
-        })).let { resolveEntities(request, it) }
+        withContext(fallbackTiming + config + budget) { interpretUnchecked(request, local, stage) }))
+        .let { resolveEntities(request, it) }
+        .let { reviewed -> if (reviewed is InterpretationResult.Plan) withContext(budget) { reviewPlan(request, reviewed) } else reviewed }
       currentCoroutineContext().ensureActive()
       fallbackTiming.millis?.let { GeminiDiagnostics.observe("ai.fallback", GeminiDiagnostics.resultCode(result), it) }
       onTerminal(result, (System.nanoTime() - began) / 1_000_000L)
@@ -431,6 +435,11 @@ class GeminiCoordinator(
       else -> result
     }
   }
+
+  /** [PlanReview]: the deterministic checks always; Decisions' review only when the profile asks and it can be reached. */
+  private suspend fun reviewPlan(request: InterpretationRequest, plan: InterpretationResult.Plan): InterpretationResult =
+    planReview.review(request, plan, semantic = reviewsPlans() && router.isEnabled() && online() &&
+      com.example.ai.AiModelCenter.remoteAllowedNow())
 
   /** [SemanticRefusalReview] inside the request's own deadline: when it runs out, the refusal stands. */
   private suspend fun reviewRefusal(request: InterpretationRequest, refusal: RequestSafetyPolicy.Refusal): InterpretationResult {
