@@ -413,8 +413,10 @@ class GeminiCoordinator(
     val apps = try { provider(SemanticEntityResolver.Kind.APP) } catch (error: CancellationException) { throw error }
       catch (_: Exception) { return result }
     val name = PhoneCommandParser.normalize(command.name)
-    // One app whose label is the name or contains it: the executor opens it without help.
-    if (apps.count { PhoneCommandParser.normalize(it.label).contains(name) } == 1) return result
+    // The executor's own rule (PhoneActionExecutor.matchingApps): a label equal to the name, or one that contains it,
+    // opens without help; several that contain it are its own choice for the person.
+    val labels = apps.map { PhoneCommandParser.normalize(it.label) }
+    if (labels.any { it == name } || labels.any { it.contains(name) }) return result
     val attempt = breaker.acquire() ?: return result
     val resolution = try {
       SemanticEntityResolver.resolve(SemanticEntityResolver.Kind.APP, command.name, apps, threshold = .95,
