@@ -273,21 +273,23 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
         if (masked) '_' else character
       }.joinToString("")
     }
-    private fun looksLikeRequest(s: String) = Regex("\\b(?:prende|apaga|pone|baja|subi|abri|agenda|llama|lleva|inicia)").containsMatchIn(s)
+    private val requestVerb = Regex("\\b(?:prende|apaga|pone|baja|subi|abri|agenda|llama|lleva|inicia)")
+    private fun looksLikeRequest(s: String) = requestVerb.containsMatchIn(s)
+    // Compiled once: [splitSteps] runs several times per request (routing, interpretation, the mixed-request check).
+    private val stepSeparators = Regex("\\s*[,;]\\s*|\\s+(?:y después|y despues|y luego|después|despues|luego|y)\\s+", RegexOption.IGNORE_CASE)
+    // 'y' within quantities, titles and a time is not a separator unless followed by a command-like verb.
+    private val stepVerbs = Regex("^(?:pone|poneme|pon|baja|subi|abri|prende|enciende|encende|apaga|inicia|pausa|continua|reinicia|lleva|llevame|llama|agenda|busca|reproduci|compra|envia|borra|activa|desactiva|silencia|mostra|cancela|ejecuta|lanza|usa|abre)(?:le|les|me|lo|la|los|las)?\\b")
+    // «Por favor, prendé…» and «Che, bajá…»: a leading courtesy or interjection is not a step of its own.
+    private val stepCourtesy = Regex("^(?:(?:por favor|porfa|por fa|che|dale|bueno|a ver|ok|okey|eh)(?: |$))+$")
     /** Split only structural separators outside quotes. An unknown second step remains visible and rejects the plan. */
     fun splitSteps(input: String): List<String> {
       // «Apagá la linterna, digo, prendela»: a correction is one request, never two steps that contradict each other.
-      if (PhoneCommandParser.hasMidCorrection(maskQuotes(input))) return listOf(input)
       val syntax = maskQuotes(input)
-      val separators = Regex("\\s*[,;]\\s*|\\s+(?:y después|y despues|y luego|después|despues|luego|y)\\s+", RegexOption.IGNORE_CASE)
-      // 'y' within quantities, titles and a time is not a separator unless followed by a command-like verb.
-      val verbs = Regex("^(?:pone|poneme|pon|baja|subi|abri|prende|enciende|encende|apaga|inicia|pausa|continua|reinicia|lleva|llevame|llama|agenda|busca|reproduci|compra|envia|borra|activa|desactiva|silencia|mostra|cancela|ejecuta|lanza|usa|abre)(?:le|les|me|lo|la|los|las)?\\b")
-      // «Por favor, prendé…» and «Che, bajá…»: a leading courtesy or interjection is not a step of its own.
-      val courtesy = Regex("^(?:(?:por favor|porfa|por fa|che|dale|bueno|a ver|ok|okey|eh)(?: |$))+$")
-      val boundaries = separators.findAll(input).filter { m ->
-        ';' in m.value || verbs.containsMatchIn(PhoneCommandParser.normalize(input.substring(m.range.last + 1)))
+      if (PhoneCommandParser.hasMidCorrection(syntax)) return listOf(input)
+      val boundaries = stepSeparators.findAll(input).filter { m ->
+        ';' in m.value || stepVerbs.containsMatchIn(PhoneCommandParser.normalize(input.substring(m.range.last + 1)))
       }.filter { m -> syntax.getOrNull(m.range.first) != '_' }
-        .filterNot { m -> courtesy.matches(PhoneCommandParser.normalize(input.substring(0, m.range.first))) }.toList()
+        .filterNot { m -> stepCourtesy.matches(PhoneCommandParser.normalize(input.substring(0, m.range.first))) }.toList()
         // «No encuentro WhatsApp, abrilo», «No hay luz, prendé la linterna»: a first clause that states a negation
         // (not an order, not a prohibition) is the context of the order after it, not a step of its own.
         .let { found ->

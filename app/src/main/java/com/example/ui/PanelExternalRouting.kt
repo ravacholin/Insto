@@ -1,0 +1,493 @@
+package com.example.ui
+
+import android.app.Application
+import com.example.audio.RecordedAudio
+import com.example.data.LearnedPhraseStore
+import com.example.data.RoutingLearningCoordinator
+import com.example.phone.AgentDelivery
+import com.example.phone.AgentIdentity
+import com.example.phone.ActionRepeatMemory
+import com.example.phone.ChosenDestination
+import com.example.phone.DeliveryMode
+import com.example.phone.DestinationCues
+import com.example.phone.Destination
+import com.example.phone.DestinationBasis
+import com.example.phone.GeminiDiagnostics
+import com.example.phone.HealthCode
+import com.example.phone.InterpretationResult
+import com.example.phone.LearningTarget
+import com.example.phone.LocalCounters
+import com.example.phone.RouteActivity
+import com.example.phone.RouteFollowUp
+import com.example.phone.RouteFollowUpPolicy
+import com.example.phone.RouteRef
+import com.example.phone.RouteState
+import com.example.phone.RoutedRequest
+import com.example.phone.RoutedRequests
+import com.example.session.SessionState
+import com.example.ui.MainViewModel.InstinctChoice
+import com.example.ui.RequestRoutingCoordinator.Outcome
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Where a request that is not a phone action goes (docs/ENRUTAMIENTO-SEMANTICO.md): the automatic delivery decided by
+ * [ExternalDelivery], the destination card ([PanelDestinationChoice]) and its answers, the activity's record of each
+ * attempt ([RoutedRequests]), the ChatGPT launch, the agent's send and the follow-ups about the latest routed request
+ * («¿ya respondió?», «eso era para ChatGPT»).
+ *
+ * Moved out of [MainViewModel] as a unit: the record, the card and the send of one request were spread across a dozen
+ * of its methods. The view model keeps the turn ([RequestRoutingCoordinator]) and the panel's lifecycle; [Host] is
+ * the little it needs from them. Every write to the record names its attempt ([RouteRef]): a late report of an
+ * earlier attempt never moves a later one, and a request that may have left is never reopened as a card.
+ */
+internal class PanelExternalRouting(
+  private val app: Application,
+  private val scope: CoroutineScope,
+  private val session: FloatingSessionController,
+  private val floatingState: MutableStateFlow<FloatingAssistantState>,
+  private val choice: () -> PanelDestinationChoice,
+  private val routingSettings: com.example.data.AssistantRoutingSettings,
+  private val missed: MissedRequestsRecorder,
+  private val panelLocal: PanelLocalAnswers,
+  private val learnedPhrases: LearnedPhraseStore,
+  private val host: Host,
+) {
+  /** What the routing needs from the panel's request in progress; the view model answers. */
+  interface Host {
+    /** The request came from the local recognizer without Internet: nothing remote is tried. */
+    fun offline(): Boolean
+    fun needsInternet()
+    /** The request came from the local recognizer (its confidence rules apply to an automatic delivery). */
+    fun localTranscription(): Boolean
+    fun dictationActive(): Boolean
+    /** The request's audio stays for a later choice (the card may still send it to the agent). */
+    fun keepLocalAudio()
+    fun retainDecisionRequest(message: String)
+    fun clearResultCard()
+    /** «¿Por qué?»: a follow-up is not a new phone request, its trace ends here. */
+    fun clearTrace()
+    suspend fun dispatchToAgent(request: InstinctChatPanel.Request, onDispatched: () -> Unit): AgentDelivery?
+    suspend fun deliverInThread(text: String, threadTs: String): InstinctChatPanel.Handoff
+    /** Another app took the request: it is finished here. */
+    fun finishHandoff(onDispatched: () -> Unit)
+  }
+
+  private val routedRequests: RoutedRequests get() = RoutedRequests.of(app)
+  private val generation get() = session.generation
+
+  /** The request edited from the destination card, by the session that edits it: the next record continues it. */
+  private var editedRoute: Pair<Long, String>? = null
+
+  /** ChatGPT, the agent or the destination card: [ExternalDelivery] decides. */
+  suspend fun route(text: String, result: InterpretationResult.External, onDispatched: () -> Unit) {
+    ExternalDelivery.record(result)
+    if (host.offline()) { host.needsInternet(); return }
+    val decision = ExternalDelivery.decide(result, ExternalDelivery.Context(
+      allowsAuto = routingSettings::allowsAuto,
+      chatGptInstalled = { com.example.assist.ChatGptTextDispatcher.available(app) },
+      localTranscription = host.localTranscription(),
+      dictation = host.dictationActive(),
+    ))
+    when (decision) {
+      is ExternalDelivery.Decision.Deliver -> {
+        LocalCounters.add(LocalCounters.Key.ROUTE_AUTO)
+        val route = noteRoute(text, decision.destination, result.basis, RouteState.QUEUED)
+        deliver(text, decision.destination, onDispatched, route, retain = { error ->
+          offer(text, result, error = error, route = route)
+        })
+      }
+      is ExternalDelivery.Decision.Ask -> offer(text, result, reason = decision.reason)
+    }
+  }
+
+  /** Shows the destination card for [text]; [route] is the attempt that failed, when it never left the phone. */
+  fun offer(text: String, result: InterpretationResult.External, reason: String? = null, error: String? = null,
+    route: RouteRef? = null) {
+    if (host.offline()) { host.needsInternet(); return }
+    host.keepLocalAudio()
+    val remember = routingSettings.destinationPreferences.offer(text)
+    // Back to the card only while the request did not leave: a delivery that may have arrived is never reopened as one.
+    val id = route?.takeIf {
+      val entry = routedRequests.get(it.id)
+      (entry?.destination == Destination.CHATGPT && entry.state == RouteState.FAILED && entry.attempt == it.attempt) ||
+        routedRequests.update(it.id, RouteState.ASKING, attempt = it.attempt)
+    }?.id
+      ?: noteRoute(text, result.destination.takeIf { result.mode != DeliveryMode.CHOOSE }, result.basis, RouteState.ASKING).id
+    choice().show(text, result, reason ?: result.failure?.message, remember, id)
+    showDestination(null)
+    error?.let { floatingState.value = floatingState.value.copy(error = it) }
+  }
+
+  /**
+   * The activity's record of [text] going to [destination] ([RoutedRequests]): the whole request (1.85.0, never cut),
+   * whether a shared text went with it, and the request it edits when the person edited one on the destination card in
+   * this session. Returns its reference (first attempt).
+   */
+  private fun noteRoute(text: String, destination: Destination?, basis: DestinationBasis, state: RouteState,
+    parentId: String? = null): RouteRef {
+    val id = java.util.UUID.randomUUID().toString()
+    val agent = AgentIdentity.name(app)
+    val edited = editedRoute?.takeIf { it.first == generation }?.second
+    editedRoute = null
+    routedRequests.record(RoutedRequest.of(id, text, destination, basis, System.currentTimeMillis(), state,
+      why = RoutedRequest.why(basis, destination, agent), parentId = parentId ?: edited,
+      sharedContext = floatingState.value.sourceContext != null))
+    return RouteRef(id)
+  }
+
+  /** The discreet destination line of the pill (LOCAL, CHATGPT or the agent's name); null clears it. */
+  fun showDestination(destination: Destination?, local: Boolean = false) {
+    val label = when {
+      local -> DestinationStatus.LOCAL
+      destination == Destination.CHATGPT -> DestinationStatus.CHATGPT
+      destination == Destination.DOT -> AgentIdentity.name(app).uppercase()
+      else -> null
+    }
+    floatingState.value = floatingState.value.copy(destinationLabel = label)
+  }
+
+  /**
+   * The destination card goes away without a choice (1.85.0): its record ends with why ([PanelDestinationChoice.Drop]),
+   * so a dismissed card never stays «pendiente» in the activity. A request that already left is not touched.
+   */
+  fun dropCard(why: PanelDestinationChoice.Drop = PanelDestinationChoice.Drop.REPLACED) {
+    val dropped = choice().cancel() ?: return
+    dropped.routeId?.let { routedRequests.update(it, RouteState.CANCELLED, failure = why.note) }
+  }
+
+  /** Sends [text] to [destination] by the existing channels: the ChatGPT app, or the agent's outbox by Slack. */
+  private suspend fun deliver(text: String, destination: Destination, onDispatched: () -> Unit, route: RouteRef?,
+    retain: (String) -> Unit) {
+    missed.forgetMissed(text)
+    ActionRepeatMemory.markOther()
+    showDestination(destination)
+    when (destination) {
+      Destination.CHATGPT -> openChatGpt(text, onDispatched, route, retain)
+      Destination.DOT -> {
+        val generation = generation
+        val delivery = toAgent(route) { host.dispatchToAgent(InstinctChatPanel.Request.Text(text), onDispatched) }
+        route?.let { noteAgentDelivery(it, delivery) }
+        if (session.lifecycle.isCurrent(generation) && currentCoroutineContext().isActive) floatingState.value.error?.let(retain)
+      }
+    }
+  }
+
+  /**
+   * Runs one send to the agent for [route] (1.85.0): the outbox's id reaches the record as soon as the send is stored,
+   * from the transport's background scope ([com.example.phone.OutboxAcceptance]), so a pill that closed or a session
+   * that moved on still leaves the activity linked to the agent's follow-up. Only this attempt is touched.
+   */
+  private suspend fun <T> toAgent(route: RouteRef?, send: suspend () -> T): T {
+    route ?: return send()
+    val log = routedRequests
+    return withContext(com.example.phone.OutboxAcceptance { id ->
+      log.update(route.id, RouteState.QUEUED, dotRequestId = id, attempt = route.attempt)
+    }) { send() }
+  }
+
+  /**
+   * What the outbox said about a routed request's send, from the result returned to the code that sent it (never a
+   * shared «last delivery»): its id links the activity to the agent's follow-up. Null: nothing left the phone.
+   */
+  private fun noteAgentDelivery(route: RouteRef, delivery: AgentDelivery?) {
+    val id = route.id
+    val attempt = route.attempt
+    when (delivery) {
+      is AgentDelivery.Sent -> routedRequests.update(id, RouteState.DELIVERED, dotRequestId = delivery.requestId, attempt = attempt)
+      is AgentDelivery.Queued -> routedRequests.update(id, RouteState.QUEUED, dotRequestId = delivery.requestId, attempt = attempt)
+      is AgentDelivery.Failed -> routedRequests.update(id, RouteState.FAILED, failure = delivery.reason, attempt = attempt)
+      is AgentDelivery.NotConfigured -> routedRequests.update(id, RouteState.FAILED, failure = AgentDelivery.NOT_CONFIGURED,
+        attempt = attempt)
+      null -> routedRequests.update(id, RouteState.FAILED, failure = "No salió del teléfono.", attempt = attempt)
+    }
+  }
+
+  /** Hands the whole query to Android and records the launch result before closing the pill. */
+  private fun openChatGpt(text: String, onDispatched: () -> Unit, route: RouteRef?, retain: (String) -> Unit) {
+    if (host.offline()) { host.needsInternet(); return }
+    val query = floatingState.value.sourceContext?.query(text) ?: text
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = DestinationStatus.OPENING_CHATGPT)
+    val autoSend = com.example.assist.ChatGptSettings(app).autoSendText()
+    val began = System.nanoTime()
+    val launch = com.example.assist.ChatGptTextDispatcher.open(app, query, autoSend)
+    val failure = when (launch) {
+      com.example.assist.ChatGptDelivery.Launch.HANDED_OFF -> null
+      com.example.assist.ChatGptDelivery.Launch.NOT_INSTALLED -> DestinationStatus.CHATGPT_MISSING
+      com.example.assist.ChatGptDelivery.Launch.FAILED -> DestinationStatus.CHATGPT_FAILED
+    }
+    GeminiDiagnostics.observe("route.chatgpt_open", if (failure == null) HealthCode.HANDOFF else HealthCode.LIMITED,
+      (System.nanoTime() - began) / 1_000_000L)
+    if (failure == null) {
+      LocalCounters.add(LocalCounters.Key.CHATGPT_HANDED_OFF)
+      route?.let { routedRequests.update(it.id, RouteState.HANDED_OFF, attempt = it.attempt) }
+      host.finishHandoff(onDispatched)
+    } else {
+      LocalCounters.add(LocalCounters.Key.CHATGPT_FAILED)
+      route?.let { routedRequests.update(it.id, RouteState.FAILED, failure = failure, attempt = it.attempt) }
+      retain(failure)
+    }
+  }
+
+  /** The policy's answer about the latest routed request, read from the phone's own record (times in the phone's format). */
+  private fun decide(followUp: RouteFollowUp, context: RouteActivity.Effective?, latest: RouteActivity.Effective?,
+    thread: String?, agent: String): RouteFollowUpPolicy.Action {
+    val format = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+    return RouteFollowUpPolicy.decide(followUp, context?.entry, latest?.entry, thread, agent) {
+      format.format(java.util.Date(it))
+    }
+  }
+
+  /**
+   * «Decile también que revise las pruebas», «¿ya respondió?», «eso era para ChatGPT», «la próxima vez mandalo al
+   * Dot» (1.84.0, docs/ENRUTAMIENTO-SEMANTICO.md «Continuidad» and «Correcciones»): decided by [RouteFollowUpPolicy]
+   * over the phone's record of the latest routed request. Null when the turn is not one: it goes on as a new request.
+   * Nothing is resent silently and nothing is added to a provider's input.
+   */
+  suspend fun followUp(text: String, onDispatched: () -> Unit, chosen: ChosenDestination = ChosenDestination.AUTO): Outcome? {
+    val agent = AgentIdentity.name(app)
+    val followUp = RouteFollowUp.parse(text, agent) ?: return null
+    val context = routedRequests.context()?.let { RouteActivity.effective(app, it) }
+    val latest = routedRequests.latest()?.let { RouteActivity.effective(app, it) }
+    // A bare destination with nothing routed before is not a correction: the turn goes on (it may be a new request).
+    if (latest == null && (followUp is RouteFollowUp.Continue)) return null
+    val action = decide(followUp, context, latest, context?.thread, agent)
+    host.clearTrace()
+    // Chosen for Insto (1.85.0): a follow-up may answer on the phone, never send anything out.
+    if (chosen == ChosenDestination.INSTO && (action is RouteFollowUpPolicy.Action.Deliver ||
+        action is RouteFollowUpPolicy.Action.ContinueInThread || action is RouteFollowUpPolicy.Action.Confirm)) {
+      host.retainDecisionRequest(ChosenDestination.INSTO_ONLY)
+      return Outcome.Handled
+    }
+    when (action) {
+      RouteFollowUpPolicy.Action.Pass -> return null
+      is RouteFollowUpPolicy.Action.Answer -> {
+        LocalCounters.add(LocalCounters.Key.ROUTE_FOLLOW_UP_ANSWERED)
+        panelLocal.routed(action.message, action.display)
+      }
+      // 1.85.0 (docs/APRENDIZAJE.md): saved through the learning coordinator, so it is checked against what was
+      // already taught and can be seen, edited and revoked in «Lo aprendido». Nothing is resent.
+      is RouteFollowUpPolicy.Action.Learn -> panelLocal.routed(learn(action))
+      RouteFollowUpPolicy.Action.Reinterpret -> correctInterpretation(onDispatched)
+      // 1.85.0: only the start of the request is left; it opens for the person to complete, nothing is sent.
+      is RouteFollowUpPolicy.Action.Rewrite -> {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = action.preview, transcript = null,
+          error = null, status = action.message)
+      }
+      is RouteFollowUpPolicy.Action.Confirm -> {
+        LocalCounters.add(LocalCounters.Key.ROUTE_DUPLICATE_AVOIDED)
+        offer(action.text, InterpretationResult.External(action.destination, DeliveryMode.CONFIRM, DestinationBasis.NONE),
+          reason = action.reason)
+      }
+      is RouteFollowUpPolicy.Action.Deliver -> {
+        LocalCounters.add(if (followUp is RouteFollowUp.Continue) LocalCounters.Key.ROUTE_CONTINUED
+          else LocalCounters.Key.ROUTE_POST_CORRECTION)
+        if (followUp is RouteFollowUp.Redirect && !followUp.repeat) {
+          routingSettings.destinationPreferences.noteCorrection(action.text, action.destination)
+          context?.entry?.destination?.takeIf { it != action.destination }?.let { missed.noteMisrouted(action.text, it) }
+        }
+        val route = noteRoute(action.text, action.destination, DestinationBasis.EXPLICIT, RouteState.QUEUED,
+          parentId = action.parentId)
+        host.clearResultCard()
+        deliver(action.text, action.destination, onDispatched, route) { error ->
+          offer(action.text, InterpretationResult.External.recognized(action.destination, DestinationBasis.EXPLICIT),
+            error = error, route = route)
+        }
+        action.note?.let { note -> android.widget.Toast.makeText(app, note, android.widget.Toast.LENGTH_LONG).show() }
+      }
+      is RouteFollowUpPolicy.Action.ContinueInThread -> {
+        LocalCounters.add(LocalCounters.Key.ROUTE_CONTINUED)
+        val route = noteRoute(action.text, Destination.DOT, DestinationBasis.EXPLICIT, RouteState.QUEUED,
+          parentId = action.parentId)
+        showDestination(Destination.DOT)
+        host.clearResultCard()
+        val handoff = toAgent(route) { host.deliverInThread(action.text, action.threadTs) }
+        noteAgentDelivery(route, handoff.delivery)
+        if (handoff.left) {
+          ActionRepeatMemory.markOther()
+          host.finishHandoff(onDispatched)
+        }
+      }
+    }
+    return Outcome.Handled
+  }
+
+  /** «La próxima vez mandalo al Dot»: saved by the learning coordinator off the main thread; returns what to show. */
+  private suspend fun learn(action: RouteFollowUpPolicy.Action.Learn): String {
+    val coordinator = RoutingLearningAccess.coordinator(app, learnedPhrases)
+    val target = LearningTarget.of(action.destination)
+    val scope = if (action.pattern) RoutingLearningCoordinator.Scope.STRUCTURE else RoutingLearningCoordinator.Scope.EXACT
+    return withContext(Dispatchers.IO) {
+      var outcome = coordinator.save(RoutingLearningCoordinator.Draft(action.text, target, scope = scope))
+      // A request with no general shape is kept as the exact phrase, saying so.
+      if (action.pattern && outcome is RoutingLearningCoordinator.Outcome.Failed &&
+        coordinator.preview(RoutingLearningCoordinator.Draft(action.text, target, scope = scope))
+          is RoutingLearningCoordinator.Preview.Invalid) {
+        outcome = coordinator.save(RoutingLearningCoordinator.Draft(action.text, target))
+        if (outcome is RoutingLearningCoordinator.Outcome.Saved)
+          return@withContext "Ese pedido no tiene una forma general que pueda guardar sin sus datos; guardé el pedido exacto. " +
+            outcome.message
+      }
+      when (outcome) {
+        is RoutingLearningCoordinator.Outcome.Saved -> {
+          LocalCounters.add(if (action.pattern) LocalCounters.Key.ROUTE_PATTERN_SAVED else LocalCounters.Key.ROUTE_LEARNED_SAVED)
+          outcome.message
+        }
+        is RoutingLearningCoordinator.Outcome.Failed -> outcome.message
+      }
+    }
+  }
+
+  /**
+   * A long press on the pill's destination tag (1.84.0): why the request went there, its state and how to correct it.
+   * Read from the phone's own record; nothing is sent.
+   */
+  fun explain() {
+    val label = floatingState.value.destinationLabel ?: return
+    if (label == DestinationStatus.LOCAL) {
+      panelLocal.routed("Se resolvió en el teléfono: es una orden que Insto ejecuta sin mandarla a ChatGPT ni al agente.")
+      return
+    }
+    val latest = routedRequests.latest()?.let { RouteActivity.effective(app, it) }
+    // Explain reads the latest entry alone: no thread is offered.
+    val action = decide(RouteFollowUp.Explain, latest, latest, null, AgentIdentity.name(app))
+    (action as? RouteFollowUpPolicy.Action.Answer)?.let { panelLocal.routed(it.message, it.display) }
+  }
+
+  /**
+   * «Corregir interpretación» (1.85.0, docs/APRENDIZAJE.md): opens the learning editor with the latest request Insto
+   * interpreted, from the pill's tag menu or by voice. Nothing runs or is resent; cancelling keeps the case for later.
+   */
+  fun correctInterpretation(onDispatched: () -> Unit = {}) {
+    scope.launch {
+      val latest = withContext(Dispatchers.IO) { RoutingLearningAccess.latest(app) }
+      if (latest == null) {
+        panelLocal.routed("No hay un pedido reciente para corregir. Podés enseñar uno desde Aprendizaje, en Insto Main.")
+        return@launch
+      }
+      val intent = RoutingLearningAccess.intent(app, latest, AgentIdentity.name(app))
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+      runCatching { app.startActivity(intent) }
+        .onSuccess { host.finishHandoff(onDispatched) }
+        .onFailure { panelLocal.routed("No pude abrir el editor. Corregilo desde Aprendizaje, en Insto Main.") }
+    }
+  }
+
+  /**
+   * «Corregir interpretación» on a log entry (1.85.0): the learning editor with the words that asked for that action,
+   * when the phone kept them ([com.example.phone.ActionTrace]). Nothing runs again.
+   */
+  fun correctRecentAction(id: String) {
+    scope.launch {
+      val found = withContext(Dispatchers.IO) {
+        val heard = runCatching { com.example.phone.ActionTrace.read(app, id)?.heard }.getOrNull()
+        val summary = runCatching { com.example.phone.PanelHistory.recent(app, 50).firstOrNull { it.id == id }?.summary }.getOrNull()
+        heard?.takeIf { it.isNotBlank() }?.let { it to summary }
+      }
+      if (found == null) {
+        android.widget.Toast.makeText(app, "No guardé las palabras de ese pedido. Enseñalo desde Aprendizaje.",
+          android.widget.Toast.LENGTH_LONG).show()
+        return@launch
+      }
+      runCatching {
+        app.startActivity(RoutingLearningAccess.intent(app, found.first, found.second, LearningTarget.INSTO,
+          review = true).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+      }
+    }
+  }
+
+  /** «Mandáselo al Dot», «preguntale a ChatGPT», «es una orden del teléfono», «no, dejalo», «mejor te explico». */
+  fun answerCard(reply: DestinationCues.Reply, onDispatched: () -> Unit) {
+    val choice = when (reply) {
+      DestinationCues.Reply.CHATGPT -> InstinctChoice.CHATGPT
+      DestinationCues.Reply.DOT -> InstinctChoice.TEXT
+      DestinationCues.Reply.CANCEL -> InstinctChoice.CANCEL
+      DestinationCues.Reply.EDIT, DestinationCues.Reply.PHONE -> InstinctChoice.EDIT
+      // A prohibition never chooses: nothing goes there and the card stays for another destination.
+      DestinationCues.Reply.NOT_CHATGPT, DestinationCues.Reply.NOT_DOT -> {
+        val name = if (reply == DestinationCues.Reply.NOT_CHATGPT) "ChatGPT" else AgentIdentity.name(app)
+        floatingState.value = floatingState.value.copy(error = null, status = "No se envía a $name. Elegí otro destino o cancelá.")
+        return
+      }
+    }
+    choose(choice, onDispatched, spoken = true, prompt = if (reply == DestinationCues.Reply.PHONE) MainViewModel.PHONE_ORDER_PROMPT else null)
+  }
+
+  /** The card's buttons: see [InstinctChoice]. */
+  fun choose(choice: InstinctChoice, onDispatched: () -> Unit) =
+    if (choice == InstinctChoice.PHONE) choose(InstinctChoice.EDIT, onDispatched, false, MainViewModel.PHONE_ORDER_PROMPT)
+    else choose(choice, onDispatched, false, null)
+
+  private fun choose(choice: InstinctChoice, onDispatched: () -> Unit, spoken: Boolean, prompt: String?) {
+    val destinations = this.choice()
+    val card = destinations.take(spoken) ?: return
+    val text = card.text
+    when (choice) {
+      InstinctChoice.EDIT -> {
+        // 1.85.0: the card's request ends as edited; the edited one, once it leaves, continues it (noteRoute).
+        card.routeId?.let { routedRequests.update(it, RouteState.CANCELLED, failure = MainViewModel.EDITED_NOTE) }
+        session.discardPending()
+        session.lifecycle.begin(SessionState.CAPTURING)
+        editedRoute = card.routeId?.let { generation to it }
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
+          status = prompt ?: "Corregí el pedido y envialo.")
+        return
+      }
+      InstinctChoice.CANCEL -> {
+        card.routeId?.let { routedRequests.update(it, RouteState.CANCELLED, failure = "Lo cancelaste en la tarjeta: no se envió nada.") }
+        session.discardPending()
+        session.lifecycle.transition(generation, SessionState.CANCELLED)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, transcript = null, error = null,
+          status = "Pedido cancelado. No se envió nada.")
+        return
+      }
+      else -> Unit
+    }
+    val destination = when (choice) {
+      InstinctChoice.CHATGPT -> Destination.CHATGPT
+      InstinctChoice.REMEMBER -> card.remember ?: return
+      else -> Destination.DOT
+    }
+    ExternalDelivery.chosen(card, destination)
+    // The record follows the person's choice: the destination and why (a correction is the person's own decision), as
+    // a new attempt (1.85.0): a late report of an earlier attempt never moves this one.
+    val route = card.routeId?.let { id ->
+      routedRequests.get(id)?.let { previous ->
+        val basis = if (previous.destination == destination) previous.basis else DestinationBasis.NONE
+        routedRequests.reattempt(id, destination, basis, RoutedRequest.why(basis, destination, AgentIdentity.name(app)))
+          ?.let { RouteRef(id, it) }
+      }
+    } ?: noteRoute(text, destination, DestinationBasis.NONE, RouteState.QUEUED)
+    if (choice == InstinctChoice.REMEMBER) {
+      if (routingSettings.destinationPreferences.remember(text, destination, System.currentTimeMillis()))
+        LocalCounters.add(LocalCounters.Key.ROUTE_LEARNED_SAVED)
+    } else if (card.suggested != destination) {
+      routingSettings.destinationPreferences.noteCorrection(text, destination)
+      // 1.85.0: the person corrected where it went; the case waits in «Aprendizaje» to be taught on purpose.
+      card.suggested?.let { missed.noteMisrouted(text, it) }
+    }
+    val generation = generation
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
+    session.job = scope.launch {
+      if (choice == InstinctChoice.AUDIO) {
+        val recording: RecordedAudio? = session.pendingAudio
+        if (recording == null) { destinations.missingAudio(card); return@launch }
+        session.pendingTranscript = null
+        missed.forgetMissed(text)
+        ActionRepeatMemory.markOther()
+        val delivery = toAgent(route) { host.dispatchToAgent(InstinctChatPanel.Request.Audio(recording), onDispatched) }
+        noteAgentDelivery(route, delivery)
+        if (session.lifecycle.isCurrent(generation) && isActive) floatingState.value.error?.let { destinations.retain(card, it) }
+        return@launch
+      }
+      deliver(text, destination, onDispatched, route) { error ->
+        if (session.lifecycle.isCurrent(generation)) destinations.retain(card, error)
+      }
+    }
+  }
+}

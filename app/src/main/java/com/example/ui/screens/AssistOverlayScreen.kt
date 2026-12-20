@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.filled.CropSquare
@@ -92,7 +93,6 @@ import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1327,7 +1327,7 @@ private val EDITORIAL_NARROW = 220.dp
  */
 @Composable
 private fun MusicChoiceRow() {
-  val pending by com.example.phone.MusicChoices.pending.collectAsState()
+  val pending by com.example.phone.MusicChoices.pending.collectAsStateWithLifecycle()
   val choice = pending ?: return
   val keyboard = LocalSoftwareKeyboardController.current
   LaunchedEffect(choice.id) { keyboard?.hide() }

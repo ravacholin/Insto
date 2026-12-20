@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
@@ -9,7 +10,6 @@ import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,10 +63,10 @@ internal fun SpotifySettingsSection() {
   val account = remember(context) { SpotifyAccount(context) }
   val diagnostics = remember(context) { SpotifyDiagnostics(context) }
   val scope = rememberCoroutineScope()
-  val login by SpotifyLogin.state.collectAsState()
-  val revision by SpotifyDiagnostics.changes.collectAsState()
-  val catalogRevision by MusicCatalogRefresh.changes.collectAsState()
-  val aliasRevision by MusicAliasStore.changes.collectAsState()
+  val login by SpotifyLogin.state.collectAsStateWithLifecycle()
+  val revision by SpotifyDiagnostics.changes.collectAsStateWithLifecycle()
+  val catalogRevision by MusicCatalogRefresh.changes.collectAsStateWithLifecycle()
+  val aliasRevision by MusicAliasStore.changes.collectAsStateWithLifecycle()
   var aliases by remember { mutableStateOf<List<MusicAlias>>(emptyList()) }
   LaunchedEffect(aliasRevision) {
     aliases = withContext(Dispatchers.IO) { runCatching { MusicAliasStore(context).read() }.getOrDefault(emptyList()) }

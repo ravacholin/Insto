@@ -175,10 +175,10 @@ class GeminiCoordinator(
     RequestSafetyPolicy.refusal(request.text)?.let { return it.asResult() }
     mixedRequest(request)?.let { return it }
     val canDeferToInstinct = canDeferToInstinct(request, local)
-    val indirectPhoneRequest = RequestSafetyPolicy.isIndirectPhoneRequest(request.text)
-    val steps = ConversationSession.splitSteps(request.text)
+    val indirectPhoneRequest = request.indirectPhoneRequest
+    val steps = request.steps
       .let { if (operationalContext != null) OperationalContext.withoutDiscourseLead(it) else it }
-    val explicitQuestion = '?' in request.text || '¿' in request.text || RequestSafetyPolicy.isGeneralRequest(request.text)
+    val explicitQuestion = '?' in request.text || '¿' in request.text || request.generalRequest
     if (request.draft == null && steps.size > 1 && !explicitQuestion) {
       steps.firstNotNullOfOrNull(RequestSafetyPolicy::refusal)?.let { return it.asResult() }
       parseWithShortcuts?.let { parse ->
@@ -231,12 +231,12 @@ class GeminiCoordinator(
           if (local.context.startsWith(ShortcutResolver.CONTEXT) || request.sourceContext == null || !router.isEnabled()) {
             // A date-bearing alarm needs the registry continuation's source-date guard.
             val datedAlarm = local.context == "alarm" && GeminiCoordinatorPatterns.r1
-              .containsMatchIn(PhoneCommandParser.normalize(request.text).replace("de la manana", ""))
+              .containsMatchIn(request.normalized.replace("de la manana", ""))
             return InterpretationResult.Clarification(local.prompt, if (datedAlarm) "intent:alarm" else local.context)
           }
         }
         // «Instinct, …»: the agent's legacy address, sent whole as it always was.
-        PhoneRoute.Instinct -> if (legacyAgentAddress.containsMatchIn(PhoneCommandParser.normalize(request.text)))
+        PhoneRoute.Instinct -> if (legacyAgentAddress.containsMatchIn(request.normalized))
           return InterpretationResult.External.recognized(Destination.DOT, DestinationBasis.EXPLICIT)
           // An unequivocal general request («¿cómo se prende la linterna?», «escribime un cuento…») needs no model.
           else if (PhoneCommandParser.isExplicitGeneralRequest(request.text) ||
@@ -520,7 +520,7 @@ class GeminiCoordinator(
     if (request.draft != null) return null
     // The step splitter only cuts before verbs the phone knows; «bajá el volumen y revisá mis correos» also splits
     // before a ChatGPT or Dot request.
-    val steps = ConversationSession.splitSteps(request.text).flatMap { step ->
+    val steps = request.steps.flatMap { step ->
       step.split(mixedBreak).map(String::trim).filter(String::isNotEmpty)
     }
     if (steps.size < 2) return null
@@ -539,7 +539,7 @@ class GeminiCoordinator(
    * one), no draft pending, not an indirect phone request («avisame en 10 minutos»).
    */
   private fun canGoExternal(request: InterpretationRequest, local: PhoneRoute, steps: List<String>): Boolean {
-    if (request.draft != null || local != PhoneRoute.Instinct || RequestSafetyPolicy.isIndirectPhoneRequest(request.text)) return false
+    if (request.draft != null || local != PhoneRoute.Instinct || request.indirectPhoneRequest) return false
     if (steps.size == 1) return true
     val parser = PhoneCommandParser { request.now }
     return steps.none { val route = parser.parse(it); route is PhoneRoute.Local || route is PhoneRoute.Clarify }
@@ -858,16 +858,13 @@ class GeminiCoordinator(
    */
   private fun clearlyExternal(request: InterpretationRequest, local: PhoneRoute, isSingleNewTurn: Boolean): Boolean =
     isSingleNewTurn && request.sourceContext == null && local == PhoneRoute.Instinct &&
-      !RequestSafetyPolicy.isIndirectPhoneRequest(request.text) &&
-      !RequestSafetyPolicy.hasJoinedActions(PhoneCommandParser.normalize(request.text)) &&
-      (RequestSafetyPolicy.isGeneralRequest(request.text) || DestinationCues.indirectQuestion(request.text) ||
+      !request.indirectPhoneRequest && !request.joinedActions &&
+      (request.generalRequest || DestinationCues.indirectQuestion(request.text) ||
         DestinationCues.futureTask(request.text))
 
   private fun canDeferToInstinct(request: InterpretationRequest, local: PhoneRoute): Boolean =
     request.draft == null && local == PhoneRoute.Instinct &&
-      RequestSafetyPolicy.isGeneralRequest(request.text) &&
-      !RequestSafetyPolicy.hasJoinedActions(PhoneCommandParser.normalize(request.text)) &&
-      ConversationSession.splitSteps(request.text).size == 1
+      request.generalRequest && !request.joinedActions && request.steps.size == 1
 
   private fun unavailableRoute(request: InterpretationRequest, local: PhoneRoute, kind: GeminiFailureKind, message: String) =
     unavailableRoute(request, local, InterpretationResult.Failure(kind, message))
