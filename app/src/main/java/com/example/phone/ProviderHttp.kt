@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Connection
+import okhttp3.Dns
 import okhttp3.EventListener
 import okhttp3.Interceptor
 import okhttp3.MediaType
@@ -150,6 +151,7 @@ internal object ProviderHttp {
   }
 
   private val client = OkHttpClient.Builder()
+    .dns(PreferIpv4Dns)
     .followRedirects(false)
     .followSslRedirects(false)
     .retryOnConnectionFailure(false)
@@ -374,5 +376,22 @@ internal fun InputStream.readBounded(limit: Int, tooLarge: () -> Exception): Byt
     if (count < 0) return output.toByteArray()
     if (output.size() + count > limit) throw tooLarge()
     output.write(buffer, 0, count)
+  }
+}
+
+/**
+ * IPv4 addresses first, then the rest, as the system returned them. OkHttp 4 tries a host's addresses one after
+ * another, each with the whole connect timeout, and the system lists IPv6 first: on a network whose IPv6 does not
+ * route (common on home and mobile networks), every request to a dual-stack host (Gemini, Groq, Slack, Spotify) waited
+ * out its budget on the IPv6 address and failed with a connect timeout, while the browser, which tries both at once,
+ * worked. Every client of the app derives from [ProviderHttp.sharedBase], so they all get this order. A network with
+ * only IPv6 (or NAT64) returns no IPv4 address and keeps its order.
+ */
+internal object PreferIpv4Dns : Dns {
+  override fun lookup(hostname: String): List<java.net.InetAddress> = order(Dns.SYSTEM.lookup(hostname))
+
+  fun order(addresses: List<java.net.InetAddress>): List<java.net.InetAddress> {
+    val (v4, other) = addresses.partition { it is java.net.Inet4Address }
+    return v4 + other
   }
 }
