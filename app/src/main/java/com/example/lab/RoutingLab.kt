@@ -120,6 +120,8 @@ class RoutingLab(
   private class Watch {
     var decision: SemanticDecision? = null
     var learned: String? = null
+    /** The specialized question sets asked ([com.example.phone.DecisionQuestionSet.version]), in order. */
+    val questions = java.util.Collections.synchronizedList(mutableListOf<String>())
   }
 
   suspend fun analyze(text: String, chosen: ChosenDestination = ChosenDestination.AUTO): Report = Simulation.run {
@@ -186,7 +188,9 @@ class RoutingLab(
         reason = "Hasta acá decide el teléfono. El paso siguiente consultaría a ${if (watch.decision == null) "Gemini Decisions" else
           "la extracción de parámetros"}: usá el análisis completo para verlo.")
     }
-    return interpreted(text, chosen, local, result, watch).let { it.copy(notes = it.notes + notes) }
+    val asked = watch.questions.toList().takeIf { it.isNotEmpty() }
+      ?.let { listOf("Preguntas especializadas a Decisions: ${it.joinToString(", ")}.") }.orEmpty()
+    return interpreted(text, chosen, local, result, watch).let { it.copy(notes = it.notes + notes + asked) }
   }
 
   /** The panel's coordinator ([SimulationReadings.coordinator]), watched: which reading answered, what Decisions said. */
@@ -195,6 +199,10 @@ class RoutingLab(
       override suspend fun classify(text: String): SemanticDecision = providers.classifier.classify(text).also { watch.decision = it }
       override suspend fun classify(request: InterpretationRequest): SemanticDecision =
         providers.classifier.classify(request).also { watch.decision = it }
+      // The specialized questions too (a refusal by wording, a reconsideration, an entity, a plan): without them the
+      // Lab showed as refused what the panel reviews with Decisions. Asked, never executed.
+      override suspend fun ask(set: com.example.phone.DecisionQuestionSet, input: String) =
+        providers.classifier.ask(set, input).also { watch.questions += set.version }
     }
     val taught = readings.taught
     val watched = SimulationReadings(
