@@ -27,7 +27,18 @@ data class SemanticDecision(
   val dimensions: DecisionDimensions? = null,
   /** The model that actually answered, when the client says it (not the configured one); null for tests and oracles. */
   val model: String? = null,
-)
+  /**
+   * The best other categories and their probabilities, highest first (at most five), for a reconsideration
+   * ([SemanticRecoveryCoordinator]). Empty for tests and oracles; the multidimensional answer reads its intents.
+   */
+  val alternatives: Map<String, Double> = emptyMap(),
+) {
+  /** [alternatives], or the multidimensional intents other than the chosen one. */
+  fun candidates(): Map<String, Double> = alternatives.ifEmpty {
+    dimensions?.intent?.filterKeys { it != choice && it != DecisionsDimensions.OTHER }?.entries
+      ?.sortedByDescending { it.value }?.take(5)?.associate { it.key to it.value } ?: emptyMap()
+  }
+}
 
 
 internal fun SemanticDecision.canonical(): SemanticDecision =

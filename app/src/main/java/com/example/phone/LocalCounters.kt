@@ -97,6 +97,9 @@ object LocalCounters {
     HYBRID_REFUSAL_CLEARED("hybrid.refusal_cleared", "Rechazos por la forma del pedido que Decisions despejó (con confirmación)"),
     HYBRID_REFUSAL_CONFIRMED("hybrid.refusal_confirmed", "Rechazos por la forma del pedido que Decisions confirmó"),
     HYBRID_DISCREPANCY("hybrid.discrepancy", "Discrepancias entre la lectura del teléfono y la de Decisions"),
+    HYBRID_RECONSIDERED("hybrid.reconsidered", "Reconsideraciones semánticas de una clasificación dudosa"),
+    HYBRID_RECONSIDERATION_IMPROVED("hybrid.reconsideration_improved", "Reconsideraciones que llegaron a una acción con certeza"),
+    HYBRID_ENTITY_RESOLVED("hybrid.entity_resolved", "Entidades elegidas por Decisions entre candidatos reales"),
     // 1.85.0 (docs/APRENDIZAJE.md): learning and correcting interpretations. Counts only, never the texts.
     LEARNING_SAVED("learning.saved", "Correcciones de interpretación guardadas desde Aprendizaje"),
     LEARNING_APPLIED("learning.applied", "Pedidos resueltos por una corrección guardada"),

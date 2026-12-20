@@ -48,6 +48,10 @@ class OperationalContext(
   @Synchronized fun record(command: PhoneCommand, result: PhoneActionResult) {
     val handedOff = result.outcome == PhoneActionOutcome.HANDOFF || result.outcome == PhoneActionOutcome.COMPLETED
     if (!handedOff || result.retainRequest || result.appOptions.isNotEmpty()) return
+    runCatching { PhoneCommandCodec.encode(command).getString("type") }.getOrNull()?.let { type ->
+      recent.addLast(Fact(type, (command as? PhoneCommand.OpenApp)?.name, clock()))
+      while (recent.size > MAX_FACTS) recent.removeFirst()
+    }
     when (command) {
       is PhoneCommand.OpenApp -> {
         // The package must have been resolved and launched: a name alone proves nothing.
@@ -66,6 +70,42 @@ class OperationalContext(
 
   @Synchronized fun clear() {
     mediaApp = null; lastApp = null; setAt = 0L; turns = 0
+    recent.clear()
+  }
+
+  /**
+   * A verified action of this process (docs/INTERPRETACION-HIBRIDA.md, «Contexto operativo»): its type and, for an app,
+   * its label; never the request's text. [at] is this context's clock; it expires with [ttlMillis].
+   */
+  data class Fact(val type: String, val app: String?, val at: Long, val provenance: String = VERIFIED)
+
+  private val recent = ArrayDeque<Fact>()
+
+  /** The verified actions still in force, newest last. */
+  @Synchronized fun facts(): List<Fact> {
+    val now = clock()
+    while (recent.isNotEmpty() && now - recent.first().at >= ttlMillis) recent.removeFirst()
+    return recent.toList()
+  }
+
+  /**
+   * The minimum a model needs to resolve a reference in [text] («apagala también», «otra vez», «el anterior»): the
+   * recent verified action types and the media app, only when the words refer to something not said. Null otherwise,
+   * so nothing is shared for a request that names everything.
+   */
+  fun evidenceFor(text: String): org.json.JSONObject? {
+    if (!referenceCue.containsMatchIn(PhoneCommandParser.normalize(text))) return null
+    val facts = facts()
+    val current = snapshot()
+    if (facts.isEmpty() && current == null) return null
+    val now = clock()
+    return org.json.JSONObject().apply {
+      if (facts.isNotEmpty()) put("acciones_recientes", org.json.JSONArray(facts.takeLast(3).map { fact ->
+        org.json.JSONObject().put("tipo", fact.type).put("hace_segundos", (now - fact.at) / 1000).apply { fact.app?.let { put("app", it) } }
+      }))
+      current?.mediaApp?.let { put("app_multimedia", it.label) }
+      current?.lastApp?.let { put("ultima_app", it.label) }
+    }
   }
 
   private fun set(media: MediaApp?, app: AppReference) {
@@ -131,6 +171,11 @@ class OperationalContext(
   companion object {
     const val TTL_MILLIS = 120_000L
     const val MAX_TURNS = 3
+    const val MAX_FACTS = 5
+    const val VERIFIED = "ejecución verificada"
+    /** Words that refer to something not said: enclitic pronouns on an order, «lo mismo», «otra vez», «el anterior»… */
+    private val referenceCue = Regex("\\b(?:[a-z]+(?:la|lo|las|los)|lo mismo|otra vez|de nuevo|tambien|el anterior|la anterior|" +
+      "el otro|la otra|eso|esa|ese)\\b")
     private val discourseOnly = Regex("^(?:y )?(?:ahora|ahora si|ahi|bueno|listo|dale)(?: ahora)?$")
 
     /** «Ahora, poné…»: a leading discourse marker split off by a comma is not a step of its own. */

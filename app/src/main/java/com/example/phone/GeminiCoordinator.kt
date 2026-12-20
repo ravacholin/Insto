@@ -74,6 +74,13 @@ class GeminiCoordinator(
    * the only classifier (tests, the lab, a classification the person set to the phone's rules).
    */
   private val directAlternative: () -> Boolean = { false },
+  /**
+   * Real candidates of a kind of entity ([SemanticEntityResolver]): installed apps today. Null: no semantic entity
+   * resolution (tests, the Lab); the executor keeps asking the person or saying nothing matched, as before.
+   */
+  private val entityCandidates: (suspend (SemanticEntityResolver.Kind) -> List<SemanticEntityResolver.Candidate>)? = null,
+  /** Semantic reconsiderations a request may make ([RecoveryBudget]); the Inteligente profile allows more. */
+  private val recoveryLimit: () -> Int = { 1 },
 ) {
   private val externalPolicy: ExternalRoutingPolicy = externalPolicy ?: ExternalRoutingPolicy(router.policy)
 
@@ -83,6 +90,7 @@ class GeminiCoordinator(
   private val providers = InterpretationProviders(router, extractor, verifier, fallback, breaker)
   private val validator = ProposalValidator(router)
   private val refusalReview = SemanticRefusalReview(providers, breaker)
+  private val recovery = SemanticRecoveryCoordinator(router, providers, breaker, operationalContext)
 
   /**
    * Whether [refusal], a reading of the wording only, is reviewed by Decisions before it is final
@@ -164,7 +172,9 @@ class GeminiCoordinator(
       // guard does not second-guess it. The executor still applies its permissions and confirmations.
       val taught = corrected(request, local)
       val result = taught ?: heldByCondition(request, SemanticCommandGuard.review(request,
-        withContext(fallbackTiming + config) { interpretUnchecked(request, local, stage) }))
+        withContext(fallbackTiming + config + (currentCoroutineContext()[RecoveryBudget] ?: RecoveryBudget(recoveryLimit()))) {
+          interpretUnchecked(request, local, stage)
+        })).let { resolveEntities(request, it) }
       currentCoroutineContext().ensureActive()
       fallbackTiming.millis?.let { GeminiDiagnostics.observe("ai.fallback", GeminiDiagnostics.resultCode(result), it) }
       onTerminal(result, (System.nanoTime() - began) / 1_000_000L)
@@ -272,7 +282,7 @@ class GeminiCoordinator(
         } else null
         var prefetched: Speculative? = null
         try {
-          val decision = try {
+          var decision = try {
             if (attempt == null) throw DecisionException("Decisions está temporalmente suspendido.",
               GeminiFailureKind.UNAVAILABLE, HealthCode.CIRCUIT_OPEN)
             providers.classify(request, attempt)
@@ -286,7 +296,14 @@ class GeminiCoordinator(
           val simpleTurn = isSingleNewTurn && request.sourceContext == null &&
             !RequestSafetyPolicy.fixedActionHasExtraParameters(request.text)
           var verifiedByGroq = false
-          when (router.policy.action(decision, simpleTurn, request.text)) {
+          var action = router.policy.action(decision, simpleTurn, request.text)
+          // The doubt is which phone action, not whether: read it again with a specialized question, once.
+          if (action == DecisionAction.RETAIN && !canDeferToInstinct)
+            recovery.reconsider(request, decision, local)?.let { reconsidered ->
+              decision = reconsidered
+              action = router.policy.action(reconsidered, simpleTurn, request.text)
+            }
+          when (action) {
             DecisionAction.RETAIN -> {
               if (router.policy.hasAffirmativeSafety(decision) && fallback != null && !canDeferToInstinct) {
                 return@withTimeoutOrNull interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative)
@@ -371,6 +388,47 @@ class GeminiCoordinator(
     } catch (_: Exception) {
       return validator.unavailableRoute(request, local, GeminiFailureKind.INVALID_RESPONSE,
         "La respuesta del intérprete fue inválida. Revisá el pedido y reintentá.")
+    }
+  }
+
+  /**
+   * An app the interpretation named but the phone cannot match exactly («abrí el guasap»): Decisions chooses among the
+   * installed apps closest to the name ([SemanticEntityResolver]). An exact local match only fixes the package; a model's
+   * near-certain choice becomes a plan the person confirms; anything else is left to the executor, which asks the
+   * person or says nothing matched, as before. Never for a taught association, a draft or offline.
+   */
+  private suspend fun resolveEntities(request: InterpretationRequest, result: InterpretationResult): InterpretationResult {
+    val provider = entityCandidates ?: return result
+    val command = when (result) {
+      is InterpretationResult.Direct -> result.command.takeUnless { result.learned }
+      is InterpretationResult.Plan -> result.commands.singleOrNull()
+      else -> null
+    } as? PhoneCommand.OpenApp ?: return result
+    if (command.packageName != null || request.draft != null || !router.isEnabled() || !online() ||
+      !com.example.ai.AiModelCenter.remoteAllowedNow()) return result
+    val apps = try { provider(SemanticEntityResolver.Kind.APP) } catch (error: CancellationException) { throw error }
+      catch (_: Exception) { return result }
+    val name = PhoneCommandParser.normalize(command.name)
+    // One app whose label is the name or contains it: the executor opens it without help.
+    if (apps.count { PhoneCommandParser.normalize(it.label).contains(name) } == 1) return result
+    val attempt = breaker.acquire() ?: return result
+    val resolution = try {
+      SemanticEntityResolver.resolve(SemanticEntityResolver.Kind.APP, command.name, apps, threshold = .95,
+        ask = { set, input -> providers.ask(set, input, attempt) })
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      breaker.abandon(attempt)
+      return result
+    }
+    breaker.abandon(attempt)
+    val selected = resolution as? SemanticEntityResolver.Resolution.Selected ?: return result
+    val resolved = command.copy(name = selected.candidate.label, packageName = selected.candidate.id)
+    if (selected.semantic) LocalCounters.add(LocalCounters.Key.HYBRID_ENTITY_RESOLVED)
+    return when (result) {
+      is InterpretationResult.Direct -> if (selected.semantic) InterpretationResult.Plan(listOf(resolved)) else result.copy(command = resolved)
+      is InterpretationResult.Plan -> result.copy(commands = listOf(resolved))
+      else -> result
     }
   }
 
