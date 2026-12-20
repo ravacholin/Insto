@@ -629,11 +629,11 @@ class LearnedPhraseStore internal constructor(
      */
     internal fun key(request: InterpretationRequest): String? {
       if (request.draft != null || request.sourceContext != null ||
-        ConversationSession.splitSteps(request.text).size != 1 ||
+        request.steps.size != 1 ||
         request.text.any { it == '?' || it == '¿' } ||
-        RequestSafetyPolicy.isGeneralRequest(request.text) ||
+        request.generalRequest ||
         RequestSafetyPolicy.rejection(request.text) != null) return null
-      return PhoneCommandParser.normalize(request.text).takeIf {
+      return request.normalized.takeIf {
         it.isNotBlank() && it.length <= 2000 &&
           !conditional.containsMatchIn(it) && !questionHead.containsMatchIn(it)
       }

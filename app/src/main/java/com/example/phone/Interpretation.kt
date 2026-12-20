@@ -15,6 +15,19 @@ data class InterpretationRequest(
   /** The correction lookup the panel already made for [text] in this turn ([ResolvedCorrection]); null: not made. */
   val resolvedCorrection: ResolvedCorrection? = null,
 ) {
+  /**
+   * One lexical reading of [text] shared by every stage of its interpretation (routing guards, the mixed-request check,
+   * the external gates): each was recomputed up to three times per request. Pure functions of [text], computed on first
+   * use; outside the data class's equality, so a [copy] starts with its own.
+   */
+  internal val normalized: String by lazy(LazyThreadSafetyMode.PUBLICATION) { PhoneCommandParser.normalize(text) }
+  internal val steps: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { ConversationSession.splitSteps(text) }
+  internal val generalRequest: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) { RequestSafetyPolicy.isGeneralRequest(text) }
+  internal val indirectPhoneRequest: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    RequestSafetyPolicy.isIndirectPhoneRequest(text)
+  }
+  internal val joinedActions: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) { RequestSafetyPolicy.hasJoinedActions(normalized) }
+
   /** Reference material is a separate data field, never appended to the executable turn. */
   fun modelInput(): String {
     if (draft == null && sourceContext == null) return text
