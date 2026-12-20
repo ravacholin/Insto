@@ -214,7 +214,9 @@ class GeminiDecisionsClient internal constructor(
     val safetyConfidence = number(safety, "confidence")
     require(abs(confidence - top) < .02 && abs(safetyConfidence - maxOf(unconditional, 1 - unconditional)) < .02)
     val runnerUp = values.filterKeys { it != choice }.values.maxOrNull() ?: 0.0
-    return SemanticDecision(choice, top, confidence, unconditional, safetyConfidence, runnerUp)
+    val alternatives = values.filterKeys { it != choice }.entries.sortedByDescending { it.value }.take(5)
+      .associate { it.key to it.value }
+    return SemanticDecision(choice, top, confidence, unconditional, safetyConfidence, runnerUp, alternatives = alternatives)
   }
 
   companion object {

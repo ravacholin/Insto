@@ -63,6 +63,13 @@ internal class PanelInterpreter(
     // Gemini off or without a key while classification is remote in this profile and Groq has its key: GPT-OSS 20B
     // interprets directly (docs/MODELOS-IA.md, «Independencia entre proveedores»). A classification set to the
     // phone's rules by hand is a choice, not an outage: then nothing changes.
+    // Installed apps as real candidates for an approximate name (docs/INTERPRETACION-HIBRIDA.md, «Entidades»): only
+    // their labels are sent; the package stays on the phone. Read where the executor reads them (the same query,
+    // without a hop to another thread): an app the phone already knows opens without waiting for anything.
+    entityCandidates = { kind ->
+      if (kind != com.example.phone.SemanticEntityResolver.Kind.APP) emptyList()
+      else com.example.phone.launcherApps(app).map { com.example.phone.SemanticEntityResolver.Candidate(it.packageName, it.label) }
+    },
     directAlternative = {
       !GeminiSettings(app).isEnabled() &&
         com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.CLASSIFICATION).remote &&

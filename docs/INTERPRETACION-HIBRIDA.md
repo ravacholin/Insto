@@ -143,6 +143,75 @@ Se envía sólo el texto del pedido: nada de contexto compartido, borradores ni 
 
 Costo: una solicitud de Decisions sólo para los pedidos que antes se rechazaban por la forma; ninguna para el resto.
 
+## Etapa 2: inteligencia ampliada
+
+### Causas y criterios de aceptación
+
+- **C3, entidades por nombre exacto.** Decisions elegía bien la acción («abrir una app») pero el nombre quedaba
+  tal como se dijo o se transcribió («guasap», «el feisbuk»). El ejecutor sólo encontraba coincidencias exactas o
+  contenidas y terminaba preguntando o diciendo que no había nada. Criterio: un nombre aproximado se resuelve entre
+  las apps **instaladas**; la IA elige un número de una lista corta, nunca un identificador; si duda, queda el flujo
+  anterior.
+- **C4, la duda entre acciones terminaba en «retener».** Cuando la clasificación era afirmativa pero repartía la
+  probabilidad entre dos acciones del teléfono, el pedido se retenía sin una segunda lectura. Criterio: una sola
+  reconsideración, con otra pregunta y con la evidencia del teléfono; nunca la misma consulta repetida, nunca para un
+  pedido sin seguridad afirmativa y nunca relajando un umbral.
+- **C5, el contexto operativo no tenía procedencia ni vencimiento.** Criterio: sólo hechos verificados, con hora y
+  procedencia, que vencen y se borran; a Decisions sólo llegan cuando el pedido se refiere a algo anterior («eso»,
+  «lo mismo», «otra vez»).
+
+### `SemanticEntityResolver` (`entity-1`)
+
+Un solo resolvedor para todos los tipos de entidad (`Kind`: apps, contactos, música, video, dispositivos, rutinas,
+calendario, alarmas, temporizadores, recordatorios y archivos). Primero busca una coincidencia exacta o por alias
+(sin red); si no hay, arma una lista corta (como mucho 12) por parecido de texto y le pregunta a Decisions cuál de las
+opciones numeradas nombra el pedido, con «ninguno» siempre disponible. Selecciona sólo con probabilidad y lectura
+explícita ≥ 0,95; con menos devuelve ambigüedad (para preguntarle a la persona) o nada. Una opción que no está en la
+lista se rechaza: la IA no puede inventar un identificador porque nunca los ve.
+
+Hoy está conectado para **apps** (`PanelInterpreter` entrega las apps del lanzador). Una app resuelta por la IA se
+devuelve como plan que la persona confirma, no como ejecución directa. Los demás tipos tienen el contrato listo pero
+no su fuente de candidatos: conectarlos es agregar el proveedor, sin tocar el resolvedor. Los accesos directos
+conservan su pedido clásico en `GeminiDecisionsClient.chooseShortcut` (mismo formato y umbral): moverlos al
+resolvedor sumaba unos 300 ms a la primera consulta en frío y rompía la prueba de presupuesto de tiempo.
+
+### `SemanticRecoveryCoordinator` (`reconsider-1`)
+
+Sólo cuando la política retiene una clasificación **afirmativa** que dudó entre al menos dos acciones del teléfono.
+Pregunta otra cosa: sólo entre las acciones dudadas (más «ninguna»), con la lectura de la gramática local y, si hay,
+el contexto operativo. El presupuesto (`RecoveryBudget`, 1 por pedido) viaja en el contexto de la corrutina, así que
+ningún camino puede encadenar reconsideraciones. El resultado pasa por la misma política: si vuelve a retener, queda
+la primera decisión. Comparte el circuito de Decisions y una falla deja todo como estaba.
+
+### Contexto operativo
+
+`OperationalContext` guarda hasta cinco hechos verificados recientes (tipo, app, hora, procedencia), que vencen con el
+mismo plazo del contexto y se borran con él. Una falla no se registra. Sólo se envían cuando el pedido tiene una
+referencia a algo anterior.
+
+### Música multimodal: investigado, no implementado
+
+Decision 2 recibe texto. No encontramos documentación de entrada de audio para el modelo de Decisions; sí para los
+modelos generativos de Gemini ([audio en la API de Gemini](https://ai.google.dev/gemini-api/docs/audio?lang=rest),
+[Firebase AI Logic](https://firebase.google.com/docs/ai-logic/analyze-audio?platform=android)). Mandar audio del
+pedido implicaría otro proveedor, más datos personales y otra latencia, sin una métrica que muestre que la
+transcripción es la causa de los errores de música. Queda para medir en el laboratorio antes de decidir.
+
+### Rollback de la Etapa 2
+
+Revertir el PR. Sin `entityCandidates` (pruebas y laboratorio) el coordinador se comporta como en la Etapa 1;
+`recoveryLimit = { 0 }` apaga la reconsideración sin revertir. Nada nuevo se persiste.
+
+### Pruebas de la Etapa 2
+
+- **Simuladas (JVM, bloqueantes):** `SemanticIntelligenceTest` (resolución exacta y por alias, lista corta, opciones
+  numeradas sin identificadores, respuesta forjada rechazada, duda, «ninguno», sin coincidencias, app aproximada en
+  el coordinador, app conocida sin consulta, falla sin cambios, reconsideración única, sin relajar umbrales, nunca
+  sin seguridad afirmativa ni sin presupuesto, contexto con evidencia, vencimiento y borrado, falla no registrada).
+- **Con proveedores reales:** no corridas. Falta medir `entity-1` sobre los nombres mal transcriptos del corpus y
+  `reconsider-1` sobre los pedidos retenidos.
+- **En un teléfono:** falta probar «abrí el guasap» por voz.
+
 ## Rollback
 
 Cada etapa es revertible por separado. En la Etapa 1, revertir el PR devuelve exactamente el comportamiento anterior;
