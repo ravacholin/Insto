@@ -668,6 +668,9 @@ distinto). Este PR se concentra en lo que seguía duplicado o acoplado.
 | Liberación de lo pendiente (accesibilidad) | Copiada con diferencias en `onInterrupt`, `onDestroy` y la pausa del Modo banco; `onInterrupt` dejaba el sondeo y su intento con el pedido anterior | `dropSendPoll`, `dropVolumeHold`, `dropFullscreenCheck`; el Modo banco conserva sus pasos |
 | Limpieza de capturas (`ScreenshotFiles`) | `CoroutineScope(Dispatchers.IO)` sin supervisor: una falla cancelaba toda expiración posterior | `BackgroundScope.scope` |
 | Flujos de proceso en Compose | 7 `collectAsState` sin ciclo de vida | `collectAsStateWithLifecycle` |
+| Servicio de accesibilidad | `PingAutoSendAccessibilityService`: 1.439 líneas con el envío automático de WhatsApp, la pill flotante, el volumen y el Modo banco | `WhatsAppAutoSender` (596: selectores, sondeos, confirmación, toques, PTT) y `FloatingPillOverlay` (388: vista y animación). El servicio queda en 552 y conserva el ciclo de vida, el Modo banco y la pausa |
+| Spotify | `SpotifyService` con autorización, dispositivos, reproducción y resolución de música en una clase | `SpotifySession` (pedido y token autorizado), `SpotifyPlayers` (dispositivos, arranque, verificación) y `SpotifyMusicResolver` (búsqueda, recuperación). `SpotifyAccount.kt` queda en 534 líneas con el diagnóstico y la ejecución |
+| `GeminiCoordinator` | 942 líneas: lectura local, llamadas a proveedores, validación y orquestación juntas | `LocalInterpretationStage` (lo que el teléfono resuelve solo), `InterpretationProviders` (Decisions con disyuntor y modo sombra, Groq, extracciones), `ProposalValidator` y `InterpretationRules`. El coordinador queda en 570 como orquestador: precedencia, especulación, presupuesto y guarda final |
 
 ### Arquitectura resultante del panel
 
@@ -679,13 +682,21 @@ MainViewModel ── coordinador de interfaz y del turno
   ├─ FloatingSessionController   generación, captura, audio retenido, job
   ├─ PanelCapture / PanelTranscription / VoiceRequestProcessor   micrófono → texto
   ├─ PanelDeliveryInput → RequestRoutingCoordinator   seguridad, rectificación, clasificación local
-  ├─ PanelInterpreter → GeminiCoordinator   aprendidas, contexto, Decisions 2, extracción, validación
+  ├─ PanelInterpreter → GeminiCoordinator   orquestador: precedencia, especulación, presupuesto, guarda
+  │      ├─ LocalInterpretationStage (nuevo)   rechazos, mixtos, planes locales, reglas, aprendidas, contexto
+  │      ├─ InterpretationProviders (nuevo)   Decisions 2 + disyuntor + sombra, Groq, extracciones
+  │      ├─ ProposalValidator / InterpretationRules (nuevos)   control de propuestas, reglas deterministas
   │      └─ InterpretationRequest   lectura léxica única del pedido
   ├─ ActionExecutionCoordinator → PhoneActionExecutor   ticket, reserva, resultado, historial
+  │      └─ SpotifyService → SpotifySession / SpotifyPlayers / SpotifyMusicResolver (nuevos)
   ├─ PanelConfirmations / PanelActionPrompts / PanelWorkflows   confirmaciones, permisos, secuencias
   ├─ PanelExternalRouting (nuevo)   ChatGPT, agente, tarjeta de destino, RoutedRequests, seguimientos
   │      └─ InstinctChatPanel → AgentTransport → DotOutbox   entrega durable
   └─ paneles locales (notas, recordatorios, Ahora, clima, feriados, contexto…)
+
+PingAutoSendAccessibilityService ── ciclo de vida, Modo banco, volumen
+  ├─ WhatsAppAutoSender (nuevo)   selectores, sondeos, confirmación del envío, PTT
+  └─ FloatingPillOverlay (nuevo)   pill flotante
 ```
 
 ### Medición (`PillPipelineBenchmarkTest`)
@@ -706,13 +717,13 @@ interpreta con el parser local y no pasa por `GeminiCoordinator`, así que no mi
 
 ### Pendiente (no hecho en este PR)
 
-- **Spotify.** `SpotifyAccount.kt` ya separa credenciales (`SpotifyTokens`), servicio (`SpotifyService`) y fachada.
-  Sacar la resolución de música y la gestión de dispositivos de `SpotifyService` exige exponer `Authorized` y el
-  presupuesto del pedido; se dejó para un PR propio con sus pruebas de recuperación.
+- **El turno dentro de `MainViewModel`.** `routeTurn` fija el orden de precedencia de cada pedido y lee y escribe
+  unas quince variables del turno (confirmación, reintento, audio retenido, traza…). Sacarlo hoy obliga a un `Host`
+  de más de 40 operaciones: mueve código sin desacoplarlo. El paso correcto es primero reunir ese estado en un objeto
+  del turno con una sola fuente de verdad y después extraer el enrutamiento; va en un PR propio porque toca todos
+  los flujos del panel.
 - **Omniremote, Instinct y el outbox.** Auditados sin cambios: sin hilos sueltos ni scopes sin supervisor; la
   idempotencia sigue en `InstinctExecutionJournal` y `DotOutbox`.
-- **Pill del servicio de accesibilidad.** La superposición (~300 líneas de vistas y animaciones) puede pasar a una
-  clase propia; no cambia la robustez y se dejó fuera para no mezclarla con los automatismos.
 - **Colectores de `floatingState` en `MainViewModel`.** Son tres (foco de audio, bloqueo del historial, propuestas en
   espera). Unirlos cambia el orden de despacho que comprueban pruebas existentes; queda para una medición propia.
 
@@ -724,3 +735,6 @@ interpreta con el parser local y no pasa por `GeminiCoordinator`, así que no mi
 - Envío automático de WhatsApp (texto y audio) y una interrupción de TalkBack durante el sondeo; Modo banco manual y
   automático con un envío armado.
 - Capturas compartidas con ChatGPT: el archivo desaparece del caché al vencer.
+- La pill flotante: aparecer, arrastrar, tocar para abrir el panel y desaparecer al entrar en Modo banco.
+- Spotify: «poné …» con el teléfono sin dispositivo activo (arranque y verificación) y un nombre mal transcripto
+  (recuperación).
