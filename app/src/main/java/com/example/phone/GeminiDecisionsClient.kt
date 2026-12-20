@@ -82,7 +82,27 @@ class GeminiDecisionsClient internal constructor(
    * model on the same endpoint and key would only repeat it. A valid answer is never asked again, whatever its
    * confidence: the thresholds decide what to do with it.
    */
-  private suspend fun ask(request: (String) -> JSONObject, parse: (JSONObject) -> Pair<SemanticDecision, List<String>>): DecisionsAnswer {
+  private suspend fun ask(request: (String) -> JSONObject, parse: (JSONObject) -> Pair<SemanticDecision, List<String>>): DecisionsAnswer =
+    send(request, parse).let { sent ->
+      DecisionsAnswer(sent.value.first, sent.model, sent.configured, sent.requested, sent.fallback, sent.requests, sent.millis,
+        notes = sent.value.second)
+    }
+
+  /**
+   * A specialized, versioned question set ([DecisionQuestionSet]) about one input, in one HTTP request, with the same
+   * models, budget, circuits and strict contract as the classification (docs/INTERPRETACION-HIBRIDA.md).
+   */
+  override suspend fun ask(set: DecisionQuestionSet, input: String): DecisionAnswers {
+    if (input.isBlank() || input.length > 16000) throw DecisionException("El pedido está vacío o es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
+    return GeminiDiagnostics.measure("ai.gemini") {
+      send({ set.request(input, it) }) { set.parse(it) }.let { it.value.copy(model = it.model) }
+    }
+  }
+
+  private class Sent<T>(val value: T, val model: String, val configured: String, val requested: List<String>,
+    val fallback: DecisionsFallbackReason?, val requests: Int, val millis: Long)
+
+  private suspend fun <T> send(request: (String) -> JSONObject, parse: (JSONObject) -> T): Sent<T> {
     val plan = pinned?.let(::listOf) ?: models?.invoke(com.example.ai.AiModelCenter.requestConfig()) ?: DecisionsModels.plan(mode())
     if (plan.isEmpty()) throw com.example.ai.AiModelCenter.disabled(com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.CLASSIFICATION))
     val budget = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, DecisionsModels.BUDGET_MILLIS) }
@@ -118,12 +138,12 @@ class GeminiDecisionsClient internal constructor(
           modelRejected = if (last) null else DecisionsModels::isModelRejection, modelRejectionNeedsDetail = true,
           // Each model has its own quota: one model's «cuota agotada» suspends that model, not the other.
           model = model)
-        val (decision, notes) = try { parse(JSONObject(body)) } catch (_: Exception) {
+        val value = try { parse(JSONObject(body)) } catch (_: Exception) {
           throw DecisionException("Respuesta inválida de Decisions. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
         }
         // A valid answer proves the model is served; an invalid one says nothing about the model's availability.
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Success)
-        return DecisionsAnswer(decision, model, plan.first(), requested.toList(), fallback, requests, elapsed(), notes = notes).also {
+        return Sent(value, model, plan.first(), requested.toList(), fallback, requests, elapsed()).also {
           GeminiDiagnostics.decisionsAnswered(model, it.millis, fallback)
           if (pinned == null) com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.CLASSIFICATION, model, it.millis, fallback?.label)
         }

@@ -79,9 +79,18 @@ class GeminiCoordinator(
 
   /** The stages: the phone's own reading, the provider calls, and the checks on what a provider proposed. */
   private val localStage = LocalInterpretationStage(router, operationalContext, parseWithShortcuts, { activeRules },
-    lookupLearnedPhrase, lookupLearnedPattern, lookupDestination)
+    lookupLearnedPhrase, lookupLearnedPattern, lookupDestination, ::reviewsRefusal)
   private val providers = InterpretationProviders(router, extractor, verifier, fallback, breaker)
   private val validator = ProposalValidator(router)
+  private val refusalReview = SemanticRefusalReview(providers, breaker)
+
+  /**
+   * Whether [refusal], a reading of the wording only, is reviewed by Decisions before it is final
+   * ([SemanticRefusalReview]): Decisions on and the request may leave the phone. The panel asks the same before its own
+   * early refusal, so both gates agree.
+   */
+  fun reviewsRefusal(refusal: RequestSafetyPolicy.Refusal): Boolean =
+    refusal.reviewable && router.isEnabled() && online() && com.example.ai.AiModelCenter.remoteAllowedNow()
 
   /** Without [localRules], the registry with the rules the person activated in the Centro de salud ([ActivatedRules]). */
   private val activeRules: List<LocalRules.Rule>
@@ -175,6 +184,7 @@ class GeminiCoordinator(
   ): InterpretationResult {
     val reading = localStage.read(request, local)
     reading.result?.let { return it }
+    reading.provisionalRefusal?.let { refusal -> return reviewRefusal(request, refusal) }
     val steps = reading.steps
     val directSequence = reading.directSequence
     val isSingleNewTurn = reading.isSingleNewTurn
@@ -361,6 +371,17 @@ class GeminiCoordinator(
     } catch (_: Exception) {
       return validator.unavailableRoute(request, local, GeminiFailureKind.INVALID_RESPONSE,
         "La respuesta del intérprete fue inválida. Revisá el pedido y reintentá.")
+    }
+  }
+
+  /** [SemanticRefusalReview] inside the request's own deadline: when it runs out, the refusal stands. */
+  private suspend fun reviewRefusal(request: InterpretationRequest, refusal: RequestSafetyPolicy.Refusal): InterpretationResult {
+    val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
+    return try {
+      withContext(deadline) { withTimeoutOrNull(deadline.remaining()) { refusalReview.review(request, refusal) } } ?: refusal.asResult()
+    } catch (_: TimeoutCancellationException) {
+      currentCoroutineContext().ensureActive()
+      refusal.asResult()
     }
   }
 

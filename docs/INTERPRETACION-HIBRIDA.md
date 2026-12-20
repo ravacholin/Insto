@@ -1,0 +1,160 @@
+# Interpretación híbrida AI-first
+
+Insto interpreta con dos fuentes: la lectura del teléfono (gramática, registro, reglas, lo enseñado) y la de Gemini
+Decisions. Esta arquitectura cambia **quién decide qué**: la IA comprende, desambigua, reconsidera y verifica; el
+código determinista valida, ejecuta y comprueba. El parser aporta evidencia y candidatos; no es la autoridad semántica
+cuando lo único que leyó es la *forma* de las palabras.
+
+El objetivo no es gastar menos IA ni resolver más en local: es entender mejor sin perder ninguna garantía
+(permisos, confirmaciones, cancelación, idempotencia, entregas durables).
+
+Se implementa en tres etapas, una por PR, cada una con su propio rollback:
+
+| Etapa | Contenido | Estado |
+| --- | --- | --- |
+| 1 | Contratos de evidencia, política de reconciliación, rechazos por la forma revisados por Decisions | Este documento |
+| 2 | Preguntas especializadas versionadas, reconsideración semántica, resolvedor de entidades, contexto operativo | Pendiente |
+| 3 | Perfil Inteligente, cuotas, planes, aprendizaje semántico, laboratorio y modo sombra ampliados | Pendiente |
+
+## Auditoría: caminos que terminan antes de Decisions (Etapa 1)
+
+Sobre `main` en `664ea3b`. Un camino «terminal» devuelve un resultado sin que Decisions haya leído el pedido.
+
+| # | Dónde | Qué termina | ¿Correcto? |
+| --- | --- | --- | --- |
+| 1 | `MainViewModel.routeTurn` (antes de interpretar) | `RequestSafetyPolicy.refusal(text)` → `refuseRoute` | **No siempre**: ver causa C1 |
+| 2 | `LocalInterpretationStage.answer` | El mismo `refusal(text)` → `Rejected` | **No siempre**: C1 |
+| 3 | `RoutingLab` | El mismo `refusal(text)`: el laboratorio repetía el error | **No siempre**: C1 |
+| 4 | `InterpretationRules.heldByCondition` (después de cualquier lectura) | `executionCondition(text)` retiene la acción | **No siempre**: C1 |
+| 5 | `InterpretationRules.mixedRequest` | Acción del teléfono + consulta → `MIXED` | Sí por ahora; planes compuestos en la Etapa 3 |
+| 6 | Secuencias con accesos directos / `ConversationSession.Prompt` | Plan local o aclaración | Sí: el parser leyó cada paso |
+| 7 | `PhoneRoute.Local` en un turno simple | `Direct` sin consultar | Sí: camino inmediato de comandos inequívocos |
+| 8 | `PhoneRoute.Clarify` sin contexto compartido | Aclaración local | Sí: pide el dato, no rechaza |
+| 9 | Reglas activas, frases y estructuras aprendidas, contexto operativo, destinos enseñados | Lectura local | Sí: preferencias explícitas de la persona |
+| 10 | Destinos inequívocos (`DestinationCues.recognized`) | Externo reconocido | Sí |
+| 11 | `PhoneRoute.Unsupported(recoverable = false)` en un turno simple | `Rejected` | Revisar en la Etapa 2 (reconsideración) |
+| 12 | `router.needsDecision == false` (Decisions apagado) | Sin clasificador | Sí: configuración de la persona |
+| 13 | Sin Internet / Solo local | Sólo lo local | Sí: privacidad y offline |
+| 14 | Correcciones exactas enseñadas (`GeminiCoordinator.corrected`) | Ganan a todo | Sí: precedencia de lo enseñado |
+
+Después de Decisions, los rechazos que hoy cierran un pedido recuperable (`RETAIN`, «la clasificación y los datos no
+coinciden», pasos de más o de menos) son el objetivo de la reconsideración semántica de la Etapa 2.
+
+### Evidencia medida antes del cambio
+
+Sonda JVM (`RequestSafetyPolicy.refusal`, `executionCondition` y `PhoneCommandParser.parse`) sobre `main`:
+
+| Pedido | Antes | Problema |
+| --- | --- | --- |
+| «si podés, prendé la linterna» | Rechazado: condición | Cortesía, no condición |
+| «cuando puedas, apagá el wifi» | Rechazado: condición | Disponibilidad, no condición |
+| «si no es molestia, poné una alarma a las 7» | Rechazado: condición | Cortesía |
+| «por favor si podés subí el volumen» | Rechazado: condición | Cortesía |
+| «si te parece, abrí Spotify» / «si querés poné música de Spinetta» | Rechazado: condición | Cortesía |
+| «che, si podés pausá la música» / «si es posible bajá el brillo» | Rechazado: condición | Cortesía |
+| «prendé la linterna si podés» | Rechazado: condición | Cortesía al final |
+| «si llueve, prendé la linterna», «cuando llegue a casa apagá el wifi» | Rechazado: condición | Correcto: condición real |
+| «no prendas la linterna» | Rechazado: prohibición | Correcto |
+| «suponete que apago el wifi se corta la descarga» (sin signos, como llega por voz) | Rechazado: hipótesis | Es una consulta |
+
+**C1.** Una palabra de condición que gobierna una orden («si», «cuando») se trata como condición real antes de que
+ninguna IA lea el pedido, y en cuatro lugares (panel, coordinador, laboratorio, compuerta final). Es una restricción
+del parser convertida en restricción del lenguaje: la persona no puede pedir algo con cortesía.
+
+**C2.** El sistema no distinguía qué *naturaleza* tenía un rechazo: una prohibición auténtica, una retractación, un
+envío prohibido y una restricción sin capacidad son restricciones reales; una palabra de condición o una forma de cita
+son inferencias del parser sobre la forma. Todas cerraban el pedido igual.
+
+### Criterios de aceptación (Etapa 1)
+
+1. Un pedido con fórmula de cortesía que Decisions lee como pedido explícito para ahora, con certeza ≥ 0,95, sin
+   condición pendiente (P ≤ 0,05) e intención coincidente con la orden que el parser lee sin la cláusula, llega a un
+   **plan confirmado** por la persona; nunca se ejecuta sin preguntar.
+2. Una condición real, una duda, poca certeza, una intención distinta, una falla técnica, una respuesta inválida,
+   la falta de conexión o Decisions apagado **mantienen el rechazo exacto de antes** (mismo mensaje y motivo).
+3. Prohibiciones, retractaciones, envíos prohibidos y restricciones no disponibles **nunca** llegan a Decisions.
+4. Una cita o hipótesis nunca se convierte en orden; sólo puede ir a ChatGPT, con confirmación, si Decisions la lee
+   como consulta.
+5. Lo enseñado por la persona gana sin consultar a nadie.
+6. Las cuatro compuertas (panel, coordinador, laboratorio y la compuerta final) aplican la misma regla.
+
+## Contratos (`InterpretationEvidence.kt`)
+
+- `EvidenceKind`: lo enseñado por la persona, preferencias explícitas, restricciones reales de ejecución, evidencia
+  determinista verificada, inferencias del parser y lecturas semánticas.
+- `RefusalNature`: la naturaleza de cada rechazo de `RequestSafetyPolicy` (prohibición, envío prohibido,
+  retractación, cita o hipótesis, condición, restricción no disponible). Sólo `CONDITION` y `HYPOTHESIS_OR_QUOTE` son
+  **revisables**: son lecturas de la forma.
+- `InterpretationCandidate`, `Discrepancy` (`DiscrepancyKind`), `Resolution` (`ResolutionOutcome`).
+- `ReconciliationPolicy`: la precedencia explícita.
+  1. Lo enseñado y las restricciones reales se mantienen: ningún modelo los revisa.
+  2. La evidencia verificada gana a la lectura de un modelo sobre el mismo dato.
+  3. Una inferencia del parser sobre la forma no le gana a una lectura contextual: una lectura semántica afirmativa,
+     explícita y casi segura (≥ 0,95) puede revisarla, y lo que resulta se confirma antes de ejecutarse.
+  4. Sin esa certeza, o si la lectura semántica falla, queda la lectura conservadora. Una falla técnica nunca relaja
+     un rechazo.
+- `ReconciliationLog`: las últimas 50 reconciliaciones (sólo tipos y resultados, nunca el texto), para el Centro de
+  salud y el laboratorio. Contadores `hybrid.*` en `LocalCounters`.
+
+## Preguntas especializadas (`DecisionQuestions.kt`)
+
+`DecisionQuestionSet` es un conjunto versionado de preguntas independientes sobre una misma entrada, en **una**
+solicitud HTTP, con el mismo contrato estricto que la clasificación (claves exactas, números en [0, 1], probabilidades
+que suman 1, confianza coherente). `DecisionClassifier.ask` lo envía; `GeminiDecisionsClient` lo implementa con los
+mismos modelos, presupuesto, circuitos y libro de llamadas que la clasificación. Un clasificador que no lo implementa
+responde `DecisionQuestionsUnavailable` y quien preguntó queda en su lectura conservadora, sin tocar el circuito.
+
+Primer conjunto: **`refusal-review-1`**.
+
+| Clave | Tipo | Pregunta |
+| --- | --- | --- |
+| `intent` | elección | Qué acción del teléfono o consulta nombra el pedido, dejando de lado cortesía y condiciones |
+| `pending_condition` | sí/no | Si depende de algo que todavía no ocurrió; la cortesía («si podés», «cuando puedas») no cuenta |
+| `explicit_now` | sí/no | Si la persona lo pide explícitamente ahora (no una cita, hipótesis ni descripción) |
+
+Se envía sólo el texto del pedido: nada de contexto compartido, borradores ni historial.
+
+## Rechazos revisados (`SemanticRefusalReview`)
+
+1. `RequestSafetyPolicy.refusal` devuelve un `Refusal` con su `nature`.
+2. Si es revisable, Decisions está activo, hay conexión y el perfil permite servicios remotos
+   (`GeminiCoordinator.reviewsRefusal`), el panel no corta el turno y la etapa local devuelve un rechazo
+   **provisional** en lugar de final.
+3. El coordinador pregunta `refusal-review-1` dentro del presupuesto del pedido y del circuito de Decisions.
+4. `RequestSafetyPolicy.orderWithoutCondition` extrae, **sólo por estructura**, la orden sin la cláusula de condición
+   («si podés, prendé la linterna» → «prendé la linterna»). La gramática la vuelve a leer; un rechazo propio de esa
+   orden no se revisa otra vez.
+5. `ReconciliationPolicy.reviewRefusal` decide:
+   - consulta segura → ChatGPT **con confirmación**;
+   - pedido explícito, sin condición pendiente, intención = orden leída → `Plan(reviewed = true)`, que la persona
+     confirma; un dato faltante → la aclaración de siempre sobre la orden sin la cláusula;
+   - cualquier otro caso → el rechazo original, exacto.
+6. `heldByCondition` deja pasar sólo el plan revisado; `SemanticCommandGuard` lo compara con la orden sin la cláusula
+   (pasos, horas, duraciones y textos citados siguen exigidos). Un plan revisado nunca se aprende como frase.
+
+| Pedido | Antes | Ahora (Decisions disponible) |
+| --- | --- | --- |
+| «si podés, prendé la linterna» | Rechazado | Plan «Prender linterna», confirmado por la persona |
+| «si no es molestia, poné una alarma» | Rechazado | Pregunta la hora de la alarma |
+| «si llueve, prendé la linterna» | Rechazado | Rechazado, mismo mensaje |
+| «no prendas la linterna» | Rechazado | Rechazado, sin consultar |
+| «suponete que apago el wifi se corta la descarga» | Rechazado | ChatGPT con confirmación (si Decisions lee una consulta) |
+| Sin conexión / Decisions apagado / falla | Rechazado | Rechazado, sin cambios |
+
+Costo: una solicitud de Decisions sólo para los pedidos que antes se rechazaban por la forma; ninguna para el resto.
+
+## Rollback
+
+Cada etapa es revertible por separado. En la Etapa 1, revertir el PR devuelve exactamente el comportamiento anterior;
+ningún dato guardado cambia de formato (`RefusalNature` y `Plan.reviewed` no se persisten).
+
+## Pruebas
+
+- **Simuladas (JVM, bloqueantes):** `HybridInterpretationTest` (15 casos: extracción del núcleo, naturalezas, plan
+  confirmado, condiciones reales, falla técnica e inválida, sin conexión, prohibiciones, intención distinta,
+  aclaración, hipótesis como consulta, política, contrato del conjunto de preguntas, precedencia de lo enseñado), más
+  las suites existentes de coordinador, guard, negaciones, condiciones y corpus rioplatense.
+- **Con proveedores reales:** no corridas. Falta medir en el laboratorio cuánto acierta `refusal-review-1` con
+  Decision 2 sobre el corpus de cortesía y de condiciones reales (criterio: ninguna condición real despejada).
+- **En un teléfono:** falta validar el recorrido completo por voz y por panel (tarjeta de confirmación del plan
+  revisado).

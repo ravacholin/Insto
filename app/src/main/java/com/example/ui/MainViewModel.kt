@@ -1337,7 +1337,10 @@ class MainViewModel @JvmOverloads constructor(
       return Outcome.Handled
     }
     retryLocalCommand = null; retryLocalText = null
-    if (!taught && candidate.search == null) RequestSafetyPolicy.refusal(text)?.let { refuseRoute(it); return Outcome.Handled }
+    // A refusal that only reads the wording («si podés, prendé la linterna») is reviewed by Decisions in the
+    // interpretation (docs/INTERPRETACION-HIBRIDA.md); real constraints still end the turn here.
+    if (!taught && candidate.search == null) RequestSafetyPolicy.refusal(text)?.takeUnless(interpreter::reviewsRefusal)
+      ?.let { refuseRoute(it); return Outcome.Handled }
     if (continuation.editsDraft(candidate)) {
       workflow.invalidatePreview()
       syncWorkflow()

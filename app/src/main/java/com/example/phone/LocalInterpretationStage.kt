@@ -19,6 +19,11 @@ internal class LocalInterpretationStage(
   private val lookupLearnedPhrase: suspend (InterpretationRequest) -> PhoneCommand?,
   private val lookupLearnedPattern: suspend (InterpretationRequest) -> PhrasePatterns.Match?,
   private val lookupDestination: suspend (InterpretationRequest) -> Destination?,
+  /**
+   * Whether a refusal that only reads the wording ([RefusalNature.reviewable]) waits for Decisions' review instead of
+   * ending here ([SemanticRefusalReview]). False offline, without Decisions, or for a draft.
+   */
+  private val reviewsRefusal: (RequestSafetyPolicy.Refusal) -> Boolean = { false },
 ) {
   /** What the provider stage needs from this reading when it did not answer by itself. */
   class Reading(
@@ -26,12 +31,19 @@ internal class LocalInterpretationStage(
     val steps: List<String>,
     val directSequence: Boolean,
     val isSingleNewTurn: Boolean,
+    /** A refusal of the wording that Decisions reviews before it is final; [result] is then null. */
+    val provisionalRefusal: RequestSafetyPolicy.Refusal? = null,
   )
 
   suspend fun read(request: InterpretationRequest, local: PhoneRoute): Reading {
     val steps = request.steps
       .let { if (operationalContext != null) OperationalContext.withoutDiscourseLead(it) else it }
     val isSingleNewTurn = request.draft == null && steps.size == 1
+    RequestSafetyPolicy.refusal(request.text)?.let { refusal ->
+      if (request.draft == null && reviewsRefusal(refusal))
+        return Reading(null, steps, directSequence = false, isSingleNewTurn, provisionalRefusal = refusal)
+      return Reading(refusal.asResult(), steps, directSequence = false, isSingleNewTurn)
+    }
     answer(request, local, steps)?.let { return Reading(it, steps, directSequence = false, isSingleNewTurn) }
     val directSequence = request.draft == null && steps.size in 2..10 && !explicitQuestion(request) &&
       steps.all { step -> directStep(request, step) }
@@ -52,7 +64,6 @@ internal class LocalInterpretationStage(
   }
 
   private suspend fun answer(request: InterpretationRequest, local: PhoneRoute, steps: List<String>): InterpretationResult? {
-    RequestSafetyPolicy.refusal(request.text)?.let { return it.asResult() }
     mixedRequest(request)?.let { return it }
     val canDeferToInstinct = canDeferToInstinct(request, local)
     val explicitQuestion = explicitQuestion(request)

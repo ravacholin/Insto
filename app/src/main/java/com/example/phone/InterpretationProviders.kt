@@ -54,6 +54,32 @@ internal class InterpretationProviders(
     }
   }
 
+  /**
+   * A specialized question set ([DecisionQuestionSet]) inside the same stage limit, circuit and AI ledger as the
+   * classification. A classifier that cannot ask it ([DecisionQuestionsUnavailable]) leaves the circuit untouched.
+   */
+  suspend fun ask(set: DecisionQuestionSet, input: String, attempt: CircuitAttempt): DecisionAnswers {
+    try {
+      val result = try {
+        timedStage(InterpretationStage.DECISIONS) { providerStage(4_000) {
+          com.example.ai.forAiFunction(com.example.ai.AiFunction.CLASSIFICATION) { router.ask(set, input) }
+        } }
+      } catch (_: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+      } ?: throw DecisionException("Decisions tardó demasiado. El pedido se conserva.", GeminiFailureKind.TIMEOUT)
+      breaker.complete(attempt, null)
+      return result
+    } catch (unavailable: DecisionQuestionsUnavailable) {
+      throw unavailable
+    } catch (error: DecisionException) {
+      breaker.complete(attempt, error.kind, error.retryAfterMillis)
+      throw error
+    } finally {
+      breaker.abandon(attempt)
+    }
+  }
+
   suspend fun verify(request: InterpretationRequest, choice: String): VerificationResult {
     val provider = verifier ?: return VerificationResult.Failed(InterpretationResult.Failure(GeminiFailureKind.AUTH,
       "Configurá tu clave de Groq. El pedido se conserva.", HealthCode.CREDENTIAL_MISSING.name))

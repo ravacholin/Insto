@@ -92,6 +92,11 @@ object LocalCounters {
     ROUTE_PATTERN_SAVED("route.pattern_saved", "Patrones de destino guardados con autorización"),
     ROUTE_SPECULATION_SKIPPED("route.speculation_skipped", "Extracciones especulativas evitadas en pedidos claramente externos"),
     ROUTE_ALTERNATIVE_DIRECT("route.alternative_direct", "Pedidos interpretados por Groq sin Gemini disponible"),
+    // Hybrid interpretation (docs/INTERPRETACION-HIBRIDA.md): readings of the wording that Decisions reviewed. Counts only.
+    HYBRID_REFUSAL_REVIEWED("hybrid.refusal_reviewed", "Rechazos por la forma del pedido revisados por Decisions"),
+    HYBRID_REFUSAL_CLEARED("hybrid.refusal_cleared", "Rechazos por la forma del pedido que Decisions despejó (con confirmación)"),
+    HYBRID_REFUSAL_CONFIRMED("hybrid.refusal_confirmed", "Rechazos por la forma del pedido que Decisions confirmó"),
+    HYBRID_DISCREPANCY("hybrid.discrepancy", "Discrepancias entre la lectura del teléfono y la de Decisions"),
     // 1.85.0 (docs/APRENDIZAJE.md): learning and correcting interpretations. Counts only, never the texts.
     LEARNING_SAVED("learning.saved", "Correcciones de interpretación guardadas desde Aprendizaje"),
     LEARNING_APPLIED("learning.applied", "Pedidos resueltos por una corrección guardada"),

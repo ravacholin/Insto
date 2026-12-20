@@ -6,6 +6,13 @@ import kotlinx.coroutines.ensureActive
 fun interface DecisionClassifier {
   suspend fun classify(text: String): SemanticDecision
   suspend fun classify(request: InterpretationRequest): SemanticDecision = classify(request.modelInput())
+
+  /**
+   * A specialized question set about [input] ([DecisionQuestionSet]): the review of a refusal, a reconsideration, the
+   * choice of an entity. A classifier that cannot ask one says so with [DecisionQuestionsUnavailable]; the caller then
+   * keeps its conservative reading.
+   */
+  suspend fun ask(set: DecisionQuestionSet, input: String): DecisionAnswers = throw DecisionQuestionsUnavailable()
 }
 
 data class SemanticDecision(
@@ -41,6 +48,7 @@ class HybridPhoneRouter(
   fun needsDecision(text: String, local: PhoneRoute): Boolean = enabled() && local != PhoneRoute.Cancel && CapabilityHealthCommand.of((local as? PhoneRoute.Local)?.command) == null
   /** Older category names are read as the canonical one ([CapabilityCatalog.canonical]) before any check. */
   suspend fun classify(request: InterpretationRequest): SemanticDecision = classifier.classify(request).canonical()
+  suspend fun ask(set: DecisionQuestionSet, input: String): DecisionAnswers = classifier.ask(set, input)
   fun resolve(choice: String, text: String): PhoneRoute = registry.resolve(choice, text)
   fun hasIntent(choice: String): Boolean = choice in registry.choices && choice !in LocalIntentRegistry.fallbackIds
   fun recoverSearch(text: String): PhoneRoute.Local? {

@@ -153,9 +153,14 @@ object RequestSafetyPolicy {
     }
   }
 
-  /** A refusal of the request as written, with its typed reason. The message is what the user sees. */
-  data class Refusal(val message: String, val reason: RejectionReason) {
+  /**
+   * A refusal of the request as written, with its typed reason. The message is what the user sees. [nature] says what
+   * the phone's own reading found (docs/INTERPRETACION-HIBRIDA.md, «Rechazos»): only a [RefusalNature.reviewable] one
+   * is a reading of the wording that a semantic interpretation may still revise ([SemanticRefusalReview]).
+   */
+  data class Refusal(val message: String, val reason: RejectionReason, val nature: RefusalNature = RefusalNature.OTHER) {
     fun asResult(): InterpretationResult.Rejected = InterpretationResult.Rejected(message, reason)
+    val reviewable: Boolean get() = nature.reviewable
   }
 
   internal fun withoutArrivalWhen(canonical: String, text: String): String =
@@ -165,7 +170,7 @@ object RequestSafetyPolicy {
 
   fun refusal(text: String): Refusal? {
     // A forbidden delivery holds even when what follows is a question: «no le preguntes a ChatGPT qué es RAG».
-    if (DestinationCues.forbidsDelivery(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED)
+    if (DestinationCues.forbidsDelivery(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED, RefusalNature.DELIVERY_PROHIBITION)
     if (isExplicitQuery(text) || isQuestion(text)) return null
     // «Decime si va a llover» is an indirect question, not a condition on an action.
     if (WeatherIntentParser.isQuery(text)) return null
@@ -179,7 +184,8 @@ object RequestSafetyPolicy {
     if ((text.trimStart().firstOrNull() in listOf('"', '“', '«') ||
         // Rioplatense forms too: «suponete que…», «imaginate…», «supongamos…».
         hypotheticalHead.containsMatchIn(s)) && mentionsPhoneOrder(text))
-      return Refusal("El pedido parece una cita o una hipótesis. Indicá qué querés hacer ahora.", RejectionReason.UNSAFE_OR_HYPOTHETICAL)
+      return Refusal("El pedido parece una cita o una hipótesis. Indicá qué querés hacer ahora.", RejectionReason.UNSAFE_OR_HYPOTHETICAL,
+        RefusalNature.HYPOTHESIS_OR_QUOTE)
     commandProhibition(text)?.let { return it }
     // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
     // «No molestar hasta que llegue a casa» (1.48.0): only that exact form, with a known condition, is not refused.
@@ -197,7 +203,8 @@ object RequestSafetyPolicy {
       if (conditioned != conditionText || holdsPhoneOrder(conditioned)) return conditionRefusal
     }
     if (routeRestriction.containsMatchIn(s))
-      return Refusal("Esa restricción de ruta no está disponible. No se omitió ni se ejecutó el pedido.", RejectionReason.UNAVAILABLE)
+      return Refusal("Esa restricción de ruta no está disponible. No se omitió ni se ejecutó el pedido.", RejectionReason.UNAVAILABLE,
+        RefusalNature.UNSUPPORTED_RESTRICTION)
     return null
   }
 
@@ -229,7 +236,44 @@ object RequestSafetyPolicy {
 
   /** What the person reads: the concrete limitation, and that nothing ran. */
   private val conditionRefusal = Refusal("Todavía no puedo esperar a que se cumpla una condición para hacer una acción del teléfono. No se ejecutó nada; pedímela cuando quieras que la haga.",
-    RejectionReason.BLOCKING_CONDITION)
+    RejectionReason.BLOCKING_CONDITION, RefusalNature.CONDITION)
+
+  /**
+   * The order a conditioned request would give without its condition clause, in the person's own words: «si podés,
+   * prendé la linterna» → «prendé la linterna», «prendé la linterna si podés» → «prendé la linterna». Structure only: it
+   * never says whether the condition is real (a semantic reading decides that, [SemanticRefusalReview]), and null when
+   * the clauses cannot be told apart or more than one order would remain. The caller parses what it returns again.
+   */
+  fun orderWithoutCondition(text: String): String? {
+    if (conditionedSyntax(text) == null) return null
+    val raw = text.trim().split(Regex("\\s+")).filter(String::isNotBlank)
+    // One normalized form per written word, so a cut found in the syntax maps back to the words as written.
+    val folded = raw.map { PhoneCommandParser.normalize(it) }
+    val index = folded.indices.filter { folded[it].isNotBlank() }
+    val words = index.map { folded[it] }
+    fun written(from: Int, until: Int): String? =
+      raw.subList(index[from], if (until >= index.size) raw.size else index[until]).joinToString(" ")
+        .trim().trim(',', ';', '.', ' ').trim().takeIf(String::isNotBlank)
+    val leads = subordinateLeadWords.flatMap { lead ->
+      words.indices.filter { i -> i + lead.size <= words.size && words.subList(i, i + lead.size) == lead }.map { it to lead.size }
+    }.sortedBy { it.first }
+    val (at, size) = leads.singleOrNull() ?: return null
+    val before = words.subList(0, at)
+    // «Prendé la linterna si podés»: the order comes first and the condition closes it.
+    if (before.isNotEmpty() && ordersFrom(before, 0)) return written(0, at)?.takeIf { at > 0 }
+    // «(Che,) si podés(,) prendé la linterna»: the condition's own verb, then the order it governs.
+    val after = words.subList(at + size, words.size)
+    val start = (ownVerb(after) + 1 until after.size).firstOrNull { i ->
+      (i == 0 || after[i - 1] !in nounContext) && startsOrder(after.drop(i).joinToString(" ")) && isPhoneOrder(after.drop(i).joinToString(" "))
+    } ?: return null
+    if (before.any { it !in courtesyFillers }) return null
+    return written(at + size + start, words.size)
+  }
+
+  private val subordinateLeadWords = listOf("cuando", "si", "hasta que", "a menos que", "siempre que", "en caso de que",
+    "con tal de que", "salvo que", "salvo si", "excepto que", "excepto si", "a no ser que", "sin que", "apenas",
+    "en cuanto", "ni bien").map { it.split(' ') }
+  private val courtesyFillers = setOf("che", "dale", "bueno", "por", "favor", "eh", "y", "ah", "ok", "okey", "insto")
 
   // Intent versus language. Which words a request uses (a «cuando», a «si», a quote, a hypothesis) never decides by
   // itself: what is checked is whether a phone order is governed by them. A subordinate clause's own verb is part of
@@ -364,12 +408,12 @@ object RequestSafetyPolicy {
 
   /** Commands explicitly withdrawn or forbidden. Apply before a local action or an automatic delegation. */
   internal fun prohibitionRefusal(text: String): Refusal? =
-    if (DestinationCues.forbidsDelivery(text)) Refusal(PROHIBITED, RejectionReason.PROHIBITED)
+    if (DestinationCues.forbidsDelivery(text)) Refusal(PROHIBITED, RejectionReason.PROHIBITED, RefusalNature.DELIVERY_PROHIBITION)
     else if (isExplicitQuery(text) || isQuestion(text)) null else commandProhibition(text)
 
   private fun commandProhibition(text: String): Refusal? {
-    if (retracts(text)) return Refusal(RETRACTED, RejectionReason.CANCELLED)
-    if (onlyProhibits(text) || forbidsTheOrder(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED)
+    if (retracts(text)) return Refusal(RETRACTED, RejectionReason.CANCELLED, RefusalNature.RETRACTION)
+    if (onlyProhibits(text) || forbidsTheOrder(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED, RefusalNature.PROHIBITION)
     return null
   }
 
