@@ -66,8 +66,8 @@ class DecisionsPerformanceTest {
     assertEquals(1, variants.length())
     assertEquals(StructuredCommandClient.NARROWED_OUTPUT_TOKENS, config.getInt("maxOutputTokens"))
     assertEquals(StructuredCommandClient.OUTPUT_TOKENS, full.getJSONObject("generationConfig").getInt("maxOutputTokens"))
-    // More reasoning shares the output budget: it keeps the whole one.
-    assertEquals(StructuredCommandClient.OUTPUT_TOKENS, StructuredCommandClient.buildRequest("x", now, "high", "timer")
+    // More reasoning shares the output budget: it keeps the whole one, grown for the thinking (four times at high).
+    assertEquals(StructuredCommandClient.OUTPUT_TOKENS * 4, StructuredCommandClient.buildRequest("x", now, "high", "timer")
       .getJSONObject("generationConfig").getInt("maxOutputTokens"))
     // A smaller request, measured on the request itself (characters, not tokens).
     assertTrue("${narrowed.toString().length} vs ${full.toString().length}", narrowed.toString().length * 2 < full.toString().length)

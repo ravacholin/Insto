@@ -53,6 +53,12 @@ frases o completa de 300, reanudable), junto al modo sombra; el paquete `com.exa
 de aislamiento (`LabIsolationTest`). Ver
 [`releases/migracion-gemini-decision-2.md`](releases/migracion-gemini-decision-2.md).
 
+### Comparación de extracción (Helium y 3.5 Flash-Lite)
+
+Centro de salud → «Comparación de extracción»: las mismas 24 frases y el mismo contexto a Gemini 3.5 Flash-Lite y a
+Gemini Helium, cada uno solo y sin respaldo, con el cliente de extracción de producción. Mismas reglas de aislamiento
+(`LabIsolationTest` incluye su pantalla). Ver [`MODELOS-IA.md`](MODELOS-IA.md#comparar-helium-y-35-flash-lite).
+
 ### Casos de enrutamiento (1.85.0)
 
 El Laboratorio de enrutamiento (Ajustes → Agente → Enrutamiento automático, ver

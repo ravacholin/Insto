@@ -221,7 +221,11 @@ private fun FunctionDetails(
         selected = primary.reasoningFor(choice.reasoning) ?: primary.reasoning.first(),
         onSelect = { level -> onChoice(choice.copy(reasoning = level)) },
         label = { it.label },
-        description = { if (it == primary.defaultReasoning) "Recomendado: el más rápido" else null },
+        description = { when {
+          it == primary.defaultReasoning -> "Recomendado: el más rápido"
+          it == com.example.ai.AiReasoning.XHIGH -> "Más lento y con más tokens; en pedidos simples puede cortar la respuesta"
+          else -> null
+        } },
       )
     }
   }

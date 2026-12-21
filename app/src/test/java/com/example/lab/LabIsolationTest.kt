@@ -27,7 +27,7 @@ class LabIsolationTest {
     val root = main()
     val lab = File(root, "com/example/lab").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
     assertTrue("the lab package exists", lab.size >= 4)
-    val screens = listOf("LabSection.kt", "RoutingLabSection.kt", "ArchitectureLabSection.kt").map { File(root, "com/example/ui/screens/$it") }
+    val screens = listOf("LabSection.kt", "RoutingLabSection.kt", "ArchitectureLabSection.kt", "ExtractionLabSection.kt").map { File(root, "com/example/ui/screens/$it") }
     assertTrue(screens.all { it.isFile })
     // The shadow mode compares real requests: the same rules, it never executes, learns or reaches Instinct.
     val shadow = File(root, "com/example/shadow").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()

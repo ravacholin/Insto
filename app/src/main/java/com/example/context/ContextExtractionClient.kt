@@ -145,7 +145,8 @@ class ContextExtractionClient(
       return JSONObject()
         .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instructions(now, zone)))))
         .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-        .put("generationConfig", JSONObject().put("maxOutputTokens", 1024)
+        .put("generationConfig", JSONObject()
+          .put("maxOutputTokens", com.example.ai.AiReasoning.outputTokens(thinkingLevel, 1024))
           .put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
           .put("responseMimeType", "application/json").put("responseJsonSchema", schema()))
     }

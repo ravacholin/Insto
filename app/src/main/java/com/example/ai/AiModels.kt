@@ -23,11 +23,28 @@ enum class AiReasoning(val id: String, val label: String) {
   LOW("low", "Bajo"),
   MEDIUM("medium", "Medio"),
   HIGH("high", "Alto"),
-  /** Gemini 4 only. Google warns it can exhaust the output budget on simple prompts such as JSON extraction. */
+  /** Gemini Helium only. Google warns it can exhaust the output budget on simple prompts such as JSON extraction. */
   XHIGH("xhigh", "Muy alto");
 
+  /**
+   * The output budget of a request whose [base] was sized for the least reasoning: Gemini counts the thinking in the
+   * same `maxOutputTokens`, so a higher level gets room for it instead of an interrupted answer.
+   */
+  fun outputTokens(base: Int): Int = minOf(MAX_OUTPUT_TOKENS, when (this) {
+    MINIMAL, LOW -> base
+    MEDIUM -> base * 2
+    HIGH -> base * 4
+    XHIGH -> base * 8
+  })
+
   companion object {
+    /** The default output limit per request of the Gemini models in the catalog. */
+    const val MAX_OUTPUT_TOKENS = 65_536
+
     fun of(id: String?): AiReasoning? = entries.firstOrNull { it.id == id }
+
+    /** [base] for the wire level [thinkingLevel] (unknown: [base]). */
+    fun outputTokens(thinkingLevel: String?, base: Int): Int = of(thinkingLevel)?.outputTokens(base) ?: base
   }
 }
 
@@ -102,15 +119,17 @@ object AiModelCatalog {
   val FLASH_LITE_31 = AiModel("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite", AiProvider.GEMINI,
     setOf(AiFunction.EXTRACTION, AiFunction.COMPLEX, AiFunction.REWRITE, AiFunction.CONTEXT), gemini)
   /**
-   * Gemini 4 Hydrogen (stable, Gemini API free and paid tiers; verified 16/12/2026 on aistudio.google.com/docs/models,
-   * /docs/thinking and /docs/pricing). Reads text, images, audio, video and PDF; structured output. Thinking levels
-   * low, medium, high and xhigh: no minimal and no off, Google's default is high. Offered here at «Bajo» by default,
-   * the fastest it accepts. About five times the per-token price of 3.5 Flash-Lite on the paid tier, so it is never a
-   * recommended default until measured on Insto's requests: choose it in Personalizado.
+   * Gemini Helium (stable, Gemini API free and paid tiers; verified 21/12/2026 on aistudio.google.com/docs/models/
+   * gemini-helium, /docs/whats-new-gemini-helium, /docs/thinking and /docs/pricing). Google's successor of Gemini 4
+   * Hydrogen, which it replaces here ([RETIRED]). Reads text, images, audio, video and PDF; structured output. Thinking
+   * levels minimal, low, medium, high and xhigh; Google's default is high, so every request names its level
+   * explicitly. Offered at «Mínimo» by default, the fastest it accepts: Insto is interactive. Not a recommended
+   * default of any function until measured against 3.5 Flash-Lite (Laboratorio, «Comparación de extracción»).
    */
-  val HYDROGEN = AiModel("gemini-4-hydrogen", "Gemini 4 Hydrogen", AiProvider.GEMINI,
+  val HELIUM = AiModel("gemini-helium", "Gemini Helium", AiProvider.GEMINI,
     setOf(AiFunction.EXTRACTION, AiFunction.COMPLEX, AiFunction.REWRITE, AiFunction.CONTEXT),
-    listOf(AiReasoning.LOW, AiReasoning.MEDIUM, AiReasoning.HIGH, AiReasoning.XHIGH))
+    listOf(AiReasoning.MINIMAL, AiReasoning.LOW, AiReasoning.MEDIUM, AiReasoning.HIGH, AiReasoning.XHIGH),
+    defaultReasoning = AiReasoning.MINIMAL)
   val GPT_OSS_20B = AiModel("openai/gpt-oss-20b", "GPT-OSS 20B (Groq)", AiProvider.GROQ,
     setOf(AiFunction.VERIFICATION, AiFunction.ALTERNATIVE, AiFunction.REWRITE), gptOss)
   val GEMINI_TRANSCRIBE = AiModel("gemini-transcribe-1", "Gemini Transcribe 1", AiProvider.GEMINI,
@@ -127,10 +146,28 @@ object AiModelCatalog {
   val PHONE_RULES = AiModel("insto-local", "Reglas del teléfono", AiProvider.PHONE,
     setOf(AiFunction.CLASSIFICATION, AiFunction.ROUTING, AiFunction.EXTRACTION, AiFunction.COMPLEX))
 
-  val models: List<AiModel> = listOf(DECISION_2, DECISION_1, FLASH_LITE_35, FLASH_LITE_31, HYDROGEN, GPT_OSS_20B,
+  val models: List<AiModel> = listOf(DECISION_2, DECISION_1, FLASH_LITE_35, FLASH_LITE_31, HELIUM, GPT_OSS_20B,
     GEMINI_TRANSCRIBE, WHISPER_TURBO, WHISPER_V3, GEMINI_LIVE, VOSK, PHONE_RULES)
 
   fun model(id: String?): AiModel? = models.firstOrNull { it.id == id }
+
+  /**
+   * Models no request may name any more, by id, with the model that takes their place and the label they had. Read
+   * only to migrate a saved choice ([sanitize]: a configuration, a backup, an older version) and to name a retired
+   * model in history and diagnostics ([label]); [model] never returns one, so nothing plans or sends it.
+   */
+  data class Retired(val label: String, val replacement: AiModel)
+
+  val RETIRED: Map<String, Retired> = mapOf(
+    // Replaced by Helium on 21/12/2026: same functions, and every level Hydrogen accepted (low…xhigh) Helium accepts.
+    "gemini-4-hydrogen" to Retired("Gemini 4 Hydrogen", HELIUM),
+  )
+
+  /** [id], or the model that replaced it when it was retired: a saved choice survives the change of catalog. */
+  fun current(id: String?): String? = RETIRED[id]?.replacement?.id ?: id
+
+  /** What to show for a model id, also for a retired one that history or diagnostics still name. */
+  fun label(id: String?): String? = model(id)?.label ?: RETIRED[id]?.label ?: id
 
   /** The models a function may use, in the order the settings show them. */
   fun compatible(function: AiFunction): List<AiModel> = models.filter { function in it.functions }
@@ -164,8 +201,9 @@ object AiModelCatalog {
     val recommended = recommended(function)
     // No manual choice: the recommended one, fallback included.
     if (choice == null) return recommended
-    val primary = model(choice.primary)?.takeIf { function in it.functions } ?: checkNotNull(model(recommended.primary))
-    val fallback = model(choice.fallback)?.takeIf { it in fallbacks(function, primary) }
+    // A retired model becomes its replacement, keeping the fallback and the reasoning when the replacement accepts it.
+    val primary = model(current(choice.primary))?.takeIf { function in it.functions } ?: checkNotNull(model(recommended.primary))
+    val fallback = model(current(choice.fallback))?.takeIf { it in fallbacks(function, primary) }
     val enabled = choice.fallbackEnabled && fallback != null
     return AiFunctionChoice(primary.id, fallback?.id, enabled, primary.reasoningFor(choice.reasoning))
   }

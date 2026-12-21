@@ -47,11 +47,11 @@ class ProviderIndependenceTest {
     withContext(AiModelCenter.snapshot()) {
       // Ajustes changes the extraction model while the request runs: this request keeps the one it started with.
       AiModelCenter.publish(AiModelConfig().withChoice(AiFunction.EXTRACTION,
-        AiFunctionChoice(AiModelCatalog.HYDROGEN.id, null, false, AiReasoning.LOW)))
+        AiFunctionChoice(AiModelCatalog.HELIUM.id, null, false, AiReasoning.LOW)))
       assertEquals(AiModelCatalog.FLASH_LITE_35, AiModelCenter.requestPlan(AiFunction.EXTRACTION).primary)
     }
     // The next request uses the new one.
-    assertEquals(AiModelCatalog.HYDROGEN, AiModelCenter.requestPlan(AiFunction.EXTRACTION).primary)
+    assertEquals(AiModelCatalog.HELIUM, AiModelCenter.requestPlan(AiFunction.EXTRACTION).primary)
   }
 
   @Test fun soloLocalAppliesAtOnceEvenMidRequest() = runBlocking {

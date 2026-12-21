@@ -73,5 +73,5 @@ object AiProbe {
     append(". No se ejecutó ni envió nada.")
   }
 
-  fun modelLabel(id: String): String = AiModelCatalog.model(id)?.label ?: id
+  fun modelLabel(id: String): String = AiModelCatalog.label(id) ?: id
 }

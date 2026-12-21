@@ -60,10 +60,15 @@
   viaja en el respaldo y se conserva al actualizar: si habías elegido un motor de transcripción a mano, empezás en
   Personalizado. El selector «Modelo de Decisions» de Interpretación pasó a este centro. Ver
   [`docs/MODELOS-IA.md`](../MODELOS-IA.md).
-- **Gemini 4 Hydrogen en Modelos de IA:** `gemini-4-hydrogen` se puede elegir en Personalizado para extracción,
-  pedidos complejos, reescritura de dictados y contexto e imágenes, con sus niveles de razonamiento (bajo, medio,
-  alto y muy alto; no admite «mínimo»). No cambia ningún predeterminado. Ver
-  [`docs/MODELOS-IA.md`](../MODELOS-IA.md#gemini-4-hydrogen).
+- **Gemini Helium reemplaza a Gemini 4 Hydrogen en Modelos de IA:** `gemini-helium` (estable, plan gratuito) se puede
+  elegir en Personalizado para extracción, pedidos complejos, reescritura de dictados y contexto e imágenes, como
+  principal o como respaldo. Tiene cinco niveles de razonamiento (mínimo, bajo, medio, alto y muy alto) y empieza en
+  «Mínimo». El nivel se manda siempre, porque el de Google es «alto». Si tenías Hydrogen como principal o respaldo, pasa
+  solo a Helium con el mismo nivel, el mismo respaldo y el mismo perfil, también desde respaldos viejos. El historial
+  lo sigue nombrando como Hydrogen. Con más razonamiento, los pedidos a Gemini reservan más presupuesto de salida
+  para que la respuesta no se corte. Nuevo en Centro de salud: «Comparación de extracción», Helium contra 3.5 Flash-Lite
+  con las mismas 24 frases (latencia total, P50 y P95, precisión, respuestas válidas, errores y tokens). No cambia
+  ningún predeterminado. Ver [`docs/MODELOS-IA.md`](../MODELOS-IA.md#gemini-helium).
 - **Gemini Decision 2:** Decisions usa `gemini-decision-2` por defecto y guarda `gemini-decision-1` como respaldo de
   compatibilidad. El respaldo se usa solo cuando Google rechaza el modelo mismo, dentro de los mismos 4 s, y un modelo
   rechazado no se vuelve a pedir durante 10 minutos. Una respuesta válida sigue siendo un solo pedido. Los errores de

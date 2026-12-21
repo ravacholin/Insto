@@ -23,12 +23,12 @@ No aparecen en la pill ni en Inicio.
 | --- | --- | --- |
 | Clasificación de intenciones | Gemini Decision 2, Decision 1, reglas del teléfono | Decision 2 → Decision 1 |
 | Enrutamiento (Insto, ChatGPT o tu agente) | Usa la misma consulta que Clasificación | — |
-| Extracción de parámetros | Gemini 3.5 / 3.1 Flash-Lite, Gemini 4 Hydrogen, reglas del teléfono | 3.5 → 3.1, razonamiento mínimo |
+| Extracción de parámetros | Gemini 3.5 / 3.1 Flash-Lite, Gemini Helium, reglas del teléfono | 3.5 → 3.1, razonamiento mínimo |
 | Verificación semántica | GPT-OSS 20B (Groq) | GPT-OSS 20B, razonamiento bajo |
-| Pedidos complejos (varios pasos o borrador) | Gemini 3.5 / 3.1 Flash-Lite, Gemini 4 Hydrogen, reglas del teléfono | 3.5 → 3.1, razonamiento mínimo |
+| Pedidos complejos (varios pasos o borrador) | Gemini 3.5 / 3.1 Flash-Lite, Gemini Helium, reglas del teléfono | 3.5 → 3.1, razonamiento mínimo |
 | Interpretación alternativa | GPT-OSS 20B (Groq) | GPT-OSS 20B, razonamiento bajo |
-| Reescritura de dictados | Gemini 3.5 / 3.1 Flash-Lite, Gemini 4 Hydrogen, GPT-OSS 20B | 3.5 → GPT-OSS 20B |
-| Contexto e imágenes | Gemini 3.5 / 3.1 Flash-Lite, Gemini 4 Hydrogen | 3.5, sin respaldo |
+| Reescritura de dictados | Gemini 3.5 / 3.1 Flash-Lite, Gemini Helium, GPT-OSS 20B | 3.5 → GPT-OSS 20B |
+| Contexto e imágenes | Gemini 3.5 / 3.1 Flash-Lite, Gemini Helium | 3.5, sin respaldo |
 | Transcripción de archivos | Gemini Transcribe 1, Whisper Turbo / Large V3, Vosk | Transcribe 1 → Whisper Turbo |
 | Reconocimiento en directo | Gemini Transcribe Live 1 | Live 1 |
 | Reconocimiento offline | Vosk | Vosk |
@@ -40,30 +40,66 @@ Clasificación y enrutamiento son hoy **la misma llamada** a Decisions. Por eso 
 consulta que clasificación» en vez de un selector que no cambiaría nada. Separarlos es parte de la independencia de
 proveedores.
 
-## Gemini 4 Hydrogen
+## Gemini Helium
 
-Verificado el 16/12/2026 en la documentación oficial (aistudio.google.com/docs/models, /docs/models/gemini-4-hydrogen,
-/docs/thinking y /docs/pricing):
+Verificado el 21/12/2026 en la documentación oficial
+([modelo](https://aistudio.google.com/docs/models/gemini-helium),
+[novedades](https://aistudio.google.com/docs/whats-new-gemini-helium), /docs/thinking y /docs/pricing). Google lo
+presenta como el sucesor de Gemini 4 Hydrogen, y en Insto lo reemplaza.
 
-- **Id:** `gemini-4-hydrogen`, estable. No hay id de vista previa ni alias.
+- **Id:** `gemini-helium`, estable. No hay id de vista previa ni alias.
 - **Entrada:** texto, imágenes, video, audio y documentos (PDF, Office, OpenDocument). **Salida:** texto. Admite
-  salida estructurada y llamadas a funciones.
-- **Razonamiento:** `thinking_level` acepta `low`, `medium`, `high` y `xhigh`. El valor predeterminado de Google es
-  `high`. **No admite `minimal`** ni apagarlo. Google advierte que `xhigh` puede agotar `max_output_tokens` en pedidos
-  simples, como extraer JSON. Insto lo ofrece en «Bajo» por defecto, que es el más rápido que acepta. Si se elige
-  «Mínimo», se convierte en «Bajo», nunca en un valor que Google rechace.
-- **Costo:** está en el plan gratuito de la Gemini API, con límites que se ven en AI Studio. La documentación no
-  publica la tabla de RPM y RPD. En el plan pago cuesta USD 1,50 la entrada y USD 7,50 la salida por millón de tokens.
-  El razonamiento se cobra como salida. Es unas cinco veces más caro que 3.5 Flash-Lite (USD 0,30 y 2,50).
-- **Contexto:** 1.048.576 tokens. La salida máxima es de 65.536 tokens.
-- **En Insto:** se puede elegir en Personalizado para extracción, pedidos complejos, reescritura y contexto e
-  imágenes, como principal o como respaldo. **No es predeterminado:** Google lo describe para «coding and agentic
-  workflows», y la guía de modelos sigue proponiendo 3.5 Flash-Lite para procesar datos simples. No se cambia un
-  predeterminado sin medirlo con los pedidos de Insto (`PillPipelineBenchmarkTest` y el Laboratorio).
-- **Sin verificar con la API real:** las páginas de razonamiento muestran ejemplos con la Interactions API. Insto lo
-  llama por `generateContent`, con `thinkingConfig.thinkingLevel`, como a los Gemini 3. Hay que confirmarlo con
-  «Probar» y una clave real. Tampoco se midió si el presupuesto de salida de la extracción (2048 tokens) alcanza con
-  `high` o `xhigh`.
+  salida estructurada.
+- **Razonamiento:** acepta `minimal`, `low`, `medium`, `high` y `xhigh`. El valor predeterminado de Google es `high`,
+  así que **Insto manda siempre el nivel elegido** (`thinkingConfig.thinkingLevel`). El nivel inicial en Insto es
+  **«Mínimo»**, el más rápido. Google advierte que `xhigh` agrega latencia y tokens, y que en pedidos simples, como
+  extraer JSON, puede agotar `max_output_tokens`.
+- **Presupuesto de salida:** el razonamiento comparte el presupuesto de salida. Por eso cada pedido lo agranda según
+  el nivel (`AiReasoning.outputTokens`): igual en mínimo y bajo, ×2 en medio, ×4 en alto y ×8 en muy alto, con un
+  tope de 65.536. Vale para todos los modelos Gemini del catálogo, también para Flash-Lite cuando se elige un nivel alto.
+- **Muestreo:** Google pide no mandar `temperature`, `top_p` ni `top_k`. Los pedidos de Insto a Gemini no los mandan.
+- **Costo:** está en el plan gratuito de la Gemini API. Google no publica en esa página los límites por minuto. En el
+  plan pago cuesta USD 1,50 la entrada y USD 7,50 la salida por millón de tokens (el razonamiento se cobra como salida).
+- **Contexto:** 1.048.576 tokens; salida de hasta 65.536 por pedido.
+- **En Insto:** se puede elegir en Personalizado para extracción, pedidos complejos, reescritura y contexto e imágenes,
+  como principal o como respaldo. **No es predeterminado de ninguna función:** Automático, Inteligente y Rápido siguen
+  con 3.5 Flash-Lite hasta compararlo con los pedidos de Insto (ver «Comparar Helium y 3.5 Flash-Lite»).
+- **Resiliencia:** usa los mismos clientes que los demás modelos Gemini. Tiene los mismos plazos, presupuestos y
+  respaldos (`AiRecovery`). Su circuito de cuota es propio, por modelo y clave. Lo registran la bitácora de llamadas,
+  las estadísticas por función, el diagnóstico de disponibilidad y el Centro de salud.
+- **Sin verificar con la API real:** los ejemplos de Google usan la Interactions API (`thinking_level`). Insto lo
+  llama por `generateContent`, con `thinkingConfig.thinkingLevel`, igual que a los demás Gemini. Hay que confirmarlo
+  con «Probar» y una clave real.
+
+### Migración desde Gemini 4 Hydrogen
+
+`gemini-4-hydrogen` ya no está en el catálogo. Ningún plan lo puede elegir y ningún pedido nuevo lo nombra. Queda solo
+en `AiModelCatalog.RETIRED`, que dice qué modelo lo reemplaza y con qué nombre se mostraba:
+
+- **Configuraciones guardadas y respaldos:** `AiModelCatalog.sanitize` convierte Hydrogen en Helium, como principal y
+  como respaldo. Pasa al leer cualquier configuración: la de Ajustes, la de un respaldo restaurado o la de una versión
+  anterior. Se conservan el perfil, el respaldo, si estaba activado, la arquitectura de Decisions y las elecciones de las demás
+  funciones. El nivel de razonamiento se conserva, porque Helium acepta todos los que aceptaba Hydrogen (bajo, medio,
+  alto y muy alto). La próxima vez que se guarda, la configuración ya dice `gemini-helium`.
+- **Perfiles:** no cambian. Quien estaba en Automático sigue en Automático.
+- **Historial:** las estadísticas y diagnósticos que nombran `gemini-4-hydrogen` lo siguen mostrando como «Gemini 4
+  Hydrogen» (`AiModelCatalog.label`). No se borra ni se reescribe nada.
+
+### Comparar Helium y 3.5 Flash-Lite
+
+Centro de salud → **Comparación de extracción** (`lab/ExtractionModelComparison.kt`). Manda las mismas 24 frases de
+prueba de Insto, con resultados esperados fijos y el mismo contexto (fecha y hora fijas), a 3.5 Flash-Lite en
+razonamiento mínimo y a Helium en el nivel elegido. Usa el cliente de extracción de producción, con un solo modelo y
+sin respaldo para cada lado (`AiRequestConfig`). Lo hace solo después de un diálogo que dice cuántos pedidos manda
+(48) y que consumen cuota. Va a 15 pedidos por minuto y cede el paso a un pedido real en curso. Corre dentro de
+`Simulation`: no toca contadores, salud ni circuitos del panel. Informa, por modelo:
+
+- latencia total, P50 y P95;
+- precisión semántica (las órdenes esperadas, comparadas con `PhoneCommandCodec`);
+- respuestas estructuradas válidas, inválidas y errores;
+- pedidos HTTP y tokens que informó Google.
+
+No ejecuta, no envía ni guarda nada, y el informe no lleva ninguna frase tuya.
 
 ## Perfiles
 
@@ -279,6 +315,6 @@ y viaja en el respaldo; solo se guarda si no es la clásica. Ver
 
 - Medir con claves reales la latencia y el acierto de GPT-OSS 20B con el esquema reducido y el directo sin Gemini
   (Laboratorio, Comparación de proveedores), y si los presupuestos de tokens alcanzan con razonamiento Medio.
-- **Gemini 4 Hydrogen:** ya está en el catálogo (ver arriba). Falta confirmar la llamada con una clave real y medir
-  latencia y aciertos con los pedidos de Insto antes de decidir si pasa a ser el recomendado de alguna función.
+- **Gemini Helium:** ya está en el catálogo (ver arriba). Falta confirmar la llamada con una clave real y correr la
+  «Comparación de extracción» antes de decidir si pasa a ser el recomendado de alguna función.
 - Separar clasificación y enrutamiento en llamadas distintas solo si las mediciones de Decisions lo justifican.
