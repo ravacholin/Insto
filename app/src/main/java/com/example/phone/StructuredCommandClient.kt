@@ -210,7 +210,9 @@ Ahora: ${java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale
      */
     fun buildRequest(text: String, now: Calendar, thinkingLevel: String = "minimal", type: String? = null): JSONObject {
       val schema = type?.let { proposalSchema(setOf(it)) } ?: fullSchema
-      val budget = if (type != null && thinkingLevel == "minimal") NARROWED_OUTPUT_TOKENS else OUTPUT_TOKENS
+      // Thinking shares the output budget: more reasoning, more room ([com.example.ai.AiReasoning.outputTokens]).
+      val budget = if (type != null && thinkingLevel == "minimal") NARROWED_OUTPUT_TOKENS
+        else com.example.ai.AiReasoning.outputTokens(thinkingLevel, OUTPUT_TOKENS)
       return JSONObject()
         .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instructions(now)))))
         .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text)))))

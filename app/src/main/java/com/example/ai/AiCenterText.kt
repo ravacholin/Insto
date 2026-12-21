@@ -44,7 +44,7 @@ object AiCenterText {
   fun diagnostics(entry: AiFunctionStats.Entry?): String {
     if (entry == null || entry.calls == 0L) return "Todavía sin uso desde que se abrió Insto."
     val parts = mutableListOf<String>()
-    parts += "Último en responder: " + (AiModelCatalog.model(entry.lastModel)?.label ?: entry.lastModel ?: "ninguno")
+    parts += "Último en responder: " + (AiModelCatalog.label(entry.lastModel) ?: "ninguno")
     entry.meanMillis?.let { parts += "latencia media $it ms" }
     entry.successPercent?.let { parts += "éxito $it % de ${entry.calls}" }
     return parts.joinToString(" · ") + (entry.lastChange?.let { "\nÚltimo cambio de modelo: $it" } ?: "")

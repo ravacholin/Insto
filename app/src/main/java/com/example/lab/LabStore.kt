@@ -142,7 +142,7 @@ object LabRealProviders {
       com.example.phone.DecisionsDimensions.VERSION else "clásico"
 
   fun variantName(model: String, architecture: com.example.ai.DecisionsArchitecture): String =
-    "${com.example.ai.AiModelCatalog.model(model)?.label ?: model} · ${architecture.label.lowercase()}"
+    "${com.example.ai.AiModelCatalog.label(model) ?: model} · ${architecture.label.lowercase()}"
 
   /**
    * Decision 1 and Decision 2 classic and Decision 2 multidimensional, each pinned (no fallback between them), for
@@ -150,6 +150,42 @@ object LabRealProviders {
    * person authorized it in the dialog that shows [comparisonDisclosure].
    */
   fun decisionsModels(context: Context): List<DecisionsModelComparison.Model> = architectureModels(context, includeDecision1 = true)
+
+  /** The models «Comparación de extracción» asks, in order: today's recommended one and Helium. */
+  val EXTRACTION_MODELS = listOf(com.example.ai.AiModelCatalog.FLASH_LITE_35, com.example.ai.AiModelCatalog.HELIUM)
+
+  /** What «Comparación de extracción» sends, said before anything is sent. */
+  fun extractionDisclosure(helium: com.example.ai.AiReasoning, phrases: Int = ExtractionModelComparison.CORPUS.size): String =
+    "Se envían $phrases frases de prueba de Insto (no tus pedidos), con el mismo contexto, a " +
+      "${com.example.ai.AiModelCatalog.FLASH_LITE_35.label} (razonamiento mínimo) y a " +
+      "${com.example.ai.AiModelCatalog.HELIUM.label} (razonamiento ${helium.label.lowercase()}): " +
+      "${phrases * EXTRACTION_MODELS.size} pedidos a Gemini con tu clave, sin respaldo entre ellos, que pueden " +
+      "consumir cuota. Va a un ritmo de 15 pedidos por minuto. Solo extrae: no se ejecuta, no se envía ni se guarda nada."
+
+  /**
+   * The production extraction client ([StructuredCommandClient]) once per model, each pinned through the request's
+   * own configuration ([com.example.ai.AiRequestConfig]): the same plan, timeouts, circuits and parser as the panel,
+   * without a fallback between the two. 3.5 Flash-Lite at its recommended level, Helium at [helium].
+   */
+  fun extractionModels(context: Context, helium: com.example.ai.AiReasoning = com.example.ai.AiReasoning.MINIMAL):
+    List<ExtractionModelComparison.Model> {
+    val app = context.applicationContext
+    val client = StructuredCommandClient({ runCatching { GeminiSettings(app).readKey() }.getOrNull() })
+    return EXTRACTION_MODELS.map { model ->
+      val level = if (model == com.example.ai.AiModelCatalog.HELIUM) helium else com.example.ai.AiReasoning.MINIMAL
+      val config = pinnedExtraction(model, level)
+      ExtractionModelComparison.Model("${model.label} · ${level.label.lowercase()}") { request ->
+        kotlinx.coroutines.withContext(com.example.ai.AiRequestConfig(config)) { client.interpret(request) }
+      }
+    }
+  }
+
+  /** Extraction and complex requests on [model] alone, at [level]: what one side of the comparison asks. */
+  fun pinnedExtraction(model: com.example.ai.AiModel, level: com.example.ai.AiReasoning): com.example.ai.AiModelConfig {
+    val choice = com.example.ai.AiFunctionChoice(model.id, null, false, level)
+    return com.example.ai.AiModelConfig(com.example.ai.AiProfile.CUSTOM, mapOf(
+      com.example.ai.AiFunction.EXTRACTION to choice, com.example.ai.AiFunction.COMPLEX to choice), explicit = true)
+  }
 
 }
 

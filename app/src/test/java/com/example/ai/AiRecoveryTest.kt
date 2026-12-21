@@ -136,9 +136,9 @@ class AiRecoveryTest {
   }
 
   @Test fun theRewriteDoesNotRepeatACauseBothModelsShare() = runBlocking {
-    // Personalizado: Hydrogen then 3.5 Flash-Lite, both Gemini. A rejected key would fail the second too.
+    // Personalizado: Helium then 3.5 Flash-Lite, both Gemini. A rejected key would fail the second too.
     AiModelCenter.publish(AiModelConfig().withChoice(AiFunction.REWRITE,
-      AiFunctionChoice(AiModelCatalog.HYDROGEN.id, AiModelCatalog.FLASH_LITE_35.id, true, AiReasoning.LOW)))
+      AiFunctionChoice(AiModelCatalog.HELIUM.id, AiModelCatalog.FLASH_LITE_35.id, true, AiReasoning.LOW)))
     val http = FakeHttp { FakeHttp.Reply(403, "") }
     val outcome = DictationRewriter({ "key" }, { null }, http, null).rewrite("hola eh", "sacale las muletillas")
     assertTrue(outcome is DictationRewriter.Outcome.Failed)
@@ -147,9 +147,9 @@ class AiRecoveryTest {
 
   @Test fun theRewriteAsksTheSiblingWhenGoogleRejectsTheModel() = runBlocking {
     AiModelCenter.publish(AiModelConfig().withChoice(AiFunction.REWRITE,
-      AiFunctionChoice(AiModelCatalog.HYDROGEN.id, AiModelCatalog.FLASH_LITE_35.id, true, AiReasoning.LOW)))
+      AiFunctionChoice(AiModelCatalog.HELIUM.id, AiModelCatalog.FLASH_LITE_35.id, true, AiReasoning.LOW)))
     val http = FakeHttp { exchange ->
-      if (exchange.path.contains("hydrogen")) FakeHttp.Reply(404, "") else FakeHttp.Reply(200, gemini("hola"))
+      if (exchange.path.contains("helium")) FakeHttp.Reply(404, "") else FakeHttp.Reply(200, gemini("hola"))
     }
     val outcome = DictationRewriter({ "key" }, { null }, http, null).rewrite("hola eh", "sacale las muletillas")
     assertEquals("hola", (outcome as DictationRewriter.Outcome.Done).text)

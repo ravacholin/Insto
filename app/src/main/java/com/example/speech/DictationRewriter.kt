@@ -118,7 +118,8 @@ class DictationRewriter(
       .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
       .put("contents", JSONArray().put(JSONObject().put("role", "user")
         .put("parts", JSONArray().put(JSONObject().put("text", userContent(text, instruction))))))
-      .put("generationConfig", JSONObject().put("maxOutputTokens", 8192)
+      .put("generationConfig", JSONObject()
+        .put("maxOutputTokens", com.example.ai.AiReasoning.outputTokens(thinkingLevel, 8192))
         .put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel)))
 
     internal fun groqRequest(text: String, instruction: String, model: String = GROQ_MODEL, effort: String = "low"): JSONObject = JSONObject()
