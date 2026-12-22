@@ -232,9 +232,6 @@ object DotOutbox {
   const val REPLY_TTL = 24 * 60 * 60_000L
   private const val FILE = "dot-outbox.json"
   private const val DIR = "dot-outbox"
-  private const val JOB_ID = 7_316
-  /** 1.76.0: a late read of the agent's threads (one job, replaced by each send), run by the same service. */
-  internal const val INBOX_JOB_ID = 7_318
   private const val MAX_ITEMS = 100
   private const val CHANNEL_ID = "agent-outbox"
   private const val NOTIFICATION_ID = 7_317
@@ -519,10 +516,10 @@ object DotOutbox {
     }
   }
 
-  /** 1.76.0: one read of the inbox after [delayMillis], with a network, by JobScheduler: no service stays running. */
+  /** 1.76.0: one read of the inbox after [delayMillis], with a network: one job, replaced by each send; no service stays running. */
   fun scheduleInboxCheck(context: Context, delayMillis: Long) {
     val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-    val job = JobInfo.Builder(INBOX_JOB_ID, ComponentName(context, DotOutboxJobService::class.java))
+    val job = JobInfo.Builder(JobIds.OUTBOX_INBOX_CHECK, ComponentName(context, DotOutboxJobService::class.java))
       .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
       .setMinimumLatency(delayMillis.coerceAtLeast(0))
       .build()
@@ -532,9 +529,9 @@ object DotOutbox {
   /** «Pendientes 2 · el más viejo de las 10:31»: for the Centro de salud. Never content. */
   fun diagnosis(context: Context): Pair<Int, Long?> = pending(context).let { it.size to it.minOfOrNull(DotOutboxItem::createdAt) }
 
-  private fun scheduleJob(context: Context, delayMillis: Long) {
+  internal fun scheduleJob(context: Context, delayMillis: Long) {
     val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-    val job = JobInfo.Builder(JOB_ID, ComponentName(context, DotOutboxJobService::class.java))
+    val job = JobInfo.Builder(JobIds.OUTBOX, ComponentName(context, DotOutboxJobService::class.java))
       .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
       .setMinimumLatency(delayMillis.coerceAtLeast(0))
       .setBackoffCriteria(DotOutboxPolicy.BASE_BACKOFF, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
@@ -609,8 +606,8 @@ object DotOutboxRecovery {
 class DotOutboxJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
     // 1.76.0: the late read after a send (or after a restart): a sync, not critical. No key: a merged task would never
-    // finish this job.
-    if (params.jobId == DotOutbox.INBOX_JOB_ID) {
+    // finish this job. The doorbell's id is how an older version scheduled this read, if one outlived the update.
+    if (params.jobId == JobIds.OUTBOX_INBOX_CHECK || params.jobId == JobIds.DOORBELL_RING) {
       val submitted = com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC) {
         try { runCatching { DotSlackInbox.read(applicationContext) } } finally { jobFinished(params, false) }
       }

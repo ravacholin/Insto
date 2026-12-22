@@ -72,9 +72,6 @@ class InstinctDoorbellSettings(context: Context) {
  * log's transport with JobScheduler retries, and what a ring does: poll the mailbox, at once or as soon as it can.
  */
 object InstinctDoorbell {
-  private const val INFORM_JOB_ID = 7_319
-  private const val RING_JOB_ID = 7_318
-  private const val FOLLOW_UP_JOB_ID = 7_320
   private const val BACKOFF_MILLIS = 30_000L
   internal const val EXTRA_KIND = "kind"
   internal const val KIND_INFORM = "inform"
@@ -83,10 +80,8 @@ object InstinctDoorbell {
   internal const val KIND_FOLLOW_UP = "follow-up"
   /** 1.19.0: tells the sheet which orders of the doorbell were taken. */
   internal const val KIND_TAKE = "take"
-  private const val TAKE_JOB_ID = 7_322
   /** 1.19.0: drains the push inbox if the process died before dispatching it. */
   internal const val KIND_DRAIN = "drain"
-  private const val DRAIN_JOB_ID = 7_321
 
   internal var clock: () -> Long = { InstinctScheduler.wallClock() }
   /** The UnifiedPush connector: the official library (1.19.0). */
@@ -665,7 +660,11 @@ object InstinctDoorbell {
   }.getOrDefault(true)
 
   private fun jobId(kind: String) = when (kind) {
-    KIND_RING -> RING_JOB_ID; KIND_FOLLOW_UP -> FOLLOW_UP_JOB_ID; KIND_DRAIN -> DRAIN_JOB_ID; KIND_TAKE -> TAKE_JOB_ID; else -> INFORM_JOB_ID
+    KIND_RING -> JobIds.DOORBELL_RING
+    KIND_FOLLOW_UP -> JobIds.DOORBELL_FOLLOW_UP
+    KIND_DRAIN -> JobIds.DOORBELL_DRAIN
+    KIND_TAKE -> JobIds.DOORBELL_TAKE
+    else -> JobIds.DOORBELL_INFORM
   }
 
   private fun cancelJob(context: Context, kind: String) {

@@ -20,8 +20,6 @@ import org.json.JSONObject
 object InstinctCatalogPublisher {
   const val LAST_FILE = "instinct-catalog-last.json"
   const val ACTION = "catalogo"
-  // 7_321 is reserved for draining orders that arrived by push.
-  private const val JOB_ID = 7_323
   private const val BACKOFF_MILLIS = 30_000L
 
   internal var clock: () -> Long = { InstinctScheduler.wallClock() }
@@ -213,12 +211,12 @@ object InstinctCatalogPublisher {
 
   private fun scheduleJob(context: Context) {
     val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-    val job = JobInfo.Builder(JOB_ID, ComponentName(context, InstinctCatalogJobService::class.java))
+    val job = JobInfo.Builder(JobIds.CATALOG, ComponentName(context, InstinctCatalogJobService::class.java))
       .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
       .setBackoffCriteria(BACKOFF_MILLIS, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
       .build()
     synchronized(jobLock) {
-      if (running != null || scheduled && scheduler.getPendingJob(JOB_ID) != null) return
+      if (running != null || scheduled && scheduler.getPendingJob(JobIds.CATALOG) != null) return
       scheduled = scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
     }
   }

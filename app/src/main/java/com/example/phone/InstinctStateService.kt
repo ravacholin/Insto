@@ -137,7 +137,6 @@ class InstinctCalendarReader(context: Context) {
  */
 object InstinctStatePublisher {
   const val LAST_FILE = "instinct-state-last.json"
-  private const val JOB_ID = 7_316
   private const val AFTER_ORDER_DELAY_MILLIS = 1_500L
 
   enum class Outcome { PUBLISHED, UNCHANGED, NOT_CONFIGURED, DISABLED }
@@ -210,11 +209,12 @@ object InstinctStatePublisher {
     return "Estado para ${AgentIdentity.current}: último envío ${InstinctDeferral.clock(last.second, Calendar.getInstance())}."
   }
 
-  private fun scheduleHeartbeat(context: Context, on: Boolean) {
+  internal fun scheduleHeartbeat(context: Context, on: Boolean) {
     val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-    if (!on) { runCatching { scheduler.cancel(JOB_ID) }; return }
-    if (runCatching { scheduler.getPendingJob(JOB_ID) }.getOrNull() != null) return
-    val job = JobInfo.Builder(JOB_ID, ComponentName(context, InstinctStateJobService::class.java))
+    if (!on) { runCatching { scheduler.cancel(JobIds.STATE_HEARTBEAT) }; return }
+    // 1.87.0: only the heartbeat itself counts: an outbox job of an older version may still hold this id.
+    if (JobIds.pending(context, scheduler, JobIds.STATE_HEARTBEAT, InstinctStateJobService::class.java)) return
+    val job = JobInfo.Builder(JobIds.STATE_HEARTBEAT, ComponentName(context, InstinctStateJobService::class.java))
       .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
       .setPeriodic(InstinctState.HEARTBEAT_MILLIS)
       .build()

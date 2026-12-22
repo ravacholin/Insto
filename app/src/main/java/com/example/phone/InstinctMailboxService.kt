@@ -105,7 +105,6 @@ enum class MailboxPollOrigin(val counter: LocalCounters.Key) {
  * GET ordenes → verify each → mark the ids seen on disk → POST tomadas (every id read) → dispatch the valid ones.
  */
 object InstinctMailbox {
-  private const val JOB_ID = 7_317
   private const val STATUS_FILE = "instinct-mailbox-status.json"
   /** Immediate polls closer than this to the last one are skipped: the Apps Script quota is not spent on bursts. */
   private const val MIN_SPACING_MILLIS = 20_000L
@@ -148,7 +147,7 @@ object InstinctMailbox {
   }
 
   internal fun scheduled(context: Context): Boolean =
-    context.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID) != null
+    context.getSystemService(JobScheduler::class.java)?.getPendingJob(JobIds.MAILBOX) != null
 
   /**
    * At once, off the main thread, unless one ran in the last 20 seconds. Opening the panel does not poll while the
@@ -284,8 +283,8 @@ object InstinctMailbox {
 
   private fun scheduleJob(context: Context, delayMillis: Long?) {
     val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-    if (delayMillis == null) { runCatching { scheduler.cancel(JOB_ID) }; return }
-    val job = JobInfo.Builder(JOB_ID, ComponentName(context, InstinctMailboxJobService::class.java))
+    if (delayMillis == null) { runCatching { scheduler.cancel(JobIds.MAILBOX) }; return }
+    val job = JobInfo.Builder(JobIds.MAILBOX, ComponentName(context, InstinctMailboxJobService::class.java))
       .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
       .setMinimumLatency(delayMillis)
       .build()
