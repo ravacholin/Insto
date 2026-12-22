@@ -118,6 +118,15 @@ object ActionOutcomeRules {
   /** The level [PhoneActionExecutor] sets for [percent]: the same integer arithmetic. */
   fun volumeIndex(max: Int, percent: Int): Int = max * percent.coerceIn(0, 100) / 100
 
+  /**
+   * 1.90.0: the level «subí/bajá el volumen 10» leaves, from the current one. Android has few steps (often 15): the
+   * points are rounded to them and never to none, and the result stays between zero and the maximum.
+   */
+  fun relativeVolumeIndex(current: Int, max: Int, points: Int, up: Boolean): Int {
+    val steps = Math.round(max * points.coerceIn(1, 100) / 100f).coerceAtLeast(1)
+    return (if (up) current + steps else current - steps).coerceIn(0, max)
+  }
+
   private fun volume(command: PhoneCommand.Volume, before: DeviceReading?, after: DeviceReading?): Observation {
     val now = after?.volume ?: return Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
     val max = after.volumeMax ?: before?.volumeMax ?: return Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
@@ -139,7 +148,11 @@ object ActionOutcomeRules {
         val was = before?.volume ?: return Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
         val up = command.operation == VolumeOp.UP
         val edge = if (up) max else 0
+        val expected = if (command.points > 0) relativeVolumeIndex(was, max, command.points, up) else null
         when {
+          // The points said are checked as such: Android may stop halfway (the hearing-safety limit with headphones).
+          expected != null && now != expected && now != was -> Observation(OutcomeVerdict.NOT_ACHIEVED,
+            detail = "pedí $expected de $max y $where")
           if (up) now > was else now < was -> Observation(OutcomeVerdict.VERIFIED, ExecutionAttribution.CAUSED, where)
           now == was && was == edge -> Observation(OutcomeVerdict.VERIFIED, ExecutionAttribution.ALREADY,
             if (up) "ya estaba al máximo" else "ya estaba en cero")

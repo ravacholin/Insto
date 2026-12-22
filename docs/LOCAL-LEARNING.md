@@ -39,7 +39,7 @@ Las etapas 4 a 6 solo se consultan si el parser no resolvió el pedido ni pidió
 - Solo se aprenden alarmas sin días, fecha ni etiqueta, temporizadores sin etiqueta y volumen fijo. Mensajes, llamadas, archivos, calendario y demás acciones sensibles nunca se generalizan.
 - El texto literal necesita al menos dos palabras y una de contenido. No puede tener números, fechas, días, repeticiones, etiquetas ni unidades. Así se descartan «a las {hora}» o «tirame 2 alarmas para las {hora}».
 - No se generan expresiones regulares. Una estructura es prefijo literal + parámetro + sufijo literal, anclada en ambos extremos.
-- El parámetro debe tener exactamente la forma de su tipo. «… las 8 llamada gimnasio», «… las 8 todos los días», «… las 8 mañana» y «avisame en 10 minutos que salga» no coinciden y siguen el circuito normal.
+- El parámetro debe tener exactamente la forma de su tipo. «… las 8 llamada gimnasio», «… las 8 todos los días», «… las 8 mañana» y «avisame en 10 minutos que salga» no coinciden y siguen el circuito normal (la última la resuelve el catálogo desde 1.90.0).
 - Una hora ambigua no se adivina. Insto hace la pregunta habitual («¿De la mañana o de la tarde?») y la respuesta completa la alarma, como en una orden explícita.
 - Si dos estructuras dan lecturas distintas para el mismo pedido, por ejemplo «dejalo en 8» como hora y como porcentaje, Insto no ejecuta nada y pasa al circuito normal.
 - Las frases manuales y automáticas tienen prioridad, porque se consultan antes. Una frase manual nunca se reemplaza.

@@ -161,6 +161,8 @@ object DestinationCues {
     // «¿Cuándo vence mi próxima factura?»: a question about the person's own records outside the phone.
     if (personalQuestion.containsMatchIn(folded) && personalRecord.containsMatchIn(folded)) return Destination.DOT
     if (futureTask(text) && externalEvent.containsMatchIn(folded)) return Destination.DOT
+    // The person's own agenda, messages, notifications, alarms or contacts: Decisions reads it, never a local rule.
+    if (RequestSafetyPolicy.asksOwnPhoneData(text)) return null
     // The open-question filter already tells «¿cómo se prende la linterna?» from an order about the phone.
     if (OpenQuestionFilter.matches(text)) return Destination.CHATGPT
     if (OpenQuestionFilter.phoneDomain.containsMatchIn(folded)) return null

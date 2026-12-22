@@ -26,9 +26,11 @@ internal object LocalIntentPhrases {
     "torch_on" to listOf("linterna", "linterna encendida", "enciende la luz de la linterna", "poner la linterna"),
     "torch_off" to listOf("linterna apagada", "apaga la luz de la linterna", "quitar la linterna"),
     "volume_up" to listOf("más volumen", "volumen arriba", "subir el sonido", "subir el volumen multimedia", "un poquito más de sonido",
-      "subí un poco el volumen", "subí un poquito el volumen", "subí un poco el sonido"),
+      "subí un poco el volumen", "subí un poquito el volumen", "subí un poco el sonido",
+      "subí un toque el volumen", "subí un toquecito el volumen", "subí un toque el sonido"),
     "volume_down" to listOf("menos volumen", "volumen abajo", "bajar el sonido", "bajar el volumen multimedia", "un poquito menos de sonido", "bajá un poquito el sonido",
-      "bajá un poco el volumen", "bajá un poquito el volumen", "bajá un poco el sonido"),
+      "bajá un poco el volumen", "bajá un poquito el volumen", "bajá un poco el sonido",
+      "bajá un toque el volumen", "bajá un toquecito el volumen", "bajá un toque el sonido"),
     "settings_wifi" to settings("wifi") + listOf("conectar el wifi", "mostrame la configuración del wifi"),
     "settings_bluetooth" to settings("bluetooth") + listOf("conectar el bluetooth"),
     "settings_internet" to settings("internet") + listOf("ajustes de red", "abrir ajustes de red"),
@@ -37,7 +39,8 @@ internal object LocalIntentPhrases {
       "silenciar teléfono", "silenciar el teléfono", "silenciar el celular", "silenciar el móvil", "silenciar el celu",
       "dejar el teléfono en silencio", "dejar el celular en silencio", "dejarlo en silencio", "en silencio", "sin sonido"),
     "silent_off" to listOf("modo normal", "modo sonido", "quitar el silencio", "activar el sonido",
-      "volver a activar el sonido", "poner en modo normal", "poner el teléfono en modo normal", "desilenciar") +
+      "volver a activar el sonido", "poner en modo normal", "poner el teléfono en modo normal", "desilenciar",
+      "sacá el silencio", "sacale el silencio", "sacar el silencio", "sacá el modo silencio", "sacale el modo silencio") +
       leaveModePhrases(silent + vibration),
     "vibrate_on" to modePhrases(vibration) + listOf("ponerlo a vibrar", "poner el teléfono a vibrar"),
     "dnd_on" to modePhrases(listOf("no molestar")),
@@ -56,7 +59,8 @@ internal object LocalIntentPhrases {
     "camera_record" to listOf("grabar un vídeo", "empezar a grabar un vídeo", "iniciar grabación de vídeo"),
     "recorder_start" to listOf("grabar audio", "grabar una nota de voz", "iniciar grabación de audio"),
     "recorder_stop" to listOf("detener la grabación", "parar la grabación de audio"),
-    "battery" to listOf("batería", "nivel de batería", "porcentaje de batería", "cuánto me queda de batería", "cuánta batería tengo"),
+    "battery" to listOf("batería", "nivel de batería", "porcentaje de batería", "cuánto me queda de batería", "cuánta batería tengo",
+      "cuánta batería me queda", "cuánta batería queda", "cómo estoy de batería"),
     "accessibility_settings" to listOf("ajustes de accesibilidad", "configuración de accesibilidad", "abrir ajustes de accesibilidad"),
     "display_settings" to listOf("ajustes de pantalla", "configuración de pantalla", "abrir configuración de pantalla"),
     "temporary_mode_end" to listOf("terminar el modo temporal", "restaurar ahora", "restaurar el sonido", "volver al volumen anterior"),
@@ -72,7 +76,7 @@ internal object LocalIntentPhrases {
   private fun modePhrases(names: List<String>): List<String> = names.flatMap { name ->
     listOf(name, "modo $name", "modo de $name", "activar $name", "activar modo $name",
       "activar el modo $name", "activar el modo de $name", "poner $name") +
-      listOf("poner", "ponerlo", "poner el teléfono", "poner el celular", "poner el móvil").flatMap { verb ->
+      listOf("poner", "ponerlo", "poner el teléfono", "poner el celular", "poner el celu", "poner el móvil").flatMap { verb ->
         listOf("$verb en $name", "$verb en modo $name")
       }
   }

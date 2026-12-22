@@ -57,7 +57,7 @@ class FloatingSessionIsolationTest {
   @Test fun cancellingWhileGeminiAnswersNeverShowsOrRunsThePlan() = runTest(scheduler) {
     val vm = vm()
     try {
-      vm.send("avisame en diez minutos"); runCurrent()
+      vm.send("avisame en unos diez minutos"); runCurrent()
       advanceTimeBy(1_000)
       vm.cancelFloatingWorkflow()
       advanceUntilIdle()
@@ -71,7 +71,7 @@ class FloatingSessionIsolationTest {
   @Test fun cancellingABusyPanelFreesItAndDropsTheLateAnswer() = runTest(scheduler) {
     val vm = vm()
     try {
-      vm.send("avisame en diez minutos"); runCurrent()
+      vm.send("avisame en unos diez minutos"); runCurrent()
       advanceTimeBy(1_000)
       assertEquals(com.example.ui.FloatingMode.SENDING, vm.floatingAssistant.value.mode)
       vm.cancelBusyRequest()
@@ -93,7 +93,7 @@ class FloatingSessionIsolationTest {
         delivered++
         listOf(PhoneCommand.Timer(600))
       })
-    vm.send("avisame en diez minutos"); runCurrent()
+    vm.send("avisame en unos diez minutos"); runCurrent()
     advanceTimeBy(500)
     vm.dismissFloatingAssistant()
     advanceUntilIdle()
@@ -106,9 +106,9 @@ class FloatingSessionIsolationTest {
   @Test fun twoRequestsStartedAlmostTogetherKeepOnlyTheLatest() = runTest(scheduler) {
     val vm = vm(decisionMillis = { if ("veinte" in it) 100 else 3_000 })
     try {
-      vm.send("avisame en diez minutos"); runCurrent()
+      vm.send("avisame en unos diez minutos"); runCurrent()
       advanceTimeBy(10)
-      vm.send("avisame en veinte minutos"); runCurrent()
+      vm.send("avisame en unos veinte minutos"); runCurrent()
       advanceUntilIdle()
       val lines = vm.floatingAssistant.value.workflowLines
       assertTrue(vm.floatingAssistant.value.needsConfirmation)
@@ -120,7 +120,7 @@ class FloatingSessionIsolationTest {
   @Test fun editingTheOrderDuringInterpretationDropsTheOldAnswer() = runTest(scheduler) {
     val vm = vm()
     try {
-      vm.send("avisame en diez minutos"); runCurrent()
+      vm.send("avisame en unos diez minutos"); runCurrent()
       advanceTimeBy(1_000)
       vm.enterFloatingTextMode(); vm.updateFloatingText("avisame en veinte")
       advanceUntilIdle()
@@ -140,7 +140,7 @@ class FloatingSessionIsolationTest {
     }
     val vm = vm(decisionMillis = { if ("fideos" in it) 100 else 3_000 }, extraction = extraction)
     try {
-      vm.send("avisame en diez minutos"); runCurrent()
+      vm.send("avisame en unos diez minutos"); runCurrent()
       advanceTimeBy(10)
       vm.send("necesito un aviso para los fideos"); runCurrent()
       advanceUntilIdle()
@@ -157,7 +157,7 @@ class FloatingSessionIsolationTest {
   @Test fun recreatingTheActivityKeepsTheRequestInFlight() = runTest(scheduler) {
     val vm = vm()
     try {
-      vm.send("avisame en diez minutos"); runCurrent()
+      vm.send("avisame en unos diez minutos"); runCurrent()
       advanceTimeBy(1_000)
       // What a recreated AssistActivity does with the retained ViewModel (savedInstanceState != null).
       vm.prepareFloatingAssistant()
@@ -170,7 +170,7 @@ class FloatingSessionIsolationTest {
   @Test fun aCancelledPlanCannotBeConfirmedLater() = runTest(scheduler) {
     val vm = vm(decisionMillis = { 0 })
     try {
-      vm.send("avisame en diez minutos"); runCurrent(); advanceUntilIdle()
+      vm.send("avisame en unos diez minutos"); runCurrent(); advanceUntilIdle()
       assertTrue(vm.floatingAssistant.value.needsConfirmation)
       vm.cancelFloatingWorkflow()
       vm.confirmFloatingAction(true)

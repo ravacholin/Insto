@@ -110,7 +110,8 @@ sealed interface PhoneCommand {
    */
   data class TimerControl(val operation: TimerOp, val label: String = "", val seconds: Int = 0, val id: String = "") : PhoneCommand
   data class OpenApp(val name: String, internal val packageName: String? = null) : PhoneCommand
-  data class Volume(val operation: VolumeOp, val percent: Int = 0) : PhoneCommand
+  /** [points] (1.90.0): «subí el volumen 10», ten points of a hundred from the current level; 0 is Android's one step. */
+  data class Volume(val operation: VolumeOp, val percent: Int = 0, val points: Int = 0) : PhoneCommand
   data class Torch(val enabled: Boolean) : PhoneCommand
   data class Settings(val kind: String) : PhoneCommand
 }

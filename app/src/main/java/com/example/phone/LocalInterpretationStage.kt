@@ -115,9 +115,11 @@ internal class LocalInterpretationStage(
         // «Instinct, …»: the agent's legacy address, sent whole as it always was.
         PhoneRoute.Instinct -> if (legacyAgentAddress.containsMatchIn(request.normalized))
           return InterpretationResult.External.recognized(Destination.DOT, DestinationBasis.EXPLICIT)
-          // An unequivocal general request («¿cómo se prende la linterna?», «escribime un cuento…») needs no model.
+          // An unequivocal general request («¿cómo se prende la linterna?», «escribime un cuento…») needs no model. What
+          // the phone holds of the person never leaves by this rule («qué es lo próximo que tengo en la agenda»).
           else if (PhoneCommandParser.isExplicitGeneralRequest(request.text) ||
-            canDeferToInstinct && RequestSafetyPolicy.isExplicitQuery(request.text))
+            canDeferToInstinct && RequestSafetyPolicy.isExplicitQuery(request.text) &&
+            !RequestSafetyPolicy.asksOwnPhoneData(request.text))
             return InterpretationResult.External.recognized(
               DestinationCues.recognized(request.text) ?: Destination.CHATGPT, DestinationBasis.LOCAL_RULE)
         else -> Unit

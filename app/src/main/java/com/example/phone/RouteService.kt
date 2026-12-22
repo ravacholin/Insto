@@ -42,8 +42,16 @@ class RouteSettings(context: Context) {
     prefs.edit().putString("choice:" + RouteDestinations.key(query), destination).apply()
   }
 
-  /** Loads the default mode for the grammar at start. */
-  fun warm() { RouteDefaults.mode = mode() }
+  /** Loads the default mode for the grammar at start, and lets it read the saved places when a phrase needs them. */
+  fun warm() {
+    RouteDefaults.mode = mode()
+    RouteDefaults.places = {
+      runCatching {
+        val saved = SavedPlacesRepository(app)
+        saved.aliases().mapNotNull { alias -> saved.address(alias)?.let { alias to it } }.toMap()
+      }.getOrDefault(emptyMap())
+    }
+  }
 }
 
 /**

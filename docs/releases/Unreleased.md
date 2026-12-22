@@ -1,3 +1,25 @@
+# Insto 1.90.0
+
+Versión Android 121.
+
+- **«Cuánto falta para…» ya no es siempre un viaje.** Calcula una ruta solo si decís «llegar», una dirección con altura
+  o esquina, o un lugar guardado. «¿Cuánto falta para que suene el timer?» consulta el temporizador. Lo demás («para
+  navidad», «para mi cumpleaños») sigue el camino normal.
+- **Tu agenda no va a ChatGPT por una regla del teléfono.** «¿Qué es lo próximo que tengo en la agenda?» se responde con tu
+  calendario. Lo mismo vale para mensajes, notificaciones, alarmas y contactos: ninguna regla local los manda a ChatGPT.
+- **«Llamá a mamá por WhatsApp» ya no marca por teléfono.** Insto dice que todavía no hace llamadas de WhatsApp y que podés
+  pedir «llamá a mamá».
+- **«Subí el volumen 10» sube diez puntos.** Antes lo dejaba en 10 %. «Al 10» y «a 10» siguen siendo el valor exacto.
+- **Alarmas:** entiende «8 menos cuarto», «menos diez» y «menos cinco», y «despertame en 20 minutos» o «dentro de 8 horas».
+  Si pasan más de 24 horas, lo explica y no la pone.
+- **Volumen y brillo sin repreguntar:** «poné el volumen en 30», «subí el volumen un poco», «subí el brillo al máximo».
+- **Más pedidos sin consultar a la IA:** «subí el brillo» (20 puntos), «sacá el silencio», «poné el celu en vibrador», «cuánta
+  batería me queda», «pasá de canción» y «avisame en 10 minutos que saque la pizza».
+- **Las preguntas generales se reconocen mejor:** «¿Quién es el mejor director argentino?» ya no se confunde con un pedido
+  del teléfono.
+- **Un registro dañado ya no borra los demás** en los envíos al agente, el seguimiento de pedidos y la bitácora. Se deja
+  de lado solo ese, se guarda una copia del archivo, el adjunto se conserva y queda anotado en el Centro de salud.
+
 # Insto 1.89.1
 
 Versión Android 120.

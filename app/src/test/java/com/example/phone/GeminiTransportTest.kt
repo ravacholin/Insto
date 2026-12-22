@@ -307,7 +307,7 @@ class GeminiTransportTest {
       var groqCalls = 0
       val c = GeminiCoordinator(router, StructuredCommandExtractor { error("Gemini extraction") },
         fallback = StructuredCommandExtractor { groqCalls++; listOf(PhoneCommand.Timer(600)) })
-      val proposal = c.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct)
+      val proposal = c.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct)
       assertEquals(status.toString(), listOf(PhoneCommand.Timer(600)), (proposal as InterpretationResult.Plan).commands)
       assertTrue(proposal.fallback)
       assertEquals(1, groqCalls)
@@ -365,7 +365,7 @@ class GeminiTransportTest {
     val coordinator = GeminiCoordinator(router, StructuredCommandClient({ "key" }, gemini),
       fallback = StructuredCommandExtractor { groqCalls++; listOf(PhoneCommand.Timer(600)) })
     val outcome = async(Dispatchers.Default) {
-      runCatching { coordinator.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct) }
+      runCatching { coordinator.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct) }
     }
     assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
     outcome.cancel()

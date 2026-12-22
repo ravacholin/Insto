@@ -194,18 +194,15 @@ object DotTracking {
  */
 class DotRequestTracker(private val file: File, private val clock: () -> Long = System::currentTimeMillis) {
   fun list(): List<DotTrackedRequest> = synchronized(DurableFiles.lockFor(file)) {
-    DurableFiles.readOrSetAside(file, emptyList(), ::decode)
+    DurableRecords.read(file, ::decode)
   }
 
-  private fun decode(text: String): List<DotTrackedRequest> {
-    val array = JSONArray(text)
-    return (0 until array.length()).map { DotTrackedRequest.from(array.getJSONObject(it)) }
-  }
+  private fun decode(text: String): DurableRecords<DotTrackedRequest> = DurableRecords.of(JSONArray(text), record = DotTrackedRequest::from)
 
   fun visible(): List<DotTrackedRequest> = list().filterNot { it.archived }
 
   private fun change(block: (List<DotTrackedRequest>) -> List<DotTrackedRequest>) = synchronized(DurableFiles.lockFor(file)) {
-    val before = DurableFiles.readForUpdate(file, emptyList(), ::decode)
+    val before = DurableRecords.readForUpdate(file, ::decode)
     val after = DotTracking.retain(block(before), clock())
     if (after != before) DurableFiles.writeAtomically(file, JSONArray(after.map { it.json() }).toString())
   }
@@ -237,7 +234,7 @@ class DotRequestTracker(private val file: File, private val clock: () -> Long = 
   }
 
   companion object {
-    private const val FILE = "dot-tracking.json"
+    internal const val FILE = "dot-tracking.json"
     /** Sends the outbox is talking to Slack about right now: «Enviando», in memory only. */
     val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
 

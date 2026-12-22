@@ -95,7 +95,7 @@ object SemanticCommandGuard {
     }
 
     for (duration in durations(syntax)) {
-      if (literal(duration.phrase) || commands.any { durationOf(it, now) == duration.seconds || opaqueTemporal(it) }) continue
+      if (literal(duration.phrase) || commands.any { durationOf(it, now) == duration.seconds || opaqueTemporal(it) || startsAfter(it, duration.seconds, now) }) continue
       return Verdict.Rejected("La interpretación no conserva la duración o el plazo «${duration.phrase}». " +
         "No se ejecutó; indicá la acción con su duración.")
     }
@@ -192,10 +192,10 @@ object SemanticCommandGuard {
   internal fun times(syntax: String): List<Time> = clockPhrase.findAll(syntax).mapNotNull { match ->
     // «hasta las 23 y un temporizador…», «a las 8 y apagá…»: the conjunction starts another clause, not minutes.
     val full = match.groupValues[1].trim().replace(SemanticCommandGuardPatterns.r2, "")
-    listOf(full, full.substringBefore(" y ")).distinct().firstNotNullOfOrNull { phrase ->
+    listOf(full, full.substringBefore(" y "), full.substringBefore(" menos ")).distinct().firstNotNullOfOrNull { phrase ->
       val clock = ClockTime.parse(phrase)
       if (clock == ClockTime.Invalid) null
-      else Time(phrase, clock, PhoneCommandParser.number(phrase.substringBefore(' ').substringBefore(':')))
+      else Time(phrase, clock, ClockTime.shown(phrase)?.first)
     }
   }.toList()
 
@@ -271,8 +271,14 @@ object SemanticCommandGuard {
     else -> null
   }
 
+  /** «Despertame en 20 minutos»: the alarm that rings then, give or take the minute between reading and checking. */
+  private fun startsAfter(command: PhoneCommand, seconds: Int, now: Calendar): Boolean =
+    command is PhoneCommand.Alarm && command.days.isEmpty() && listOf(0, -60, 60).any { slack ->
+      RelativeAlarm.at(now, seconds + slack)?.let { it.hour == command.hour && it.minute == command.minute } == true
+    }
+
   private fun percentOf(command: PhoneCommand): Int? = when (command) {
-    is PhoneCommand.Volume -> command.percent.takeIf { command.operation == VolumeOp.SET }
+    is PhoneCommand.Volume -> if (command.operation == VolumeOp.SET) command.percent else command.points.takeIf { it > 0 }
     is PhoneCommand.TemporaryMode -> command.percent.takeIf { command.kind == ModeKind.MEDIA_VOLUME }
     is PhoneCommand.Platform -> if (command.action == PlatformAction.INSTINCT_CAPABILITY && command.argument == "omniremote_volume")
       runCatching { InstinctCapabilities.platform(command).second.getInt("percent") }.getOrNull() else command.percent

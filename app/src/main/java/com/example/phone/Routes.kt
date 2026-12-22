@@ -29,6 +29,8 @@ object RouteParser {
   private val missingDestination = Regex("^(?:${ArrivalPhrases.ARRIVAL}|${ArrivalPhrases.DURATION})$TRAVEL$")
   private val destinationReply = Regex("^(?:$TO )?(.+?)(?: ($MODES))?$")
   private val whenHead = Regex("^${ArrivalPhrases.WHEN}\\b")
+  /** «Cuánto falta…» without «llegar»: it asks for a date, a timer or a task as often as for a trip. */
+  private val remaining = Regex("^cuanto (?:tiempo )?(?:me )?falta\\b(?!.*\\bllegar\\b)")
 
   internal fun withoutWhen(canonical: String, text: String): String =
     if (whenHead.containsMatchIn(canonical) && (question.matches(canonical) || missingDestination.matches(canonical)))
@@ -42,6 +44,8 @@ object RouteParser {
     val place = match.groupValues[2]
     // The route is the phone order: a condition inside its place («a casa si llueve») holds it.
     if (RequestSafetyPolicy.refusal("ruta $place") != null || RequestSafetyPolicy.hasCondition(place)) return null
+    // 1.90.0: «cuánto falta para navidad» is no trip. Only a destination that can be nothing else is read as a route.
+    if (remaining.containsMatchIn(text) && !RoutePlaces.unmistakable(place, RouteDefaults.places())) return null
     val mode = readMode(match.groupValues[1].ifEmpty { match.groupValues[3] })
     return route(place, mode)
   }
@@ -77,6 +81,57 @@ object RouteParser {
 /** The mode «llevame» and «¿cuánto tardo?» use when none is said (Ajustes › Cómo llegar). */
 object RouteDefaults {
   @Volatile var mode: TravelMode = TravelMode.DRIVING
+  /** The places saved on the phone (alias → address), read when a phrase needs them ([RouteSettings.warm]). */
+  @Volatile var places: () -> Map<String, String> = { emptyMap() }
+}
+
+/**
+ * 1.90.0: whether the words after «cuánto falta para…» name a place and nothing else: a saved place («casa», «el
+ * trabajo», «Expanish»), «lo de Juan», a street with its number or a corner. Everything else («navidad», «el feriado»,
+ * «terminar el libro») is left to the rest of the grammar and to Decisions. Reads normalized text.
+ */
+internal object RoutePlaces {
+  private const val MONTH = "(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)"
+  private const val WEEKDAY = "(?:lunes|martes|miercoles|jueves|viernes|sabados?|domingos?)"
+  private const val STREET = "(?:calle|avenida|av|avda|pasaje|diagonal|boulevard|bulevar|ruta)"
+  private val streetType = Regex("^(?:(?:la|el) )?$STREET\\b")
+  private val date = Regex("^(?:(?:el|la) )?(?:[0-9]{1,2} (?:de )?$MONTH(?: (?:del? )?[0-9]{4})?|$MONTH|$WEEKDAY)$")
+  private val event = Regex("\\b(?:navidad|nochebuena|reyes|pascuas?|carnaval|ano|anos|vacaciones|feriados?|cumple(?:anos)?|" +
+    "finde|fin|semanas?|mes|meses|dias?|horas?|minutos?|hoy|manana|noche|tarde|siempre|verano|invierno|otono|primavera|" +
+    "partidos?|clases?|reunion(?:es)?|turno|examen(?:es)?|fiestas?|mundial|final|recital|boda|casamiento|viaje|" +
+    "almuerzo|cena|desayuno|recreo|elecciones|sueldo|aguinaldo|$WEEKDAY)\\b")
+  private val determiner = Regex("^(?:el|la|los|las|mi|mis|tu|tus|su|sus|un|una|unos|unas|que|este|esta|ese|esa|otro|otra)\\b")
+  /** An infinitive names something to do («juntar 500 pesos»), not a street; two common streets end the same way. */
+  private val infinitive = Regex("^(?!(?:alvear|bolivar)\\b)[a-z]+(?:ar|er|ir)(?:me|se|lo|la)?\\b")
+  private val numbered = Regex("^(.*[a-z].*) ([0-9]{1,5})$")
+  private val corner = Regex("^(?:la esquina de )?(.+?) (y|esquina|esq) (.+)$")
+
+  fun unmistakable(place: String, saved: Map<String, String>): Boolean {
+    val text = PhoneCommandParser.normalize(place).removeSuffix(" desde aca").trim()
+    if (text.isEmpty() || date.matches(text)) return false
+    return when (val target = RouteDestinations.target(text, saved)) {
+      is RouteDestinations.Target.Saved -> true
+      is RouteDestinations.Target.Contact -> !event.containsMatchIn(target.name) && !date.matches(target.name)
+      is RouteDestinations.Target.Free -> address(text) || corner(text)
+    }
+  }
+
+  private fun address(text: String): Boolean {
+    val (street, number) = numbered.matchEntire(text)?.destructured ?: return false
+    if (streetType.containsMatchIn(street)) return true
+    if (determiner.containsMatchIn(street) || infinitive.containsMatchIn(street) || event.containsMatchIn(street)) return false
+    // «Nivel 12» is no address, and «Lollapalooza 2027» may be a year.
+    return number.toInt().let { it >= 100 && it !in 1900..2100 }
+  }
+
+  private fun corner(text: String): Boolean {
+    val (first, link, second) = corner.matchEntire(text)?.destructured ?: return false
+    val sides = listOf(first, second)
+    if (sides.any { event.containsMatchIn(it) || infinitive.containsMatchIn(it) || it.split(' ').size > 4 }) return false
+    if (sides.all(date::matches)) return false
+    if (link != "y") return true
+    return sides.none { !streetType.containsMatchIn(it) && (determiner.containsMatchIn(it) || PhoneCommandParser.number(it) != null) }
+  }
 }
 
 object RouteText {

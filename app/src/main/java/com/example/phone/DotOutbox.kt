@@ -235,7 +235,7 @@ object DotOutbox {
    */
   const val REQUEST_TTL = 2 * 60 * 60_000L
   const val REPLY_TTL = 24 * 60 * 60_000L
-  private const val FILE = "dot-outbox.json"
+  internal const val FILE = "dot-outbox.json"
   private const val DIR = "dot-outbox"
   private const val MAX_ITEMS = 100
 
@@ -259,7 +259,7 @@ object DotOutbox {
   private fun dir(context: Context) = File(context.applicationContext.noBackupFilesDir, DIR)
 
   fun items(context: Context): List<DotOutboxItem> = synchronized(DurableFiles.lockFor(file(context))) {
-    DurableFiles.readOrSetAside(file(context), emptyList(), ::decodeItems)
+    DurableRecords.read(file(context), ::decodeItems)
   }
 
   /**
@@ -267,13 +267,11 @@ object DotOutbox {
    * empty queue and [save] then kept only the change and deleted every other pending send's attachment.
    */
   private fun itemsForUpdate(context: Context): List<DotOutboxItem> = synchronized(DurableFiles.lockFor(file(context))) {
-    DurableFiles.readForUpdate(file(context), emptyList(), ::decodeItems)
+    DurableRecords.readForUpdate(file(context), ::decodeItems)
   }
 
-  private fun decodeItems(text: String): List<DotOutboxItem> {
-    val array = JSONArray(text)
-    return (0 until array.length()).map { DotOutboxItem.from(array.getJSONObject(it)) }
-  }
+  /** 1.90.0: a damaged record is left out by itself; it is never sent, and its attachment stays ([save]). */
+  private fun decodeItems(text: String): DurableRecords<DotOutboxItem> = DurableRecords.of(JSONArray(text), record = DotOutboxItem::from)
 
   fun pending(context: Context): List<DotOutboxItem> = items(context).filter { it.state == DotOutboxItem.State.PENDING }
 
@@ -289,7 +287,10 @@ object DotOutbox {
     // A file whose item left the outbox is deleted with it.
     val alive = kept.filter { it.state == DotOutboxItem.State.PENDING }.mapNotNull { it.file?.let(::File) }
       .flatMap { listOf(it.absolutePath, DotOutboxUnit.commentFile(it).absolutePath) }.toSet() + staged
-    dir(context).listFiles()?.filter { it.absolutePath !in alive }?.forEach { it.delete() }
+    val leftover = dir(context).listFiles()?.filter { it.absolutePath !in alive }.orEmpty()
+    if (leftover.isEmpty()) return
+    val damaged = DamagedAttachments.of(file(context), DotOutboxItem::id, ::decodeItems)
+    leftover.filterNot(damaged::protects).forEach { it.delete() }
   }
 
   private fun update(context: Context, id: String, change: (DotOutboxItem) -> DotOutboxItem): DotOutboxItem? =

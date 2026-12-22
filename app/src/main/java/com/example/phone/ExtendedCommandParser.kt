@@ -15,7 +15,7 @@ internal object ExtendedCommandParser {
    Regex("^pausa (?:la |el )?(?:musica|reproduccion|audio)$").matches(s) -> MediaOp.PAUSE
    Regex("^(?:para|detene|apaga) (?:la |el )?(?:musica|reproduccion|audio)$").matches(s) -> MediaOp.STOP
    Regex("^(?:continua|reanuda|reproduci|inicia) (?:la )?(?:musica|reproduccion)$").matches(s) -> MediaOp.PLAY
-   Regex("^(?:(?:pasa|pasar|salta) (?:al |a la )?)?(?:siguiente|proximo) (?:tema|cancion)$").matches(s) -> MediaOp.NEXT
+   Regex("^(?:(?:pasa|pasar|salta) (?:al |a la )?)?(?:siguiente|proximo) (?:tema|cancion)$|^(?:pasa|pasar|cambia|cambiar|salta) (?:de|la|el) (?:tema|cancion)$").matches(s) -> MediaOp.NEXT
    Regex("^(?:(?:volve|pasa) (?:al |a la )?)?(?:anterior) (?:tema|cancion)$").matches(s) -> MediaOp.PREVIOUS
    s in listOf("que esta sonando", "mostra la musica", "consulta la reproduccion") -> MediaOp.STATUS
    else -> null
@@ -24,7 +24,7 @@ internal object ExtendedCommandParser {
   val timed = Regex("^(.+?) (durante|por(?! ciento\\b)|hasta)(?: (.+?))?(?: y (?:(?:despues|luego) )?restaura(?:lo)?| con restauracion)?$").matchEntire(s)
     ?: return null
   val mode = timed.groupValues[1]
-  val volume = Regex("^(?:pone|fija|ajusta|subi|baja) (?:el )?volumen(?: multimedia)? (?:al? )?(.+?)(?: por ciento|%)?$").matchEntire(mode)
+  val volume = Regex("^(pone|fija|ajusta|subi|baja) (?:el )?volumen(?: multimedia)? (?:(al?|en) )?(.+?)(?: por ciento|%)?$").matchEntire(mode)
   val fixed = (LocalIntentRegistry.default.matchPhrase(mode) as? PhoneRoute.Local)?.command as? PhoneCommand.Platform
   val kind = when {
    volume != null -> ModeKind.MEDIA_VOLUME
@@ -33,6 +33,10 @@ internal object ExtendedCommandParser {
    fixed?.action == PlatformAction.VIBRATE_ON -> return PhoneRoute.Unsupported("El modo vibración temporal no está disponible.")
    else -> return null
   }
+  // 1.90.0: «subí el volumen 10» is ten points more; a temporary mode only holds a level, so the level is asked.
+  if (volume != null && volume.groupValues[1] in setOf("subi", "baja") && volume.groupValues[2] !in setOf("a", "al") &&
+   SpokenLevel.of(volume.groupValues[3]) == null)
+   return PhoneRoute.Clarify("Para un rato necesito el nivel, por ejemplo: «poné el volumen al 30 durante una hora».", "temporary_mode")
   val timing = timed.groupValues[3]
   val clockDeadline = timed.groupValues[2] == "hasta"
   if (deadlineReply != null && !clockDeadline) return null
@@ -72,7 +76,7 @@ internal object ExtendedCommandParser {
    CommandDuration.seconds(timing)?.takeIf { it in 1..86400 }
     ?: return PhoneRoute.Clarify("Indicá una duración entre un segundo y veinticuatro horas.", "temporary_mode")
   }
-  val percent = if (volume != null) PhoneCommandParser.number(volume.groupValues[1]) else 0
+  val percent = if (volume != null) PhoneCommandParser.number(volume.groupValues[3]) else 0
   if (clockDeadline && (percent == null || percent !in 0..100))
    return PhoneRoute.Unsupported("Indicá el volumen y la hora juntos. Por ejemplo: poné el volumen al 20% hasta las 23:00.")
   if (percent == null || percent !in 0..100) return PhoneRoute.Clarify("Indicá el volumen entre cero y cien por ciento.", "volume")
