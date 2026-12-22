@@ -91,6 +91,22 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
    */
   @Volatile private var bankingPause = false
 
+  /** Which events Android delivers: only window changes, unless something is armed ([AccessibilityEventScope]). */
+  private val events = AccessibilityEventScope(apply = { wide -> requestEvents(this, wide) },
+    busy = { !bankingPause && (AutoSendCoordinator.armedMillisLeft() > 0 || ChatGptHandoff.pending != null) })
+  private val settleEvents = Runnable { events.sync() }
+
+  /**
+   * Something was armed or ended. The wide set is asked for right here, before the other app opens; the return to rest
+   * waits for the current step (the touch that follows a disarm) and also comes when an armed window runs out.
+   */
+  private fun automationChanged() {
+    mainHandler.removeCallbacks(settleEvents)
+    val left = AutoSendCoordinator.armedMillisLeft()
+    if (left > 0 || ChatGptHandoff.pending != null) events.sync()
+    mainHandler.postDelayed(settleEvents, left)
+  }
+
   override fun onServiceConnected() {
     super.onServiceConnected()
     repository = AssistantPreferencesRepository(this)
@@ -113,6 +129,10 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       AutoSendCoordinator.disarm()
       chatGpt.stop()
     }
+    AutomationArmed.listener = { connectedInstance?.automationChanged() }
+    events.connected()
+    // Something armed before this connection also ends, or runs out, with it.
+    automationChanged()
   }
 
   /**
@@ -133,9 +153,11 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     checkingScreenshot = null
     ScreenCapture.clear()
     pill.remove(animate = false)
+    events.sync()
     val called = runCatching { disableSelf(); true }.getOrDefault(false)
     if (!called) {
       bankingPause = false
+      automationChanged()
       syncFloatingPillVisibility()
     }
     return called
@@ -432,6 +454,24 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     internal fun connectedForTest(): PingAutoSendAccessibilityService? = connectedInstance
 
     fun isConnected(): Boolean = connectedInstance != null
+
+    /** At rest: which window is in front (boomerang, Modo banco, the selectors check) and what covers the screen. */
+    internal const val REST_EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
+    /** With something armed: the same set the service declares. */
+    internal const val ARMED_EVENTS = REST_EVENTS or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+      AccessibilityEvent.TYPE_VIEW_CLICKED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+
+    /** Only the event types change: flags, capabilities and keys are what Android has. False when it refused. */
+    @Volatile @androidx.annotation.VisibleForTesting
+    internal var requestEvents: (AccessibilityService, Boolean) -> Boolean = ::askAndroidForEvents
+
+    internal fun askAndroidForEvents(service: AccessibilityService, wide: Boolean): Boolean = runCatching {
+      val info = service.serviceInfo ?: return@runCatching false
+      info.eventTypes = if (wide) ARMED_EVENTS else REST_EVENTS
+      service.serviceInfo = info
+      // Android keeps the previous one without saying so when it does not take the change.
+      service.serviceInfo?.eventTypes == info.eventTypes
+    }.getOrDefault(false)
 
     /** Android may require reconnecting a service installed before capture support was added. */
     fun needsReactivationForImages(): Boolean = connectedInstance?.screenshotPermission == false

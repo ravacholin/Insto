@@ -128,6 +128,8 @@ object AutoSendCoordinator {
       }
       Report(requestId, targetPackage, kind, onConfirmed)
     } else null
+    // Before the caller opens WhatsApp: its first event already finds the service listening.
+    AutomationArmed.changed()
     return true
   }
 
@@ -204,5 +206,10 @@ object AutoSendCoordinator {
     audioPreviewRequestId = -1
     audioPreviewWindowId = -1
     expectedAudioFileName = null
+    AutomationArmed.changed()
   }
+
+  /** Milliseconds left of the armed window; 0 when nothing is armed. */
+  fun armedMillisLeft(): Long =
+    if (expectedPackage == null) 0L else (armedUntilElapsedMs - SystemClock.elapsedRealtime() + 1).coerceAtLeast(0L)
 }

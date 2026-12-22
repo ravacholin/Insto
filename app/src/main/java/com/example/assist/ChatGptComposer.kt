@@ -291,12 +291,13 @@ internal object ChatGptHandoff {
 
   @Synchronized fun arm(text: String, autoSend: Boolean, now: Long, requiresImage: Boolean = true): Pending =
     Pending(++next, text, autoSend, now + if (requiresImage) IMAGE_WINDOW_MS else WINDOW_MS, requiresImage, now)
-      .also { pending = it }
+      .also { pending = it; AutomationArmed.changed() }
 
   /** Claims the current handoff once, without consuming a newer request. */
   @Synchronized fun end(id: Long): Boolean {
     if (pending?.id != id) return false
     pending = null
+    AutomationArmed.changed()
     return true
   }
 }
