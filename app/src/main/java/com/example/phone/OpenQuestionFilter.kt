@@ -16,16 +16,25 @@ package com.example.phone
  */
 object OpenQuestionFilter {
   private val head = Regex("^(?:que|como|quien(?:es)?|cual(?:es)?|por que|para que)\\b")
-  internal val phoneDomain = Regex(
-    "\\b(?:bateri|carga|alarm|despert|temporiz|timer|cronometr|calendari|agenda|event|reunion|turno|cita|recorda|" +
-      "aviso|avisa|volumen|sonido|suena|sonando|silencio|vibra|linterna|luz|luces|wifi|wi fi|bluetooth|datos|internet|red|" +
-      "conexion|notificacion|mensaje|whatsapp|chat|llam|contacto|telefono|celular|numero|archivo|carpeta|document|" +
-      "foto|video|camara|grab|music|cancion|tema|disco|album|spotify|youtube|reproduc|play|clima|tiempo|temperatura|" +
-      "calor|frio|llov|lluvi|pronostico|grados|termica|hora|dia|fecha|hoy|manana|ayer|semana|mes|ano|tarde|noche|modo|" +
-      "rutina|acceso|atajo|app|aplicacion|pantalla|brillo|mapa|ruta|lleg|direccion|camino|casa|trabajo|lugar|cerca|" +
-      "ajuste|configur|permiso|espacio|memoria|almacenamiento|captur|instinct|insto|frase|ordenes|orden|pendiente|" +
-      "mi|mis|me|tengo|tenemos|mio|mia|nos|nuestr|aca|aqui|esto|esta|este|eso)",
-  )
+  /**
+   * Deliberate roots: they stand for a whole family («bateri»: batería, baterías; «notificacion»: notificaciones;
+   * «despert»: despertador, despertame).
+   */
+  private const val ROOTS = "bateri|carga|alarm|despert|temporiz|cronometr|calendari|agenda|event|reunion|recorda|anot|" +
+    "aviso|avisa|volumen|sonido|silencio|vibra|linterna|whatsapp|chat|bluetooth|conexion|notificacion|mensaje|llam|contacto|" +
+    "telefono|celular|archivo|carpeta|document|video|fotograf|camara|grab|music|cancion|spotify|youtube|reproduc|temperatura|" +
+    "llov|lluvi|pronostico|termica|semana|rutina|acceso|atajo|aplicacion|pantalla|brillo|lleg|direccion|ajuste|configur|" +
+    "permiso|almacenamiento|captur|instinct|nuestr"
+  /**
+   * Whole words with their plurals (1.90.0). Without an end, «me» was found in «mejor», «mes» in «mesa» and «app» in
+   * «Apple», and the question was classified by the model for no reason.
+   */
+  private const val WORDS = "timers?|turnos?|citas?|suenan?|sonando|luz|luces|wifi|wi fi|datos|internet|red|redes|numeros?|" +
+    "fotos?|temas?|discos?|album|albumes|play|playlists?|clima|tiempos?|calor|frio|frios|grados?|horas?|horarios?|minutos?|" +
+    "dias?|fechas?|hoy|mananas?|ayer|anoche|mes|meses|anos?|tardes?|noches?|modos?|apps?|mapas?|rutas?|caminos?|casas?|" +
+    "trabajos?|lugar|lugares|cerca|cercan[oa]s?|espacios?|memorias?|insto|frases?|orden|ordenes|pendientes?|mis?|me|tengo|" +
+    "tenemos|mi[oa]s?|nos|nosotros|aca|aqui|est[aeo]|est[ao]s|estan|esos?"
+  internal val phoneDomain = Regex("\\b(?:(?:$ROOTS)|(?:$WORDS)\\b)")
 
   fun matches(text: String): Boolean {
     if ('?' !in text) return false

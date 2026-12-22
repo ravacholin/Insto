@@ -136,4 +136,23 @@ class EverydayRequestsTest {
     direct("llamá a mamá" to PhoneCommand.Dial("mamá"), "llamá al soporte de WhatsApp" to PhoneCommand.Dial("soporte de WhatsApp"))
     assertEquals(RejectionReason.PROHIBITED, (run("no llames a mamá por WhatsApp").result as InterpretationResult.Rejected).reason)
   }
+
+  // 8. The open-question filter reads whole words, not the beginning of others.
+
+  @Test fun anOpenQuestionIsRecognizedWithoutAskingDecisions() = runTest {
+    for (text in listOf("¿Quién es el mejor director argentino?", "¿cuál es la mejor masa madre?",
+        "¿cómo se dice mesa en japonés?", "¿Quién fundó Apple?", "¿Cuál es la capital de Estados Unidos?")) run(text).let {
+      assertEquals(text, InterpretationResult.External.recognized(Destination.CHATGPT, DestinationBasis.LOCAL_RULE), it.result)
+      assertEquals(text, 0, it.calls)
+    }
+  }
+
+  @Test fun aQuestionThePhoneMayAnswerIsNotOpen() = runTest {
+    for (text in listOf("¿Qué tengo mañana?", "¿cuál es mi próxima reunión?", "¿Cuáles son mis mensajes?", "¿Qué alarmas hay?",
+        "¿Cuál es la red del bar?", "¿Qué día es el feriado?", "¿Cuáles son las notificaciones nuevas?",
+        "¿Cómo me llamo?", "¿Qué redes hay?", "¿Qué pasó anoche?", "¿Cuántas horas faltan?"))
+      assertTrue(text, !OpenQuestionFilter.matches(text) && DestinationCues.recognized(text) != Destination.CHATGPT)
+    direct("¿Qué tengo mañana?" to CalendarSelection(from = "2026-12-23").command(PlatformAction.CALENDAR_QUERY))
+    decided("¿cuál es mi próxima reunión?")
+  }
 }
