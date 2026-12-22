@@ -261,4 +261,30 @@ class EverydayRequestsTest {
         """{"type":"volume","operation":"SET","percent":30,"points":10}"""))
       assertTrue(bad, runCatching { PhoneCommandCodec.decode(JSONObject(bad)) }.isFailure)
   }
+
+  // 6. A clear level or step is not asked again.
+
+  @Test fun aClearVolumeOrBrightnessIsNotAskedAgain() = runTest {
+    fun brightness(percent: Int) = PhoneCommand.Platform(PlatformAction.BRIGHTNESS, percent = percent)
+    direct(
+      "poné el volumen en 30" to PhoneCommand.Volume(VolumeOp.SET, 30),
+      "pone el volumen en treinta por ciento" to PhoneCommand.Volume(VolumeOp.SET, 30),
+      "subí el volumen un poco" to PhoneCommand.Volume(VolumeOp.UP),
+      "subí un poco el volumen" to PhoneCommand.Volume(VolumeOp.UP),
+      "¿Podés subir el volumen un toque?" to PhoneCommand.Volume(VolumeOp.UP),
+      "subí un toque el volumen" to PhoneCommand.Volume(VolumeOp.UP),
+      "bajá el volumen un toque" to PhoneCommand.Volume(VolumeOp.DOWN),
+      "baja un toque el volumen" to PhoneCommand.Volume(VolumeOp.DOWN),
+      "poné el brillo en 50" to brightness(50),
+      "poné el brillo en cincuenta por ciento" to brightness(50),
+      "poné el brillo al 40" to brightness(40),
+      "subí el brillo al máximo" to brightness(100),
+      "bajá el brillo al mínimo" to brightness(0),
+      "bajá el brillo a la mitad" to brightness(50),
+      "poné el volumen en 30 durante una hora" to PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 3600, 30),
+      "poné el volumen al 30 por una hora" to PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 3600, 30),
+    )
+    for (text in listOf("subí el brillo en 50", "poné el volumen en 130", "poné el brillo al 30 durante una hora"))
+      assertTrue(text, run(text).result is InterpretationResult.Clarification)
+  }
 }

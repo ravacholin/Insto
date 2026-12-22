@@ -39,9 +39,13 @@ internal object NativeActionParameters {
     }
     action("brightness_set",IntentCategory.ANDROID,"Fijar porcentaje del brillo de pantalla",listOf("poné el brillo al cuarenta por ciento","ajustá el brillo al 40%"),PlatformAction.BRIGHTNESS,
       listOf(p("percent","entero 0..100")),listOf("android.permission.WRITE_SETTINGS (acceso especial)"),"Settings.System.SCREEN_BRIGHTNESS",
-      "Brillo manual aplicado con acceso especial", "(?:(?:pone|ajusta|fija|baja|subi|reduce|aumenta) (?:el )?)?brillo(?: de (?:la )?pantalla)? (?:al? )?(.*?)(?: por ciento|%)?", "¿Qué porcentaje de brillo entre cero y cien?",
+      "Brillo manual aplicado con acceso especial", "(?:(pone|ajusta|fija|baja|subi|reduce|aumenta) (?:el )?)?brillo(?: de (?:la )?pantalla)? (?:(al?|en) )?(.*?)(?: por ciento|%)?", "¿Qué porcentaje de brillo entre cero y cien?",
         decisionDescription = "Fijar el brillo de pantalla en el porcentaje indicado, sin encender la linterna.") { _,m ->
-      PhoneCommandParser.number(m.groupValues[1])?.takeIf {it in 0..100}?.let {PhoneCommand.Platform(PlatformAction.BRIGHTNESS,percent=it)}
+      val (verb, preposition, amount) = m.destructured
+      // 1.90.0: «poné el brillo en 50» is a level; «subí el brillo en 50» may be an amount, so it asks.
+      val level = SpokenLevel.of(amount) ?: PhoneCommandParser.number(amount)
+        ?.takeUnless { preposition == "en" && verb in setOf("subi", "aumenta", "baja", "reduce") }
+      level?.takeIf {it in 0..100}?.let {PhoneCommand.Platform(PlatformAction.BRIGHTNESS,percent=it)}
     }
     action("contact_search",IntentCategory.CONTACTS,"Buscar contacto por nombre",listOf("buscá el contacto José Pérez","encontrá el contacto José Pérez"),PlatformAction.CONTACT_SEARCH,
       listOf(p("name")),mechanism="ContactsContract / Intent.ACTION_SEARCH",expected="Búsqueda entregada a Contactos",
