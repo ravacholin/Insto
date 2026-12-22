@@ -161,23 +161,3 @@ object ReconciliationPolicy {
     affirmative = policy.hasAffirmativeSafety(decision),
     note = decision.dimensions?.let { "md:${it.schema}" })
 }
-
-/**
- * The last reconciliations of this process, newest last, for the Centro de salud and the Lab: kinds and outcomes only,
- * never the text. Bounded and in memory.
- */
-object ReconciliationLog {
-  data class Entry(val outcome: ResolutionOutcome, val discrepancy: DiscrepancyKind?, val nature: RefusalNature?, val reason: String)
-
-  private const val SIZE = 50
-  private val entries = ArrayDeque<Entry>()
-
-  @Synchronized fun record(resolution: Resolution, nature: RefusalNature?) {
-    if (Simulation.running) return
-    entries.addLast(Entry(resolution.outcome, resolution.discrepancy?.kind, nature, resolution.reason))
-    while (entries.size > SIZE) entries.removeFirst()
-  }
-
-  @Synchronized fun snapshot(): List<Entry> = entries.toList()
-  @Synchronized internal fun clear() = entries.clear()
-}

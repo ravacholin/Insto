@@ -1,8 +1,6 @@
 package com.example.phone
 
 import kotlinx.coroutines.test.runTest
-import org.junit.After
-import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,9 +12,6 @@ import org.junit.Test
  * «Si podés» y las demás fórmulas de la lista ya no llegan a la revisión ([CourtesyFormulasTest]): acá, «si tenés ganas».
  */
 class HybridInterpretationTest {
-  @Before fun setUp() = ReconciliationLog.clear()
-  @After fun tearDown() = ReconciliationLog.clear()
-
   private class Calls { var n = 0 }
 
   /** What the specialized review answers: the intent named, P(pending condition), P(explicit now). */
@@ -85,7 +80,6 @@ class HybridInterpretationTest {
       assertEquals(text, InterpretationResult.Plan(listOf(command), reviewed = true), result)
     }
     assertEquals(3, calls.n)
-    assertTrue(ReconciliationLog.snapshot().any { it.outcome == ResolutionOutcome.ADOPT_SEMANTIC_CONFIRMED })
   }
 
   @Test fun unaCondicionRealSigueRetenidaConElMismoMensaje() = runTest {
@@ -97,7 +91,6 @@ class HybridInterpretationTest {
         assertEquals("$text $review", expected, coordinator { review }.interpret(InterpretationRequest(text), PhoneRoute.Instinct))
       }
     }
-    assertTrue(ReconciliationLog.snapshot().toString(), ReconciliationLog.snapshot().any { it.outcome == ResolutionOutcome.CONFIRM_REFUSAL })
   }
 
   @Test fun laClasificacionMultidimensionalSigueSinRelajarCondiciones() {
@@ -150,7 +143,6 @@ class HybridInterpretationTest {
     val text = "si tenés ganas, prendé la linterna"
     val result = coordinator { Review("torch_off") }.interpret(InterpretationRequest(text), PhoneRoute.Instinct)
     assertEquals(RequestSafetyPolicy.refusal(text)!!.asResult(), result)
-    assertTrue(ReconciliationLog.snapshot().any { it.discrepancy == DiscrepancyKind.INTENT_MISMATCH })
   }
 
   @Test fun unDatoFaltantePideAclaracionSinLaCondicion() = runTest {

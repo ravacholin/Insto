@@ -63,9 +63,8 @@ internal class PanelInterpreter(
     // Installed apps as real candidates for an approximate name (docs/INTERPRETACION-HIBRIDA.md, «Entidades»): only
     // their labels are sent; the package stays on the phone. From the catalog the executor uses too
     // (com.example.phone.AppCatalog): an app the phone already knows opens without waiting for the network.
-    entityCandidates = { kind ->
-      if (kind != com.example.phone.SemanticEntityResolver.Kind.APP) emptyList()
-      else com.example.phone.AppCatalog.of(app).await(io).map { com.example.phone.SemanticEntityResolver.Candidate(it.packageName, it.label) }
+    entityCandidates = {
+      com.example.phone.AppCatalog.of(app).await(io).map { com.example.phone.SemanticEntityResolver.Candidate(it.packageName, it.label) }
     },
     directAlternative = {
       !GeminiSettings(app).isEnabled() &&

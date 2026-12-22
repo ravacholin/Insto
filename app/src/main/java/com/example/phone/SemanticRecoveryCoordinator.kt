@@ -67,10 +67,6 @@ internal class SemanticRecoveryCoordinator(
     val reconsidered = SemanticDecision(choice, p, p, explicit, maxOf(explicit, 1 - explicit), answers.runnerUp("intent"),
       model = answers.model)
     val improved = router.policy.action(reconsidered, simpleTurn = false, request.text) != DecisionAction.RETAIN
-    ReconciliationLog.record(Resolution(if (improved) ResolutionOutcome.ADOPT_SEMANTIC_CONFIRMED else ResolutionOutcome.UNRESOLVED,
-      "reconsideración (${cause.name.lowercase()})", Discrepancy(DiscrepancyKind.INTENT_MISMATCH,
-        InterpretationCandidate(EvidenceKind.SEMANTIC, choice = decision.choice, confidence = minOf(decision.probability, decision.confidence)),
-        InterpretationCandidate(EvidenceKind.SEMANTIC, choice = choice, confidence = p))), null)
     if (!improved) return null
     LocalCounters.add(LocalCounters.Key.HYBRID_RECONSIDERATION_IMPROVED)
     return reconsidered
@@ -79,7 +75,7 @@ internal class SemanticRecoveryCoordinator(
 
 /**
  * How many semantic reconsiderations one request may still make ([SemanticRecoveryCoordinator]); travels in the
- * request's context so no path can loop. The Inteligente profile allows more.
+ * request's context so no path can loop.
  */
 class RecoveryBudget(val limit: Int) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
   companion object Key : kotlin.coroutines.CoroutineContext.Key<RecoveryBudget>

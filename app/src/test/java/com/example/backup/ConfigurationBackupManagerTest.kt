@@ -155,6 +155,16 @@ class ConfigurationBackupManagerTest {
     assertEquals(a.routines.read(), b.routines.read())
   }
 
+  @Test fun aBackupWithTheRetiredSmartProfileRestoresAsAutomatic() = runBlocking {
+    val a = configured().apply { assistant.stored["ai_models"] = """{"v":1,"profile":"smart","functions":{}}""" }
+    val b = Phone()
+    val plan = open(b, a.manager.export(BackupCategory.entries.toSet(), password))
+    assertEquals(emptyMap<String, String>(), plan.unavailable)
+    assertTrue(b.manager.restore(plan, all(), RestoreOptions()).success)
+    assertEquals(a.assistant.stored, b.assistant.stored)
+    assertEquals(com.example.ai.AiProfile.AUTO, com.example.ai.AiModelConfig.decode(b.assistant.stored["ai_models"] as String).profile)
+  }
+
   @Test fun exportWithoutKeysNeverRestoresOrDeletesCredentials() = runBlocking {
     val a = configured()
     val file = a.manager.export(BackupCategory.entries.toSet() - BackupCategory.CREDENTIALS, password)

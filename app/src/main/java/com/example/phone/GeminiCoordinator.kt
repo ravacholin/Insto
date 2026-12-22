@@ -58,14 +58,12 @@ class GeminiCoordinator(
    */
   private val directAlternative: () -> Boolean = { false },
   /**
-   * Real candidates of a kind of entity ([SemanticEntityResolver]): installed apps today. Null: no semantic entity
+   * The installed apps, as candidates of [SemanticEntityResolver]. Null: no semantic entity
    * resolution (tests, the Lab); the executor keeps asking the person or saying nothing matched, as before.
    */
-  private val entityCandidates: (suspend (SemanticEntityResolver.Kind) -> List<SemanticEntityResolver.Candidate>)? = null,
+  private val entityCandidates: (suspend () -> List<SemanticEntityResolver.Candidate>)? = null,
   /** Specialized questions a request may add when it doubts ([RecoveryBudget]); by profile ([com.example.ai.AiProfile]). */
   private val recoveryLimit: suspend () -> Int = { com.example.ai.AiModelCenter.requestConfig().profile.semanticBudget },
-  /** Whether Decisions reviews plans of several steps ([PlanReview]); only the Inteligente profile. */
-  private val reviewsPlans: suspend () -> Boolean = { com.example.ai.AiModelCenter.requestConfig().profile.reviewsPlans },
 ) {
   private val externalPolicy: ExternalRoutingPolicy = externalPolicy ?: ExternalRoutingPolicy(router.policy)
 
@@ -76,7 +74,6 @@ class GeminiCoordinator(
   private val validator = ProposalValidator(router)
   private val refusalReview = SemanticRefusalReview(providers, breaker)
   private val recovery = SemanticRecoveryCoordinator(router, providers, breaker, operationalContext)
-  private val planReview = PlanReview(providers, breaker)
 
   /**
    * Whether [refusal], a reading of the wording only, is reviewed by Decisions before it is final
@@ -143,18 +140,17 @@ class GeminiCoordinator(
       val request = if (taught != null || asked.draft != null) asked
         else CourtesyFormulas.strip(asked.text)?.let { asked.copy(text = it) } ?: asked
       val budget = currentCoroutineContext()[RecoveryBudget] ?: RecoveryBudget(recoveryLimit())
-      // One end-to-end deadline for everything below: the reading, the entities and the plan's review. A later step gets
+      // One end-to-end deadline for everything below: the reading and the entities. A later step gets
       // what the earlier ones left; when nothing is left, the reading they produced stands.
       val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
       val result = withContext(deadline) {
         taught ?: heldByCondition(request, SemanticCommandGuard.review(request,
           withContext(fallbackTiming + config + budget) { interpretUnchecked(request, local, stage) }))
           .let { reading -> withinDeadline(deadline) { resolveEntities(request, reading) } ?: reading }
-          .let { reviewed ->
-            if (reviewed !is InterpretationResult.Plan) reviewed
-            // The deterministic checks need no time: they hold also when nothing is left for the model's review.
-            else withinDeadline(deadline) { withContext(budget) { reviewPlan(request, reviewed) } }
-              ?: planReview.review(request, reviewed, semantic = false)
+          .let { reading ->
+            val problem = (reading as? InterpretationResult.Plan)?.takeIf { it.draft == null }
+              ?.let { PlanReview.problem(request.text, it.commands) }
+            if (problem == null) reading else InterpretationResult.Clarification(problem, "plan", "plan")
           }
       }
       currentCoroutineContext().ensureActive()
@@ -374,7 +370,7 @@ class GeminiCoordinator(
     } as? PhoneCommand.OpenApp ?: return result
     if (command.packageName != null || request.draft != null || !router.isEnabled() || !online() ||
       !com.example.ai.AiModelCenter.remoteAllowedNow()) return result
-    val apps = try { provider(SemanticEntityResolver.Kind.APP) } catch (error: CancellationException) { throw error }
+    val apps = try { provider() } catch (error: CancellationException) { throw error }
       catch (_: Exception) { return result }
     val name = PhoneCommandParser.normalize(command.name)
     // The executor's own rule (PhoneActionExecutor.matchingApps): a label equal to the name, or one that contains it,
@@ -383,7 +379,7 @@ class GeminiCoordinator(
     if (labels.any { it == name } || labels.any { it.contains(name) }) return result
     val attempt = breaker.acquire() ?: return result
     val resolution = try {
-      SemanticEntityResolver.resolve(SemanticEntityResolver.Kind.APP, command.name, apps, threshold = .95,
+      SemanticEntityResolver.resolve(command.name, apps, threshold = .95,
         ask = { set, input -> providers.ask(set, input, attempt) })
     } catch (error: CancellationException) {
       throw error
@@ -402,11 +398,6 @@ class GeminiCoordinator(
       else -> result
     }
   }
-
-  /** [PlanReview]: the deterministic checks always; Decisions' review only when the profile asks and it can be reached. */
-  private suspend fun reviewPlan(request: InterpretationRequest, plan: InterpretationResult.Plan): InterpretationResult =
-    planReview.review(request, plan, semantic = reviewsPlans() && router.isEnabled() && online() &&
-      com.example.ai.AiModelCenter.remoteAllowedNow())
 
   /** [SemanticRefusalReview] inside the request's own deadline: when it runs out, the refusal stands. */
   private suspend fun reviewRefusal(request: InterpretationRequest, refusal: RequestSafetyPolicy.Refusal): InterpretationResult {
