@@ -62,6 +62,31 @@ class DotRecoveryTest {
     assertEquals(1, store().list().size)
   }
 
+  @Test fun `five sends that expire together are all kept with their files, and the panel's limit is still three`() {
+    (1..4).forEach { store().add(null, null, "pedido del panel $it", "Sin conexión"); now += 1_000 }
+    (1..5).forEach { assertNotNull(store().keepSend(send().copy(id = "envio-$it"), file("$it.pdf", "pdf $it"), "x")) }
+    val rows = store().list()
+    assertEquals(listOf("pedido del panel 2", "pedido del panel 3", "pedido del panel 4"), rows.filter { it.send == null }.map { it.text })
+    val sends = rows.filter { it.send != null }
+    assertEquals((1..5).map { "envio-$it" }, sends.map { it.send!!.id })
+    assertEquals((1..5).map { "pdf $it" }, sends.map { store().audioOf(it)!!.readText() })
+    // Six hours later the panel's are gone and the sends, with their files, are not.
+    now += PendingRequests.TTL_MILLIS
+    assertEquals((1..5).map { "pdf $it" }, store().list().map { store().audioOf(it)!!.readText() })
+  }
+
+  @Test fun `a file that cannot be read keeps the sends and their files`() {
+    val kept = store().keepSend(send(), file("d.pdf", "pdf"), "x")!!
+    val record = File(dir, PendingRequestStore.FILE)
+    val aside = File(dir, "aside")
+    assertTrue(record.renameTo(aside) && record.mkdir()) // exists but cannot be read as a file
+    assertNull(store().keepSend(send().copy(id = "otro"), file("e.pdf", "otro"), "x"))
+    assertTrue(store().list().isEmpty())
+    store().markWarned(setOf(kept.id))
+    assertTrue(record.delete() && aside.renameTo(record))
+    assertEquals("pdf", store().audioOf(store().list().single())!!.readText())
+  }
+
   @Test fun `rows of 1_73_0 without a send still read and run as panel requests`() {
     File(dir, PendingRequestStore.FILE).writeText(JSONArray().put(JSONObject().put("id", "r1").put("at", now).put("reason", "x")
       .put("text", "poné música")).toString())

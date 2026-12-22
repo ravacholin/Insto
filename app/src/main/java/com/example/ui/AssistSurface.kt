@@ -189,7 +189,8 @@ fun AssistSurface(
         onRechooseContact = viewModel::rechooseContact, onStopFollowUp = viewModel::stopAnswerSpeech,
         onEditHeard = { viewModel.editHeardPhrase(it) }, onRememberWord = viewModel::rememberWord,
         now = com.example.ui.components.NowStripActions(onToggle = viewModel::toggleNowStrip,
-          onAct = { item -> viewModel.runNowItem(item, dispatched) }, onDiscard = viewModel::discardNowItem),
+          onAct = { item -> viewModel.runNowItem(item, dispatched) }, onDiscard = viewModel::discardNowItem,
+          onSendAll = viewModel::sendAllPendingRequests),
         onFix = { fix ->
           if (viewModel.applyFix(fix, dispatched)) {
             if (fix is PanelFix.Permission) {

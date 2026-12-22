@@ -41,6 +41,12 @@ La clasificación compartida está en `app/src/test/test-tiers.txt`.
 - En refactorizaciones relevantes medí antes y después en el mismo entorno con `PillPipelineBenchmarkTest`.
   Registrá mediana, p90, revisión y condiciones de ejecución. No amplíes ninguna baseline.
 
+## Versión
+
+- Todo PR que cambie el comportamiento de Insto sube `versionName` y `versionCode` en `app/build.gradle.kts`, y lo anota
+  en `docs/releases/Unreleased.md`. Un PR solo de documentación, pruebas o CI no los toca.
+- El commit va en `BuildConfig.COMMIT`: fijo («debug») en debug, para no recompilar en cada commit. No lo cambies.
+
 ## Entorno y errores externos
 
 - `scripts/test.sh` necesita Java 21 y el Android SDK (`platforms;android-36.1`, `build-tools;36.0.0`) en

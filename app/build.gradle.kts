@@ -1,6 +1,25 @@
+import com.android.build.api.variant.BuildConfigField
+import java.io.ByteArrayOutputStream
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
+}
+
+/** The short commit being built, or «desconocido» without Git. Read when a task needs it, never while configuring. */
+abstract class ShortCommit : ValueSource<String, ValueSourceParameters.None> {
+  @get:javax.inject.Inject abstract val exec: ExecOperations
+
+  override fun obtain(): String = try {
+    val out = ByteArrayOutputStream()
+    val result = exec.exec {
+      commandLine("git", "rev-parse", "--short=8", "HEAD")
+      standardOutput = out
+      errorOutput = ByteArrayOutputStream()
+      isIgnoreExitValue = true
+    }
+    out.toString().trim().takeIf { result.exitValue == 0 && it.matches(Regex("[0-9a-f]{4,40}")) }
+  } catch (_: Exception) { null } ?: "desconocido"
 }
 
 // Test classes that need Robolectric (an Android sandbox per JVM): the slow part of the suite.
@@ -23,8 +42,10 @@ android {
     applicationId = "com.aistudio.pingassist.qvrtkm"
     minSdk = 33
     targetSdk = 36
-    versionCode = 116
-    versionName = "1.84.0"
+    versionCode = 117
+    versionName = "1.87.0"
+    // Fixed: a debug build is not recompiled for every commit. The distributable ones carry theirs (androidComponents below).
+    buildConfigField("String", "COMMIT", "\"debug\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -121,6 +142,13 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+androidComponents {
+  onVariants(selector().all()) { variant ->
+    if (variant.buildType != "debug") variant.buildConfigFields?.put("COMMIT",
+      providers.of(ShortCommit::class) {}.map { BuildConfigField("String", "\"$it\"", null) })
   }
 }
 

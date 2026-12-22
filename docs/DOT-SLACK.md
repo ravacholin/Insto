@@ -210,7 +210,8 @@ orden = firmar_orden(CLAVE, lineas)       # mismo op si después se reintenta po
 - La cola reintenta sola. Si un envío pudo haber llegado (corte después de mandar, error 5xx, el proceso murió),
   antes de repetirlo busca en la conversación el id que puso en la metadata (`insto_envio`) o, para un archivo, su
   nombre único: nunca lo manda dos veces (ver «Lectura y envío robustos»).
-- Un pedido tuyo que no sale en **30 minutos** no se manda más tarde solo: queda en «Pedidos en espera» con el aviso
+- Un pedido tuyo que se quedó sin red sale solo al volver la conexión, hasta **2 horas** después de pedirlo (30 minutos
+  antes de 1.87.0). Pasado ese tiempo no se manda solo: queda en «Pedidos en espera» con el aviso
   «No se pudo mandar a <nombre>», con todo lo necesario para reintentarlo (ver «Pedidos que no salieron»). Un acuse o una respuesta que no sale en **24 horas** se anota en la bitácora como no
   entregado.
 - El panel espera unos 8 segundos: «Enviado a <nombre>» solo cuando Slack respondió `ok:true`; si no, «En cola para
@@ -281,9 +282,24 @@ Antes, un pedido vencido con un archivo (captura, documento, audio) se borraba y
 - **Reintentar sin duplicar.** «Reintentar» devuelve el mismo envío (mismo id, mismo destino, mismo archivo) a la cola.
   Si su estado era incierto, antes de mandarlo busca en Slack por la metadata `insto_envio` o el nombre único del
   archivo **desde la creación original**: si ya está, no lo repite.
+- **«Mandar todos» (1.87.0).** Con dos o más envíos en espera, el panel, Inicio y la notificación ofrecen devolverlos
+  todos a la cola, en el orden en que se pidieron y con las mismas garantías que «Reintentar». No toca los pedidos del
+  panel. Los que iban a otro destino o no se pudieron guardar en la cola quedan en espera, e Insto dice cuántos. Un doble
+  toque no manda nada dos veces.
+- **Cuánto duran (1.87.0).** Un envío espera **24 horas** y nunca se descarta para hacer lugar; el tope de 3 y las
+  6 horas valen solo para los pedidos del panel. Cerca de una hora antes de que venza el próximo llega una sola
+  notificación silenciosa, agrupada. Es un trabajo inexacto del sistema: Android puede demorarlo.
+- **Resolver uno no tapa el resto (1.87.0):** la notificación se actualiza con los que quedan.
 - **«Abrir en Slack»** aparece solo si Slack devolvió un `ts` válido: abre el mensaje o el hilo en
   `app.slack.com`.
 - La bitácora anota «pedido no entregado» con el motivo y un id derivado (nunca el texto ni el archivo).
+
+## Trabajos del sistema (1.87.0)
+
+Android identifica los trabajos de `JobScheduler` por número y por app, no por servicio. La cola y el latido del estado
+usaban el mismo (7316), y la lectura tardía y el timbre también (7318): programar uno reemplazaba al otro. Ahora todos
+los números están en `JobIds` y una prueba comprueba que no se repitan. La cola usa 7324 y la lectura tardía, 7325. Un
+trabajo que haya quedado de la versión anterior se reconoce por su servicio y no se confunde con el latido.
 
 ## Lectura de hilos (1.76.0)
 

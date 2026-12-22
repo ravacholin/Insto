@@ -42,7 +42,9 @@ object NowStrip {
     /** 1.73.0: its source could not be read now; this is its last valid reading, shown as such. */
     val stale: Boolean = false,
     /** 1.76.0: «Abrir en Slack» on the message or thread of a send that reached Slack, at least in part. */
-    val link: String? = null)
+    val link: String? = null,
+    /** 1.87.0: a send to the agent kept in «Pedidos en espera», for «Mandar todos». */
+    val send: Boolean = false)
 
   /**
    * 1.73.0: where each thing comes from. Each source is read on its own; one that fails says so and never hides the
@@ -115,13 +117,23 @@ object NowStrip {
       // 1.76.0: a kept send to the agent says how far it got and opens its message in Slack when it has one.
       val label = p.text?.takeIf { it.isNotBlank() }?.let { "«${it.take(60)}»" } ?: p.send?.fileName ?: "Audio guardado"
       items += Item("pending:${p.id}", Kind.PENDING, p.delivery?.let { "$label · ${it.label.lowercase()}" } ?: label,
-        p.at + PendingRequests.TTL_MILLIS, detail = p.id, link = p.send?.let(com.example.phone.DotSlackLinks::of))
+        p.expiresAt, detail = p.id, link = p.send?.let(com.example.phone.DotSlackLinks::of), send = p.send != null)
     }
     reminders.filter { it.expiresAt > now }.forEach { r ->
       items += Item("reminder:${r.id}", if (r.place) Kind.PLACE_REMINDER else Kind.STATE_REMINDER, r.title, r.expiresAt, detail = r.id)
     }
     return items.sortedWith(compareBy<Item>({ it.until }, { it.kind.ordinal }))
   }
+
+  /** 1.87.0: whether «Mandar todos» is offered: two or more sends to the agent wait. */
+  fun sendAll(items: List<Item>): Boolean = items.count { it.send } >= 2
+
+  /**
+   * 1.87.0: until when a send created at [createdAt] is shown as queued. Past its time it is still in the queue until
+   * the job runs (it needs a network) and moves it to «Pedidos en espera»: meanwhile its row must not disappear.
+   */
+  fun queuedUntil(createdAt: Long, now: Long): Long =
+    (createdAt + com.example.phone.DotOutbox.REQUEST_TTL).takeIf { it > now } ?: OPEN_ENDED
 
   /** Insto's stopwatch (1.51.0): counting since [now] - [elapsed], or paused at [elapsed]. */
   fun stopwatch(running: Boolean, elapsed: Long, now: Long): Item =

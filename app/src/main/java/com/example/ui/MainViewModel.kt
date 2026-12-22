@@ -2074,6 +2074,7 @@ class MainViewModel @JvmOverloads constructor(
 
   fun runPendingRequest(id: String, onDispatched: () -> Unit) = pendingRequests.run(id, onDispatched)
   fun discardPendingRequest(id: String) = pendingRequests.discard(id)
+  fun sendAllPendingRequests() = pendingRequests.sendAll()
 
   private fun needsInternet() {
     com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_NEEDS_INTERNET)

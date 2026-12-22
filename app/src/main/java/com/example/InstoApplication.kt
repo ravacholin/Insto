@@ -22,6 +22,7 @@ open class InstoApplication:Application() {
   runCatching { com.example.phone.ReliabilityFiles.init(noBackupFilesDir) }
   runCatching { com.example.phone.CrashLog.installHandler(this) }
   BackgroundScope.scope.launch {
+   runCatching { com.example.phone.CrashLog.noteVersion(this@InstoApplication) }
    // Not deferred: Android keeps only the last exits, and short processes (an alarm, a push) would push them out.
    runCatching { com.example.phone.CrashLog.collect(this@InstoApplication) }
    // Pedidos en espera (1.43.0): the network is watched again only while some wait.

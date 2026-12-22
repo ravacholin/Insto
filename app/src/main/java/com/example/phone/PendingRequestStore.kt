@@ -4,13 +4,20 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
+import android.os.PersistableBundle
 import java.io.File
 import java.util.UUID
 import org.json.JSONArray
@@ -20,10 +27,18 @@ import org.json.JSONObject
  * Pedidos en espera (1.43.0), the pure part: a request the panel kept because it needed Internet survives the panel
  * and the process, for six hours, at most three. It never runs by itself: only «Hacer ahora», a tap, runs it again,
  * through the usual pipeline, because it may have effects (messages, alarms).
+ *
+ * 1.87.0: the sends to the agent kept here ([Request.send]) are not panel requests: they live a day and never leave to
+ * make room, nor do they push a panel request out. The outbox already limits how many there can be.
  */
 object PendingRequests {
+  /** Panel requests only. */
   const val MAX = 3
   const val TTL_MILLIS = 6 * 60 * 60_000L
+  const val SEND_TTL_MILLIS = 24 * 60 * 60_000L
+  /** The notice before a request expires, and how close to it another one is told in the same notice. */
+  const val WARNING_MILLIS = 60 * 60_000L
+  const val WARNING_GROUP_MILLIS = 30 * 60_000L
 
   data class Request(
     val id: String,
@@ -40,22 +55,50 @@ object PendingRequests {
      * the same id and never twice ([DotOutbox.resend]). Its file, of any kind, is [audio]. Null for a panel request.
      */
     val send: DotOutboxItem? = null,
+    /** 1.87.0: its expiry was already announced. */
+    val warned: Boolean = false,
   ) {
+    val expiresAt: Long get() = at + ttl
+    internal val ttl: Long get() = if (send == null) TTL_MILLIS else SEND_TTL_MILLIS
     /** How far the send got, for the row and «Abrir en Slack». Null for a panel request. */
     val delivery: DotDelivery? get() = send?.let(DotDelivery::of)
   }
 
-  data class Notice(val count: Int, val oldestAt: Long, val firstId: String)
+  /** [sends]: how many are sends to the agent; from two on, «Mandar todos» is offered. */
+  data class Notice(val count: Int, val oldestAt: Long, val firstId: String, val sends: Int = 0) {
+    val sendAll: Boolean get() = sends >= 2
+  }
 
-  /** Live requests only: one older than six hours (or from a clock that went back over a day) is gone. */
-  fun live(requests: List<Request>, now: Long): List<Request> = requests.filter { now - it.at in -TTL_MILLIS until TTL_MILLIS }
+  /** Live requests only: one older than its lifetime (or from a clock that went back longer than it) is gone. */
+  fun live(requests: List<Request>, now: Long): List<Request> = requests.filter { now - it.at in -it.ttl until it.ttl }
 
-  /** [request] added; the oldest leave beyond [MAX]. Returns what stays and what was dropped (their audio goes too). */
+  /**
+   * [request] added; the oldest panel requests leave beyond [MAX], a send never does. Returns what stays and what was
+   * dropped (their audio goes too).
+   */
   fun add(requests: List<Request>, request: Request, now: Long): Pair<List<Request>, List<Request>> {
     val alive = live(requests, now)
     val all = (alive + request).sortedBy { it.at }
-    val kept = all.takeLast(MAX)
+    val panel = all.filter { it.send == null }.takeLast(MAX).toSet()
+    val kept = all.filter { it.send != null || it in panel }
     return kept to (requests - kept.toSet())
+  }
+
+  /** When to announce the next expiry: an hour before the first request not announced yet. Null: nothing to announce. */
+  fun nextWarning(requests: List<Request>, now: Long): Long? =
+    live(requests, now).filterNot { it.warned }.minOfOrNull { it.expiresAt }?.let { it - WARNING_MILLIS }
+
+  /** What the notice of [now] announces, together: what expires within the hour, plus what follows closely. */
+  fun expiring(requests: List<Request>, now: Long): List<Request> {
+    val fresh = live(requests, now).filterNot { it.warned }
+    if (fresh.none { it.expiresAt - now <= WARNING_MILLIS }) return emptyList()
+    return fresh.filter { it.expiresAt - now <= WARNING_MILLIS + WARNING_GROUP_MILLIS }
+  }
+
+  /** «1 pedido en espera vence a las 14:02» / «3 pedidos en espera empiezan a vencer a las 14:02». */
+  fun expirySentence(expiring: List<Request>, time: (Long) -> String): String {
+    val first = time(expiring.minOf { it.expiresAt })
+    return if (expiring.size == 1) "1 pedido en espera vence a las $first" else "${expiring.size} pedidos en espera empiezan a vencer a las $first"
   }
 
   /**
@@ -68,7 +111,7 @@ object PendingRequests {
   fun notice(requests: List<Request>, now: Long): Notice? {
     val alive = live(requests, now).sortedBy { it.at }
     val first = alive.firstOrNull() ?: return null
-    return Notice(alive.size, first.at, first.id)
+    return Notice(alive.size, first.at, first.id, alive.count { it.send != null })
   }
 
   /** «Tenés 1 pedido sin hacer de las 14:02» / «Tenés 2 pedidos sin hacer desde las 14:02». */
@@ -78,7 +121,7 @@ object PendingRequests {
 
   fun encode(requests: List<Request>): String = JSONArray(requests.map {
     JSONObject().put("id", it.id).put("at", it.at).put("reason", it.reason).put("audio", it.audio).put("mime", it.mimeType)
-      .put("text", it.text).put("notified", it.notified).apply { it.send?.let { send -> put("send", send.copy(file = null).json()) } }
+      .put("text", it.text).put("notified", it.notified).put("warned", it.warned).apply { it.send?.let { send -> put("send", send.copy(file = null).json()) } }
   }).toString()
 
   fun decode(text: String): List<Request> {
@@ -88,7 +131,7 @@ object PendingRequests {
         val o = a.getJSONObject(i)
         fun opt(key: String) = if (o.isNull(key)) null else o.optString(key).takeIf { it.isNotEmpty() }
         Request(o.getString("id"), o.getLong("at"), o.optString("reason"), opt("audio"), opt("mime"), opt("text"), o.optBoolean("notified"),
-          o.optJSONObject("send")?.let { runCatching { DotOutboxItem.from(it) }.getOrNull() })
+          o.optJSONObject("send")?.let { runCatching { DotOutboxItem.from(it) }.getOrNull() }, o.optBoolean("warned"))
       }.getOrNull()
     }
   }
@@ -259,6 +302,13 @@ class PendingRequestStore internal constructor(private val dir: File, private va
     save(all.map { it.copy(notified = true) })
   }
 
+  /** 1.87.0: the expiry of [ids] was announced: once per request. */
+  fun markWarned(ids: Set<String>) = synchronized(DurableFiles.lockFor(file)) {
+    val all = list()
+    if (all.none { it.id in ids && !it.warned }) return
+    save(all.map { if (it.id in ids) it.copy(warned = true) else it })
+  }
+
   fun audioOf(request: PendingRequests.Request): File? = request.audio?.let { File(audioDir, it) }?.takeIf { it.isFile }
 
   private fun save(requests: List<PendingRequests.Request>) {
@@ -288,20 +338,27 @@ class PendingRequestStore internal constructor(private val dir: File, private va
  * When a validated network comes back while requests wait, ONE quiet notification: «Tenés 1 pedido sin hacer de las
  * 14:02 · Hacer ahora / Descartar». The network callback lives only while there are requests; the panel also checks
  * when it opens. Nothing here runs a request.
+ *
+ * 1.87.0: about an hour before the next one expires, the same quiet notification says so ([warn]), from an inexact
+ * job ([JobIds.PENDING_EXPIRY]) armed whenever the requests change and when Insto starts.
  */
 object PendingRequestNotice {
   const val CHANNEL_ID = "insto-pending-requests"
   const val ACTION_RUN = "com.example.phone.RUN_PENDING_REQUEST"
   const val ACTION_DISCARD = "com.example.phone.DISCARD_PENDING_REQUEST"
+  const val ACTION_SEND_ALL = "com.example.phone.SEND_ALL_PENDING_REQUESTS"
   const val EXTRA_ID = "pending_request_id"
   private const val NOTIFICATION_ID = 7_343
+  private const val EXTRA_AT = "at"
 
   private var callback: ConnectivityManager.NetworkCallback? = null
 
-  /** Starts watching the network if requests wait; stops when none does. Cheap; any thread. */
+  /** Watches the network and the next expiry while requests wait; stops when none does. Cheap; any thread. */
   fun watch(context: Context) {
     val app = context.applicationContext
-    val waiting = runCatching { PendingRequestStore.of(app).list().isNotEmpty() }.getOrDefault(false)
+    val requests = runCatching { PendingRequestStore.of(app).list() }.getOrDefault(emptyList())
+    val waiting = requests.isNotEmpty()
+    runCatching { armWarning(app, PendingRequests.nextWarning(requests, System.currentTimeMillis())) }
     synchronized(this) {
       val manager = app.getSystemService(ConnectivityManager::class.java) ?: return
       if (!waiting) {
@@ -335,12 +392,54 @@ object PendingRequestNotice {
     if (show(app, notice)) store.markNotified()
   }
 
-  private fun show(app: Context, notice: PendingRequests.Notice): Boolean {
+  /** The job of the next expiry: one, moved when the first to expire changes, cancelled when nothing is left to say. */
+  private fun armWarning(app: Context, at: Long?) {
+    val scheduler = app.getSystemService(JobScheduler::class.java) ?: return
+    if (at == null) { scheduler.cancel(JobIds.PENDING_EXPIRY); return }
+    if (scheduler.getPendingJob(JobIds.PENDING_EXPIRY)?.extras?.getLong(EXTRA_AT) == at) return
+    scheduler.schedule(JobInfo.Builder(JobIds.PENDING_EXPIRY, ComponentName(app, PendingExpiryJobService::class.java))
+      .setMinimumLatency((at - System.currentTimeMillis()).coerceAtLeast(0))
+      .setExtras(PersistableBundle().apply { putLong(EXTRA_AT, at) })
+      .build())
+  }
+
+  /**
+   * The job's work: one notice for everything about to expire. What Android would not show is marked too: asking again
+   * every few seconds would not show it either.
+   */
+  internal fun warn(context: Context) {
+    val app = context.applicationContext
+    val store = PendingRequestStore.of(app)
+    val requests = store.list()
+    val expiring = PendingRequests.expiring(requests, System.currentTimeMillis())
+    if (expiring.isNotEmpty()) {
+      PendingRequests.notice(requests, System.currentTimeMillis())
+        ?.let { show(app, it.copy(firstId = expiring.minBy { r -> r.expiresAt }.id), PendingRequests.expirySentence(expiring, ::clock)) }
+      store.markWarned(expiring.mapTo(HashSet()) { it.id })
+    }
+  }
+
+  /**
+   * 1.87.0: a request was resolved (done, sent or discarded, here or in the panel): the notification, if it is still
+   * there, says what is left instead of going away with it; [result] is what just happened, when something stayed.
+   * After «Descartar» the button is not offered again ([discardable]): a second tap must not discard the next one.
+   */
+  fun settled(context: Context, result: String? = null, discardable: Boolean = true) {
+    val app = context.applicationContext
+    val notice = PendingRequests.notice(PendingRequestStore.of(app).list(), System.currentTimeMillis())
+    if (notice == null) cancel(app)
+    else if (runCatching { app.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
+        .any { it.id == NOTIFICATION_ID } }.getOrDefault(false)) show(app, notice, detail = result, discardable = discardable)
+    runCatching { watch(app) }
+  }
+
+  private fun show(app: Context, notice: PendingRequests.Notice, text: String = PendingRequests.sentence(notice, ::clock),
+    detail: String? = null, discardable: Boolean = true): Boolean {
     if (!InstinctProposalCenter.canNotify(app, InstinctProposalCenter.NOTICE_CHANNEL_ID)) return false
     val manager = app.getSystemService(NotificationManager::class.java) ?: return false
     manager.createNotificationChannel(
       NotificationChannel(CHANNEL_ID, "Insto · pedidos en espera", NotificationManager.IMPORTANCE_LOW).apply {
-        description = "Aviso silencioso cuando vuelve Internet y hay un pedido que quedó sin hacer."
+        description = "Aviso silencioso cuando vuelve Internet y hay un pedido que quedó sin hacer, o cuando está por vencer."
         setSound(null, null)
         enableVibration(false)
       })
@@ -348,17 +447,25 @@ object PendingRequestNotice {
       Intent(app, com.example.assist.AssistActivity::class.java).setAction(ACTION_RUN).putExtra(EXTRA_ID, notice.firstId)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val discard = PendingIntent.getBroadcast(app, NOTIFICATION_ID + 1,
-      Intent(app, PendingRequestReceiver::class.java).setAction(ACTION_DISCARD).putExtra(EXTRA_ID, notice.firstId),
+      // Its own data: without it, this notice's button would also change the one of the notice it replaces.
+      Intent(app, PendingRequestReceiver::class.java).setAction(ACTION_DISCARD).setData(Uri.fromParts("insto-pedido", notice.firstId, null))
+        .putExtra(EXTRA_ID, notice.firstId),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val sendAll = PendingIntent.getBroadcast(app, NOTIFICATION_ID + 3,
+      Intent(app, PendingRequestReceiver::class.java).setAction(ACTION_SEND_ALL),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     // Touching the body opens the panel, where the same row waits: it runs nothing.
     val open = PendingIntent.getActivity(app, NOTIFICATION_ID + 2,
       Intent(app, com.example.assist.AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    val text = PendingRequests.sentence(notice, ::clock)
     val notification = InstinctProposalCenter.builder(app, CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info)
       .setContentTitle(text).setOnlyAlertOnce(true).setAutoCancel(true).setContentIntent(open)
-      .addAction(Notification.Action.Builder(null, "Hacer ahora", run).build())
-      .addAction(Notification.Action.Builder(null, "Descartar", discard).build())
+      .apply {
+        detail?.let { setContentText(it).setStyle(Notification.BigTextStyle().bigText(it)) }
+        if (notice.sendAll) addAction(Notification.Action.Builder(null, "Mandar todos", sendAll).build())
+        addAction(Notification.Action.Builder(null, "Hacer ahora", run).build())
+        if (discardable) addAction(Notification.Action.Builder(null, "Descartar", discard).build())
+      }
       .build()
     return runCatching { manager.notify(NOTIFICATION_ID, notification) }.isSuccess
   }
@@ -370,18 +477,43 @@ object PendingRequestNotice {
   fun clock(at: Long): String = java.text.SimpleDateFormat("H:mm", java.util.Locale.ROOT).format(java.util.Date(at))
 }
 
-/** «Descartar» in the notification: the request and its audio are deleted. Not exported. */
+/** The notice before a request expires ([PendingRequestNotice.warn]). Not exported: only the system's JobScheduler binds it. */
+class PendingExpiryJobService : JobService() {
+  override fun onStartJob(params: JobParameters): Boolean {
+    com.example.BackgroundScope.submit(com.example.WorkPriority.CRITICAL) {
+      val told = runCatching { PendingRequestNotice.warn(applicationContext) }
+        .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.isSuccess
+      jobFinished(params, false)
+      // The next one has the same id: armed once this job ended. After a failure, at the next change or start.
+      if (told) runCatching { PendingRequestNotice.watch(applicationContext) }
+    }
+    return true
+  }
+
+  override fun onStopJob(params: JobParameters): Boolean = true
+}
+
+/**
+ * «Descartar» in the notification (the request and its audio are deleted) and, 1.87.0, «Mandar todos»
+ * ([DotOutbox.resendAll]). Not exported.
+ */
 class PendingRequestReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action != PendingRequestNotice.ACTION_DISCARD) return
-    val id = intent.getStringExtra(PendingRequestNotice.EXTRA_ID) ?: return
+    val all = intent.action == PendingRequestNotice.ACTION_SEND_ALL
+    if (!all && intent.action != PendingRequestNotice.ACTION_DISCARD) return
+    val id = intent.getStringExtra(PendingRequestNotice.EXTRA_ID)
+    if (!all && id == null) return
     val app = context.applicationContext
     val pending = goAsync()
     com.example.BackgroundScope.submit(com.example.WorkPriority.IMMEDIATE) {
       try {
-        runCatching { PendingRequestStore.of(app).remove(id) }
-        PendingRequestNotice.cancel(app)
-        runCatching { PendingRequestNotice.watch(app) }
+        if (all) runCatching {
+          val result = DotOutbox.resendAll(app)
+          PendingRequestNotice.settled(app, DotOutboxRecovery.resentAll(result, AgentIdentity.name(app)).takeIf { result.left > 0 })
+        } else runCatching {
+          PendingRequestStore.of(app).remove(id!!)
+          PendingRequestNotice.settled(app, discardable = false)
+        }
       } finally { pending.finish() }
     }
   }

@@ -226,7 +226,9 @@ internal fun DecisionRows(
   val items = remember(sources, pending, context, viewModel) { buildList {
     pending?.let {
       add(Decision("pending:${it.id}", it.text, "Pedido local · quedó sin conexión",
-        listOf("Hacer ahora" to { viewModel.runPendingRequest(it.id) {} }, DISCARD to { viewModel.discardPendingRequest(it.id) })))
+        listOfNotNull<Pair<String, suspend () -> Unit>>("Hacer ahora" to { viewModel.runPendingRequest(it.id) {} },
+          ("Mandar todos" to suspend { viewModel.sendAllPendingRequests() }).takeIf { _ -> it.sendAll },
+          DISCARD to { viewModel.discardPendingRequest(it.id) })))
     }
     sources.questions.forEach { open ->
       val actions: List<Pair<String, suspend () -> Unit>> =

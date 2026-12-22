@@ -55,7 +55,6 @@ class InstinctLogSettings(context: Context) {
  * any content. A failure never blocks an order nor makes Insto use WhatsApp instead.
  */
 object InstinctLog {
-  private const val JOB_ID = 7_315
   private const val BACKOFF_MILLIS = 30_000L
   private const val STATUS_FILE = "instinct-log-status"
 
@@ -81,7 +80,7 @@ object InstinctLog {
   internal fun recoverQuestionReplies(context: Context) {
     val settings = InstinctLogSettings(context)
     if (settings.configured() && InstinctExecutions.existingJournal(context)?.pendingQuestionReplies()?.isNotEmpty() == true &&
-      context.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID) == null) questionCompleted(context)
+      context.getSystemService(JobScheduler::class.java)?.getPendingJob(JobIds.LOG) == null) questionCompleted(context)
   }
 
   internal fun ackCompleted(context: Context) {
@@ -98,7 +97,7 @@ object InstinctLog {
   internal fun recoverAcks(context: Context) {
     val journal = InstinctExecutions.existingJournal(context) ?: return
     if (journal.backfillAcks(InstinctExecutions.ackPolicy(context)) ||
-      journal.pendingAcks().isNotEmpty() && context.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID) == null)
+      journal.pendingAcks().isNotEmpty() && context.getSystemService(JobScheduler::class.java)?.getPendingJob(JobIds.LOG) == null)
       ackCompleted(context)
   }
 
@@ -256,7 +255,7 @@ object InstinctLog {
 
   private fun scheduleJob(context: Context) {
     val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-    val job = JobInfo.Builder(JOB_ID, ComponentName(context, InstinctLogJobService::class.java))
+    val job = JobInfo.Builder(JobIds.LOG, ComponentName(context, InstinctLogJobService::class.java))
       .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
       .setBackoffCriteria(BACKOFF_MILLIS, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
       .build()

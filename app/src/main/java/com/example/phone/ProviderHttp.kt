@@ -196,6 +196,13 @@ internal object ProviderHttp {
    */
   fun sharedBase(): OkHttpClient = dataClient
 
+  /**
+   * 1.87.0: closes the shared pool's idle connections; calls in progress go on. After the phone changed networks an idle
+   * socket belongs to the old one, and the first request on it would wait for a timeout. It closes sockets: off the
+   * main thread.
+   */
+  fun dropIdleConnections() = client.connectionPool.evictAll()
+
   /** A test transport runs after the limits interceptor, so it observes the effective limits of the chain. */
   private fun OkHttpClient.with(transport: Interceptor?): OkHttpClient =
     if (transport == null) this else newBuilder().addInterceptor(transport).build()
