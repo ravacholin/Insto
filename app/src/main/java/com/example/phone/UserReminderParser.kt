@@ -137,8 +137,7 @@ internal object UserReminderParser {
     clockShaped.matchEntire(text)?.let { match ->
       val start = when (val time = ClockTime.parse(match.groupValues[1])) {
         is ClockTime.Exact -> time.hour * 60 + time.minute
-        ClockTime.Ambiguous -> (PhoneCommandParser.number(match.groupValues[1].substringBefore(' ')) ?: return null) * 60 +
-          when { match.groupValues[1].endsWith("y media") -> 30; match.groupValues[1].endsWith("y cuarto") -> 15; else -> 0 }
+        ClockTime.Ambiguous -> ClockTime.shown(match.groupValues[1])?.let { (hour, minute) -> hour * 60 + minute } ?: return null
         ClockTime.Invalid -> return null
       }
       if (start !in 0 until 24 * 60) return null

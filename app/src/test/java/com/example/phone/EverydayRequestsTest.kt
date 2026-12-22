@@ -155,4 +155,57 @@ class EverydayRequestsTest {
     direct("¿Qué tengo mañana?" to CalendarSelection(from = "2026-12-23").command(PlatformAction.CALENDAR_QUERY))
     decided("¿cuál es mi próxima reunión?")
   }
+
+  // 5. «Menos cuarto» and alarms in a while.
+
+  @Test fun theMinutesBeforeTheHourAreUnderstood() = runTest {
+    direct(
+      "despertame a las 8 menos cuarto de la mañana" to PhoneCommand.Alarm(7, 45),
+      "poné una alarma a la 1 menos cuarto de la tarde" to PhoneCommand.Alarm(12, 45),
+      "poné una alarma a las 12 menos cuarto de la noche" to PhoneCommand.Alarm(23, 45),
+      "despertame a la una menos cuarto de la mañana" to PhoneCommand.Alarm(0, 45),
+      "Despertame a las ocho menos diez de la manana." to PhoneCommand.Alarm(7, 50),
+      "despertame a las 9 menos veinticinco de la noche" to PhoneCommand.Alarm(20, 35),
+      "despertame a las 8 menos 5 am" to PhoneCommand.Alarm(7, 55),
+      "despertame a las 13 menos cuarto" to PhoneCommand.Alarm(12, 45),
+      "despertame a las 8 y cuarto de la mañana" to PhoneCommand.Alarm(8, 15),
+    )
+    val asks = run("despertame a las 8 menos cuarto")
+    assertEquals("alarm", (asks.result as InterpretationResult.Clarification).context)
+    assertEquals(0, asks.calls)
+    val parser = PhoneCommandParser { clock.clone() as Calendar }
+    assertEquals(PhoneRoute.Local(PhoneCommand.Alarm(7, 45)), parser.replyToAlarm("despertame a las 8 menos cuarto", "de la mañana"))
+    assertEquals(PhoneRoute.Local(PhoneCommand.Alarm(19, 50)), parser.replyToAlarm("despertame a las 8 menos diez", "de la tarde"))
+    assertEquals(PhoneRoute.Local(PhoneCommand.Alarm(0, 45)), parser.replyToAlarm("despertame a la 1 menos cuarto", "de la mañana"))
+  }
+
+  @Test fun theOtherReadersOfAClockKeepTheMinutes() {
+    assertEquals(ClockTime.Exact(7, 45), ClockTime.parse("8 menos cuarto de la manana"))
+    assertEquals("de la noche", ClockTime.periodOf("12 menos cuarto de la noche"))
+    assertEquals("8 menos diez de la tarde", ClockTime.replacePeriod("8 menos diez de la manana", "de la tarde"))
+    assertEquals("8 y media de la tarde", ClockTime.replacePeriod("8 y media", "de la tarde"))
+    for (text in listOf("8 menos los sabados", "8 menos", "8 menos 0", "8 menos 70")) assertEquals(text, ClockTime.Invalid, ClockTime.parse(text))
+    val event = (PhoneCommandParser { clock.clone() as Calendar }
+      .parse("agendá dentista mañana a las 5 menos cuarto de la tarde") as PhoneRoute.Local).command as PhoneCommand.CalendarEvent
+    assertEquals(at(16, 45, 0).apply { add(Calendar.DATE, 1) }.timeInMillis, event.beginMillis)
+  }
+
+  @Test fun anAlarmInAWhileRingsAtTheComputedMinute() = runTest {
+    direct(
+      "despertame en 20 minutos" to PhoneCommand.Alarm(10, 21),
+      "Despertame en una hora y media." to PhoneCommand.Alarm(11, 31),
+      "poné una alarma para dentro de 8 horas" to PhoneCommand.Alarm(18, 1),
+      "despertame dentro de media hora" to PhoneCommand.Alarm(10, 31),
+      "poné una alarma en 14 horas" to PhoneCommand.Alarm(0, 1, date = "2026-12-23"),
+      "poné una alarma en 24 horas" to PhoneCommand.Alarm(10, 0, date = "2026-12-23"),
+    )
+    clock = at(10, 0, 0)
+    direct("despertame en 20 minutos" to PhoneCommand.Alarm(10, 20))
+    clock = at(23, 50, 0)
+    direct("despertame en 20 minutos" to PhoneCommand.Alarm(0, 10, date = "2026-12-23"))
+    val far = run("despertame en 30 horas")
+    assertEquals(RelativeAlarm.TOO_FAR, (far.result as InterpretationResult.Rejected).message)
+    assertEquals(0, far.calls)
+    assertTrue(run("despertame mañana en 20 minutos").result is InterpretationResult.Rejected)
+  }
 }

@@ -292,17 +292,7 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
   private fun clock(text: String, reference: Int): Pair<Int, Int>? {
     val (hour, minute) = when (val time = ClockTime.parse(text)) {
       is ClockTime.Exact -> time.hour to time.minute
-      ClockTime.Ambiguous -> {
-        val match = Regex("^([0-9]+|[a-z]+)(?: y (.+))?$").matchEntire(text) ?: return null
-        val hour = PhoneCommandParser.number(match.groupValues[1]) ?: return null
-        val minute = when (val spoken = match.groupValues[2]) {
-          "" -> 0
-          "media" -> 30
-          "cuarto" -> 15
-          else -> PhoneCommandParser.number(spoken) ?: return null
-        }
-        hour to minute
-      }
+      ClockTime.Ambiguous -> ClockTime.shown(text) ?: return null
       ClockTime.Invalid -> return null
     }
     if (hour !in 0..23 || minute !in 0..59) return null

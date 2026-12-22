@@ -36,30 +36,49 @@ internal sealed interface ClockTime {
     private const val COLON_MINUTE = "[0-9]{1,2}"
     private const val DOT_MINUTE = "[0-9]{2}"
     private const val SPOKEN_MINUTE = "(?:media|cuarto|(?!que\\b)[a-z]+(?: y (?!que\\b)[a-z]+)?)"
+    /** «Menos cuarto», «menos diez»: only these amounts, so «a las 8 menos los sábados» still reads «las 8». */
+    private const val BEFORE_MINUTE = "(?:cuarto|un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|" +
+      "dieci[a-z]+|veinte|veinti[a-z]+|[0-9]{1,2})(?![a-z0-9:])"
     private const val HOUR = "(?:[0-9]+|[a-z]+)"
-    const val PATTERN = "$HOUR(?::$COLON_MINUTE|\\.$DOT_MINUTE| y $SPOKEN_MINUTE)?(?: ?$PERIOD)?"
-    private val time = Regex("^($HOUR)(?::($COLON_MINUTE)|\\.($DOT_MINUTE)| y ($SPOKEN_MINUTE))?(?: ?($PERIOD))?$")
+    const val PATTERN = "$HOUR(?::$COLON_MINUTE|\\.$DOT_MINUTE| y $SPOKEN_MINUTE| menos $BEFORE_MINUTE)?(?: ?$PERIOD)?"
+    /** Groups: 1 hour, 2 and 3 numeric minutes, 4 spoken minutes with their «y» or «menos», 5 period. */
+    private val time = Regex("^($HOUR)(?::($COLON_MINUTE)|\\.($DOT_MINUTE)| (y $SPOKEN_MINUTE|menos $BEFORE_MINUTE))?(?: ?($PERIOD))?$")
     private val replyPrefix = Regex("^(?:mejor )?(?:(?:a |para )?las? )?")
     private val numericTime = Regex("^[0-9]+[:.]")
     private val period = Regex(PERIOD)
 
-    fun parse(text: String): ClockTime {
-      val match = time.matchEntire(text) ?: return Invalid
-      val (hourText, colonMinute, dotMinute, spokenMinute, periodText) = match.destructured
-      val hour = PhoneCommandParser.number(hourText) ?: return Invalid
-      val numericMinute = colonMinute.ifEmpty { dotMinute }
-      val minute = when (spokenMinute) {
+    /**
+     * The hour and minute as the clock shows them, before any period: «8 y media» is 8:30 and «8 menos cuarto» is 7:45.
+     * On the 12-hour dial «1 menos cuarto» is 12:45; only «13», «0» and the like keep the 24-hour one.
+     */
+    fun shown(text: String): Pair<Int, Int>? {
+      val (hourText, colonMinute, dotMinute, spoken) = time.matchEntire(text)?.destructured ?: return null
+      val hour = PhoneCommandParser.number(hourText) ?: return null
+      val minute = when (val amount = spoken.substringAfter(' ', "")) {
         "media" -> 30
         "cuarto" -> 15
-        "" -> numericMinute.toIntOrNull() ?: 0
-        else -> PhoneCommandParser.number(spokenMinute) ?: return Invalid
+        "" -> colonMinute.ifEmpty { dotMinute }.toIntOrNull() ?: 0
+        else -> PhoneCommandParser.number(amount) ?: return null
       }
-      if (hour !in 0..23 || minute !in 0..59) return Invalid
+      if (hour !in 0..23 || minute !in 0..59) return null
+      if (!spoken.startsWith("menos ")) return hour to minute
+      if (minute == 0) return null
+      return (when (hour) { 0 -> 23; 1 -> 12; else -> hour - 1 }) to 60 - minute
+    }
+
+    fun parse(text: String): ClockTime {
+      val match = time.matchEntire(text) ?: return Invalid
+      val periodText = match.groupValues[5]
+      val numericMinute = match.groupValues[2].ifEmpty { match.groupValues[3] }
+      // The period says the half of the day of the result: «12 menos cuarto de la noche» is 23:45.
+      val (hour, minute) = shown(text) ?: return Invalid
       val meridiem = compactPeriod(periodText)
       if (meridiem in listOf("", "horas")) {
-        return if (meridiem.isEmpty() && numericMinute.isEmpty() && hour in 1..12) Ambiguous else Exact(hour, minute)
+        // «13 menos cuarto» is said on the 24-hour dial: its 12:45 is not ambiguous.
+        val spokenHour = PhoneCommandParser.number(match.groupValues[1]) ?: hour
+        return if (meridiem.isEmpty() && numericMinute.isEmpty() && hour in 1..12 && spokenHour in 1..12) Ambiguous else Exact(hour, minute)
       }
-      if (hour !in 1..12) return Invalid
+      if (hour !in 1..12 || PhoneCommandParser.number(match.groupValues[1]) !in 1..12) return Invalid
       val adjusted = when (meridiem) {
         "am", "de la manana" -> hour % 12
         "de la noche" -> if (hour == 12) 0 else hour + 12

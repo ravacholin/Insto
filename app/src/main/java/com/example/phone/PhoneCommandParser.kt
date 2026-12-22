@@ -227,6 +227,12 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     val clock = body.substring(0, suffix?.range?.first ?: body.length)
       .removePrefix("para las ").removePrefix("para la ").removePrefix("a las ").removePrefix("a la ")
       .takeUnless { it in listOf("a las", "a la", "para las", "para la") }.orEmpty()
+    // 1.90.0: «en 20 minutos», «para dentro de 8 horas»: a moment from now, never with a day or a repetition.
+    val after = body.substring(0, suffix?.range?.first ?: body.length).trim()
+    RelativeAlarm.seconds(after)?.takeIf { replacement == null && requestedDate == null && suffix?.groupValues?.get(1).isNullOrEmpty() }?.let { seconds ->
+      val name = normalize(suffix?.let { it.groupValues[2].ifEmpty { it.groupValues[3] } }.orEmpty())
+      return RelativeAlarm.at(calendarNow(), seconds, name)?.let { PhoneRoute.Local(it) } ?: PhoneRoute.Unsupported(RelativeAlarm.TOO_FAR)
+    }
     val datePart = clock.replace("de la manana", "")
     if (PhoneCommandParserPatterns.r20.containsMatchIn(datePart)) {
       return PhoneRoute.Unsupported("Para una fecha específica, abrí las alarmas del Reloj y completá la fecha allí.")
