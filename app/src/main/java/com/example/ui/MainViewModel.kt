@@ -263,7 +263,8 @@ class MainViewModel @JvmOverloads constructor(
     microphone = { floatingState.value.mode == FloatingMode.LISTENING || floatingState.value.mode == FloatingMode.RECORDING })
   /** What came last was a message, a call, Instinct or a shared text: no follow-up listening after it (1.40.0). */
   private var followUpExcluded = false
-  private val panelLocal = PanelLocalAnswers(floatingSession, floatingState, phoneParser, answerSpeech) {
+  private val panelLocal = PanelLocalAnswers(floatingSession, floatingState, phoneParser, answerSpeech,
+    installed = { name -> com.example.phone.installedAppNamed(application, name) }) {
     followUpExcluded = true
   }
   private val panelPhrases = PanelPhraseRequests(application, learnedPhrases, phoneParser, floatingSession, floatingState,
@@ -1255,6 +1256,12 @@ class MainViewModel @JvmOverloads constructor(
         }
       }
       return Outcome.Handled
+    }
+    // «Si podés, prendé la linterna»: the same turn without its courtesy, so every reading below takes it as the order
+    // it is. What ends up leaving the phone goes as it was written.
+    if (!taught && requestRouting.permitsLocalExtras(pending, sharedContext)) com.example.phone.CourtesyFormulas.strip(text)?.let { order ->
+      val outcome = routeTurn(order, onDispatched, voice, scope, chosen)
+      return if (outcome is Outcome.External && outcome.text == order) outcome.copy(text = text) else outcome
     }
     // The panel's own capabilities below (math, catalogue, notes, reminders, briefings, weather, searches) step aside
     // for a taught association; the coordinator applies it.

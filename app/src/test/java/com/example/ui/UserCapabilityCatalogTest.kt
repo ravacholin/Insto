@@ -67,6 +67,43 @@ class UserCapabilityCatalogTest {
     assertEquals("Ejemplos que el camino local no reconoce:\n" + wrong.joinToString("\n"), emptyList<String>(), wrong)
   }
 
+  /**
+   * What answers [example] in the panel's own order (MainViewModel.routeTurn and [PanelLocalExtras]) for a new turn with
+   * nothing pending: an example its own parser reads may still be taken by an earlier one.
+   */
+  private suspend fun reached(example: String): UserCapabilityCatalog.Path? {
+    val route = parser.parse(example)
+    return when {
+      com.example.phone.RequestSafetyPolicy.prohibitionRefusal(example) != null || com.example.phone.MathQuery.parse(example) != null -> null
+      ActionRepeatParser.parse(example) != null -> UserCapabilityCatalog.Path.REPEAT
+      com.example.phone.RoutineVoice.request(example) != null -> UserCapabilityCatalog.Path.ROUTINE
+      UserCapabilityCatalog.parseVoice(example) != null -> UserCapabilityCatalog.Path.CATALOG
+      NowStrip.parseVoice(example) -> UserCapabilityCatalog.Path.NOW
+      DayBriefingParser.parse(example) != null -> UserCapabilityCatalog.Path.BRIEFING
+      com.example.phone.HolidayQuestion.parse(example) != null -> UserCapabilityCatalog.Path.HOLIDAYS
+      SettingsIndex.voiceTarget(example, route) { false }?.sectionKey != null -> UserCapabilityCatalog.Path.SETTINGS
+      ContactMemory.parseNickname(example) != null -> UserCapabilityCatalog.Path.NICKNAME
+      NotesCommandParser.parse(example) != null -> UserCapabilityCatalog.Path.NOTES
+      UserReminderParser.parse(example) != null -> UserCapabilityCatalog.Path.REMINDER
+      CompoundRequestParser.split(example)?.all { parser.parse(it) is PhoneRoute.Local } == true -> UserCapabilityCatalog.Path.CHAIN
+      PhraseVoiceCommands.parse(example, parser) != null -> UserCapabilityCatalog.Path.PHRASES
+      com.example.phone.RequestSafetyPolicy.refusal(example) != null -> null
+      else -> UserCapabilityCatalog.Path.COMMAND.takeIf { route is PhoneRoute.Local }
+    }
+  }
+
+  /** Left out: what needs a previous turn, a setting, the person's own scenes or another app's devices, and the models. */
+  @Test fun `every example resolved on the phone reaches its own destination`() = kotlinx.coroutines.runBlocking {
+    val contextual = setOf(UserCapabilityCatalog.Path.AI, UserCapabilityCatalog.Path.INSTINCT, UserCapabilityCatalog.Path.NOTES_AFTER_LIST,
+      UserCapabilityCatalog.Path.FOLLOW_UP_WEATHER, UserCapabilityCatalog.Path.CORRECTION, UserCapabilityCatalog.Path.SCENE,
+      UserCapabilityCatalog.Path.REPLY, UserCapabilityCatalog.Path.DICTATION, UserCapabilityCatalog.Path.OMNIREMOTE)
+    val wrong = UserCapabilityCatalog.categories.flatMap { it.capabilities }.filter { it.path !in contextual }
+      .flatMap { cap -> cap.examples.map { Triple(cap, it, reached(it)) } }
+      .filter { (cap, _, path) -> path != cap.path }
+      .map { (cap, example, path) -> "${cap.title}: «$example» → $path, ${parser.parse(example)}" }
+    assertEquals("Ejemplos que terminan en otro lado:\n" + wrong.joinToString("\n"), emptyList<String>(), wrong)
+  }
+
   @Test fun `every capability has two or three examples, every category a key of its own`() {
     val keys = UserCapabilityCatalog.categories.map { it.key }
     assertEquals(keys.distinct(), keys)

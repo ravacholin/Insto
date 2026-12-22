@@ -93,8 +93,9 @@ ejecutó nada; pedímela cuando quieras que la haga.»
 | «suponete que apagás el wifi», «"apagá la luz", dijo» | Rechazado | Retenido (igual) |
 
 **Revisión semántica (2026-12).** Una condición o una forma de cita leídas por el parser son una inferencia sobre la
-forma, no la última palabra: con Decisions disponible, «si podés, prendé la linterna» o «cuando puedas, apagá el wifi»
-se revisan con preguntas especializadas antes de rechazarse, y si Decisions lee un pedido explícito para ahora el
+forma, no la última palabra. Las fórmulas de cortesía de una lista cerrada («si podés, prendé la linterna», «cuando
+puedas, apagá el wifi») son la misma orden sin la fórmula: se resuelven en el teléfono, también sin Internet. Las demás
+(«si tenés ganas, prendé la linterna»), con Decisions disponible, se revisan con preguntas especializadas antes de rechazarse, y si Decisions lee un pedido explícito para ahora el
 resultado es un plan que la persona confirma. Una condición real, una prohibición o cualquier falla dejan el rechazo
 igual. Ver [`INTERPRETACION-HIBRIDA.md`](INTERPRETACION-HIBRIDA.md).
 

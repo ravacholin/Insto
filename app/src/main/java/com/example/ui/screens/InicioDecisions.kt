@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
+import com.example.runCatchingCancellable
 import com.example.ui.theme.Button
 import com.example.ui.theme.Graphite
 import com.example.ui.theme.InstoMotion
@@ -285,7 +286,7 @@ internal fun DecisionRows(
         TextButton(onClick = {
           undo = null
           scope.launch {
-            runCatching { inverse() }
+            runCatchingCancellable { inverse() }
             changed()
           }
         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Deshacer") }

@@ -14,7 +14,12 @@ import com.example.phone.LearnedCorrection
 import com.example.phone.LearningTarget
 import com.example.phone.MissedRequests
 import com.example.phone.PhoneCommand
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,9 +44,17 @@ class RoutingLearningCoordinatorTest {
   private class FailingDataStore : DataStore<Preferences> {
     override val data = MutableStateFlow<Preferences>(emptyPreferences())
     var failNext = 0
+    /** Runs once, after the next write and before its caller knows. */
+    var written: (() -> Unit)? = null
+    // Like the real one, a cancelled coroutine neither writes nor gets the answer of a write.
     override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+      currentCoroutineContext().ensureActive()
       if (failNext > 0) { failNext--; error("disk full") }
-      return transform(data.value).also { data.value = it }
+      return transform(data.value).also {
+        data.value = it
+        written?.let { now -> written = null; now() }
+        currentCoroutineContext().ensureActive()
+      }
     }
   }
 
@@ -167,6 +180,19 @@ class RoutingLearningCoordinatorTest {
     assertEquals(before ?: """{"entries":[],"corrections":{}}""", storage.value)
     assertTrue(destinations.entries().isEmpty())
     assertEquals(LearnedCorrection.Internal(torchOn), correction("Iluminá el pasillo"))
+  }
+
+  @Test fun aSaveCancelledHalfwayGoesBackToWhatItWas() = runTest {
+    lateinit var job: Job
+    job = launch(start = CoroutineStart.LAZY) { learning.save(Draft("Iluminá el pasillo", LearningTarget.INSTO, torchOn)) }
+    dataStore.written = { job.cancel() }
+    job.start()
+    job.join()
+    assertTrue(job.isCancelled)
+    // What was written, not the copy in memory, which a cancelled write never updates.
+    val written = LearnedPhraseStore(object : DataStore<Preferences> by dataStore {}, { false }).entries()
+    assertTrue(written.toString(), written.isEmpty())
+    assertTrue(resolved.isEmpty())
   }
 
   @Test fun rulesAreListedEditedAndRevoked() = runTest {

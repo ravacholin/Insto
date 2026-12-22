@@ -1,6 +1,8 @@
 package com.example.ui
 
+import com.example.phone.PhoneCommandParser
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -38,6 +40,32 @@ class SettingsIndexTest {
     assertTrue(SettingsIndex.parseVoice("ajustes de Instinct") != null)
     assertNull(SettingsIndex.parseVoice("configurá una alarma a las 7"))
     assertNull(SettingsIndex.parseVoice("abrí los ajustes del wifi", androidSettings = true))
+  }
+
+  /** With the parser's reading first, as the panel does: «los ajustes del clima» also reads as an app of that name. */
+  @Test fun theRealPathOpensInstosSectionAndLeavesAndroidItsOwn() = runBlocking {
+    val parser = PhoneCommandParser()
+    suspend fun section(text: String, vararg apps: String) = SettingsIndex.voiceTarget(text, parser.parse(text)) { name ->
+      apps.any { PhoneCommandParser.normalize(it) == PhoneCommandParser.normalize(name) }
+    }?.sectionKey
+    assertEquals("weather", section("Abrí los ajustes del clima"))
+    assertEquals("weather", section("abrí los ajustes de clima"))
+    assertEquals("places", section("abrí los ajustes de lugares"))
+    assertEquals("places", section("abrí los ajustes de los lugares"))
+    assertEquals("places", section("Configurá los lugares"))
+    // Android's, as always.
+    for (text in listOf("abrí los ajustes del wifi", "abrí ajustes de wifi", "abrí los ajustes del bluetooth", "abrí los ajustes de la pantalla",
+      "abrí los ajustes de batería", "abrí los ajustes del sonido", "abrí los ajustes de notificaciones", "abrí los ajustes de seguridad",
+      "abrí Spotify", "activá el wifi")) assertNull(text, section(text))
+    // Nothing of Insto's is called that: what it did before.
+    assertNull(section("abrí los ajustes del microondas"))
+    assertNull(section("abrí los ajustes del wifi de casa"))
+    // An installed app with that very name wins.
+    assertNull(section("Abrí los ajustes del clima", "Los ajustes del clima"))
+    assertNull(section("abrí los ajustes de lugares", "Lugares"))
+    assertEquals("places", section("abrí los ajustes de lugares", "Lugares cercanos"))
+    assertNull(section("abrí ajustes de Spotify", "Spotify"))
+    assertEquals("weather", section("Abrí los ajustes del clima", "Clima", "Spotify"))
   }
 
   /** 1.53.0: the words the search matches live in the index only; the screen does not repeat them. */

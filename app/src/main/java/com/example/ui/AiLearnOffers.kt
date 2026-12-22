@@ -7,6 +7,7 @@ import com.example.phone.AiOutcomeTracker
 import com.example.phone.InterpretationRequest
 import com.example.phone.LocalCounters
 import com.example.phone.PhoneCommand
+import com.example.runCatchingCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +44,7 @@ internal class AiLearnOffers(
     val key = LearnedPhraseStore.key(InterpretationRequest(resolved.text)) ?: return
     scope.launch {
       val offers = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
           val known = phrases.lookup(InterpretationRequest(resolved.text))
           declines.read().offers(key) && !AiLearnPolicy.ambiguous(resolved.command, listOfNotNull(known)) &&
             known == null
@@ -76,7 +77,7 @@ internal class AiLearnOffers(
     floatingState.value = floatingState.value.copy(learnOffer = null)
     scope.launch {
       val saved = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
           val generalize = phrases.canGeneralize(LearnedPhraseStore.Entry(offer.key, offer.command, 0, 0, LearnedPhraseStore.Source.MANUAL))
           phrases.teach(offer.key, offer.command, target = offer.text, display = offer.text, generalize = generalize).also {
             if (it) declines.update { d -> d.accepted(offer.key) }

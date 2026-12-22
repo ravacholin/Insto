@@ -166,7 +166,9 @@ internal class MainRecording(
 
         val prefs = livePreferences()
         // MediaRecorder.stop() finalizes the MP4 container: it can block for a while, so not on the main thread.
-        val recordedAudio = withContext(Dispatchers.IO) { recorder.stopRecording() }
+        val recordedAudio = RecordingDelivery.finished<com.example.audio.RecordedAudio>(
+          stop = { keep -> withContext(Dispatchers.IO) { recorder.stopRecording()?.let(keep) } },
+          discard = { it.file.delete() })
         if (recordedAudio == null) {
           recordingState.value = RecordingUiState.Idle
           EyesFreeFeedbackManager.playErrorCue(application, prefs.eyesFreeAudioCues)
@@ -183,24 +185,24 @@ internal class MainRecording(
   private suspend fun sendToAgent(audio: com.example.audio.RecordedAudio, prefs: AssistantPreferences, elapsedSec: Int): Boolean {
     val transport = com.example.phone.AgentTransport.current
     val agent = com.example.phone.AgentIdentity.name(application)
-    try {
-      val text = runCatching { transcribe(audio.file) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-      com.example.phone.ActionRepeatMemory.markOther()
-      val delivery = if (text != null) transport.send(application, text)
-        else transport.sendFile(application, audio.file, "audio-${elapsedSec}s.m4a", audio.mimeType.ifBlank { "audio/mp4" }, "Audio de Insto")
-      recordingState.value = RecordingUiState.Idle
-      if (!delivery.ok) {
-        EyesFreeFeedbackManager.playErrorCue(application, prefs.eyesFreeAudioCues)
-        bannerState.value = delivery.message() to true
-        return false
-      }
-      EyesFreeFeedbackManager.playSentCue(application, prefs.eyesFreeAudioCues)
-      logAction(PingActionType.AUDIO_SENT, agent, elapsedSec, delivery.message())
-      bannerState.value = delivery.message() to false
-      return true
-    } finally {
-      // The outbox keeps its own copy of what it sends.
-      audio.file.delete()
+    val delivery = RecordingDelivery.run(audio.file, transcribe,
+      sendText = { text ->
+        com.example.phone.ActionRepeatMemory.markOther()
+        transport.send(application, text)
+      },
+      sendAudio = { file ->
+        com.example.phone.ActionRepeatMemory.markOther()
+        transport.sendFile(application, file, "audio-${elapsedSec}s.m4a", audio.mimeType.ifBlank { "audio/mp4" }, "Audio de Insto")
+      })
+    recordingState.value = RecordingUiState.Idle
+    if (!delivery.ok) {
+      EyesFreeFeedbackManager.playErrorCue(application, prefs.eyesFreeAudioCues)
+      bannerState.value = delivery.message() to true
+      return false
     }
+    EyesFreeFeedbackManager.playSentCue(application, prefs.eyesFreeAudioCues)
+    logAction(PingActionType.AUDIO_SENT, agent, elapsedSec, delivery.message())
+    bannerState.value = delivery.message() to false
+    return true
   }
 }

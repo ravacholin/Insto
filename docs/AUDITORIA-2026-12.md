@@ -624,7 +624,12 @@ Robolectric; tres corridas por lado, medianas de 30 muestras; no son latencias d
 Los rangos se superponen: en este entorno no hay diferencia medible. Una corrida con otras dos clases en paralelo
 dio tiempos tres veces mayores y se descartó, porque no era la misma condición.
 
-**Hallazgo sin corregir (también en `main`):** «Abrí los ajustes del clima» no abre los Ajustes de Insto. El
+**Hallazgo corregido después (2026-12-22):** el nombre de una sección de Insto abre esa sección; lo que Android tiene
+como ajuste (wifi, Bluetooth, pantalla, batería, sonido…) y una app instalada con ese nombre conservan la prioridad
+(`SettingsIndex.voiceTarget`). Pasaba lo mismo con «abrí los ajustes de lugares», que se leía como los ajustes de una
+app. Lo prueba `SettingsIndexTest` con el analizador incluido; falta confirmarlo en un teléfono. El hallazgo original:
+
+«Abrí los ajustes del clima» no abre los Ajustes de Insto. El
 analizador lo lee como «abrir la app "los ajustes del clima"» (`OpenApp`), y `PanelLocalAnswers.settings` se lo deja a
 Android. En la prueba de flujo termina en «No encontré una aplicación llamada los ajustes del clima». «Configurá los
 lugares» sí funciona. No se corrigió a ciegas: «abrí los ajustes del wifi» se analiza igual, y en un teléfono real

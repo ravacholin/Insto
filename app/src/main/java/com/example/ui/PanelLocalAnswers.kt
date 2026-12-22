@@ -7,7 +7,6 @@ import com.example.phone.InfoAnswer
 import com.example.phone.LocalCounters
 import com.example.phone.MathQuery
 import com.example.phone.PhoneCommandParser
-import com.example.phone.PhoneRoute
 import com.example.session.SessionState
 import com.example.speech.AnswerSpeech
 import kotlinx.coroutines.Dispatchers
@@ -20,11 +19,15 @@ internal class PanelLocalAnswers(
   private val state: MutableStateFlow<FloatingAssistantState>,
   private val parser: PhoneCommandParser,
   private val speech: AnswerSpeech,
+  /** Whether an installed app is called like that. Asked off the main thread. */
+  private val installed: (String) -> Boolean,
   private val excludeFollowUp: () -> Unit,
 ) {
-  fun settings(text: String): Boolean {
-    val android = parser.parse(text) is PhoneRoute.Local
-    val target = SettingsIndex.parseVoice(text, androidSettings = android) ?: return false
+  suspend fun settings(text: String): Boolean {
+    val generation = session.generation
+    val target = SettingsIndex.voiceTarget(text, parser.parse(text)) { name -> withContext(Dispatchers.IO) { installed(name) } } ?: return false
+    // The panel closed or moved on while the installed apps were read: nothing opens over it.
+    if (generation != session.generation) return true
     LocalCounters.add(LocalCounters.Key.SETTINGS_BY_VOICE)
     ActionRepeatMemory.markOther()
     excludeFollowUp()

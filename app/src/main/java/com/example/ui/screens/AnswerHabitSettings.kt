@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.runCatchingCancellable
 import com.example.ui.theme.HorizontalDivider
 import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.Text
@@ -28,7 +29,7 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
   SettingsChoices(
     options = AnswerSpeechMode.entries,
     selected = prefs.answerSpeech,
-    onSelect = { mode -> scope.launch { runCatching { repository.setAnswerSpeech(mode) } } },
+    onSelect = { mode -> scope.launch { runCatchingCancellable { repository.setAnswerSpeech(mode) } } },
     label = { it.label },
     description = {
       when (it) {
@@ -44,7 +45,7 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
   SettingsChoices(
     options = com.example.phone.FollowUpMode.entries,
     selected = prefs.followUpListening,
-    onSelect = { mode -> scope.launch { runCatching { repository.setFollowUpListening(mode) } } },
+    onSelect = { mode -> scope.launch { runCatchingCancellable { repository.setFollowUpListening(mode) } } },
     label = { it.label },
     description = {
       when (it) {
@@ -75,7 +76,7 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
   }
   HorizontalDivider()
   SettingsSwitch("Sugerencias según tus hábitos", prefs.habitSuggestions,
-    onCheckedChange = { value -> scope.launch { runCatching { repository.setHabitSuggestions(value) } } },
+    onCheckedChange = { value -> scope.launch { runCatchingCancellable { repository.setHabitSuggestions(value) } } },
     description = "Insto Ambient: hasta 3 atajos según lo que solés pedir a esta hora y en estas circunstancias (auriculares, " +
       "casa o trabajo, un evento por empezar). Aprende en el teléfono, no sale de él ni va en las copias, y nunca ejecuta nada solo. " +
       "Mantené apretado un atajo para ver por qué aparece, «Ahora no» o «No sugerir esto».")
@@ -97,7 +98,7 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
   if (prefs.habitSuggestionsMuted.isNotEmpty()) {
     SettingsDescription("Silenciaste ${prefs.habitSuggestionsMuted.size} " +
       if (prefs.habitSuggestionsMuted.size == 1) "sugerencia." else "sugerencias.")
-    OutlinedButton(onClick = { scope.launch { runCatching { repository.clearMutedHabitSuggestions() } } }) {
+    OutlinedButton(onClick = { scope.launch { runCatchingCancellable { repository.clearMutedHabitSuggestions() } } }) {
       Text("Volver a sugerir todo")
     }
   }
@@ -111,7 +112,7 @@ internal fun PanelSettingsSection(prefs: AssistantPreferences) {
   val repository = remember { AssistantPreferencesRepository(context.applicationContext) }
   val scope = rememberCoroutineScope()
   SettingsSwitch("Mantener para confirmar llamadas, mensajes y borrados", prefs.confirmHold,
-    onCheckedChange = { value -> scope.launch { runCatching { repository.setConfirmHold(value) } } },
+    onCheckedChange = { value -> scope.launch { runCatchingCancellable { repository.setConfirmHold(value) } } },
     description = "Lo que sale del teléfono o no se puede deshacer (una llamada, un mensaje, borrar o mover un archivo, " +
       "borrar un evento) se confirma manteniendo apretado el botón. Apagado, alcanza con tocarlo.")
 }

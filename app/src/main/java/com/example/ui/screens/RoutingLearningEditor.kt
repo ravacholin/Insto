@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.RoutingLearningCoordinator
 import com.example.phone.LearningTarget
 import com.example.phone.PhoneCommand
+import com.example.runCatchingCancellable
 import com.example.ui.components.CarbonSegmented
 import com.example.ui.components.CarbonTextField
 import com.example.ui.components.SettingsDescription
@@ -92,8 +93,8 @@ internal fun RoutingLearningEditor(
     error = null
     delay(200)
     val (now, general) = withContext(Dispatchers.IO) {
-      runCatching { coordinator.preview(draft()) }.getOrElse { RoutingLearningCoordinator.Preview.Invalid("No pude revisar la regla.") } to
-        runCatching { coordinator.preview(draft(RoutingLearningCoordinator.Scope.STRUCTURE)) is RoutingLearningCoordinator.Preview.Ready }
+      runCatchingCancellable { coordinator.preview(draft()) }.getOrElse { RoutingLearningCoordinator.Preview.Invalid("No pude revisar la regla.") } to
+        runCatchingCancellable { coordinator.preview(draft(RoutingLearningCoordinator.Scope.STRUCTURE)) is RoutingLearningCoordinator.Preview.Ready }
           .getOrDefault(false)
     }
     canGeneralize = general
@@ -157,7 +158,7 @@ internal fun RoutingLearningEditor(
         saving = true
         scope.launch {
           val outcome = withContext(Dispatchers.IO) {
-            runCatching { coordinator.save(draft()) }.getOrElse { RoutingLearningCoordinator.Outcome.Failed("No pude guardar la corrección.") }
+            runCatchingCancellable { coordinator.save(draft()) }.getOrElse { RoutingLearningCoordinator.Outcome.Failed("No pude guardar la corrección.") }
           }
           saving = false
           when (outcome) {
@@ -192,7 +193,7 @@ internal fun LearnedRulesSection(
   LaunchedEffect(revision, refresh) {
     // Corrections and destinations; taught phrases, patterns and rewrites keep their own lists on this screen.
     rules = withContext(Dispatchers.IO) {
-      runCatching { coordinator.rules() }.getOrDefault(emptyList()).filter { it.correction || it.target != LearningTarget.INSTO }
+      runCatchingCancellable { coordinator.rules() }.getOrDefault(emptyList()).filter { it.correction || it.target != LearningTarget.INSTO }
     }
   }
   com.example.ui.components.SettingsSection("Lo aprendido") {

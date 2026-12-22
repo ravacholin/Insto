@@ -9,7 +9,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Etapa 1 (docs/INTERPRETACION-HIBRIDA.md): rechazos por la forma revisados por Decisions; evidencia y reconciliación. */
+/**
+ * Etapa 1 (docs/INTERPRETACION-HIBRIDA.md): rechazos por la forma revisados por Decisions; evidencia y reconciliación.
+ * «Si podés» y las demás fórmulas de la lista ya no llegan a la revisión ([CourtesyFormulasTest]): acá, «si tenés ganas».
+ */
 class HybridInterpretationTest {
   @Before fun setUp() = ReconciliationLog.clear()
   @After fun tearDown() = ReconciliationLog.clear()
@@ -62,8 +65,8 @@ class HybridInterpretationTest {
     assertEquals(RefusalNature.PROHIBITION, RequestSafetyPolicy.refusal("no prendas la linterna")?.nature)
     assertEquals(RefusalNature.DELIVERY_PROHIBITION, RequestSafetyPolicy.refusal("no le preguntes a ChatGPT qué es RAG")?.nature)
     assertEquals(RefusalNature.UNSUPPORTED_RESTRICTION, RequestSafetyPolicy.refusal("ruta a casa sin peajes")?.nature)
-    assertEquals(RefusalNature.CONDITION, RequestSafetyPolicy.refusal("si podés, prendé la linterna")?.nature)
-    val condition = RequestSafetyPolicy.refusal("si podés, prendé la linterna")!!
+    assertEquals(RefusalNature.CONDITION, RequestSafetyPolicy.refusal("si tenés ganas, prendé la linterna")?.nature)
+    val condition = RequestSafetyPolicy.refusal("si tenés ganas, prendé la linterna")!!
     val c = coordinator { Review("torch_on") }
     assertFalse(c.reviewsRefusal(RequestSafetyPolicy.refusal("no prendas la linterna")!!))
     assertTrue(c.reviewsRefusal(condition))
@@ -74,9 +77,9 @@ class HybridInterpretationTest {
   @Test fun unaCortesiaQueDecisionsLeeComoPedidoSeConfirmaAntesDeEjecutar() = runTest {
     val calls = Calls()
     for ((text, command) in listOf(
-      "si podés, prendé la linterna" to PhoneCommand.Torch(true),
-      "cuando puedas, prendé la linterna" to PhoneCommand.Torch(true),
-      "prendé la linterna si podés" to PhoneCommand.Torch(true),
+      "si tenés ganas, prendé la linterna" to PhoneCommand.Torch(true),
+      "cuando tengas ganas, prendé la linterna" to PhoneCommand.Torch(true),
+      "prendé la linterna si tenés ganas" to PhoneCommand.Torch(true),
     )) {
       val result = coordinator(calls) { Review("torch_on") }.interpret(InterpretationRequest(text), PhoneRoute.Instinct)
       assertEquals(text, InterpretationResult.Plan(listOf(command), reviewed = true), result)
@@ -107,7 +110,7 @@ class HybridInterpretationTest {
 
   @Test fun unClasificadorSinPreguntasEspecializadasDejaElRechazo() = runTest {
     // Test doubles and older clients only classify: the refusal stands and the circuit is not touched.
-    val text = "si podés, prendé la linterna"
+    val text = "si tenés ganas, prendé la linterna"
     val breaker = DecisionsCircuitBreaker()
     val c = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { sure("torch_on") }),
       StructuredCommandExtractor { error("No extraction expected") }, breaker = breaker)
@@ -116,7 +119,7 @@ class HybridInterpretationTest {
   }
 
   @Test fun unaFallaTecnicaNuncaRelajaElRechazo() = runTest {
-    val text = "si podés, prendé la linterna"
+    val text = "si tenés ganas, prendé la linterna"
     for (failure in listOf<suspend () -> Review>({ throw DecisionException("caído", GeminiFailureKind.SERVER) },
       { throw IllegalStateException("respuesta rota") })) {
       val calls = Calls()
@@ -127,7 +130,7 @@ class HybridInterpretationTest {
   }
 
   @Test fun sinConexionOSinDecisionsNoSeConsultaNada() = runTest {
-    val text = "si podés, prendé la linterna"
+    val text = "si tenés ganas, prendé la linterna"
     for ((enabled, online) in listOf(false to true, true to false)) {
       val calls = Calls()
       val result = coordinator(calls, enabled, online) { Review("torch_on") }.interpret(InterpretationRequest(text), PhoneRoute.Instinct)
@@ -144,14 +147,14 @@ class HybridInterpretationTest {
   }
 
   @Test fun unaIntencionDistintaDeLaOrdenLeidaNoEjecutaNada() = runTest {
-    val text = "si podés, prendé la linterna"
+    val text = "si tenés ganas, prendé la linterna"
     val result = coordinator { Review("torch_off") }.interpret(InterpretationRequest(text), PhoneRoute.Instinct)
     assertEquals(RequestSafetyPolicy.refusal(text)!!.asResult(), result)
     assertTrue(ReconciliationLog.snapshot().any { it.discrepancy == DiscrepancyKind.INTENT_MISMATCH })
   }
 
   @Test fun unDatoFaltantePideAclaracionSinLaCondicion() = runTest {
-    val result = coordinator { Review("alarm") }.interpret(InterpretationRequest("si podés, poné una alarma"), PhoneRoute.Instinct)
+    val result = coordinator { Review("alarm") }.interpret(InterpretationRequest("si tenés ganas, poné una alarma"), PhoneRoute.Instinct)
     result as InterpretationResult.Clarification
     assertEquals("poné una alarma", result.source)
   }
@@ -185,7 +188,7 @@ class HybridInterpretationTest {
 
   @Test fun elConjuntoDePreguntasCumpleElContratoEstricto() {
     val set = DecisionQuestionSets.refusalReview
-    val request = set.request("si podés, prendé la linterna")
+    val request = set.request("si tenés ganas, prendé la linterna")
     assertEquals(setOf("intent", "pending_condition", "explicit_now"), request.getJSONObject("questions").keys().asSequence().toSet())
     val parsed = set.parse(org.json.JSONObject().put("answers", org.json.JSONObject()
       .put("intent", org.json.JSONObject().put("type", "choice").put("choice", "torch_on").put("confidence", .98)
@@ -202,7 +205,7 @@ class HybridInterpretationTest {
 
   @Test fun unaCorreccionEnseñadaGanaSinRevision() = runTest {
     val calls = Calls()
-    val text = "si podés, prendé la linterna"
+    val text = "si tenés ganas, prendé la linterna"
     val c = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { calls.n++; sure("torch_off") }),
       StructuredCommandExtractor { error("No extraction expected") },
       lookupCorrection = { LearnedCorrection.Internal(PhoneCommand.Torch(true)) })

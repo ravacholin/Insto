@@ -12,6 +12,7 @@ import com.example.phone.HealthOverview
 import com.example.phone.InstinctProposalCenter
 import com.example.phone.InstinctProposalProtocol
 import com.example.phone.InstinctProposalSettings
+import com.example.runCatchingCancellable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,7 +43,7 @@ internal fun rememberHealthIssueCount(): Int {
   val runtime = remember(context) { runCatching { CapabilityHealthRuntime.start(context) }.getOrNull() } ?: return 0
   val engine = runtime.engine
   val snapshot by engine.snapshots.collectAsStateWithLifecycle()
-  LaunchedEffect(engine) { runCatching { engine.load() } }
+  LaunchedEffect(engine) { runCatchingCancellable { engine.load() } }
   return remember(snapshot) {
     runCatching {
       val now = System.currentTimeMillis()
@@ -62,7 +63,7 @@ internal fun rememberHealthAttention(): Set<String> {
   val runtime = remember(context) { runCatching { CapabilityHealthRuntime.start(context) }.getOrNull() } ?: return emptySet()
   val engine = runtime.engine
   val snapshot by engine.snapshots.collectAsStateWithLifecycle()
-  LaunchedEffect(engine) { runCatching { engine.load() } }
+  LaunchedEffect(engine) { runCatchingCancellable { engine.load() } }
   return remember(snapshot) {
     runCatching {
       val now = System.currentTimeMillis()

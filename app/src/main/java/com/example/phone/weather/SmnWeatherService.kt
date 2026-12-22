@@ -5,6 +5,7 @@ import com.example.phone.PhoneCommandParser
 import com.example.phone.PercentRange
 import com.example.phone.WeatherConditions
 import com.example.phone.WeatherReadings
+import com.example.runCatchingCancellable
 import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -171,12 +172,14 @@ class SmnWeatherService(
       else if (blocked != null) { errors[WeatherSource.SMN] = blocked; null }
       // In the service scope, so cancelling it never waits for a transport that is slow to stop.
       else scope.async {
+        // Cancelación: se conserva como falla. Es lo último del trabajo; relanzarla cancelaría a quien solo lo espera.
         runCatching {
           val id = place.localityId ?: resolveLocality?.invoke()
             ?: throw SmnException(SmnErrorKind.UNAVAILABLE, "Sin localidad del SMN para el pronóstico.")
           forecast(id, refresh)
         }
       }
+    // Cancelación: como falla, por lo mismo.
     val modelFile = if (place.abroad) null else scope.async { runCatching { modelForecast(refresh) } }
     try {
       var chosen: DayForecast? = null
@@ -200,7 +203,7 @@ class SmnWeatherService(
       }
       if (chosen == null && place.point != null && fallback != null) {
         val result = withTimeoutOrNull(remaining()) {
-          runCatching { cached("daily:${pointKey(place.point)}", { it + FALLBACK_TTL_MILLIS }, refresh) { fallback.daily(place.point) } }
+          runCatchingCancellable { cached("daily:${pointKey(place.point)}", { it + FALLBACK_TTL_MILLIS }, refresh) { fallback.daily(place.point) } }
         }
         if (result == null) errors[WeatherSource.OPEN_METEO] = SmnErrorKind.TIMEOUT
         else result.exceptionOrNull()?.let { errors[WeatherSource.OPEN_METEO] = kindOf(it) }

@@ -19,6 +19,8 @@ blocking com/example/FloatingSessionIsolationTest
 blocking com/example/InstinctPlanFlowTest
 advisory com/example/TestMainDispatcherRuleTest
 advisory com/example/NoBlockingCallsInProductionTest
+# Swallowed cancellations: a source rule, like the two above and below.
+advisory com/example/SwallowedCancellationTest
 advisory com/example/AndroidRegexSyntaxTest
 # 1.81.0 (Carbon 3.0): the design system's source rules, like the other source checks.
 advisory com/example/ui/theme/CarbonSourceRulesTest

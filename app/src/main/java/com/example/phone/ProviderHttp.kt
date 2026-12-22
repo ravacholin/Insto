@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -31,6 +32,8 @@ import okio.BufferedSink
  *
  * Policies shared by every request, whatever the caller:
  * - no redirects and no automatic retries: a POST is sent at most once, its outcome is never guessed;
+ * - when the TCP connection to one address fails, the host's next address is tried within the same connect limit, before
+ *   anything is sent ([AddressFallback]);
  * - finite connect, write and read limits per I/O operation, plus a whole-call deadline;
  * - bounded response bodies;
  * - cancelling the calling coroutine cancels the call and drops the late answer.
@@ -152,6 +155,7 @@ internal object ProviderHttp {
 
   private val client = OkHttpClient.Builder()
     .dns(PreferIpv4Dns)
+    .socketFactory(AddressFallback.Sockets)
     .followRedirects(false)
     .followSslRedirects(false)
     .retryOnConnectionFailure(false)
@@ -161,9 +165,11 @@ internal object ProviderHttp {
     .callTimeout(Limits.DEFAULT.callMillis, TimeUnit.MILLISECONDS)
     .eventListenerFactory { Timings() }
     .addNetworkInterceptor { chain ->
+      AddressFallback.requestStarted()
       val response = chain.proceed(chain.request())
-      // Un HEAD no tiene body para marcar como de un solo envío.
-      if (chain.request().method == "HEAD" && response.code == 503)
+      // «503, Retry-After: 0» makes OkHttp send the request again by itself, whatever retryOnConnectionFailure says,
+      // unless its body is one-shot (Slack's are not, and a HEAD has none). Whether to repeat is the caller's decision.
+      if (response.code == 503 && response.header("Retry-After")?.trim()?.toIntOrNull() == 0)
         response.newBuilder().removeHeader("Retry-After").build()
       else response
     }
@@ -174,6 +180,7 @@ internal object ProviderHttp {
         .withReadTimeout(limits.readMillis, TimeUnit.MILLISECONDS)
         .proceed(chain.request())
     }
+    .addInterceptor(AddressFallback)
     .build()
 
   /**
@@ -380,17 +387,20 @@ internal fun InputStream.readBounded(limit: Int, tooLarge: () -> Exception): Byt
 }
 
 /**
- * IPv4 addresses first, then the rest, as the system returned them. OkHttp 4 tries a host's addresses one after
- * another, each with the whole connect timeout, and the system lists IPv6 first: on a network whose IPv6 does not
- * route (common on home and mobile networks), every request to a dual-stack host (Gemini, Groq, Slack, Spotify) waited
- * out its budget on the IPv6 address and failed with a connect timeout, while the browser, which tries both at once,
- * worked. Every client of the app derives from [ProviderHttp.sharedBase], so they all get this order. A network with
- * only IPv6 (or NAT64) returns no IPv4 address and keeps its order.
+ * IPv4 addresses first, then the rest, as the system returned them. The system lists IPv6 first: on a network whose
+ * IPv6 does not route (common on home and mobile networks), every request to a dual-stack host (Gemini, Groq, Slack,
+ * Spotify) waited out its budget on the IPv6 address, while the browser, which tries both at once, worked. This only
+ * sets the order. OkHttp 4 with `retryOnConnectionFailure(false)` never tries a second address by itself:
+ * [AddressFallback] does. Every client of the app derives from [ProviderHttp.sharedBase], so they all get both. A
+ * network with only IPv6 (or NAT64) returns no IPv4 address and keeps its order.
  */
 internal object PreferIpv4Dns : Dns {
-  override fun lookup(hostname: String): List<java.net.InetAddress> = order(Dns.SYSTEM.lookup(hostname))
+  /** Tests replace the system's resolver. */
+  @Volatile var system: Dns = Dns.SYSTEM
 
-  fun order(addresses: List<java.net.InetAddress>): List<java.net.InetAddress> {
+  override fun lookup(hostname: String): List<InetAddress> = AddressFallback.pending(hostname) { order(system.lookup(hostname)) }
+
+  fun order(addresses: List<InetAddress>): List<InetAddress> {
     val (v4, other) = addresses.partition { it is java.net.Inet4Address }
     return v4 + other
   }

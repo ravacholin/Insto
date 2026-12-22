@@ -1,5 +1,21 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **«Abrí los ajustes del clima» abre los ajustes del clima:** también «abrí los ajustes de lugares» y las demás
+  secciones de Insto, que terminaban en «No encontré una aplicación…». El wifi, el Bluetooth, la pantalla y el resto de
+  los ajustes de Android siguen como estaban, y una app instalada con ese nombre gana.
+- **«Si podés» ya no es una condición:** «si podés prendé la linterna», «cuando puedas apagá el wifi» o «che, si no es
+  molestia, poné una alarma a las 7» se resuelven en el teléfono, sin Internet y sin IA, igual que la orden sin la
+  cortesía. Una condición de verdad («si llueve…») sigue sin ejecutarse. Ver
+  [`docs/INTERPRETACION-HIBRIDA.md`](../INTERPRETACION-HIBRIDA.md#fórmulas-de-cortesía-sin-decisions).
+- **Cancelar corta de verdad:** varias lecturas y guardados seguían de largo al cancelarse, como si solo hubieran
+  fallado. Ahora se detienen, y un guardado o una restauración de copia que se cancela a mitad de camino vuelve a lo que
+  había.
+- **Un audio cancelado no se envía:** si se cancela mientras se transcribe la grabación del botón de Inicio, no queda
+  nada en la cola del agente y el archivo temporal se borra. Si la transcripción falla de verdad, el audio se manda como
+  siempre, y lo que la cola ya aceptó sale aunque cierres Insto.
+- **Red: si una dirección no conecta, se prueba la siguiente:** cuando Gemini, Groq, Slack, Spotify u otro servicio
+  tiene varias direcciones y la primera no abre la conexión, Insto prueba las demás dentro del mismo plazo, sin que una
+  que no responde lo gaste todo. Solo se repite la conexión: un pedido que pudo haber salido nunca se manda dos veces.
 - **Las palabras ya no rechazan pedidos:** «cuando abre el museo», «cuando vence mi próxima factura», «si llueve,
   ¿conviene salir en bici?», «imaginate un mundo sin internet» o «si baja el dólar avisame» ya no se rechazan por tener
   un «cuando», un «si», una cita o una hipótesis: van a ChatGPT o al agente según corresponda. Una acción del teléfono

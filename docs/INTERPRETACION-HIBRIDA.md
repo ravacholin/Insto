@@ -61,6 +61,9 @@ Sonda JVM (`RequestSafetyPolicy.refusal`, `executionCondition` y `PhoneCommandPa
 ninguna IA lea el pedido, y en cuatro lugares (panel, coordinador, laboratorio, compuerta final). Es una restricción
 del parser convertida en restricción del lenguaje: la persona no puede pedir algo con cortesía.
 
+Actualización (2026-12-22): las fórmulas de cortesía de una lista cerrada se resuelven antes, en el teléfono: ver
+[«Fórmulas de cortesía»](#fórmulas-de-cortesía-sin-decisions).
+
 **C2.** El sistema no distinguía qué *naturaleza* tenía un rechazo: una prohibición auténtica, una retractación, un
 envío prohibido y una restricción sin capacidad son restricciones reales; una palabra de condición o una forma de cita
 son inferencias del parser sobre la forma. Todas cerraban el pedido igual.
@@ -134,14 +137,31 @@ Se envía sólo el texto del pedido: nada de contexto compartido, borradores ni 
 
 | Pedido | Antes | Ahora (Decisions disponible) |
 | --- | --- | --- |
-| «si podés, prendé la linterna» | Rechazado | Plan «Prender linterna», confirmado por la persona |
-| «si no es molestia, poné una alarma» | Rechazado | Pregunta la hora de la alarma |
+| «si tenés ganas, prendé la linterna» | Rechazado | Plan «Prender linterna», confirmado por la persona |
+| «si tenés ganas, poné una alarma» | Rechazado | Pregunta la hora de la alarma |
 | «si llueve, prendé la linterna» | Rechazado | Rechazado, mismo mensaje |
 | «no prendas la linterna» | Rechazado | Rechazado, sin consultar |
 | «suponete que apago el wifi se corta la descarga» | Rechazado | ChatGPT con confirmación (si Decisions lee una consulta) |
 | Sin conexión / Decisions apagado / falla | Rechazado | Rechazado, sin cambios |
 
 Costo: una solicitud de Decisions sólo para los pedidos que antes se rechazaban por la forma; ninguna para el resto.
+
+### Fórmulas de cortesía, sin Decisions
+
+`CourtesyFormulas` tiene la única lista: «si podés», «si puede ser», «si es posible», «si no es (una) molestia», «si no
+te molesta», «si te parece», «si querés», «cuando puedas», «cuando quieras» y «cuando tengas un minuto», con sus formas
+de tú y de usted y sin tildes. El pedido se lee como la misma orden sin la fórmula, en el teléfono: funciona sin
+Internet, se ejecuta directo si esa orden ya se ejecutaba directo y se confirma si ya se confirmaba.
+
+- Vale sólo como cláusula completa, al principio (también después de «che», «dale», «bueno» o «por favor») o al final, y
+  sólo si lo que queda es una orden del teléfono. «Si podés y llueve…», «cuando puedas llegar a casa…» y «si podés no
+  prendas…» no lo son y siguen retenidos.
+- Al final se saca sólo si la orden no lleva texto propio: en «anotá comprar pan si podés» o «mandale a Ana que venga
+  si puede» esas palabras pueden ser parte del texto. Lo que sigue a los dos puntos de un mensaje o una nota («mandale a
+  Ana: si podés, traé pan») es literal y tampoco cuenta como condición.
+- La usan el panel, `LocalInterpretationStage`, `RoutingLab`, `InterpretationRules.heldByCondition`,
+  `SemanticCommandGuard` y el parser. Lo que sale del teléfono, a ChatGPT o al agente, va como se escribió.
+- Lo que no está en la lista («si tenés ganas», «si te parece bien») sigue por la revisión de arriba.
 
 ## Etapa 2: inteligencia ampliada
 

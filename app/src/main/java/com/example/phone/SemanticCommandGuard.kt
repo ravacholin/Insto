@@ -49,7 +49,10 @@ object SemanticCommandGuard {
     }
   }
 
-  fun check(text: String, commands: List<PhoneCommand>, now: Calendar, grounded: Boolean = true): Verdict {
+  fun check(text: String, commands: List<PhoneCommand>, now: Calendar, grounded: Boolean = true): Verdict =
+    checkOrder(CourtesyFormulas.strip(text) ?: text, commands, now, grounded)
+
+  private fun checkOrder(text: String, commands: List<PhoneCommand>, now: Calendar, grounded: Boolean): Verdict {
     if (commands.isEmpty()) return Verdict.Accepted
     val payloads = commands.flatMap(::payloads).map(PhoneCommandParser::normalize)
     fun literal(fact: String) = payloads.any { fact in it }

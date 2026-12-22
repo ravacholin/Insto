@@ -211,6 +211,7 @@ internal object MusicCatalogRefresh {
         changes.value++
       } catch (_: Exception) {
         // Best effort: el pedido de música sigue funcionando sin catálogo.
+        // Cancelación: se traga a propósito, no queda nada por hacer después.
       } finally {
         running.set(false)
       }

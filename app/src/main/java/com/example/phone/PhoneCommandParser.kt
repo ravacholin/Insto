@@ -97,6 +97,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
   }
 
   private fun parseNative(text: String): PhoneRoute {
+    CourtesyFormulas.strip(text)?.let { return parse(it) }
     val original = normalize(text)
     val s = canonicalRequest(original)
     if (s in listOf("cancelar", "cancela", "olvidalo", "nada", "dejalo")) return PhoneRoute.Cancel
