@@ -1,3 +1,10 @@
+# Insto 1.89.1
+
+Versión Android 120.
+
+- **Solo para teléfonos de 64 bits:** Insto deja de llevar las bibliotecas de 32 bits. No se puede instalar en un
+  teléfono cuyo Centro de salud no muestre `arm64-v8a` en «Procesador».
+
 # Insto 1.89.0
 
 Versión Android 119.
