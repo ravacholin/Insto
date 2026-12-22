@@ -137,7 +137,7 @@ class DecisionsPerformanceTest {
       else fail("No generative extraction expected: ${exchange.url}").let { error("unreachable") }
     }
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, GeminiDecisionsClient({ "key" }, http)),
-      StructuredCommandClient({ "key" }, http), speculation = FallbackSpeculation.NEVER)
+      StructuredCommandClient({ "key" }, http))
     val result = coordinator.interpret(InterpretationRequest("Estoy cocinando. Poné un temporizador de 10 minutos"), PhoneRoute.Instinct)
     assertTrue(result.toString(), result is InterpretationResult.Plan || result is InterpretationResult.Direct)
     val commands = (result as? InterpretationResult.Plan)?.commands ?: listOf((result as InterpretationResult.Direct).command)
@@ -150,7 +150,7 @@ class DecisionsPerformanceTest {
       if (exchange.path.endsWith("/decisions")) FakeHttp.Reply(200, decisionsBody("timer")) else FakeHttp.Reply(200, extraction(timerPlan))
     }
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, GeminiDecisionsClient({ "key" }, http)),
-      StructuredCommandClient({ "key" }, http), speculation = FallbackSpeculation.NEVER)
+      StructuredCommandClient({ "key" }, http))
     coordinator.interpret(InterpretationRequest("necesito que me avises dentro de un rato largo"), PhoneRoute.Instinct)
     val extraction = http.exchanges.last { !it.path.endsWith("/decisions") }
     assertEquals(StructuredCommandClient.NARROWED_OUTPUT_TOKENS,

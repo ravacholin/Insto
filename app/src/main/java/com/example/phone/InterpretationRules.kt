@@ -41,16 +41,6 @@ internal object InterpretationRules {
     return steps.none { val route = parser.parse(it); route is PhoneRoute.Local || route is PhoneRoute.Clarify }
   }
 
-  /**
-   * Deterministic evidence that a new turn is not a phone action: nothing the grammar reads, no phone order inside, and
-   * a question, an indirect question or a watch over an external event. Only used to skip speculative extraction.
-   */
-  fun clearlyExternal(request: InterpretationRequest, local: PhoneRoute, isSingleNewTurn: Boolean): Boolean =
-    isSingleNewTurn && request.sourceContext == null && local == PhoneRoute.Instinct &&
-      !request.indirectPhoneRequest && !request.joinedActions &&
-      (request.generalRequest || DestinationCues.indirectQuestion(request.text) ||
-        DestinationCues.futureTask(request.text))
-
   fun canDeferToInstinct(request: InterpretationRequest, local: PhoneRoute): Boolean =
     request.draft == null && local == PhoneRoute.Instinct &&
       request.generalRequest && !request.joinedActions && request.steps.size == 1

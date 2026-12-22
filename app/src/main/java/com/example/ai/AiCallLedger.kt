@@ -91,6 +91,11 @@ class AiRequestCalls(val id: String = java.util.UUID.randomUUID().toString().tak
   fun calls(): List<Call> = synchronized(lock) { calls.toList() }
 }
 
+/** The provider calls below it run ahead of need, for the operation [op] ([AiRequestCalls.used], [AiRequestCalls.wasted]). */
+class AiAheadOfNeed(val op: String) : AbstractCoroutineContextElement(Key) {
+  companion object Key : CoroutineContext.Key<AiAheadOfNeed>
+}
+
 /** The function a provider call serves, for [AiRequestCalls]; set by the coordinator around each stage. */
 class AiCallPurpose(val function: AiFunction) : AbstractCoroutineContextElement(Key) {
   companion object Key : CoroutineContext.Key<AiCallPurpose>

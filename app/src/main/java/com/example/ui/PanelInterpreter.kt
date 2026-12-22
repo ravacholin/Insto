@@ -25,7 +25,6 @@ import com.example.phone.PhoneCommandParser
 import com.example.phone.PhoneRoute
 import com.example.phone.ShortcutAccess
 import com.example.phone.ShortcutResolver
-import com.example.phone.SpeculationGate
 import com.example.phone.StructuredCommandExtractor
 import com.example.speech.GroqKeyStore
 import kotlinx.coroutines.CancellationException
@@ -46,7 +45,6 @@ internal class PanelInterpreter(
   parser: PhoneCommandParser,
   private val shortcuts: AndroidShortcutEngine,
   private val online: () -> Boolean,
-  gate: SpeculationGate,
   private val clock: () -> Long,
   private val origin: () -> MissedRequests.Origin,
   private val keepOutcomes: (List<AiOutcomeTracker.Event>) -> Unit,
@@ -58,7 +56,7 @@ internal class PanelInterpreter(
   private val coordinator = GeminiCoordinator(hybrid, extractor, verifier = verifier, fallback = fallback ?: verifier,
     lookupLearnedPhrase = { learned.lookup(it) }, lookupLearnedPattern = learned::lookupPattern,
     operationalContext = context, parseWithShortcuts = parser::parse, resolveShortcutWithDecisions = ::resolveShortcut,
-    online = online, speculationGate = gate, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) },
+    online = online, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) },
     lookupDestination = { request -> destinations.lookup(request.text) },
     lookupCorrection = { request -> com.example.data.RoutingLearningCoordinator.correctionFor(request, learned, destinations) },
     // Gemini off or without a key while classification is remote in this profile and Groq has its key: GPT-OSS 20B

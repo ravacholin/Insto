@@ -90,7 +90,6 @@ object LocalCounters {
     ROUTE_DUPLICATE_AVOIDED("route.duplicate_avoided", "Reenvíos que pidieron confirmación porque el pedido ya podía haber llegado"),
     ROUTE_FOLLOW_UP_ANSWERED("route.follow_up_answered", "Consultas sobre el último pedido respondidas en el teléfono"),
     ROUTE_PATTERN_SAVED("route.pattern_saved", "Patrones de destino guardados con autorización"),
-    ROUTE_SPECULATION_SKIPPED("route.speculation_skipped", "Extracciones especulativas evitadas en pedidos claramente externos"),
     ROUTE_ALTERNATIVE_DIRECT("route.alternative_direct", "Pedidos interpretados por Groq sin Gemini disponible"),
     // Hybrid interpretation (docs/INTERPRETACION-HIBRIDA.md): readings of the wording that Decisions reviewed. Counts only.
     HYBRID_REFUSAL_REVIEWED("hybrid.refusal_reviewed", "Rechazos por la forma del pedido revisados por Decisions"),

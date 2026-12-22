@@ -2,7 +2,6 @@ package com.example.phone
 
 import com.example.phone.InterpretationRules.canDeferToInstinct
 import com.example.phone.InterpretationRules.canGoExternal
-import com.example.phone.InterpretationRules.clearlyExternal
 import com.example.phone.InterpretationRules.correctable
 import com.example.phone.InterpretationRules.heldByCondition
 import kotlinx.coroutines.Deferred
@@ -14,13 +13,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-
-/**
- * When the fallback provider (Groq) is asked in parallel with Decisions, before knowing it is needed.
- * [ALWAYS] was the original behaviour; [WHEN_DEGRADED] keeps it only after recent Decisions failures, or after
- * recent, repeated failures of Gemini extraction, where the fallback is likely. See docs/metrics/reliability-before-after.md for the replay that chose the default.
- */
-enum class FallbackSpeculation { ALWAYS, WHEN_DEGRADED, NEVER }
 
 /** Interpretation only. The caller owns session freshness, previews and Android side effects. */
 class GeminiCoordinator(
@@ -34,8 +26,7 @@ class GeminiCoordinator(
   private val lookupLearnedPattern: suspend (InterpretationRequest) -> PhrasePatterns.Match? = { null },
   /** Brief operational context. Never added to provider input. */
   private val operationalContext: OperationalContext? = null,
-  private val speculation: FallbackSpeculation = FallbackSpeculation.WHEN_DEGRADED,
-  /** Observes Gemini extraction only to decide speculation; it never skips an extraction. */
+  /** Observes Gemini extraction only to decide whether it may start early; it never skips an extraction. */
   private val extractionHealth: DecisionsCircuitBreaker = DecisionsCircuitBreaker(),
   private val parseWithShortcuts: (suspend (String) -> PhoneRoute)? = null,
   private val resolveShortcutWithDecisions: (suspend (String) -> PhoneRoute?)? = null,
@@ -44,12 +35,6 @@ class GeminiCoordinator(
    * extraction, Groq's chat and the shortcut resolver are skipped instead of left to fail. Local paths are unchanged.
    */
   private val online: () -> Boolean = { true },
-  /**
-   * Whether to start the extractions that run ahead of need (alongside Groq's confirmation, the fallback's alongside
-   * Decisions), from local evidence of their use ([SpeculationPolicy]). Never changes what is checked or accepted:
-   * without speculation the same extraction runs when it is needed, as it did before.
-   */
-  private val speculationGate: SpeculationGate = SpeculationGate.Always,
   private val onTerminal: (InterpretationResult, Long) -> Unit = { _, _ -> },
   /** Local rules ([LocalRules]): only the ACTIVE ones resolve a request here; SHADOW ones are compared elsewhere. */
   private val localRules: List<LocalRules.Rule>? = null,
@@ -107,51 +92,37 @@ class GeminiCoordinator(
   private val activeRules: List<LocalRules.Rule>
     get() = (localRules ?: ActivatedRules.effective()).filter { it.state == LocalRules.State.ACTIVE }
 
-  /** An extraction started ahead of need, measured: used when awaited, discarded when cancelled first. */
-  private class Speculative(
+  /**
+   * The extraction a verification will need, started alongside it: the same call that would run afterwards, used when
+   * awaited and thrown away when cancelled first. It never changes what is checked or accepted.
+   */
+  private class ParallelExtraction(
     val deferred: Deferred<Result<InterpretationResult>>,
-    private val track: SpeculationTrack,
     private val calls: com.example.ai.AiRequestCalls?,
   ) {
     @Volatile private var awaited = false
 
     suspend fun await(): InterpretationResult {
       awaited = true
-      track.needed()
-      val result = try {
-        deferred.await()
-      } catch (cancelled: CancellationException) {
-        track.discarded()
-        throw cancelled
-      }
-      val value = result.getOrNull()
-      val failure = (value as? InterpretationResult.Failure)?.kind ?: (result.exceptionOrNull() as? DecisionException)?.kind
-      if (failure != null || value == null) track.failed(quota = failure == GeminiFailureKind.QUOTA)
-      else track.used()
+      val result = deferred.await()
       // Its answers were read by the request ([com.example.ai.AiRequestCalls]); a failed one stays as it was settled.
-      calls?.used(track.opId)
+      calls?.used(OP)
       return result.getOrThrow()
     }
 
     fun cancel() {
-      if (!awaited) if (deferred.isCompleted) track.unused() else track.discarded()
       // An answer that arrived and was never used cost its call for nothing ([com.example.ai.AiRequestCalls]): also
       // one that arrived but was still being read, or arrives after this; a call still waiting ends up cancelled.
-      if (!awaited) calls?.wasted(track.opId)
+      if (!awaited) calls?.wasted(OP)
       deferred.cancel()
     }
+
+    companion object { const val OP = "parallel_extraction" }
   }
 
-  private fun CoroutineScope.speculate(op: SpeculativeOp,
-    block: suspend () -> Result<InterpretationResult>): Speculative {
-    val track = SpeculationTrack(op, speculationGate)
-    val operation = async(track) {
-      try {
-        block()
-      } finally { track.finished() }
-    }
-    return Speculative(operation, track, coroutineContext[com.example.ai.AiRequestCalls])
-  }
+  private fun CoroutineScope.parallelExtraction(block: suspend () -> Result<InterpretationResult>): ParallelExtraction =
+    ParallelExtraction(async(com.example.ai.AiAheadOfNeed(ParallelExtraction.OP)) { block() },
+      coroutineContext[com.example.ai.AiRequestCalls])
 
   /**
    * Every interpretation, whatever produced it, passes the final [SemanticCommandGuard] here, once, before the
@@ -284,27 +255,7 @@ class GeminiCoordinator(
         val attempt = breaker.acquire()
         val sharedGroq = fallback != null && (fallback === verifier ||
           fallback is GroqIntentVerifier && verifier is GroqIntentVerifier)
-        val wouldSpeculate = attempt != null && fallback != null && !sharedGroq && when (speculation) {
-          FallbackSpeculation.ALWAYS -> true
-          FallbackSpeculation.WHEN_DEGRADED -> attempt.probe || breaker.degraded() || extractionHealth.openRecently()
-          FallbackSpeculation.NEVER -> false
-        }
-        // 1.84.0: a request the phone already reads as external (a question, an indirect question, a watch over an
-        // event) needs no phone parameters: the fallback's extraction runs only if Decisions fails, never ahead.
-        val external = clearlyExternal(request, local, isSingleNewTurn)
-        if (wouldSpeculate && external) LocalCounters.add(LocalCounters.Key.ROUTE_SPECULATION_SKIPPED)
-        val speculate = wouldSpeculate && !external && speculationGate.allow(SpeculativeOp.FALLBACK_EXTRACTION)
-        // The shared Groq endpoint serves one purpose per turn until Decisions has answered.
-        val speculative: Speculative? = if (speculate) speculate(SpeculativeOp.FALLBACK_EXTRACTION) {
-          try {
-            Result.success(providers.extract(request, checkNotNull(fallback), fallback = true, timeout = 6_000))
-          } catch (error: CancellationException) {
-            throw error
-          } catch (error: Exception) {
-            Result.failure(error)
-          }
-        } else null
-        var prefetched: Speculative? = null
+        var prefetched: ParallelExtraction? = null
         try {
           var decision = try {
             if (attempt == null) throw DecisionException("Decisions está temporalmente suspendido.",
@@ -312,11 +263,11 @@ class GeminiCoordinator(
             providers.classify(request, attempt)
           } catch (error: DecisionException) {
             if (error.kind == GeminiFailureKind.INVALID_REQUEST && error.operationalCode != HealthCode.HTTP_REQUEST_REJECTED) throw error
-            return@withTimeoutOrNull interpretWithFallback(request, local, steps, stage, error.asFailure(), speculative)
+            return@withTimeoutOrNull interpretWithFallback(request, local, steps, stage, error.asFailure())
           }
           // ChatGPT, the Dot, ambiguity and unsupported come from the same classification: never a second call.
           if (decision.choice in ExternalChoices.ids)
-            return@withTimeoutOrNull external(decision, request, local, steps, stage, speculative)
+            return@withTimeoutOrNull external(decision, request, local, steps, stage)
           val simpleTurn = isSingleNewTurn && request.sourceContext == null &&
             !RequestSafetyPolicy.fixedActionHasExtraParameters(request.text)
           var verifiedByGroq = false
@@ -330,7 +281,7 @@ class GeminiCoordinator(
           when (action) {
             DecisionAction.RETAIN -> {
               if (router.policy.hasAffirmativeSafety(decision) && fallback != null && !canDeferToInstinct) {
-                return@withTimeoutOrNull interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative)
+                return@withTimeoutOrNull interpretWithFallback(request, local, steps, stage, invalidDecision())
               }
               if (canDeferToInstinct)
                 return@withTimeoutOrNull InterpretationResult.External.undecided(ExternalReason.LOW_CONFIDENCE)
@@ -341,9 +292,9 @@ class GeminiCoordinator(
               // use the same proposal for recovery. A semantic denial always discards it.
               if (verifier != null && extractsAfterVerification(request, local, steps, decision.choice) &&
                 ParameterRecovery.recover(request, decision.choice) == null &&
-                !extractionHealth.openRecently() && speculationGate.allow(SpeculativeOp.PARALLEL_EXTRACTION)) {
+                !extractionHealth.openRecently()) {
                 GeminiDiagnostics.extraction()
-                prefetched = speculate(SpeculativeOp.PARALLEL_EXTRACTION) { providers.primaryExtraction(request, decision.choice) }
+                prefetched = parallelExtraction { providers.primaryExtraction(request, decision.choice) }
               }
               when (val verification = providers.verify(request, decision.choice)) {
                 VerificationResult.Denied -> {
@@ -356,7 +307,7 @@ class GeminiCoordinator(
                   // Recover only with an independent structured proposal. Fixed actions still require a valid
                   // proposal matching the original category and pass the same final guard and preview.
                   return@withTimeoutOrNull resolveStructured(request, local, steps, stage, decision.choice,
-                    speculative = speculative, prefetched = prefetched, verificationFailure = verification.failure,
+                    prefetched = prefetched, verificationFailure = verification.failure,
                     allowFallback = !sharedGroq)
                 }
                 VerificationResult.Confirmed -> Unit
@@ -390,13 +341,12 @@ class GeminiCoordinator(
               }
             }
             decision.choice in CapabilityCatalog.parameterChoices || decision.choice in setOf("app_open", "spotify") -> {
-              resolveStructured(request, local, steps, stage, decision.choice, speculative, prefetched)
+              resolveStructured(request, local, steps, stage, decision.choice, prefetched)
             }
             else -> if (canDeferToInstinct && !verifiedByGroq) InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS)
               else InterpretationResult.Rejected("Ese pedido no está disponible o tiene restricciones no admitidas. No se ejecutó ni se envió.", RejectionReason.UNAVAILABLE)
           }
         } finally {
-          speculative?.cancel()
           prefetched?.cancel()
         }
       }
@@ -525,7 +475,7 @@ class GeminiCoordinator(
   /** A Decisions answer outside the local catalogue ([ExternalChoices]). */
   private suspend fun external(
     decision: SemanticDecision, request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
-    stage: (String) -> Unit, speculative: Speculative?,
+    stage: (String) -> Unit,
   ): InterpretationResult {
     currentCoroutineContext().ensureActive()
     // A search the local grammar can still run («buscá en YouTube…»), as before for queries and unsupported requests.
@@ -536,7 +486,7 @@ class GeminiCoordinator(
     return when (decision.choice) {
       ExternalChoices.UNSUPPORTED -> when {
         !open && fallback != null && router.policy.hasAffirmativeSafety(decision) ->
-          interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative)
+          interpretWithFallback(request, local, steps, stage, invalidDecision())
         // A plain question nobody can execute is still a question: it is kept for the person to send, never lost.
         canDeferToInstinct(request, local) ->
           InterpretationResult.External(null, DeliveryMode.CHOOSE, DestinationBasis.DECISIONS, confidence, ExternalReason.AMBIGUOUS)
@@ -566,9 +516,8 @@ class GeminiCoordinator(
   private suspend fun resolveStructured(
     request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
     stage: (String) -> Unit, choice: String? = null,
-    speculative: Speculative? = null,
     /** The same extraction, already started alongside Groq's confirmation: only what is still left is waited. */
-    prefetched: Speculative? = null,
+    prefetched: ParallelExtraction? = null,
     verificationFailure: InterpretationResult.Failure? = null,
     allowFallback: Boolean = true,
   ): InterpretationResult {
@@ -597,12 +546,12 @@ class GeminiCoordinator(
     if (result is InterpretationResult.Failure) {
       if (allowFallback && fallback != null &&
         (result.kind != GeminiFailureKind.INVALID_REQUEST || result.healthCode() == HealthCode.HTTP_REQUEST_REJECTED))
-        return interpretWithFallback(request, local, steps, stage, result, speculative, choice)
+        return interpretWithFallback(request, local, steps, stage, result, choice)
       return validator.unavailableRoute(request, local,
         if (result.healthCode() == HealthCode.SAFETY_BLOCK) result else verificationFailure ?: result)
     }
     if (result is InterpretationResult.Rejected && proposal !is InterpretationResult.Rejected && verificationFailure == null && fallback != null)
-      return interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative, choice)
+      return interpretWithFallback(request, local, steps, stage, invalidDecision(), choice)
     return result
   }
 
@@ -629,18 +578,16 @@ class GeminiCoordinator(
   private suspend fun interpretWithFallback(
     request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
     stage: (String) -> Unit, failure: InterpretationResult.Failure,
-    speculative: Speculative? = null, choice: String? = null,
+    choice: String? = null,
     /** Gemini was not asked at all ([directAlternative]): the alternative is the first provider, not a recovery. */
     direct: Boolean = false,
   ): InterpretationResult {
     val provider = fallback ?: return validator.unavailableRoute(request, local, failure)
     // The shared recovery policy (com.example.ai.AiRecoveryPolicy): Groq answers what Gemini could not, except a
     // cancellation, a semantic refusal, an invalid request or a budget already spent, which a second call never fixes.
-    // A provider's safety refusal is final even when Groq's extraction already ran ahead (ProviderSafety): its answer
-    // is discarded, never used to get around the refusal.
-    val failed = com.example.ai.AiFailure.of(failure.kind, failure.healthCode())
-    if (failed == com.example.ai.AiFailure.SAFETY_BLOCK || speculative == null && !com.example.ai.AiRecoveryPolicy.allowsNext(
-        failed, com.example.ai.AiProvider.GEMINI, com.example.ai.AiProvider.GROQ))
+    // A provider's safety refusal is final (ProviderSafety): no other provider is asked to get around it.
+    if (!com.example.ai.AiRecoveryPolicy.allowsNext(
+        com.example.ai.AiFailure.of(failure.kind, failure.healthCode()), com.example.ai.AiProvider.GEMINI, com.example.ai.AiProvider.GROQ))
       return validator.unavailableRoute(request, local, failure)
     // «Interpretación alternativa» off in this profile (docs/MODELOS-IA.md): the first failure stands, nothing is sent.
     if (com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.ALTERNATIVE).steps.isEmpty())
@@ -651,7 +598,7 @@ class GeminiCoordinator(
     val result = try {
       timedStage(InterpretationStage.FALLBACK) {
         // A choice Decisions already made narrows the alternative's schema (GroqIntentVerifier.extractionPrompt).
-        speculative?.await() ?: withContext(choice?.let(::ExpectedChoice) ?: kotlin.coroutines.EmptyCoroutineContext) {
+        withContext(choice?.let(::ExpectedChoice) ?: kotlin.coroutines.EmptyCoroutineContext) {
           providers.extract(request, provider, fallback = true, timeout = 6_000)
         }
       }

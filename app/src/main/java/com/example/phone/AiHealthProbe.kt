@@ -28,7 +28,7 @@ internal object AiHealthProbe {
     val router = HybridPhoneRouter({ true }, DecisionClassifier {
       throw DecisionException("Falla de Decisions simulada para comprobar el respaldo.", GeminiFailureKind.NETWORK)
     })
-    val coordinator = GeminiCoordinator(router, gemini, groq, groq, speculation = FallbackSpeculation.NEVER)
+    val coordinator = GeminiCoordinator(router, gemini, groq, groq)
     listOf(
       check("Gemini Decisions · configurado $configured", note = { answered?.let(::modelNote) }) {
         val answer = decisions.classifyDetailed(request.text).also { answered = it }

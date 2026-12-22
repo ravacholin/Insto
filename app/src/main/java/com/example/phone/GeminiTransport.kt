@@ -98,7 +98,7 @@ internal object GeminiTransport {
     val calls = currentCoroutineContext()[com.example.ai.AiRequestCalls]
     val stage = currentCoroutineContext()[com.example.ai.AiCallPurpose]
     val purpose = stage?.function
-    val speculative = currentCoroutineContext()[SpeculationTrack]?.opId
+    val speculative = currentCoroutineContext()[com.example.ai.AiAheadOfNeed]?.op
     val sent = System.nanoTime()
     fun traced(failure: com.example.ai.AiFailure?, answer: String? = null, cancelled: Boolean = false) {
       val aiProvider = if (provider == Provider.GROQ) com.example.ai.AiProvider.GROQ else com.example.ai.AiProvider.GEMINI
@@ -117,7 +117,6 @@ internal object GeminiTransport {
     return try {
       val result = withTimeoutOrNull(limit) {
         val context = currentCoroutineContext()
-        context[SpeculationTrack]?.call()
         context[InterpretationTimings]?.calledProvider()
         ProviderHttp.postReadingHeaders(url, headers, requestBody,
           ProviderHttp.Limits.json(limit), transport, exchange) { status, header, input ->

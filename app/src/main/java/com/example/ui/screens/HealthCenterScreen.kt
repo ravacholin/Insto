@@ -289,7 +289,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           com.example.speech.DictationMetrics.shared.lines().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
           LocalCountersSection()
           WeatherSourcesSection()
-          SpeculationSection()
+          AiCallsSection()
           ShadowRulesHealthSection()
           HorizontalDivider()
           IncidentHistory(snapshot.incidentGroups(), ::label)

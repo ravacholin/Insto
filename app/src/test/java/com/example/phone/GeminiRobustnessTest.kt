@@ -90,8 +90,7 @@ class GeminiRobustnessTest {
       } else FakeHttp.Reply(200, extraction(timerPlan))
     }
     val decisions = GeminiDecisionsClient({ "key" }, http, models = { AiModelCenter.decisionsModels(DecisionsModelMode.AUTO, it) })
-    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, decisions), StructuredCommandClient({ "key" }, http),
-      speculation = FallbackSpeculation.NEVER)
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, decisions), StructuredCommandClient({ "key" }, http))
     val result = coordinator.interpret(InterpretationRequest("necesito que me avises dentro de un rato largo"), PhoneRoute.Instinct)
     assertTrue(result.toString(), result is InterpretationResult.Plan || result is InterpretationResult.Direct)
     assertEquals("gemini-decision-1", JSONObject(http.exchanges.first().bodyText()).getString("model"))
@@ -109,8 +108,7 @@ class GeminiRobustnessTest {
       } else error("Nothing may be uploaded after Solo local")
     }
     val decisions = GeminiDecisionsClient({ "key" }, http, models = { AiModelCenter.decisionsModels(DecisionsModelMode.AUTO, it) })
-    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, decisions), StructuredCommandClient({ "key" }, http),
-      speculation = FallbackSpeculation.NEVER)
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, decisions), StructuredCommandClient({ "key" }, http))
     val result = coordinator.interpret(InterpretationRequest("necesito que me avises dentro de un rato largo"), PhoneRoute.Instinct)
     assertEquals(1, http.exchanges.size)
     assertFalse(result.toString(), result is InterpretationResult.Plan || result is InterpretationResult.Direct)
@@ -149,14 +147,15 @@ class GeminiRobustnessTest {
     assertFalse(ProviderSafety.isBlockedError("not json"))
   }
 
-  @Test fun aDecisionsSafetyBlockIsNotAnsweredByGroqEvenWhenItsExtractionRanAhead() = runBlocking {
+  @Test fun aDecisionsSafetyBlockIsNotAnsweredByGroq() = runBlocking {
     val gemini = FakeHttp.json(400, """{"error":{"code":"safety","message":"Request blocked due to safety violations (harmful content)."}}""")
     val groqCalls = AtomicInteger()
     val groq = StructuredCommandExtractor { groqCalls.incrementAndGet(); listOf(PhoneCommand.Torch(true)) }
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, GeminiDecisionsClient({ "key" }, gemini)),
-      StructuredCommandExtractor { error("No Gemini extraction") }, fallback = groq, speculation = FallbackSpeculation.ALWAYS)
+      StructuredCommandExtractor { error("No Gemini extraction") }, fallback = groq)
     val result = coordinator.interpret(InterpretationRequest("algo que el proveedor bloquea"), PhoneRoute.Instinct)
     assertEquals(1, gemini.exchanges.size)
+    assertEquals(0, groqCalls.get())
     assertTrue(result.toString(), result is InterpretationResult.Failure)
     assertEquals(HealthCode.SAFETY_BLOCK, (result as InterpretationResult.Failure).healthCode())
   }
@@ -166,7 +165,7 @@ class GeminiRobustnessTest {
     val groqCalls = AtomicInteger()
     val groq = StructuredCommandExtractor { groqCalls.incrementAndGet(); listOf(PhoneCommand.Timer(600)) }
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("timer", .99, .99, .99, .99) }),
-      StructuredCommandClient({ "key" }, gemini), fallback = groq, speculation = FallbackSpeculation.NEVER)
+      StructuredCommandClient({ "key" }, gemini), fallback = groq)
     val result = coordinator.interpret(InterpretationRequest("necesito que me avises dentro de un rato largo"), PhoneRoute.Instinct)
     assertEquals(0, groqCalls.get())
     assertEquals(HealthCode.SAFETY_BLOCK, (result as InterpretationResult.Failure).healthCode())

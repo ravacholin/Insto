@@ -3,7 +3,6 @@ package com.example.lab
 import com.example.phone.CompoundChainPolicy
 import com.example.phone.DecisionClassifier
 import com.example.phone.DecisionsCircuitBreaker
-import com.example.phone.FallbackSpeculation
 import com.example.phone.GeminiCoordinator
 import com.example.phone.HybridPhoneRouter
 import com.example.phone.IntentVerifier
@@ -82,7 +81,7 @@ class LabSimulator(
     val router = HybridPhoneRouter({ providers.online }, providers.classifier)
     // No learned phrases, patterns, operational context or shortcuts: the replay reads nothing the person taught.
     val coordinator = GeminiCoordinator(router, providers.extractor, verifier = providers.verifier, fallback = providers.fallback,
-      breaker = DecisionsCircuitBreaker(), extractionHealth = DecisionsCircuitBreaker(), speculation = FallbackSpeculation.NEVER)
+      breaker = DecisionsCircuitBreaker(), extractionHealth = DecisionsCircuitBreaker())
     val result = try {
       val local = parser.parse(text)
       stages += "local: " + local::class.simpleName.orEmpty()
