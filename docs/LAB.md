@@ -61,7 +61,7 @@ Gemini Helium, cada uno solo y sin respaldo, con el cliente de extracción de pr
 
 ### Casos de enrutamiento (1.85.0)
 
-El Laboratorio de enrutamiento (Ajustes → Agente → Enrutamiento automático, ver
+El Laboratorio de enrutamiento (Ajustes → Agente y ChatGPT → Enrutamiento automático, ver
 [`ENRUTAMIENTO-SEMANTICO.md`](ENRUTAMIENTO-SEMANTICO.md)) guarda acá, solo cuando se lo pide, un caso con el destino
 esperado (primera etapa `laboratorio de enrutamiento`). Guardarlo no enseña nada. Su analizador, `RoutingLab`, vive en
 este paquete con las mismas reglas de aislamiento: lee lo aprendido solo a través de `SimulationReadings`, armadas

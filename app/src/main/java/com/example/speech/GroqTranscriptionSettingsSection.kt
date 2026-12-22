@@ -16,7 +16,6 @@ import com.example.ui.components.SettingsChoices
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsSection
 import com.example.ui.components.SettingsSwitch
-import com.example.ui.screens.CustomVocabularySection
 import com.example.ui.theme.TextButton
 import java.io.IOException
 import java.util.Locale
@@ -98,16 +97,15 @@ internal fun GroqTranscriptionSettingsSection(
     )
     HorizontalDivider()
     SettingsSwitch(
-      "Incluir contactos fijados",
+      "Incluir el contacto fijado",
       checked = prefs?.groqVocabularyEnabled == true && prefs.groqPinnedContactHintsEnabled,
       enabled = prefs?.groqVocabularyEnabled == true,
-      description = "Agrega los nombres del contacto fijado y del contacto para conducir.",
+      description = "Agrega el nombre del contacto fijado.",
       onCheckedChange = { enabled ->
         save("No se pudo guardar el ajuste de contactos.") { preferences.setGroqPinnedContactHintsEnabled(enabled) }
       },
     )
-    HorizontalDivider()
-    CustomVocabularySection()
+    SettingsDescription("Tus palabras se editan en el Diccionario personal, en Ajustes › Voz e IA › Reconocimiento e interpretación.")
   }
   TranscriptionStatsSection()
   TextButton(onClick = {

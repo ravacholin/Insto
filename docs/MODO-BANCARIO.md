@@ -132,7 +132,7 @@ Investigado, no modificado: Insto no cambia la configuración del atajo.
 
 ## Modo banco automático
 
-### Configuración (Ajustes › Puesta en marcha › Modo banco)
+### Configuración (Ajustes › Asistente y panel › Modo banco)
 
 `BankingModeSettingsSection`, sobre el mismo `BankingModeManager`:
 

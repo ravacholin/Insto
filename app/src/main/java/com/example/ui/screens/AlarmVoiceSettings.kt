@@ -45,6 +45,7 @@ import com.example.alarmvoice.KeywordMatcher
 import com.example.assist.AssistantRoleHelper
 import com.example.phone.NotificationAccessService
 import com.example.ui.components.SettingsDescription
+import com.example.ui.components.SettingsGroupHeader
 import com.example.ui.components.SettingsSwitch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -114,7 +115,7 @@ fun AlarmVoiceSettingsSection() {
     HorizontalDivider()
     KeywordsEditor(settings, revision) { revision++ }
 
-    Text("Espera antes de escuchar", style = MaterialTheme.typography.bodyLarge)
+    SettingsGroupHeader("Espera antes de escuchar")
     SettingsDescription("Cuánto suena la alarma a su volumen normal antes de que Insto la baje y empiece a escuchar. " +
       "Mientras tanto podés apagarla con el botón «Detener» de Insto.")
     val delay = remember(revision) { settings.delaySeconds() }
@@ -125,7 +126,7 @@ fun AlarmVoiceSettingsSection() {
       }
     }
 
-    Text("Ventana de escucha", style = MaterialTheme.typography.bodyLarge)
+    SettingsGroupHeader("Ventana de escucha")
     SettingsDescription("Cuánto escucha como máximo, contado desde que termina la espera. Al vencer deja de escuchar y la alarma sigue sonando.")
     val window = remember(revision) { settings.windowSeconds() }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -6,7 +6,7 @@ scheduler, un journal, un servicio permanente, un permiso nuevo ni llamadas a IA
 | | Ambient | Context |
 |---|---|---|
 | Pregunta | ¿qué podría necesitar ahora? | ¿a qué se refiere? |
-| Interruptor | «Sugerencias según tus hábitos» | Voz e IA › Insto Context › «Entender lo que compartís» |
+| Interruptor | «Sugerencias según tus hábitos» | Personal › Insto Context › «Entender lo que compartís» |
 | IA | nunca | solo para leer lo compartido, con autorización |
 | Dónde guarda | `noBackupFilesDir/ambient-state.json` | `noBackupFilesDir/context-memory.json` (solo si se autoriza) |
 | En copias / registros | no | no |

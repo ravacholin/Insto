@@ -156,7 +156,7 @@ internal object ChatGptComposer {
   }
 
   /**
-   * A structural description of the screen for the person's own diagnosis (Ajustes → Enrutamiento automático →
+   * A structural description of the screen for the person's own diagnosis (Ajustes → Envío en ChatGPT →
    * «Compartir diagnóstico»): the editable fields, the controls that take a click and the ids ChatGPT exposes, with
    * their flags and bounds. Never a text: a field shows only its length and whether it is the query; a control's label
    * only when it is short and not part of the query. The marks name what [inspect] chose.

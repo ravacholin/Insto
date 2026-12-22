@@ -28,7 +28,7 @@ texto: [`ENRUTAMIENTO-SEMANTICO.md`](ENRUTAMIENTO-SEMANTICO.md#envío-automátic
 - Si está vacía, espera un momento (por si el texto llega tarde) y la escribe con la acción de Accesibilidad del
   propio campo. Si Android rechaza la escritura, la intenta una vez más.
 - Si tiene **otro** texto (un borrador, por ejemplo), no lo pisa ni envía nada.
-- Con **Enviar automáticamente en ChatGPT** activo (Ajustes → Activación → Captura de pantalla; activo de fábrica),
+- Con **Enviar automáticamente en ChatGPT** activo (Ajustes → Agente y ChatGPT → Envío en ChatGPT; activo de fábrica),
   espera a que la imagen esté dentro del compositor y Enviar esté habilitado, y envía una sola vez: primero con la
   acción de clic del botón y, solo si Android la rechaza, con un toque en la posición actual de ese mismo botón. Una
   imagen de la conversación no cuenta como adjunto.

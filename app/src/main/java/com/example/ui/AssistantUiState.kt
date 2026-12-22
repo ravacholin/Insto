@@ -1,7 +1,5 @@
 package com.example.ui
 
-import com.example.context.EffectiveContextRoute
-import com.example.data.AssistantActivationMode
 import com.example.data.AssistantPreferences
 import com.example.whatsapp.InstalledWhatsAppInfo
 
@@ -36,8 +34,6 @@ data class SystemIntegrationState(
 
 data class PingAssistUiState(
   val preferences: AssistantPreferences = AssistantPreferences(),
-  val effectiveRoute: EffectiveContextRoute =
-    EffectiveContextRoute(activationMode = AssistantActivationMode.TAP_CHAT_HOLD_AUDIO, activeContextLabel = null),
   val recordingState: RecordingUiState = RecordingUiState.Idle,
   val systemState: SystemIntegrationState = SystemIntegrationState(),
   val statusBanner: String? = null,

@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 
 /**
- * Insto Carbon 2.0 (1.78.0): how much Insto moves, chosen in Ajustes › Puesta en marcha › Apariencia. The three share
+ * Insto Carbon 2.0 (1.78.0): how much Insto moves, chosen in Ajustes › Inicio y apariencia › Apariencia. The three share
  * the same materials, curves and states; only the amount of movement changes. Android's own preference wins over all
  * of them: with the system's animations off ([isReducedMotion]) Insto stays still whatever the profile.
  *

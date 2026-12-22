@@ -202,13 +202,10 @@
     <string name="pill_open_failed">No se pudo abrir el asistente.</string>
     <string name="settings_accessibility_reactivate">Para capturar la pantalla, reactivá Accesibilidad</string>
     <string name="settings_accessibility_reactivate_detail">Android da el permiso de captura nuevo recién cuando apagás y volvés a prender «Insto · accesibilidad».</string>
-    <string name="settings_screen_title">Captura de pantalla</string>
     <string name="settings_screen_on">Captura automática: activa</string>
     <string name="settings_screen_off">Captura automática: desactivada</string>
     <string name="settings_screen_switch">Capturar al abrir Insto</string>
     <string name="settings_screen_switch_description">Requiere la Accesibilidad de Insto en Android 11 o posterior. La imagen queda temporalmente en memoria. Solo se comparte con la app de ChatGPT si la adjuntás y tocás Enviar a ChatGPT.</string>
-    <string name="settings_screen_chatgpt_auto">Enviar automáticamente en ChatGPT</string>
-    <string name="settings_screen_chatgpt_auto_description">Con la Accesibilidad de Insto, la captura y tu consulta se envían solas en ChatGPT apenas la imagen queda adjunta, una sola vez. Si Insto no reconoce la pantalla de ChatGPT, las deja listas para que las envíes vos.</string>
     <string name="settings_screen_excluded">Apps excluidas de la captura</string>
     <string name="settings_screen_excluded_empty">Ninguna app en la lista. Android protege las ventanas seguras e Insto descarta pantallas con campos sensibles visibles.</string>
     <string name="settings_screen_excluded_add">Agregar app</string>

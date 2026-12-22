@@ -19,14 +19,13 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AssistantRoutingSettings
 import com.example.phone.Destination
 import com.example.ui.components.SettingsDescription
+import com.example.ui.components.SettingsGroupHeader
 import com.example.ui.components.SettingsSwitch
 
 /**
- * Ajustes → Agente → Enrutamiento automático (1.83.0, docs/ENRUTAMIENTO-SEMANTICO.md): whether requests that are not a
+ * Ajustes → Agente y ChatGPT → Enrutamiento automático (1.83.0, docs/ENRUTAMIENTO-SEMANTICO.md): whether requests that are not a
  * phone action go by themselves to ChatGPT or the agent, and the destinations the person taught.
- *
- * 1.84.0: a query's automatic send inside ChatGPT has its own switch ([com.example.assist.ChatGptSettings]); it starts
- * from the screenshot one, which keeps governing screenshots. Taught patterns («las explicaciones de …») show with «…».
+ * Taught patterns («las explicaciones de …») show with «…».
  */
 @Composable
 internal fun DestinationRoutingSettingsSection(agent: String) {
@@ -36,8 +35,6 @@ internal fun DestinationRoutingSettingsSection(agent: String) {
   var chatGpt by remember { mutableStateOf(settings.autoChatGpt()) }
   var dot by remember { mutableStateOf(settings.autoDot()) }
   var learned by remember { mutableStateOf(settings.destinationPreferences.entries()) }
-  val chatGptSettings = remember(context) { com.example.assist.ChatGptSettings(context) }
-  var sendText by remember { mutableStateOf(chatGptSettings.autoSendText()) }
 
   SettingsDescription("Insto resuelve primero en el teléfono. Lo que no es una orden del teléfono lo clasifica Gemini " +
     "Decisions en la misma consulta: una pregunta va a ChatGPT y una tarea a $agent. Si no está seguro, te pregunta.")
@@ -55,28 +52,9 @@ internal fun DestinationRoutingSettingsSection(agent: String) {
     settings.setAutoDot(it)
   }, "Envía la tarea por Slack sin preguntar cuando la clasificación es clara. Enviada no quiere decir terminada.",
     enabled = auto)
-  SettingsSwitch("Enviar consultas en ChatGPT automáticamente", sendText, {
-    sendText = it
-    chatGptSettings.setAutoSendText(it)
-  }, "Con la accesibilidad de Insto, la consulta se envía sola en ChatGPT: no hace falta tocar Enviar. Si Insto no " +
-    "reconoce la pantalla de ChatGPT, la deja escrita para que la envíes vos. Las capturas siguen su propio ajuste.")
-  // Always shown: before any attempt it says why there is none (the accessibility service, most often).
-  val traces = remember(context) { com.example.assist.ChatGptTraceStore(context) }
-  val lastAttempt = remember(traces) { traces.outcome() }
-  val serviceConnected = com.example.assist.PingAutoSendAccessibilityService.isConnected()
-  SettingsDescription((if (lastAttempt != null) "Último intento en ChatGPT: $lastAttempt. " else
-    "Todavía no hay intentos de envío en ChatGPT registrados. ") +
-    "Accesibilidad de Insto: ${if (serviceConnected) "conectada" else "desconectada (sin ella no se envía solo)"}. " +
-    "El diagnóstico no incluye tus textos.")
-  TextButton(onClick = {
-    val share = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-      .putExtra(android.content.Intent.EXTRA_TEXT, traces.report(serviceConnected))
-    runCatching {
-      context.startActivity(android.content.Intent.createChooser(share, "Compartir diagnóstico")
-        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-  }, modifier = Modifier.heightIn(min = 48.dp).testTag("chatgpt_trace_share")) { Text("Compartir diagnóstico") }
-  Text("Destinos aprendidos", style = MaterialTheme.typography.titleMedium)
+  SettingsGroupHeader("Palabras de envío directo a $agent")
+  RoutingAliasesSection(weather = false)
+  SettingsGroupHeader("Destinos aprendidos")
   if (learned.isEmpty()) SettingsDescription("Todavía no hay. Si corregís varias veces el destino de un mismo pedido, " +
     "Insto te ofrece recordarlo. Nunca reemplaza una orden explícita ni una del teléfono.")
   learned.forEach { entry ->
@@ -94,4 +72,44 @@ internal fun DestinationRoutingSettingsSection(agent: String) {
     learned = emptyList()
   }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Olvidar todos") }
   RoutingLabSection(agent)
+}
+
+/**
+ * Agente y ChatGPT → «Envío en ChatGPT»: whether Insto taps Send there, for queries and for screenshots (two switches,
+ * [com.example.assist.ChatGptSettings] and [com.example.assist.ScreenshotSettings]), and how the last attempt went.
+ */
+@Composable
+internal fun ChatGptSettingsSection() {
+  val context = LocalContext.current
+  val queries = remember(context) { com.example.assist.ChatGptSettings(context) }
+  val screenshots = remember(context) { com.example.assist.ScreenshotSettings(context) }
+  var sendText by remember { mutableStateOf(queries.autoSendText()) }
+  var sendScreenshots by remember { mutableStateOf(screenshots.chatGptAutoSend()) }
+  SettingsDescription("Con la Accesibilidad de Insto no hace falta tocar Enviar. Si Insto no reconoce la pantalla de " +
+    "ChatGPT, deja todo listo para que lo envíes vos.")
+  SettingsSwitch("Enviar consultas en ChatGPT automáticamente", sendText, {
+    sendText = it
+    queries.setAutoSendText(it)
+  })
+  SettingsSwitch("Enviar capturas en ChatGPT automáticamente", sendScreenshots, {
+    sendScreenshots = it
+    screenshots.setChatGptAutoSend(it)
+  }, "La captura y tu consulta, apenas la imagen queda adjunta.")
+  // Always shown: before any attempt it says why there is none (the accessibility service, most often).
+  val traces = remember(context) { com.example.assist.ChatGptTraceStore(context) }
+  val lastAttempt = remember(traces) { traces.outcome() }
+  val serviceConnected = com.example.assist.PingAutoSendAccessibilityService.isConnected()
+  SettingsGroupHeader("Diagnóstico")
+  SettingsDescription((if (lastAttempt != null) "Último intento en ChatGPT: $lastAttempt. " else
+    "Todavía no hay intentos de envío en ChatGPT registrados. ") +
+    "Accesibilidad de Insto: ${if (serviceConnected) "conectada" else "desconectada (sin ella no se envía solo)"}. " +
+    "El diagnóstico no incluye tus textos.")
+  TextButton(onClick = {
+    val share = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+      .putExtra(android.content.Intent.EXTRA_TEXT, traces.report(serviceConnected))
+    runCatching {
+      context.startActivity(android.content.Intent.createChooser(share, "Compartir diagnóstico")
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }, modifier = Modifier.heightIn(min = 48.dp).testTag("chatgpt_trace_share")) { Text("Compartir diagnóstico") }
 }

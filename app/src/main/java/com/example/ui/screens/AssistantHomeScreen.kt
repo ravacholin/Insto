@@ -117,13 +117,9 @@ fun AssistantHomeScreen(
   onStopAndSend: () -> Unit,
   onCancelRecording: () -> Unit,
   onRequestAudioPermission: () -> Unit,
-  onOpenProviderSettings: () -> Unit,
-  onOpenLearnedPhrases: () -> Unit = {},
   onConfigurationImported: () -> Unit = {},
   onToggleEyesFreeCues: (Boolean) -> Unit,
   onTestAudioCue: () -> Unit,
-  onToggleBoomerangReturn: (Boolean) -> Unit,
-  onToggleNightWindow: (Boolean) -> Unit,
   onSetDefaultAssistantClick: () -> Unit,
   onClearLogs: () -> Unit,
   onDismissBanner: () -> Unit,
@@ -227,17 +223,13 @@ fun AssistantHomeScreen(
           uiState = uiState,
           initialEntry = entry.ifEmpty { null },
           onBack = { settingsEntry = null },
-          onOpenProviderSettings = onOpenProviderSettings,
-          onOpenLearnedPhrases = onOpenLearnedPhrases,
           onConfigurationImported = onConfigurationImported,
           onToggleEyesFreeCues = onToggleEyesFreeCues,
           onTestAudioCue = onTestAudioCue,
-          onToggleBoomerangReturn = onToggleBoomerangReturn,
-          onToggleNightWindow = onToggleNightWindow,
           onSetDefaultAssistantClick = onSetDefaultAssistantClick,
           onClearLogs = onClearLogs,
           healthIssues = healthIssues,
-          whatsapp = {
+          setup = {
             WhatsAppSettingsContent(
               uiState = uiState,
               agentName = agentName.takeIf { agentReady },
@@ -264,7 +256,7 @@ fun AssistantHomeScreen(
 }
 
 /**
- * WhatsApp y puesta a punto (1.63.0): what the old home showed first (the contact, what is still to turn on, the
+ * Puesta a punto (1.63.0): what the old home showed first (the contact, what is still to turn on, the
  * WhatsApp orb), now a row of Ajustes; Inicio is the pill stretched.
  */
 @Composable

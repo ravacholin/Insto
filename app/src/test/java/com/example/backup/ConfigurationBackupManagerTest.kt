@@ -107,7 +107,7 @@ class ConfigurationBackupManagerTest {
   private fun configured() = Phone().apply {
     credentials.groq = groqKey; credentials.gemini = geminiKey; credentials.enabled = true
     assistant.stored.putAll(mapOf("contact_name" to "Contacto Prueba", "contact_phone" to "+447700900123",
-      "whatsapp_flavor" to "WHATSAPP_BUSINESS", "night_start_hour" to 22, "eyes_free_cues" to false))
+      "whatsapp_flavor" to "WHATSAPP_BUSINESS", "answer_speech" to "NEVER", "eyes_free_cues" to false))
     places.stored["casa"] = "Calle Falsa 123"
     phrases.phrases.putAll(mapOf("modo cine" to true, "luz del pasillo" to false))
     routines.save(listOf(ConfiguredRoutine("Estudio", listOf(PhoneCommand.Torch(true)))))
@@ -153,7 +153,7 @@ class ConfigurationBackupManagerTest {
     val file = configured().manager.export(BackupCategory.entries.toSet(), password)
     val b = Phone().apply {
       credentials.groq = "gsk_other"
-      assistant.stored.putAll(mapOf("contact_name" to "Otro", "contact_phone" to "+447700900999", "night_start_hour" to 20))
+      assistant.stored.putAll(mapOf("contact_name" to "Otro", "contact_phone" to "+447700900999", "answer_speech" to "ALWAYS"))
       places.stored["casa"] = "Otra casa 1"
       phrases.phrases["modo cine"] = false
     }
@@ -165,7 +165,7 @@ class ConfigurationBackupManagerTest {
     assertEquals("Existing different key kept without consent", "gsk_other", b.credentials.groq)
     assertEquals(geminiKey, b.credentials.gemini)
     assertEquals("+447700900999", b.assistant.stored["contact_phone"])
-    assertEquals(20, b.assistant.stored["night_start_hour"])
+    assertEquals("ALWAYS", b.assistant.stored["answer_speech"])
     assertEquals("WHATSAPP_BUSINESS", b.assistant.stored["whatsapp_flavor"])
     assertEquals("Otra casa 1", b.places.stored["casa"])
     assertEquals("A manual phrase from the backup replaces an automatic one", true, b.phrases.phrases["modo cine"])
@@ -178,7 +178,7 @@ class ConfigurationBackupManagerTest {
   @Test fun replaceOnlyTouchesTheChosenCategories() = runBlocking {
     val file = configured().manager.export(BackupCategory.entries.toSet(), password)
     val b = Phone().apply {
-      assistant.stored.putAll(mapOf("contact_phone" to "+447700900999", "boomerang_return" to true))
+      assistant.stored.putAll(mapOf("contact_phone" to "+447700900999", "confirm_hold" to true))
       places.stored["trabajo"] = "Oficina 5"
       phrases.phrases["mía"] = true
     }
@@ -188,7 +188,7 @@ class ConfigurationBackupManagerTest {
     assertTrue(preview.getValue(BackupCategory.ASSISTANT).warnings.isNotEmpty())
     assertTrue(b.manager.restore(plan, choices, RestoreOptions()).success)
     assertEquals("+447700900123", b.assistant.stored["contact_phone"])
-    assertFalse("Unset at export: back to default on replace", "boomerang_return" in b.assistant.stored)
+    assertFalse("Unset at export: back to default on replace", "confirm_hold" in b.assistant.stored)
     assertEquals(mapOf("trabajo" to "Oficina 5"), b.places.stored)
     assertEquals(mapOf("mía" to true), b.phrases.phrases)
     assertNull(b.credentials.groq)
@@ -200,7 +200,7 @@ class ConfigurationBackupManagerTest {
       credentials.failOnSave = true
       places.stored["casa"] = "Original 1"
       phrases.phrases["mía"] = true
-      assistant.stored["night_start_hour"] = 19
+      assistant.stored["answer_speech"] = "PRIVATE"
     }
     val plan = open(b, file)
     val report = b.manager.restore(plan, all(RestoreMode.REPLACE), RestoreOptions())
@@ -210,7 +210,7 @@ class ConfigurationBackupManagerTest {
       BackupCategory.PLACES), report.rolledBack)
     assertEquals(mapOf("casa" to "Original 1"), b.places.stored)
     assertEquals(mapOf("mía" to true), b.phrases.phrases)
-    assertEquals(mapOf<String, Any>("night_start_hour" to 19), b.assistant.stored)
+    assertEquals(mapOf<String, Any>("answer_speech" to "PRIVATE"), b.assistant.stored)
     assertTrue(b.routines.read().isEmpty())
     assertNull(b.credentials.groq)
     assertNull("Complete rollback clears the marker", b.marker.pending())
@@ -219,7 +219,7 @@ class ConfigurationBackupManagerTest {
 
   @Test fun aRestorationCancelledHalfwayAlsoGoesBackAndStaysCancelled() = runBlocking {
     val file = configured().manager.export(BackupCategory.entries.toSet(), password)
-    val b = Phone().apply { assistant.stored["night_start_hour"] = 19; places.stored["casa"] = "Original 1" }
+    val b = Phone().apply { assistant.stored["answer_speech"] = "PRIVATE"; places.stored["casa"] = "Original 1" }
     val plan = open(b, file)
     var report: RestoreReport? = null
     lateinit var job: Job
@@ -228,7 +228,7 @@ class ConfigurationBackupManagerTest {
     job.join()
     assertTrue(job.isCancelled)
     assertNull("A cancelled restoration reports nothing", report)
-    assertEquals(mapOf<String, Any>("night_start_hour" to 19), b.assistant.stored)
+    assertEquals(mapOf<String, Any>("answer_speech" to "PRIVATE"), b.assistant.stored)
     assertEquals(mapOf("casa" to "Original 1"), b.places.stored)
     assertNull("Complete rollback clears the marker", b.marker.pending())
   }
@@ -323,16 +323,17 @@ class ConfigurationBackupManagerTest {
     assertEquals(mapOf("casa" to "Original 1"), b.places.stored)
   }
 
-  @Test fun aFileFromBeforeTheDrivingModeWentRestoresWithoutItsKeys() = runBlocking {
-    // 1.73.0: the driving mode's settings in an older file are skipped and its pill mode restores as «off».
+  @Test fun aFileWithRetiredSettingsRestoresWithoutThem() = runBlocking {
+    // The driving mode's settings (1.73.0) and the night window's in an older file are skipped; its pill mode restores as «off».
     val old = JSONObject().put("values", JSONObject()
       .put("car_bt_auto_voice", true).put("driving_contact_name", "Ana").put("driving_contact_phone", "+447700900555")
-      .put("floating_pill_mode", "CAR_OR_BLUETOOTH_ONLY").put("night_window_enabled", true))
+      .put("floating_pill_mode", "CAR_OR_BLUETOOTH_ONLY").put("night_window_enabled", true)
+      .put("night_start_hour", 22).put("activation_mode", "INSTANT_OPEN_CHAT").put("confirm_hold", false))
       .put("cleared", JSONArray(listOf("boomerang_return", "car_bt_auto_voice")))
     val assistant = FakeAssistant()
     val section = AssistantSection(assistant)
     assertEquals("2 ajustes", section.validate(old).description)
     section.prepare(old, RestoreMode.MERGE, RestoreOptions()).commit()
-    assertEquals(mapOf<String, Any>("floating_pill_mode" to "OFF", "night_window_enabled" to true), assistant.stored)
+    assertEquals(mapOf<String, Any>("floating_pill_mode" to "OFF", "confirm_hold" to false), assistant.stored)
   }
 }

@@ -7,106 +7,136 @@ import java.text.Normalizer
 import java.util.Locale
 
 /**
- * The search index of Ajustes (1.40.0), declared in one place: every section of [screens.AssistantSettingsScreen] and
- * the settings inside it, each with its title and the words it is also found by. Pure, so a JVM test checks that every
- * section of the screen has an entry. The search ignores accents and capitals and matches parts of words.
+ * The map of Ajustes, declared in one place: its categories, the sections of each one and the settings inside them, with
+ * their titles, their order and the words each is also found by. [screens.AssistantSettingsScreen] draws what is here
+ * and only adds each section's state and content; the search and the voice read the same list. Pure, so a JVM test
+ * checks that the screen has a content for every section and nothing else. The search ignores accents and capitals and
+ * matches parts of words.
  */
 object SettingsIndex {
-  data class Section(val key: String, val title: String, val group: String, val keywords: String = "")
+  /** A category: a page of Ajustes, with one line of what is inside. */
+  data class Group(val key: String, val title: String, val summary: String)
+
+  data class Section(val key: String, val title: String, val group: Group, val keywords: String = "")
 
   data class Setting(val section: String, val title: String, val keywords: String = "")
 
   data class Hit(val section: Section, val setting: Setting?)
 
+  private val start = Group("start", "Asistente y panel", "Puesta a punto, permisos, cómo se abre y modo banco")
+  private val look = Group("look", "Inicio y apariencia", "Qué muestra Inicio, movimiento y notificaciones en curso")
+  private val voice = Group("voice", "Voz e IA", "Reconocimiento, modelos, respuestas, sonido y frases")
+  private val agent = Group("agent", "Agente y ChatGPT", "Slack, a dónde va cada pedido, propuestas y capturas")
+  private val personal = Group("personal", "Personal", "Contactos, lugares, notas, recordatorios y lo que compartís")
+  private val automation = Group("automation", "Automatización", "Escenas, rutinas, avisos y atajos")
+  private val services = Group("services", "Servicios", "Clima, rutas, Spotify, Omniremote y WhatsApp")
+  private val maintenance = Group("maintenance", "Mantenimiento", "Centro de salud, copia de seguridad y registros")
+
+  /** The categories, in the order of the index: what is needed to start first, maintenance last. */
+  val groups: List<Group> = listOf(start, look, voice, agent, personal, automation, services, maintenance)
+
+  /** The sections, each category's in the order of its page: the most used first. The keys never change: links use them. */
   val sections: List<Section> = listOf(
-    Section("whatsapp", "WhatsApp y puesta a punto", "Puesta en marcha", "whatsapp contacto fijado orbe audio grabar mantener permisos microfono todo listo puesta a punto"),
-    Section("whatsapp_reply", "Responder WhatsApp desde Insto", "Puesta en marcha", "responder contestar respuesta directa whatsapp notificacion respondele contestale decile privacidad"),
-    Section("assistant", "Asistente predeterminado", "Puesta en marcha", "asistente predeterminado boton inicio mantener apretado rol android gesto digital panel flotante"),
-    Section("panel", "Panel", "Puesta en marcha", "panel confirmar mantener apretado llamadas mensajes borrados"),
-    Section("appearance", "Apariencia", "Puesta en marcha", "apariencia movimiento animaciones perfil carbon pure fluid kinetic vibracion tactil reducir movimiento"),
-    Section("screen", "Captura de pantalla", "Puesta en marcha", "captura pantalla screenshot leer pantalla imagen apps excluidas"),
-    Section("accessibility", "Accesibilidad", "Puesta en marcha", "accesibilidad reloj alarma servicio permisos envio automatico whatsapp cronometro"),
-    Section("banking", "Modo banco", "Puesta en marcha", "modo banco bancario mercado pago dinero pagos apps bancarias accesibilidad acceso de uso automatico"),
-    Section("inicio", "Inicio y Mi día", "Puesta en marcha", "inicio hoy portada pestanas secciones mostrar ocultar esconder mi dia tu dia resumen del dia como viene el dia bitacora ahora para decidir accesos rapidos"),
-    Section("statusbar", "Notificaciones en curso", "Puesta en marcha", "notificacion notificaciones en curso temporizador cronometro escena"),
-    Section("providers", "Reconocimiento e interpretación", "Voz e IA", "groq gemini clave api transcripcion proveedores ia vocabulario palabras propias"),
-    Section("ai_models", "Modelos de IA", "Voz e IA", "modelos ia perfil automatico rapido solo local personalizado respaldo razonamiento latencia diagnostico gemini groq whisper decisions"),
-    Section("weather", "SMN y clima", "Servicios", "clima tiempo temperatura sensacion termica lluvia pronostico localidad smn alias habitual ubicacion modo viaje"),
-    Section("phrases", "Frases aprendidas", "Voz e IA", "atajos palabras ensenar frases aprendidas"),
-    Section("answers", "Respuestas y sugerencias", "Voz e IA", "leer voz alta respuestas auriculares habitos sugerencias seguir escuchando pausar audio musica"),
-    Section("places", "Lugares", "Personal", "casa trabajo wifi ubicacion llegar salir lugares"),
-    Section("scenes", "Escenas", "Automatización", "escenas modo clase rodaje no molestar brillo timbre pasos terminar"),
-    Section("routines", "Rutinas", "Automatización", "rutinas guardar eso como modo cine pasos renombrar borrar"),
-    Section("routes", "Cómo llegar", "Servicios", "cuanto tardo llevame ruta maps google routes clave auto colectivo caminando bici"),
-    Section("spotify", "Spotify", "Servicios", "spotify musica reproducir cuenta conectar client id"),
-    Section("proactive", "Sugerencias proactivas", "Automatización", "proactivas sugerir aviso paraguas notificaciones umbral sugerencias escenas lluvia notificacion feriados feriado"),
-    Section("reminders", "Recordatorios", "Personal", "recordame avisame cuando desbloquee auriculares cargador wifi bateria"),
-    Section("notes", "Notas y listas", "Personal", "notas listas super compras anotar tachar"),
-    Section("contacts", "Contactos", "Personal", "contactos apodos mama papa elegido recordar contacto"),
-    Section("shortcuts", "Accesos directos", "Automatización", "apps atajos shortcuts accesos directos"),
-    Section("alarmvoice", "Alarmas y temporizadores por voz", "Voz e IA", "alarma callar voz posponer despertador reloj temporizador temporizadores sonar escuchar detener"),
-    Section("routing", "Enrutamiento automático", "Agente", "enrutamiento destino chatgpt dot agente consulta tarea automatico preferencias aprendidas delegar"),
-    Section("direct_instinct", "Envío directo al agente", "Agente", "fidelo audio texto palabras clave instinct dot slack agente envio directo"),
-    Section("agent", "Slack y tu Dot", "Agente", "slack dot agente token xoxp mensaje directo dm mudar mudanza instinct conexion prueba"),
-    Section("proposals", "Propuestas del agente", "Agente", "propuestas instinct dot slack sugerencias acciones ordenes insto autonomia bitacora respuestas"),
-    Section("omniremote", "Omniremote", "Servicios", "control remoto tv dispositivos omniremote casa"),
-    Section("driving", "Volver a la navegación", "Servicios", "auto manejar conduccion conducir maps waze navegacion"),
-    Section("night", "Horario nocturno", "Voz e IA", "noche nocturno dormir silencio horario horarios"),
-    Section("feedback", "Sonido y vibración", "Voz e IA", "sonido vibracion tonos avisos sonoros manos libres senales"),
-    Section("health", "Centro de salud", "Mantenimiento", "arreglar reparar permisos avisos salud diagnostico contadores reglas en prueba activar problemas recuperacion"),
-    Section("backup", "Copia de seguridad y restauración", "Mantenimiento", "copia seguridad respaldo exportar importar restaurar backup"),
-    Section("activity", "Actividad reciente", "Mantenimiento", "actividad historial registros registro envios"),
+    Section("whatsapp", "Puesta a punto", start, "whatsapp contacto fijado orbe audio grabar mantener permisos microfono todo listo puesta en marcha"),
+    Section("assistant", "Asistente predeterminado", start, "asistente predeterminado boton inicio mantener apretado rol android gesto digital panel flotante"),
+    Section("accessibility", "Accesibilidad", start, "accesibilidad reloj alarma servicio permisos envio automatico whatsapp cronometro"),
+    Section("panel", "Panel y formas de abrirlo", start, "panel confirmar mantener apretado llamadas mensajes borrados boton flotante burbuja tecla volumen teclado"),
+    Section("banking", "Modo banco", start, "modo banco bancario mercado pago dinero pagos apps bancarias accesibilidad acceso de uso automatico"),
+
+    Section("inicio", "Inicio y Mi día", look, "inicio hoy portada pestanas secciones mostrar ocultar esconder mi dia tu dia resumen del dia como viene el dia bitacora ahora para decidir accesos rapidos"),
+    Section("appearance", "Apariencia", look, "apariencia movimiento animaciones perfil carbon pure fluid kinetic vibracion tactil reducir movimiento"),
+    Section("statusbar", "Notificaciones en curso", look, "notificacion notificaciones en curso temporizador cronometro escena"),
+
+    Section("providers", "Reconocimiento e interpretación", voice, "groq gemini clave api transcripcion proveedores ia vocabulario palabras propias diccionario"),
+    Section("ai_models", "Modelos de IA", voice, "modelos ia perfil automatico rapido solo local personalizado respaldo razonamiento latencia diagnostico gemini groq whisper decisions"),
+    Section("answers", "Respuestas en voz alta", voice, "leer voz alta respuestas auriculares seguir escuchando pausar audio musica"),
+    Section("feedback", "Sonido y vibración", voice, "sonido vibracion tonos avisos sonoros manos libres senales"),
+    Section("phrases", "Frases aprendidas", voice, "atajos palabras ensenar frases aprendidas"),
+    Section("alarmvoice", "Alarmas y temporizadores por voz", voice, "alarma callar voz posponer despertador reloj temporizador temporizadores sonar escuchar detener"),
+
+    Section("agent", "Slack y tu Dot", agent, "slack dot agente token xoxp mensaje directo dm mudar mudanza instinct conexion prueba"),
+    Section("routing", "Enrutamiento automático", agent, "enrutamiento destino chatgpt dot agente consulta tarea automatico preferencias aprendidas delegar envio directo palabras clave fidelo laboratorio"),
+    Section("proposals", "Propuestas del agente", agent, "propuestas instinct dot slack sugerencias acciones ordenes insto autonomia bitacora respuestas"),
+    Section("chatgpt", "Envío en ChatGPT", agent, "chatgpt enviar envio automatico solo consultas capturas diagnostico intento"),
+    Section("screen", "Captura de pantalla", agent, "captura pantalla screenshot leer pantalla imagen apps excluidas"),
+
+    Section("contacts", "Contactos", personal, "contactos apodos mama papa elegido recordar contacto"),
+    Section("places", "Lugares", personal, "casa trabajo wifi ubicacion llegar salir lugares"),
+    Section("notes", "Notas y listas", personal, "notas listas super compras anotar tachar"),
+    Section("reminders", "Recordatorios", personal, "recordame avisame cuando desbloquee auriculares cargador wifi bateria"),
+    Section("context", "Insto Context", personal, "context compartir compartis entender leer imagen memoria direcciones eventos enlaces"),
+
+    Section("scenes", "Escenas", automation, "escenas modo clase rodaje no molestar brillo timbre pasos terminar"),
+    Section("routines", "Rutinas", automation, "rutinas guardar eso como modo cine pasos renombrar borrar"),
+    Section("proactive", "Sugerencias proactivas", automation, "proactivas sugerir aviso paraguas notificaciones umbral sugerencias escenas lluvia notificacion feriados feriado"),
+    Section("habits", "Atajos según tus hábitos", automation, "habitos sugerencias ambient aprendizaje aprender atajos silenciadas"),
+    Section("shortcuts", "Accesos directos", automation, "apps atajos shortcuts accesos directos"),
+
+    Section("weather", "SMN y clima", services, "clima tiempo temperatura sensacion termica lluvia pronostico localidad smn alias habitual ubicacion modo viaje"),
+    Section("routes", "Cómo llegar", services, "cuanto tardo llevame ruta maps google routes clave auto colectivo caminando bici"),
+    Section("spotify", "Spotify", services, "spotify musica reproducir cuenta conectar client id"),
+    Section("omniremote", "Omniremote", services, "control remoto tv dispositivos omniremote casa"),
+    Section("whatsapp_reply", "Responder WhatsApp desde Insto", services, "responder contestar respuesta directa whatsapp notificacion respondele contestale decile privacidad"),
+
+    Section("health", "Centro de salud", maintenance, "arreglar reparar permisos avisos salud diagnostico contadores reglas en prueba activar problemas recuperacion"),
+    Section("backup", "Copia de seguridad y restauración", maintenance, "copia seguridad respaldo exportar importar restaurar backup"),
+    Section("activity", "Actividad reciente", maintenance, "actividad historial registros registro envios"),
   )
 
+  /** What each section has inside, by the title its control has on screen. */
   val settings: List<Setting> = listOf(
-    Setting("assistant", "Usar Insto como asistente", "predeterminado"),
-    Setting("screen", "Leer la pantalla", "captura"),
-    Setting("appearance", "Perfil de movimiento", "carbon pure fluid kinetic animaciones menos movimiento"),
+    Setting("assistant", "Elegir asistente", "predeterminado usar insto"),
+    Setting("panel", "Botón flotante", "burbuja pill flotar pantalla completa"),
+    Setting("panel", "Abrir con la tecla de volumen", "mantener subir bajar atajo"),
+    Setting("panel", "Abrir teclado con el asistente", "escribir"),
     Setting("panel", "Mantener para confirmar llamadas, mensajes y borrados", "confirmacion apretar sostener seguridad"),
-    Setting("accessibility", "Servicio de accesibilidad", "reloj alarma timer"),
+    Setting("accessibility", "Abrir Accesibilidad", "servicio reloj alarma timer"),
     Setting("banking", "Activar automáticamente", "mercado pago app bancaria"),
     Setting("inicio", "Pestañas de Inicio", "notas rutinas aprender agente ocultar"),
     Setting("inicio", "Portada de Hoy", "temperatura titular lluvia lo proximo pronostico feriado"),
     Setting("inicio", "Secciones de Hoy", "ahora para decidir bitacora accesos rapidos ultima respuesta"),
     Setting("inicio", "Qué incluye Mi día", "mi dia resumen clima agenda alarma recordatorios en curso"),
+    Setting("appearance", "Perfil de movimiento", "carbon pure fluid kinetic animaciones menos movimiento"),
     Setting("statusbar", "Mostrar notificaciones en curso", "notificacion en curso temporizador cronometro escena"),
     Setting("statusbar", "Cronómetro en las notificaciones", "cronometro olvidado notificacion en curso"),
     Setting("providers", "Clave de Groq", "transcripcion"),
     Setting("providers", "Clave de Gemini", "interpretacion"),
-    Setting("providers", "Vocabulario propio", "palabras nombres como se escribe reconocimiento"),
-    Setting("weather", "Localidad habitual", "ciudad ubicacion"),
-    Setting("weather", "Alias del clima", "alias"),
-    Setting("phrases", "Editar frases", "atajos"),
+    Setting("providers", "Motor de transcripción", "whisper live local idioma"),
+    Setting("providers", "Transcripción de respaldo", "local vosk sin internet modelo descargar"),
+    Setting("providers", "Diccionario personal", "vocabulario propio palabras nombres como se escribe reconocimiento"),
     Setting("answers", "Leer respuestas en voz alta", "voz auriculares"),
     Setting("answers", "Seguir escuchando después de responder", "conversacion seguimiento microfono ida y vuelta"),
     Setting("answers", "Pausar el audio mientras escucho", "musica spotify youtube video foco pausar audio microfono"),
-    Setting("answers", "Sugerencias según tus hábitos", "habitos"),
+    Setting("feedback", "Avisos al grabar y enviar", "sonidos tonos manos libres"),
+    Setting("phrases", "Editar frases", "atajos"),
+    Setting("alarmvoice", "Callar alarma con la voz", "posponer"),
+    Setting("alarmvoice", "Escuchar al sonar un temporizador", "detener temporizador voz"),
+    Setting("routing", "Consultas directas a ChatGPT", "chatgpt"),
+    Setting("routing", "Tareas directas al agente", "dot delegar"),
+    Setting("routing", "Palabras de envío directo", "fidelo"),
+    Setting("routing", "Destinos aprendidos", "preferencias"),
+    Setting("chatgpt", "Enviar consultas en ChatGPT automáticamente", "enviar solo"),
+    Setting("chatgpt", "Enviar capturas en ChatGPT automáticamente", "enviar solo imagen pantalla"),
+    Setting("screen", "Capturar al abrir Insto", "leer la pantalla"),
+    Setting("screen", "Apps excluidas de la captura", "privacidad"),
+    Setting("contacts", "Apodos", "mama papa contador"),
+    Setting("contacts", "Contactos elegidos", "recordar eleccion"),
     Setting("places", "Casa", "wifi"),
     Setting("places", "Trabajo", "wifi"),
+    Setting("notes", "Listas", "super compras"),
+    Setting("notes", "Notas sueltas", "anotar"),
+    Setting("reminders", "Recordatorios guardados", "avisos"),
+    Setting("context", "Entender lo que compartís", "compartir seleccionar texto imagen"),
     Setting("proactive", "Sugerir escenas", "llegar casa trabajo evento clase"),
     Setting("proactive", "Aviso de lluvia", "paraguas pronostico umbral afuera"),
     Setting("proactive", "Feriados", "feriado feriados no laborable puente alarma vispera argentinadatos"),
     Setting("proactive", "Día laborable sin alarma", "laborable habil alarma despertador olvide sin alarma manana trabajo"),
     Setting("proactive", "Hora del aviso de feriados", "feriado hora aviso noche 21"),
-    Setting("reminders", "Recordatorios guardados", "avisos"),
-    Setting("notes", "Listas", "super compras"),
-    Setting("notes", "Notas sueltas", "anotar"),
-    Setting("whatsapp_reply", "Responder WhatsApp desde Insto", "respondele contestale respuesta directa"),
-    Setting("contacts", "Apodos", "mama papa contador"),
-    Setting("contacts", "Contactos elegidos", "recordar eleccion"),
+    Setting("habits", "Sugerencias según tus hábitos", "habitos"),
     Setting("shortcuts", "Atajos de apps", "shortcuts"),
-    Setting("alarmvoice", "Callar alarma con la voz", "posponer"),
-    Setting("alarmvoice", "Escuchar al sonar un temporizador", "detener temporizador voz"),
-    Setting("routing", "Enrutamiento automático", "destino"),
-    Setting("routing", "Consultas directas a ChatGPT", "chatgpt"),
-    Setting("routing", "Tareas directas al agente", "dot delegar"),
-    Setting("routing", "Destinos aprendidos", "preferencias"),
-    Setting("direct_instinct", "Palabras de envío directo", "fidelo"),
-    Setting("proposals", "Propuestas del agente", "sugerencias"),
+    Setting("weather", "Localidad habitual", "ciudad ubicacion"),
+    Setting("weather", "Alias del clima", "alias"),
     Setting("omniremote", "Dispositivos", "tv"),
-    Setting("night", "Horario nocturno", "silencio"),
-    Setting("feedback", "Sonidos de aviso", "tonos manos libres"),
-    Setting("driving", "Volver a Maps o Waze después de enviar", "boomerang app anterior navegacion"),
     Setting("health", "Arreglar lo que se pueda", "reparar solucionar recuperar problemas avisos"),
     Setting("health", "Diagnóstico completo", "comprobar revisar todo"),
     Setting("health", "Desactivadas por vos", "apagadas funciones activar"),
@@ -131,17 +161,22 @@ object SettingsIndex {
     return words.all { w -> hay.any { it.contains(w) } }
   }
 
-  /** Settings first (with their section), then sections, for [query]; every word must appear, in part. */
+  /**
+   * What [query] finds; every word must appear, in part. First the sections it names by their title, then the settings
+   * that match on their own, then what matches only by a keyword of the section or by its category.
+   */
   fun search(query: String): List<Hit> {
     val words = normalized(query).split(' ').filter { it.length >= 2 }
     if (words.isEmpty()) return emptyList()
     val bySection = sections.associateBy { it.key }
-    val inSettings = settings.filter { s ->
-      val section = bySection[s.section] ?: return@filter false
-      matches("${s.title} ${s.keywords} ${section.title}", words)
-    }.map { Hit(bySection.getValue(it.section), it) }
-    val inSections = sections.filter { matches("${it.title} ${it.keywords} ${it.group}", words) }.map { Hit(it, null) }
-    return (inSettings + inSections).distinct().take(MAX_HITS)
+    val named = sections.filter { matches(it.title, words) }.map { Hit(it, null) }
+    val own = settings.filter { matches("${it.title} ${it.keywords}", words) }.map { Hit(bySection.getValue(it.section), it) }
+    val inside = settings.mapNotNull { s ->
+      val section = bySection.getValue(s.section)
+      Hit(section, s).takeIf { matches("${s.title} ${s.keywords} ${section.title}", words) }
+    }
+    val related = sections.filter { matches("${it.title} ${it.keywords} ${it.group.title}", words) }.map { Hit(it, null) }
+    return (named + own + inside + related).distinct().take(MAX_HITS)
   }
 
   const val MAX_HITS = 12

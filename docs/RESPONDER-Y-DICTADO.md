@@ -32,7 +32,7 @@ Con el dictado en DONE, debajo del texto, una fila de chips:
 
 ### Interruptor y privacidad
 
-- Ajustes → Puesta en marcha → **Responder WhatsApp desde Insto**, apagado por defecto (archivo de bandera en
+- Ajustes → Servicios → **Responder WhatsApp desde Insto**, apagado por defecto (archivo de bandera en
   `noBackupFilesDir`, leído una vez y cacheado en memoria).
 - **Apagado:** `NotificationAccessService` mira primero el interruptor y no lee nada de la notificación, ni el paquete,
   como antes. El parser de respuestas no se consulta: «decile a Juan que llego tarde» sigue su camino de hoy (el

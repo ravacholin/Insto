@@ -179,7 +179,7 @@ tarjeta no se ofrece y se dice que hace falta conexión.
 
 `ExternalDelivery.decide` entrega solo si el resultado es `AUTO` y además:
 
-- el enrutamiento automático y el destino están habilitados en **Ajustes → Agente → Enrutamiento automático**
+- el enrutamiento automático y el destino están habilitados en **Ajustes → Agente y ChatGPT → Enrutamiento automático**
   (salvo destino explícito);
 - no es un dictado ni una transcripción local (que puede tener errores), salvo destino explícito;
 - ChatGPT está instalado si el destino es ChatGPT. Un destino no disponible se informa y el pedido se conserva;
@@ -324,7 +324,7 @@ existente (`StructuredCommandClient` ya admite destinos externos y siempre pide 
 `ChatGptDelivery` es la fachada común de `ChatGptTextDispatcher` y `ChatGptImageDispatcher` (disponibilidad,
 apertura, armado de la asistencia del compositor, deshacer si falla) y de la búsqueda (`searchIntent`).
 `ChatGptSettings` separa el envío automático de consultas (`chatgpt_auto_send_text`, que hereda una vez el valor de
-capturas) del de capturas, que no cambia. Ajustes → Agente → Enrutamiento automático muestra «Enviar consultas en
+capturas) del de capturas, que no cambia. Ajustes → Agente y ChatGPT → Envío en ChatGPT muestra «Enviar consultas en
 ChatGPT automáticamente».
 
 La asistencia del compositor termina si la persona toma el control o si los elementos necesarios para escribir o
@@ -439,7 +439,7 @@ aceptó, toque despachado y si Android lo completó o canceló, verificación, f
 alguna no, qué ventanas listaba Android (tipo, paquete, foco, capa), y la estructura de la última pantalla vista
 (`ChatGptComposer.describe`: campos y controles con clic, sus ids, banderas y posiciones). Nunca la consulta ni la
 conversación: un campo muestra solo su largo y si es la consulta, y una etiqueta solo si es corta y no es parte de la
-consulta. En Ajustes → Agente → Enrutamiento automático aparece siempre el estado (último intento o ninguno, y si la
+consulta. En Ajustes → Agente y ChatGPT → Envío en ChatGPT aparece siempre el estado (último intento o ninguno, y si la
 accesibilidad de Insto está conectada) y **Compartir
 diagnóstico**, que abre el menú de compartir de Android con el último intento completo y una línea por cada intento
 anterior (fecha, id, resultado, tiempos, versiones). Insto no lo envía a ningún lado.
@@ -588,7 +588,7 @@ nombre del agente. Es un único desplegable Carbon con estado para TalkBack («D
 
 ### Laboratorio de enrutamiento
 
-Ajustes → Agente → Enrutamiento automático → **Laboratorio de enrutamiento** (plegado; no se arma nada hasta
+Ajustes → Agente y ChatGPT → Enrutamiento automático → **Laboratorio de enrutamiento** (plegado; no se arma nada hasta
 abrirlo). Muestra cómo enrutaría Insto un pedido sin ejecutarlo ni enviarlo.
 
 - **Mismo núcleo:** `com.example.lab.RoutingLab` recorre las piezas de producción en el orden del panel para un turno

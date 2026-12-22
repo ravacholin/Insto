@@ -39,7 +39,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.assist.AssistActivity
 import com.example.assist.AssistantRoleHelper
 import com.example.assist.PingAutoSendAccessibilityService
-import com.example.speech.GroqSettingsActivity
 import com.example.ui.AssistantSession
 import com.example.ui.MainViewModel
 import com.example.ui.components.ContactEditorSheet
@@ -312,18 +311,9 @@ class MainActivity : ComponentActivity() {
           onStopAndSend = { viewModel.stopAndSendRecording() },
           onCancelRecording = { viewModel.cancelRecording() },
           onRequestAudioPermission = { requestMicOrOpenSettings() },
-          onOpenProviderSettings = {
-            startActivity(Intent(this@MainActivity, GroqSettingsActivity::class.java))
-          },
-          onOpenLearnedPhrases = {
-            startActivity(Intent(this@MainActivity, GroqSettingsActivity::class.java)
-              .putExtra(GroqSettingsActivity.EXTRA_PROVIDER, GroqSettingsActivity.SECTION_PHRASES))
-          },
           onConfigurationImported = { viewModel.onConfigurationImported() },
           onToggleEyesFreeCues = { viewModel.setEyesFreeAudioCues(it) },
           onTestAudioCue = { viewModel.testEyesFreeCue() },
-          onToggleBoomerangReturn = { viewModel.setBoomerangReturn(it) },
-          onToggleNightWindow = { viewModel.setNightWindowEnabled(it) },
           onSetDefaultAssistantClick = {
             val intent = AssistantRoleHelper.buildSetDefaultAssistantIntent(this@MainActivity)
             runCatching { assistantRoleLauncher.launch(intent) }

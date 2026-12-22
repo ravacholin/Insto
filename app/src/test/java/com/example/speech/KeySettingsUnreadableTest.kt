@@ -35,19 +35,23 @@ class KeySettingsUnreadableTest {
     assertFalse("Decisions never runs on an unreadable key", gemini.isEnabled())
     assertNull(GroqKeyStore(app).readValue())
 
-    ActivityScenario.launch(GroqSettingsActivity::class.java).use {
-      compose.onAllNodesWithText("Clave ilegible").assertCountEquals(2)
-      compose.onAllNodesWithText(GroqKeyStore.UNREADABLE_MESSAGE).assertCountEquals(2)
-      compose.onAllNodesWithText("Clave guardada").assertCountEquals(0)
-      compose.onAllNodesWithText("Activo").assertCountEquals(0)
+    for (provider in listOf(GroqSettingsActivity.PROVIDER_GROQ, GroqSettingsActivity.PROVIDER_GEMINI)) ActivityScenario.launch<GroqSettingsActivity>(open(provider)).use {
+      compose.onAllNodesWithText(GroqKeyStore.UNREADABLE_MESSAGE).assertCountEquals(1)
+      compose.onAllNodesWithText("Clave guardada. Podés reemplazarla o borrarla.").assertCountEquals(0)
+      compose.onAllNodesWithText("Interpretar pedidos con Gemini").assertCountEquals(0)
     }
   }
 
-  @Test fun missingKeysKeepTheirExistingLabel() {
-    ActivityScenario.launch(GroqSettingsActivity::class.java).use {
-      compose.onAllNodesWithText("Sin clave").assertCountEquals(2)
+  @Test fun missingKeysAskForOne() {
+    ActivityScenario.launch<GroqSettingsActivity>(open(GroqSettingsActivity.PROVIDER_GROQ)).use {
+      compose.onNodeWithText("Agregá tu clave personal de Groq.").assertExists()
       compose.onAllNodesWithText(GroqKeyStore.UNREADABLE_MESSAGE).assertCountEquals(0)
-      compose.onNodeWithText("Configurar Groq").assertExists()
+    }
+    ActivityScenario.launch<GroqSettingsActivity>(open(GroqSettingsActivity.PROVIDER_GEMINI)).use {
+      compose.onNodeWithText("Agregá tu clave de Google AI Studio para activar Gemini.").assertExists()
     }
   }
+
+  private fun open(provider: String) = android.content.Intent(app, GroqSettingsActivity::class.java)
+    .putExtra(GroqSettingsActivity.EXTRA_PROVIDER, provider)
 }

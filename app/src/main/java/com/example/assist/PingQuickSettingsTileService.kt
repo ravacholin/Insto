@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import com.example.context.ContextRoutingEngine
 import com.example.data.AssistantPreferences
 import com.example.data.AssistantPreferencesCache
 import kotlinx.coroutines.CoroutineScope
@@ -51,12 +50,11 @@ class PingQuickSettingsTileService : TileService() {
       tile.updateTile()
       return
     }
-    val route = ContextRoutingEngine.resolveRoute(prefs)
     if (com.example.phone.DotSlackSettings(this).configured()) {
       // 1.67.0: the agent on Slack (1.73.0: always; the driving contact is gone).
       tile.state = Tile.STATE_ACTIVE
       tile.label = "Insto: ${com.example.phone.AgentIdentity.name(this)}".take(20)
-      tile.subtitle = route.activeContextLabel ?: "Slack"
+      tile.subtitle = "Slack"
     } else {
       tile.state = Tile.STATE_INACTIVE
       tile.label = "Insto"

@@ -1,24 +1,5 @@
 package com.example.data
 
-enum class AssistantActivationMode(val title: String, val subtitle: String) {
-  TAP_CHAT_HOLD_AUDIO(
-    title = "Tap = Chat · Hold = Voice Note",
-    subtitle = "Press the hotkey once to open the chat; keep it held to record and send on release",
-  ),
-  DYNAMIC_VOICE_OR_CHAT(
-    title = "Dynamic Smart Window (Auto)",
-    subtitle = "Silent launch opens chat directly (~2s); speaking or holding records & sends audio automatically",
-  ),
-  INSTANT_OPEN_CHAT(
-    title = "Always Open Chat Directly",
-    subtitle = "System assist jumps straight into your WhatsApp contact with no delay",
-  ),
-  INSTANT_RECORD_AUDIO(
-    title = "Always Record Audio Immediately",
-    subtitle = "System assist starts recording right away and sends straight to your contact",
-  ),
-}
-
 enum class OrbHoldBehavior(val title: String, val subtitle: String) {
   PROGRESSIVE_CHAT_THEN_AUDIO(
     title = "Progressive (0–2.5s Chat → 2.5s+ Audio)",
@@ -36,35 +17,18 @@ enum class WhatsAppFlavor(val label: String, val packageName: String?) {
   WHATSAPP_BUSINESS("WhatsApp Business", "com.whatsapp.w4b"),
 }
 
-enum class VoiceRecordingMode(val label: String, val description: String) {
-  NATIVE_WHATSAPP_PTT(
-    label = "Native WhatsApp PTT",
-    description = "Opens chat and holds WhatsApp's native voice note mic via Accessibility (falls back to audio file if unavailable)",
-  ),
-  AUDIO_FILE_AUTO_SEND(
-    label = "Audio File + Auto-Send",
-    description = "Records locally with waveform visualizer and dispatches straight to the contact's JID",
-  ),
-}
-
 enum class VolumeKeyTrigger(val label: String) {
-  DISABLED("Off"),
-  VOLUME_DOWN_HOLD("Hold Vol -"),
-  VOLUME_UP_HOLD("Hold Vol +"),
+  DISABLED("Desactivada"),
+  VOLUME_DOWN_HOLD("Mantener bajar volumen"),
+  VOLUME_UP_HOLD("Mantener subir volumen"),
 }
 
 enum class FloatingPillMode(val label: String) {
-  OFF("Off"),
-  ALWAYS_ON("Always On"),
+  OFF("Desactivado"),
+  ALWAYS_ON("Siempre visible"),
   /** Visible, except while an app is in full screen (videos, games, immersive mode). */
-  ALWAYS_EXCEPT_FULLSCREEN("Always, except fullscreen"),
+  ALWAYS_EXCEPT_FULLSCREEN("Visible, salvo en pantalla completa"),
 }
-
-data class ContextRuleConfig(
-  val nightWindowEnabled: Boolean = false,
-  val nightStartHour: Int = 21,
-  val nightEndHour: Int = 7,
-)
 
 enum class PingActionType {
   OPEN_CHAT,
@@ -98,16 +62,12 @@ data class PingActionLog(
 
 data class AssistantPreferences(
   val pinnedContact: PinnedContact? = null,
-  val activationMode: AssistantActivationMode = AssistantActivationMode.TAP_CHAT_HOLD_AUDIO,
   val orbHoldBehavior: OrbHoldBehavior = OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO,
   val preferredFlavor: WhatsAppFlavor = WhatsAppFlavor.AUTO,
-  val voiceRecordingMode: VoiceRecordingMode = VoiceRecordingMode.AUDIO_FILE_AUTO_SEND,
   val volumeKeyTrigger: VolumeKeyTrigger = VolumeKeyTrigger.DISABLED,
   val floatingPillMode: FloatingPillMode = FloatingPillMode.OFF,
   val eyesFreeAudioCues: Boolean = true,
-  val boomerangReturnEnabled: Boolean = false,
   val hasPromptedMicPermission: Boolean = false,
-  val contextRule: ContextRuleConfig = ContextRuleConfig(),
   val recentLogs: List<PingActionLog> = emptyList(),
   val groqVocabularyEnabled: Boolean = true,
   val groqPinnedContactHintsEnabled: Boolean = false,

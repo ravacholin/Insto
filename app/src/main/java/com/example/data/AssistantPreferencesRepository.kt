@@ -19,6 +19,9 @@ private val Context.assistantDataStore: DataStore<Preferences> by
   preferencesDataStore(name = "ping_assist_prefs", produceMigrations = { listOf(RetiredPreferences.migration) })
 
 /**
+ * Settings that no longer exist; their keys are removed once, before the first read. The last ones: the night window,
+ * «Volver a Maps o Waze» and the old activation and recording modes. They were saved, but nothing read them any more.
+ *
  * 1.73.0: the driving mode (car mode or Bluetooth audio, with a WhatsApp «contacto de conducción») is gone. Its keys
  * are removed once, before the first read, and the pill's «only in the car or with Bluetooth» becomes «off» (what it
  * did without either). Every other key is left exactly as it was. Idempotent: with nothing retired, nothing is written.
@@ -27,18 +30,22 @@ internal object RetiredPreferences {
   const val PILL_KEY = "floating_pill_mode"
   const val RETIRED_PILL_MODE = "CAR_OR_BLUETOOTH_ONLY"
   // Never read again, and not part of a backup.
-  private val booleanKey = booleanPreferencesKey("car_bt_auto_voice")
-  private val stringKeys = listOf(stringPreferencesKey("driving_contact_name"), stringPreferencesKey("driving_contact_phone"))
+  private val keys: List<Preferences.Key<*>> = listOf(
+    booleanPreferencesKey("car_bt_auto_voice"),
+    stringPreferencesKey("driving_contact_name"), stringPreferencesKey("driving_contact_phone"),
+    booleanPreferencesKey("boomerang_return"),
+    booleanPreferencesKey("night_window_enabled"), intPreferencesKey("night_start_hour"), intPreferencesKey("night_end_hour"),
+    stringPreferencesKey("activation_mode"), stringPreferencesKey("voice_recording_mode"),
+  )
   private val pillKey = stringPreferencesKey(PILL_KEY)
 
   fun needed(prefs: Preferences): Boolean =
-    booleanKey in prefs || stringKeys.any { it in prefs } || prefs[pillKey] == RETIRED_PILL_MODE
+    keys.any { it in prefs } || prefs[pillKey] == RETIRED_PILL_MODE
 
   fun apply(prefs: Preferences): Preferences {
     if (!needed(prefs)) return prefs
     val out = prefs.toMutablePreferences()
-    out.remove(booleanKey)
-    stringKeys.forEach { out.remove(it) }
+    keys.forEach { out.remove(it) }
     if (out[pillKey] == RETIRED_PILL_MODE) out[pillKey] = FloatingPillMode.OFF.name
     return out.toPreferences()
   }
@@ -55,18 +62,12 @@ class AssistantPreferencesRepository(private val context: Context) {
   private object Keys {
     val CONTACT_NAME = stringPreferencesKey("contact_name")
     val CONTACT_PHONE = stringPreferencesKey("contact_phone")
-    val ACTIVATION_MODE = stringPreferencesKey("activation_mode")
     val ORB_HOLD_BEHAVIOR = stringPreferencesKey("orb_hold_behavior")
     val WHATSAPP_FLAVOR = stringPreferencesKey("whatsapp_flavor")
-    val VOICE_RECORDING_MODE = stringPreferencesKey("voice_recording_mode")
     val VOLUME_KEY_TRIGGER = stringPreferencesKey("volume_key_trigger")
     val FLOATING_PILL_MODE = stringPreferencesKey("floating_pill_mode")
     val EYES_FREE_CUES = booleanPreferencesKey("eyes_free_cues")
-    val BOOMERANG_RETURN = booleanPreferencesKey("boomerang_return")
     val MIC_PROMPTED_ONCE = booleanPreferencesKey("mic_prompted_once")
-    val NIGHT_WINDOW_ENABLED = booleanPreferencesKey("night_window_enabled")
-    val NIGHT_START_HOUR = intPreferencesKey("night_start_hour")
-    val NIGHT_END_HOUR = intPreferencesKey("night_end_hour")
     val GROQ_VOCABULARY = booleanPreferencesKey("groq_vocabulary")
     val GROQ_PINNED_CONTACT_HINTS = booleanPreferencesKey("groq_pinned_contact_hints")
     /**
@@ -112,20 +113,8 @@ class AssistantPreferencesRepository(private val context: Context) {
     }
   }
 
-  suspend fun setActivationMode(mode: AssistantActivationMode) {
-    context.assistantDataStore.edit { prefs -> prefs[Keys.ACTIVATION_MODE] = mode.name }
-  }
-
-  suspend fun setOrbHoldBehavior(behavior: OrbHoldBehavior) {
-    context.assistantDataStore.edit { prefs -> prefs[Keys.ORB_HOLD_BEHAVIOR] = behavior.name }
-  }
-
   suspend fun setPreferredFlavor(flavor: WhatsAppFlavor) {
     context.assistantDataStore.edit { prefs -> prefs[Keys.WHATSAPP_FLAVOR] = flavor.name }
-  }
-
-  suspend fun setVoiceRecordingMode(mode: VoiceRecordingMode) {
-    context.assistantDataStore.edit { prefs -> prefs[Keys.VOICE_RECORDING_MODE] = mode.name }
   }
 
   suspend fun setVolumeKeyTrigger(trigger: VolumeKeyTrigger) {
@@ -140,16 +129,8 @@ class AssistantPreferencesRepository(private val context: Context) {
     context.assistantDataStore.edit { prefs -> prefs[Keys.EYES_FREE_CUES] = enabled }
   }
 
-  suspend fun setBoomerangReturn(enabled: Boolean) {
-    context.assistantDataStore.edit { prefs -> prefs[Keys.BOOMERANG_RETURN] = enabled }
-  }
-
   suspend fun markMicPermissionPrompted() {
     context.assistantDataStore.edit { prefs -> prefs[Keys.MIC_PROMPTED_ONCE] = true }
-  }
-
-  suspend fun setNightWindowEnabled(enabled: Boolean) {
-    context.assistantDataStore.edit { prefs -> prefs[Keys.NIGHT_WINDOW_ENABLED] = enabled }
   }
 
   suspend fun setGroqVocabularyEnabled(enabled: Boolean) {
@@ -257,7 +238,6 @@ class AssistantPreferencesRepository(private val context: Context) {
         val value: Any? = when (type) {
           BackupType.STRING -> prefs[stringPreferencesKey(name)]
           BackupType.BOOLEAN -> prefs[booleanPreferencesKey(name)]
-          BackupType.INT -> prefs[intPreferencesKey(name)]
         }
         if (value != null) put(name, value)
       }
@@ -271,17 +251,15 @@ class AssistantPreferencesRepository(private val context: Context) {
       for (name in remove) when (BACKUP_KEYS.getValue(name)) {
         BackupType.STRING -> prefs.remove(stringPreferencesKey(name))
         BackupType.BOOLEAN -> prefs.remove(booleanPreferencesKey(name))
-        BackupType.INT -> prefs.remove(intPreferencesKey(name))
       }
       for ((name, value) in set) when (BACKUP_KEYS.getValue(name)) {
         BackupType.STRING -> prefs[stringPreferencesKey(name)] = value as String
         BackupType.BOOLEAN -> prefs[booleanPreferencesKey(name)] = value as Boolean
-        BackupType.INT -> prefs[intPreferencesKey(name)] = value as Int
       }
     }
   }
 
-  enum class BackupType { STRING, BOOLEAN, INT }
+  enum class BackupType { STRING, BOOLEAN }
 
   companion object {
     private const val MAX_LOG_ENTRIES = 12
@@ -289,12 +267,9 @@ class AssistantPreferencesRepository(private val context: Context) {
     /** Stable names and types of the user configuration a backup carries. */
     val BACKUP_KEYS: Map<String, BackupType> = linkedMapOf(
       "contact_name" to BackupType.STRING, "contact_phone" to BackupType.STRING,
-      "activation_mode" to BackupType.STRING, "orb_hold_behavior" to BackupType.STRING,
-      "whatsapp_flavor" to BackupType.STRING, "voice_recording_mode" to BackupType.STRING,
+      "orb_hold_behavior" to BackupType.STRING, "whatsapp_flavor" to BackupType.STRING,
       "volume_key_trigger" to BackupType.STRING, "floating_pill_mode" to BackupType.STRING,
-      "eyes_free_cues" to BackupType.BOOLEAN, "boomerang_return" to BackupType.BOOLEAN,
-      "night_window_enabled" to BackupType.BOOLEAN,
-      "night_start_hour" to BackupType.INT, "night_end_hour" to BackupType.INT,
+      "eyes_free_cues" to BackupType.BOOLEAN,
       "groq_vocabulary" to BackupType.BOOLEAN, "groq_pinned_contact_hints" to BackupType.BOOLEAN,
       "groq_whisper_model_choice" to BackupType.STRING, "groq_language_auto" to BackupType.BOOLEAN,
       "transcription_provider" to BackupType.STRING, "ai_models" to BackupType.STRING,
@@ -332,11 +307,6 @@ class AssistantPreferencesRepository(private val context: Context) {
         null
       }
 
-    val mode =
-      prefs[Keys.ACTIVATION_MODE]?.let { raw ->
-        runCatching { AssistantActivationMode.valueOf(raw) }.getOrNull()
-      } ?: AssistantActivationMode.TAP_CHAT_HOLD_AUDIO
-
     val orbBehavior =
       prefs[Keys.ORB_HOLD_BEHAVIOR]?.let { raw ->
         runCatching { OrbHoldBehavior.valueOf(raw) }.getOrNull()
@@ -346,11 +316,6 @@ class AssistantPreferencesRepository(private val context: Context) {
       prefs[Keys.WHATSAPP_FLAVOR]?.let { raw ->
         runCatching { WhatsAppFlavor.valueOf(raw) }.getOrNull()
       } ?: WhatsAppFlavor.AUTO
-
-    val voiceMode =
-      prefs[Keys.VOICE_RECORDING_MODE]?.let { raw ->
-        runCatching { VoiceRecordingMode.valueOf(raw) }.getOrNull()
-      } ?: VoiceRecordingMode.AUDIO_FILE_AUTO_SEND
 
     val volumeTrigger =
       prefs[Keys.VOLUME_KEY_TRIGGER]?.let { raw ->
@@ -362,25 +327,14 @@ class AssistantPreferencesRepository(private val context: Context) {
         runCatching { FloatingPillMode.valueOf(raw) }.getOrNull()
       } ?: FloatingPillMode.OFF
 
-    val contextRule =
-      ContextRuleConfig(
-        nightWindowEnabled = prefs[Keys.NIGHT_WINDOW_ENABLED] ?: false,
-        nightStartHour = prefs[Keys.NIGHT_START_HOUR] ?: 21,
-        nightEndHour = prefs[Keys.NIGHT_END_HOUR] ?: 7,
-      )
-
     return AssistantPreferences(
       pinnedContact = contact,
-      activationMode = mode,
       orbHoldBehavior = orbBehavior,
       preferredFlavor = flavor,
-      voiceRecordingMode = voiceMode,
       volumeKeyTrigger = volumeTrigger,
       floatingPillMode = pillMode,
       eyesFreeAudioCues = prefs[Keys.EYES_FREE_CUES] ?: true,
-      boomerangReturnEnabled = prefs[Keys.BOOMERANG_RETURN] ?: false,
       hasPromptedMicPermission = prefs[Keys.MIC_PROMPTED_ONCE] ?: false,
-      contextRule = contextRule,
       recentLogs = decodeLogs(prefs[Keys.RECENT_LOGS]),
       groqVocabularyEnabled = prefs[Keys.GROQ_VOCABULARY] ?: true,
       groqPinnedContactHintsEnabled = prefs[Keys.GROQ_PINNED_CONTACT_HINTS] ?: false,
