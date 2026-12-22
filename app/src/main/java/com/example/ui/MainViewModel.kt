@@ -1256,6 +1256,12 @@ class MainViewModel @JvmOverloads constructor(
       }
       return Outcome.Handled
     }
+    // «Si podés, prendé la linterna»: the same turn without its courtesy, so every reading below takes it as the order
+    // it is. What ends up leaving the phone goes as it was written.
+    if (!taught && requestRouting.permitsLocalExtras(pending, sharedContext)) com.example.phone.CourtesyFormulas.strip(text)?.let { order ->
+      val outcome = routeTurn(order, onDispatched, voice, scope, chosen)
+      return if (outcome is Outcome.External && outcome.text == order) outcome.copy(text = text) else outcome
+    }
     // The panel's own capabilities below (math, catalogue, notes, reminders, briefings, weather, searches) step aside
     // for a taught association; the coordinator applies it.
     if (!taught && !pending.hasAction && panelLocal.math(text)) return Outcome.Handled

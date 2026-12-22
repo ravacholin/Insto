@@ -158,7 +158,7 @@ class GeminiCoordinator(
    * caller can preview or execute it. Confirmed plans run exactly the commands that passed this check.
    */
   suspend fun interpret(
-    request: InterpretationRequest,
+    asked: InterpretationRequest,
     local: PhoneRoute,
     stage: (String) -> Unit = {},
   ): InterpretationResult = GeminiDiagnostics.correlate {
@@ -173,7 +173,10 @@ class GeminiCoordinator(
       // An exact association the person taught (docs/APRENDIZAJE.md, «Precedencia») is the person's own reading of
       // these words: it answers before the safety heuristics, the local grammar and every model, and the semantic
       // guard does not second-guess it. The executor still applies its permissions and confirmations.
-      val taught = corrected(request, local)
+      val taught = corrected(asked, local)
+      // «Si podés, prendé la linterna» is the order without its courtesy (CourtesyFormulas), for every reading below.
+      val request = if (taught != null || asked.draft != null) asked
+        else CourtesyFormulas.strip(asked.text)?.let { asked.copy(text = it) } ?: asked
       val budget = currentCoroutineContext()[RecoveryBudget] ?: RecoveryBudget(recoveryLimit())
       val result = taught ?: heldByCondition(request, SemanticCommandGuard.review(request,
         withContext(fallbackTiming + config + budget) { interpretUnchecked(request, local, stage) }))

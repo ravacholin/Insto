@@ -1,5 +1,9 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **«Si podés» ya no es una condición:** «si podés prendé la linterna», «cuando puedas apagá el wifi» o «che, si no es
+  molestia, poné una alarma a las 7» se resuelven en el teléfono, sin Internet y sin IA, igual que la orden sin la
+  cortesía. Una condición de verdad («si llueve…») sigue sin ejecutarse. Ver
+  [`docs/INTERPRETACION-HIBRIDA.md`](../INTERPRETACION-HIBRIDA.md#fórmulas-de-cortesía-sin-decisions).
 - **Cancelar corta de verdad:** varias lecturas y guardados seguían de largo al cancelarse, como si solo hubieran
   fallado. Ahora se detienen, y un guardado o una restauración de copia que se cancela a mitad de camino vuelve a lo que
   había.

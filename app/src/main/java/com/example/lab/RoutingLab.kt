@@ -163,6 +163,9 @@ class RoutingLab(
         is RequestRoutingCoordinator.Chosen.Route -> external(text, chosen, Origin.CHOSEN, choice.result, choice.text)
       }
     }
+    // The panel reads the order without its courtesy («si podés, …») unless these exact words were taught.
+    if (readings.taught.correction(InterpretationRequest(text, now = now())) == null)
+      com.example.phone.CourtesyFormulas.strip(text)?.let { return route(it, chosen, watch).copy(text = text) }
     routing.explicitDestination(turn, nothing)?.let { explicit ->
       com.example.phone.RequestSafetyPolicy.refusal(explicit.body)?.let { return refused(text, chosen, it) }
       return external(text, chosen, Origin.EXPLICIT,

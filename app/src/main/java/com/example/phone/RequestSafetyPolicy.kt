@@ -168,7 +168,9 @@ object RequestSafetyPolicy {
 
   fun rejection(text: String): String? = refusal(text)?.message
 
-  fun refusal(text: String): Refusal? {
+  fun refusal(text: String): Refusal? = refusalOf(CourtesyFormulas.strip(text) ?: text)
+
+  private fun refusalOf(text: String): Refusal? {
     // A forbidden delivery holds even when what follows is a question: «no le preguntes a ChatGPT qué es RAG».
     if (DestinationCues.forbidsDelivery(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED, RefusalNature.DELIVERY_PROHIBITION)
     if (isExplicitQuery(text) || isQuestion(text)) return null
@@ -213,7 +215,8 @@ object RequestSafetyPolicy {
    * question, when it holds a condition word that no accepted form explains («no molestar hasta que llegue a casa»).
    */
   private fun conditionedSyntax(text: String): Pair<String, String>? {
-    val conditionText = withoutPayload(PhoneCommandParser.normalize(withoutQuotedText(text.replace(interrogativeWhen, " "))))
+    val syntax = withoutQuotedText(withoutDictated(text).replace(interrogativeWhen, " "))
+    val conditionText = withoutPayload(PhoneCommandParser.normalize(syntax))
     val conditioned = withoutArrivalWhen(PhoneCommandParser.canonicalRequest(conditionText), conditionText)
     if (!conditionClause.containsMatchIn(conditioned)) return null
     if (UntilParser.accepts(PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(withoutQuotedText(text))))) return null
@@ -228,7 +231,9 @@ object RequestSafetyPolicy {
    * action a reading proposes (the grammar, a rule, a learned phrase or a model), and the request is held with this
    * refusal. Questions, indirect questions and watches over an external event hold no phone action by themselves.
    */
-  fun executionCondition(text: String): Refusal? {
+  fun executionCondition(text: String): Refusal? = executionConditionOf(CourtesyFormulas.strip(text) ?: text)
+
+  private fun executionConditionOf(text: String): Refusal? {
     if (isExplicitQuery(text) || isQuestion(text) || WeatherIntentParser.isQuery(text) ||
       DestinationCues.futureTask(text) || DestinationCues.indirectQuestion(text) || DestinationCues.timedNotice(text)) return null
     return conditionedSyntax(text)?.let { conditionRefusal }
@@ -341,7 +346,14 @@ object RequestSafetyPolicy {
   private val messageOrder = Regex("^(?:escrib(?:i|ile)|manda(?:le)?|envia(?:le)?|decile|avisale|contestale|respondele|" +
     "responde|anota(?:me)?|apunta(?:me)?|recordame|agendame)\\b")
 
-  private fun isPhoneOrder(text: String): Boolean {
+  /** Whether [text] starts with a command verb or a message's, never with a bare noun («un timer», «la linterna»). */
+  internal fun startsWithOrderVerb(text: String): Boolean {
+    val syntax = PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(text))
+    val head = PhoneCommandParser.leadingWord.find(syntax)?.groupValues?.get(1) ?: return false
+    return PhoneCommandParser.canonicalVerb(head) != null || head == "para" && stopTarget.containsMatchIn(syntax) || messageOrder.containsMatchIn(syntax)
+  }
+
+  internal fun isPhoneOrder(text: String): Boolean {
     val folded = PhoneCommandParser.normalize(text)
     val head = PhoneCommandParser.leadingWord.find(PhoneCommandParser.canonicalRequest(folded))?.groupValues?.get(1)
     return folded.isNotBlank() && head !in askingVerbs && (startsAction(folded) || messageOrder.containsMatchIn(folded)) &&
@@ -400,6 +412,12 @@ object RequestSafetyPolicy {
   // holds the recipient's condition. «Mandale a Ana que llegué cuando salga» has no such request and still blocks.
   private val relayedRequest = Regex("^((?:(?:che|dale|bueno|por favor) )*(?:decile|deci|mandale|escribile|pedile|" +
     "contale|avisale|preguntale) (?:a|al|a la) (?:[a-z]+ ){1,3}?que (?:me|nos) [a-z]+)\\b.*$")
+
+  // «Mandale a Ana: si podés, traé pan», «anotá: cuando llegue, regar»: after the colon come the words to send or note.
+  private val dictated = Regex("^((?:(?:che|dale|bueno|por favor)[\\s,]+)*(?:mand[aá](?:le)?|envi[aá](?:le)?|escrib[ií](?:le)?|dec[ií]le|avis[aá]le|" +
+    "contest[aá]le|respond[eé](?:le)?|anot[aá](?:me)?|apunt[aá](?:me)?)(?![\\p{L}])[^:]*):\\s.*$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+  private fun withoutDictated(text: String): String = dictated.matchEntire(text.trim())?.groupValues?.get(1) ?: text
 
   /** [normalized] without the content of generated text or of a relayed request: only the order's own syntax. */
   internal fun withoutPayload(normalized: String): String =
