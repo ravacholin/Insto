@@ -97,12 +97,33 @@ object DurableFiles {
     val moved = runCatching { file.renameTo(aside) }.getOrDefault(false)
     runCatching { Log.w(TAG, "${file.name} ilegible; ${if (moved) "apartado como ${aside.name}" else "no se pudo apartar"}", error) }
     if (!moved) return null
-    runCatching {
-      parent.listFiles { f -> f.name.startsWith(file.name + ".ilegible-") }
-        ?.sortedByDescending { it.name.substringAfterLast('-').toLongOrNull() ?: 0L }
-        ?.drop(KEEP_ASIDE)?.forEach { it.delete() }
-    }
+    prune(file)
     return aside
+  }
+
+  /** The copies of [file] set aside or kept, newest first. */
+  internal fun copiesOf(file: File): List<File> = file.absoluteFile.parentFile
+    ?.listFiles { f -> f.name.startsWith(file.name + ".ilegible-") }.orEmpty()
+    .sortedByDescending { it.name.substringAfterLast('-').toLongOrNull() ?: 0L }
+
+  private fun prune(file: File) { runCatching { copiesOf(file).drop(KEEP_ASIDE).forEach { it.delete() } } }
+
+  /**
+   * 1.90.0: copies [file] next to itself, with the names of [setAside], because part of it is damaged and a rewrite would
+   * lose that part. The file stays. The same content is copied and noted once, however many times it is read. Under
+   * [lockFor]. Throws when the copy could not be written.
+   */
+  internal fun keepCopy(file: File, error: Throwable, now: Long = System.currentTimeMillis()) {
+    val bytes = file.readBytes()
+    if (copiesOf(file).any { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }) return
+    var stamp = now
+    while (File(file.path + ".ilegible-" + stamp).exists()) stamp++
+    val copy = File(file.path + ".ilegible-" + stamp)
+    commit(copy, bytes)
+    // When the list was written, not when it was copied: what is newer never belonged to it.
+    runCatching { copy.setLastModified(file.lastModified()) }
+    prune(file)
+    DataIntegrity.note(file.name, DataIntegrity.Kind.PARTIAL, error)
   }
 
   /**

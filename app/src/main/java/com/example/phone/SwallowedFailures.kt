@@ -161,7 +161,8 @@ object SwallowedFailures {
  * name and the time: never its content.
  */
 object DataIntegrity {
-  enum class Kind { SET_ASIDE, RECOVERED }
+  /** [PARTIAL] (1.90.0): only some records were damaged; the rest goes on and a copy of the original was kept. */
+  enum class Kind { SET_ASIDE, RECOVERED, PARTIAL }
   data class Event(val file: String, val kind: Kind, val at: Long)
 
   const val FILE = "saved-data-events.json"
@@ -217,6 +218,9 @@ object DataIntegrity {
     PendingRequestStore.FILE -> "los pedidos en espera"
     Punctuality.FILE -> "las mediciones de puntualidad"
     CrashLog.FILE -> "el registro de cierres"
+    DotOutbox.FILE -> "los envíos al agente"
+    DotRequestTracker.FILE -> "el seguimiento de pedidos"
+    InstinctLogOutbox.FILE -> "lo que falta anotar en la bitácora"
     else -> "un archivo de configuración"
   }
 
@@ -224,6 +228,7 @@ object DataIntegrity {
   fun sentence(event: Event): String = when (event.kind) {
     Kind.RECOVERED -> "Se recuperó la copia anterior de ${describe(event.file)}"
     Kind.SET_ASIDE -> "Se apartó un archivo dañado: ${describe(event.file)} volvió a empezar"
+    Kind.PARTIAL -> "Se dejó de lado una parte dañada (${describe(event.file)}): lo demás sigue y se guardó una copia"
   }
 
   /** Tests only. */

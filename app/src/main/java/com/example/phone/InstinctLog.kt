@@ -150,7 +150,20 @@ object InstinctLogConfig {
 class InstinctLogOutbox(private val file: File) {
   data class Snapshot(val events: List<InstinctLogEvent>, val dropped: Int)
 
-  @Synchronized fun read(): Snapshot = DurableFiles.readOrSetAside(file, Snapshot(emptyList(), 0)) { decode(it) }
+  /** The file as read: [dropped] and its events, each on its own (1.90.0). */
+  private class Read(val dropped: Int, val events: DurableRecords<InstinctLogEvent>) {
+    val snapshot get() = Snapshot(events.healthy, dropped)
+  }
+  private val nothing = Read(0, DurableRecords(emptyList(), emptyList()))
+
+  @Synchronized fun read(): Snapshot {
+    val read = DurableFiles.readOrSetAside(file, nothing, ::records)
+    runCatching { read.events.keep(file) }
+    return read.snapshot
+  }
+
+  /** The read before [write]: a read error throws instead of passing for an empty outbox that the write would then save. */
+  private fun readForUpdate(): Snapshot = DurableFiles.readForUpdate(file, nothing, ::records).also { it.events.keep(file) }.snapshot
 
   @Synchronized fun size(): Int = read().events.size
   @Synchronized fun dropped(): Int = read().dropped
@@ -158,7 +171,7 @@ class InstinctLogOutbox(private val file: File) {
   /** Adds [events] after the pending ones. Returns how many old events had to be dropped to fit. */
   @Synchronized fun add(events: List<InstinctLogEvent>): Int {
     if (events.isEmpty()) return 0
-    val current = read()
+    val current = readForUpdate()
     val known = current.events.mapTo(HashSet()) { it.id }
     val merged = current.events + events.filter { it.id !in known && InstinctLogEvents.safe(it) }.distinctBy { it.id }
     val overflow = (merged.size - CAPACITY).coerceAtLeast(0)
@@ -166,19 +179,19 @@ class InstinctLogOutbox(private val file: File) {
     return overflow
   }
 
-  /** The oldest [max] events, for one POST. */
-  @Synchronized fun batch(max: Int = BATCH): List<InstinctLogEvent> = read().events.take(max)
+  /** The oldest [max] events, for one POST. A read error throws, so that the job tries again (1.90.0). */
+  @Synchronized fun batch(max: Int = BATCH): List<InstinctLogEvent> = readForUpdate().events.take(max)
 
   /** Removes only [ids]: what the script confirmed. Anything else stays for the next attempt. */
   @Synchronized fun remove(ids: Set<String>) {
     if (ids.isEmpty()) return
-    val current = read()
+    val current = readForUpdate()
     val left = current.events.filterNot { it.id in ids }
     if (left.size != current.events.size) write(current.copy(events = left))
   }
 
   /** The diagnosis said it: the count of dropped events starts again. */
-  @Synchronized fun clearDropped() { val current = read(); if (current.dropped != 0) write(current.copy(dropped = 0)) }
+  @Synchronized fun clearDropped() { val current = readForUpdate(); if (current.dropped != 0) write(current.copy(dropped = 0)) }
 
   private fun write(value: Snapshot) {
     if (value.events.isEmpty() && value.dropped == 0) { file.delete(); return }
@@ -199,12 +212,13 @@ class InstinctLogOutbox(private val file: File) {
     fun encode(value: Snapshot): String = JSONObject().put("dropped", value.dropped)
       .put("events", JSONArray(value.events.map(InstinctLogEvent::json))).toString()
 
-    fun decode(text: String): Snapshot {
+    fun decode(text: String): Snapshot = records(text).snapshot
+
+    private fun records(text: String): Read {
       require(text.length <= 1_048_576)
       val o = JSONObject(text)
-      val array = o.getJSONArray("events")
-      val events = (0 until minOf(array.length(), CAPACITY)).map { InstinctLogEvent.from(array.getJSONObject(it)) }
-      return Snapshot(events, o.optInt("dropped", 0).coerceAtLeast(0))
+      return Read(o.optInt("dropped", 0).coerceAtLeast(0),
+        DurableRecords.of(o.getJSONArray("events"), CAPACITY, InstinctLogEvent::from))
     }
   }
 }

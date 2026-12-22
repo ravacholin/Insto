@@ -139,4 +139,37 @@ class DotSlackPersistenceFlowTest {
     assertTrue(saved.renameTo(record))
     assertEquals(listOf(kept.id), DotOutbox.pending(app).map { it.id })
   }
+
+  @Test fun `a damaged send keeps its attachment and never takes the healthy ones with it`() {
+    val file = File(app.noBackupFilesDir, "dot-outbox.json")
+    val folder = File(app.noBackupFilesDir, "dot-outbox")
+    fun attachment(name: String) = File(folder, name).apply { folder.mkdirs(); writeText(name) }
+    fun item(id: String) = DotOutboxItem(id, DotOutboxItem.Kind.FILE, "mirá $id", attachment("$id.jpg").absolutePath, "$id.jpg", "image/jpeg",
+      null, System.currentTimeMillis())
+    // One damaged record whose id reads, at the beginning, in the middle and at the end; then one without an id.
+    for ((case, at) in listOf("inicio" to 0, "medio" to 1, "final" to 2, "sin id" to 1)) {
+      wipe(app.noBackupFilesDir)
+      val healthy = listOf(item("sano1"), item("sano2"))
+      val broken = item("roto").json().put("state", "NO_EXISTE").apply { if (case == "sin id") remove("id") }
+      attachment("roto-comentario.txt")
+      file.writeText(JSONArray(healthy.map { it.json() }.toMutableList().apply { add(at, broken) }).toString())
+      val original = file.readText()
+      assertEquals(case, listOf("sano1", "sano2"), DotOutbox.items(app).map { it.id })
+      val sent = DotOutbox.enqueue(app, DotOutboxItem.Kind.REQUEST, "otro pedido")!!
+      // Each healthy send is there once, and the damaged one is not sent again.
+      assertEquals(case, listOf("sano1", "sano2", sent.id), DotOutbox.items(app).map { it.id })
+      // Later writes keep the attachment too.
+      DotOutbox.enqueue(app, DotOutboxItem.Kind.REQUEST, "y otro")
+      assertEquals(case, setOf("sano1.jpg", "sano2.jpg", "roto.jpg", "roto-comentario.txt"), folder.list()!!.toSet())
+      val copy = app.noBackupFilesDir.listFiles()!!.single { it.name.startsWith("dot-outbox.json.ilegible-") }
+      assertEquals(case, original, copy.readText())
+    }
+  }
+
+  @Test fun `an outbox that cannot be read refuses the change and deletes no attachment`() {
+    File(app.noBackupFilesDir, "dot-outbox.json").mkdirs()
+    val kept = File(app.noBackupFilesDir, "dot-outbox/sano.jpg").apply { parentFile!!.mkdirs(); writeText("foto") }
+    assertNull(DotOutbox.enqueue(app, DotOutboxItem.Kind.REQUEST, "hola"))
+    assertTrue(kept.exists())
+  }
 }
