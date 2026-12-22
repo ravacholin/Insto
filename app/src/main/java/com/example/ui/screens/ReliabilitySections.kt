@@ -52,7 +52,7 @@ internal fun StabilitySection() {
     Row {
       TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar cierres" else "Ver cierres") }
       TextButton(onClick = {
-        val report = CrashLog.report(loaded, CrashLog.header(), ::formatHealthTime) + "\n\n" + swallowedReport(swallowed)
+        val report = CrashLog.report(loaded, CrashLog.header(), ::formatHealthTime) + "\n\n" + SwallowedFailures.report(swallowed, ::formatHealthTime)
         val copied = runCatching {
           context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Informe de Insto", report))
         }.isSuccess
@@ -63,7 +63,8 @@ internal fun StabilitySection() {
     if (open) {
       if (loaded.entries.isEmpty()) Text("Todavía no hay cierres registrados.", style = MaterialTheme.typography.bodySmall)
       loaded.entries.sortedByDescending { it.at }.forEach { entry ->
-        Text("${formatHealthTime(entry.at)} · ${entry.kind.label} ${entry.place}" + entry.version?.let { " · $it" }.orEmpty(), style = MaterialTheme.typography.bodySmall)
+        Text("${formatHealthTime(entry.at)} · ${entry.label} ${entry.place}" + entry.version?.let { " · $it" }.orEmpty() +
+          CrashLog.detail(entry)?.let { "\n$it" }.orEmpty(), style = MaterialTheme.typography.bodySmall)
       }
     }
     val failing = swallowed.filter { it.count > 0 }
@@ -72,14 +73,12 @@ internal fun StabilitySection() {
       else "Errores silenciosos (24 h): " + failing.joinToString(" · ") { "${it.area.label} ${it.count}" },
       style = MaterialTheme.typography.bodySmall,
     )
-    failing.forEach { row ->
-      row.lastClass?.let { Text("${row.area.label}: último ${it.substringAfterLast('.')}", style = MaterialTheme.typography.bodySmall) }
+    // Every area with a last error, also one older than the count above: the date says how old.
+    swallowed.forEach { row ->
+      SwallowedFailures.last(row, ::formatHealthTime)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
   }
 }
-
-private fun swallowedReport(rows: List<SwallowedFailures.Row>): String =
-  "Errores silenciosos (24 h)\n" + rows.joinToString("\n") { "${it.area.name}: ${it.count}${it.lastClass?.let { c -> " · $c" }.orEmpty()}" }
 
 /** Centro de salud, «Datos guardados» (1.43.0): files set aside or recovered from their previous copy. */
 @Composable

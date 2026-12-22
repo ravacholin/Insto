@@ -98,6 +98,17 @@ object SwallowedFailures {
     }
   }
 
+  /** 1.88.0: «Bitácora: último IOException, 12/12/26 17:26»: with its date, an old error does not look like a new one. */
+  fun last(row: Row, time: (Long) -> String): String? =
+    listOfNotNull(row.lastClass?.substringAfterLast('.'), row.lastAt?.let(time)).takeIf { it.isNotEmpty() }
+      ?.let { "${row.area.label}: último ${it.joinToString(", ")}" }
+
+  /** The part of «Copiar informe»: every area, with its last error and when it was. */
+  fun report(rows: List<Row>, time: (Long) -> String): String = "Errores silenciosos (24 h)\n" + rows.joinToString("\n") { row ->
+    "${row.area.name}: ${row.count}" + (if (row.lastClass == null && row.lastAt == null) "" else
+      " · último: " + listOfNotNull(row.lastClass, row.lastAt?.let(time)).joinToString(" · "))
+  }
+
   private fun loaded(): MutableMap<Area, Entry> {
     memory?.let { return it }
     val file = ReliabilityFiles.dir?.let { File(it, FILE) }

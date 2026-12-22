@@ -295,11 +295,14 @@ class PendingRequestStore internal constructor(private val dir: File, private va
 
   fun clear() = synchronized(DurableFiles.lockFor(file)) { save(emptyList()); sweep(emptyList()) }
 
-  /** Marks every live request as already notified: one notification per request, not one per network change. */
-  fun markNotified() = synchronized(DurableFiles.lockFor(file)) {
+  /**
+   * Marks every live request (or only [ids]) as already notified: one notification per request, not one per network
+   * change.
+   */
+  fun markNotified(ids: Set<String>? = null) = synchronized(DurableFiles.lockFor(file)) {
     val all = list()
-    if (all.all { it.notified }) return
-    save(all.map { it.copy(notified = true) })
+    val marked = all.map { if (ids == null || it.id in ids) it.copy(notified = true) else it }
+    if (marked != all) save(marked)
   }
 
   /** 1.87.0: the expiry of [ids] was announced: once per request. */
@@ -341,6 +344,8 @@ class PendingRequestStore internal constructor(private val dir: File, private va
  *
  * 1.87.0: about an hour before the next one expires, the same quiet notification says so ([warn]), from an inexact
  * job ([JobIds.PENDING_EXPIRY]) armed whenever the requests change and when Insto starts.
+ *
+ * 1.88.0: a send that just failed is told here too ([undelivered]), in the same notification and with its actions.
  */
 object PendingRequestNotice {
   const val CHANNEL_ID = "insto-pending-requests"
@@ -348,10 +353,14 @@ object PendingRequestNotice {
   const val ACTION_DISCARD = "com.example.phone.DISCARD_PENDING_REQUEST"
   const val ACTION_SEND_ALL = "com.example.phone.SEND_ALL_PENDING_REQUESTS"
   const val EXTRA_ID = "pending_request_id"
+  /** 1.88.0: the channel of a send that just failed, with sound as before; the rest stay in the quiet one. */
+  private const val UNDELIVERED_CHANNEL_ID = "agent-outbox"
   private const val NOTIFICATION_ID = 7_343
   private const val EXTRA_AT = "at"
 
   private var callback: ConnectivityManager.NetworkCallback? = null
+  /** One notice at a time: a send that just failed is not told again by a network that comes back meanwhile. */
+  private val noticeLock = Any()
 
   /** Watches the network and the next expiry while requests wait; stops when none does. Cheap; any thread. */
   fun watch(context: Context) {
@@ -368,8 +377,11 @@ object PendingRequestNotice {
       }
       if (callback != null) return
       val cb = object : ConnectivityManager.NetworkCallback() {
+        private val networks = ValidatedNetworks<Network>()
+        override fun onLost(network: Network) = networks.lost(network)
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-          if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+          // 1.88.0: also called when only the signal changes: the file is read once per network that gets validated.
+          if (networks.changed(network, capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)))
             com.example.BackgroundScope.submit(com.example.WorkPriority.CRITICAL, "pending.online") {
               runCatching { check(app, online = true) }
             }
@@ -381,15 +393,37 @@ object PendingRequestNotice {
     }
   }
 
+  /**
+   * 1.88.0: the sends [sendIds] just went to «Pedidos en espera» because they could not be sent: one notification says
+   * why and offers their actions, with or without a network. Before, this and [check] showed one each.
+   */
+  internal fun undelivered(context: Context, sendIds: Set<String>) {
+    val app = context.applicationContext
+    synchronized(noticeLock) {
+      val store = PendingRequestStore.of(app)
+      val requests = store.list()
+      val fresh = requests.filter { it.send?.id in sendIds }
+      if (fresh.isNotEmpty()) PendingRequests.notice(requests, System.currentTimeMillis())?.let { notice ->
+        // The buttons act on what the notification is about.
+        val shown = show(app, notice.copy(firstId = fresh.minBy { it.at }.id),
+          detail = DotOutboxRecovery.undelivered(fresh, AgentIdentity.name(app)), failed = true)
+        if (shown) store.markNotified(fresh.mapTo(HashSet()) { it.id })
+      }
+    }
+    watch(app)
+  }
+
   /** With a validated network ([online]), notifies the requests not notified yet. Off the main thread. */
   fun check(context: Context, online: Boolean = context.internetValidated()) {
     val app = context.applicationContext
-    val store = PendingRequestStore.of(app)
-    val requests = store.list()
-    if (requests.isEmpty()) { cancel(app); watch(app); return }
-    if (!online || requests.all { it.notified }) return
-    val notice = PendingRequests.notice(requests, System.currentTimeMillis()) ?: return
-    if (show(app, notice)) store.markNotified()
+    synchronized(noticeLock) {
+      val store = PendingRequestStore.of(app)
+      val requests = store.list()
+      if (requests.isEmpty()) { cancel(app); watch(app); return }
+      if (!online || requests.all { it.notified }) return
+      val notice = PendingRequests.notice(requests, System.currentTimeMillis()) ?: return
+      if (show(app, notice)) store.markNotified()
+    }
   }
 
   /** The job of the next expiry: one, moved when the first to expire changes, cancelled when nothing is left to say. */
@@ -434,7 +468,7 @@ object PendingRequestNotice {
   }
 
   private fun show(app: Context, notice: PendingRequests.Notice, text: String = PendingRequests.sentence(notice, ::clock),
-    detail: String? = null, discardable: Boolean = true): Boolean {
+    detail: String? = null, discardable: Boolean = true, failed: Boolean = false): Boolean {
     if (!InstinctProposalCenter.canNotify(app, InstinctProposalCenter.NOTICE_CHANNEL_ID)) return false
     val manager = app.getSystemService(NotificationManager::class.java) ?: return false
     manager.createNotificationChannel(
@@ -443,6 +477,9 @@ object PendingRequestNotice {
         setSound(null, null)
         enableVibration(false)
       })
+    if (failed) manager.createNotificationChannel(
+      NotificationChannel(UNDELIVERED_CHANNEL_ID, "Insto · envíos al agente", NotificationManager.IMPORTANCE_DEFAULT)
+        .apply { description = "Aviso cuando un pedido no pudo salir hacia el agente." })
     val run = PendingIntent.getActivity(app, NOTIFICATION_ID,
       Intent(app, com.example.assist.AssistActivity::class.java).setAction(ACTION_RUN).putExtra(EXTRA_ID, notice.firstId)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -458,8 +495,9 @@ object PendingRequestNotice {
     val open = PendingIntent.getActivity(app, NOTIFICATION_ID + 2,
       Intent(app, com.example.assist.AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    val notification = InstinctProposalCenter.builder(app, CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info)
-      .setContentTitle(text).setOnlyAlertOnce(true).setAutoCancel(true).setContentIntent(open)
+    val notification = InstinctProposalCenter.builder(app, if (failed) UNDELIVERED_CHANNEL_ID else CHANNEL_ID)
+      .setSmallIcon(if (failed) android.R.drawable.ic_dialog_alert else android.R.drawable.ic_dialog_info)
+      .setContentTitle(text).setOnlyAlertOnce(!failed).setAutoCancel(true).setContentIntent(open)
       .apply {
         detail?.let { setContentText(it).setStyle(Notification.BigTextStyle().bigText(it)) }
         if (notice.sendAll) addAction(Notification.Action.Builder(null, "Mandar todos", sendAll).build())

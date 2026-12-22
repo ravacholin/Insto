@@ -146,6 +146,7 @@ class DotSlackSettings(context: Context) {
     val clean = value.trim()
     if (!validToken(clean)) return false
     keys.save(clean)
+    queueAgain()
     return true
   }
 
@@ -166,6 +167,12 @@ class DotSlackSettings(context: Context) {
       if (before != null) { DurableFiles.delete(file(THREADS)); DurableFiles.delete(file(READ)) }
     }
     AgentIdentity.refresh(app)
+    queueAgain()
+  }
+
+  /** 1.88.0: the sends that waited for a token or a configuration go on. */
+  private fun queueAgain() {
+    runCatching { DotOutbox.configurationSaved(app) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
   }
 
   /** «Dónde le escribe Insto»: [channel] (an id already checked with Slack) or, with null, the DM. */
@@ -177,6 +184,13 @@ class DotSlackSettings(context: Context) {
 
   /** Slack is usable for sending: a token and a tested DM. */
   fun configured(): Boolean = config() != null && hasToken()
+
+  /**
+   * 1.88.0: not configured only because something saved cannot be read right now (the Keystore, the file): the queue
+   * looks again later on its own, instead of waiting for the person to save it again.
+   */
+  internal fun unreadable(): Boolean =
+    keys.read() is com.example.speech.StoredKey.Unreadable || (config() == null && file(CONFIG).exists())
 
   fun cursor(): String? = DurableFiles.readSetting<String?>(file(CURSOR), null) { it.trim().takeIf { ts -> SlackText.millis(ts) != null } }
   fun setCursor(ts: String) { if (SlackText.millis(ts) != null) DurableFiles.writeSetting(file(CURSOR), ts) }

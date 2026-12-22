@@ -87,6 +87,45 @@ class DotOutboxUnitTest {
     assertTrue("the share's ts, for the replies in its thread", SlackText.millis(after.ts) != null)
   }
 
+  private fun photo(comment: String): DotOutboxItem {
+    val file = File(Files.createTempDirectory("insto-unit").toFile(), "id-2.png").apply { writeText("png") }
+    return queue(DotOutboxItem("id-2", DotOutboxItem.Kind.FILE, comment, file = file.absolutePath, fileName = "foto.png", mimeType = "image/png",
+      createdAt = now, teamId = "T0TEAM", channelId = "C0CANAL", agentId = "U0DOT"))
+  }
+
+  /** 1.88.0: it was cut at 3900 characters without a word. */
+  @Test fun `a file's long comment goes whole in the same message, and a retry repeats nothing`() {
+    val item = photo(long)
+    slack.afterPost = { throw IllegalStateException("proceso muerto") }
+    runCatching { DotOutboxSender.attempt(slack, config, store, item, { now }) }
+    slack.afterPost = null
+    val after = DotOutboxSender.attempt(slack, config, store, store.items.getValue(item.id), { now })
+    assertEquals(DotOutboxItem.State.SENT, after.state)
+    assertEquals("one message with both files", 1, slack.count("completeUpload"))
+    assertEquals(0, slack.count("post"))
+    assertEquals(2, slack.files.size)
+    assertEquals(long, slack.bodies.getValue(slack.files.last().name))
+    val comment = slack.comments.single().second!!
+    assertTrue(comment.length <= SlackText.MAX_CHARS && "foto.png" in comment && DotOutboxUnit.commentName(item) in comment)
+    assertFalse("the working copy goes", DotOutboxUnit.commentFile(File(item.file!!)).exists())
+  }
+
+  @Test fun `a long comment that fails to go up shows nothing, and the next try sends it once`() {
+    val item = photo(long)
+    slack.errors["uploadBytes"] = ArrayDeque(listOf(SlackError(SlackError.TIMEOUT, uncertain = true)))
+    val failed = DotOutboxSender.attempt(slack, config, store, item, { now })
+    assertFalse(failed.uncertain)
+    assertTrue(slack.files.isEmpty())
+    assertEquals(DotOutboxItem.State.SENT, DotOutboxSender.attempt(slack, config, store, failed, { now }).state)
+    assertEquals(1, slack.count("completeUpload"))
+  }
+
+  @Test fun `a comment that fits stays the file's comment`() {
+    DotOutboxSender.attempt(slack, config, store, photo("mirá <esto>"), { now })
+    assertEquals("mirá &lt;esto&gt;", slack.comments.single().second)
+    assertEquals(1, slack.files.size)
+  }
+
   @Test fun `an upload Slack had not shared yet has no thread rather than an empty one`() {
     val dir: File = Files.createTempDirectory("insto-unit").toFile()
     slack.shareTs = false

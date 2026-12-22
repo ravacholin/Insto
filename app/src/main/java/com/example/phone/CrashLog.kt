@@ -22,7 +22,14 @@ object CrashLog {
 
   data class Entry(val at: Long, val kind: Kind, val place: String, val trace: String, val fromHandler: Boolean = false,
     /** 1.87.0: the build that closed ([AppVersion.line]); null in older records and when Android did not keep it. */
-    val version: String? = null)
+    val version: String? = null,
+    /** 1.88.0: what Android recorded of the exit ([ApplicationExitInfo]); null in older records and from the handler alone. */
+    val reason: Int? = null, val status: Int? = null, val importance: Int? = null,
+    /** Android's own words for the exit, only when they pass [systemText]. */
+    val description: String? = null) {
+    /** What closed it, for the person: Android's reason when [Kind.OTHER] would hide it. */
+    val label: String get() = if (kind == Kind.OTHER && reason != null) reasonLabel(reason) else kind.label
+  }
   data class State(val lastExit: Long = 0, val entries: List<Entry> = emptyList())
 
   const val FILE = "crash-log.json"
@@ -58,6 +65,43 @@ object CrashLog {
     else -> Kind.OTHER
   }
 
+  private val REASONS = mapOf(
+    0 to ("UNKNOWN" to "motivo desconocido"), REASON_EXIT_SELF to ("EXIT_SELF" to "salida propia"),
+    REASON_SIGNALED to ("SIGNALED" to "señal del sistema"), REASON_LOW_MEMORY to ("LOW_MEMORY" to "falta de memoria"),
+    REASON_CRASH to ("CRASH" to "error"), REASON_CRASH_NATIVE to ("CRASH_NATIVE" to "error nativo"), REASON_ANR to ("ANR" to "ANR"),
+    REASON_INITIALIZATION_FAILURE to ("INITIALIZATION_FAILURE" to "falla al iniciar"),
+    8 to ("PERMISSION_CHANGE" to "cambio de permisos"),
+    REASON_EXCESSIVE_RESOURCE_USAGE to ("EXCESSIVE_RESOURCE_USAGE" to "uso excesivo de recursos"),
+    REASON_USER_REQUESTED to ("USER_REQUESTED" to "pedido por la persona"), REASON_USER_STOPPED to ("USER_STOPPED" to "usuario detenido"),
+    12 to ("DEPENDENCY_DIED" to "cierre de otra app que usaba"), 13 to ("OTHER" to "decisión del sistema"),
+    14 to ("FREEZER" to "app congelada"), 15 to ("PACKAGE_STATE_CHANGE" to "cambio en la instalación"),
+    REASON_PACKAGE_UPDATED to ("PACKAGE_UPDATED" to "actualización"))
+
+  /** A reason a newer Android adds keeps its number. */
+  fun reasonLabel(reason: Int): String = REASONS[reason]?.second ?: "motivo $reason"
+  fun reasonName(reason: Int): String = REASONS[reason]?.first ?: "REASON_$reason"
+
+  /** Android's importance levels, as constants for the same reason as the exit's. */
+  private const val IMPORTANCE_FOREGROUND = 100
+  private const val IMPORTANCE_FOREGROUND_SERVICE = 125
+
+  const val MAX_DESCRIPTION = 120
+  private val plainWords = Regex("""^[A-Za-z0-9 .,:;#_()/$-]+$""")
+
+  /**
+   * The exit's description, cut, only when it is Android's own text: a crash or an ANR may quote the app's (its trace is
+   * kept without messages), and anything with quotes, an intent, an address or letters Android does not use is dropped.
+   */
+  fun systemText(reason: Int, description: String?): String? {
+    if (reason == REASON_CRASH || reason == REASON_CRASH_NATIVE || reason == REASON_ANR || reason == REASON_EXIT_SELF) return null
+    val text = description?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return text.takeIf { plainWords.matches(it) && "://" !in it }?.take(MAX_DESCRIPTION)
+  }
+
+  /** «motivo 13 OTHER · estado 0 · importancia 400 · too many cached»; null for a record without them. */
+  fun detail(entry: Entry): String? = listOfNotNull(entry.reason?.let { "motivo $it ${reasonName(it)}" }, entry.status?.let { "estado $it" },
+    entry.importance?.let { "importancia $it" }, entry.description).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+
   /** How many frames of each exception are kept whatever their package ([extract]). */
   const val TOP_FRAMES = 12
   // A Java frame: «at pkg.Class.method(File.kt:12)», «at a.b.c(SourceFile:3)», «at x.y(Native Method)». Nothing else.
@@ -92,31 +136,42 @@ object CrashLog {
     return out.toString().trimEnd()
   }
 
-  /** «en el panel», «en la accesibilidad», «con Insto abierto» or «en segundo plano», from the frames and the importance. */
-  fun place(trace: String, foreground: Boolean?): String = when {
+  /**
+   * «en el panel», «en la accesibilidad», «con Insto abierto» (its screen), «con un servicio activo» or «en segundo
+   * plano», from the frames and Android's [importance].
+   */
+  fun place(trace: String, importance: Int?): String = when {
     listOf("assist.AssistActivity", "ui.MainViewModel", "ui.screens.AssistOverlay", "ui.FloatingSession").any { "$FRAMES.$it" in trace } -> "en el panel"
     "$FRAMES.assist.PingAutoSendAccessibilityService" in trace -> "en la accesibilidad"
     "$FRAMES.alarmvoice." in trace -> "en «Callar alarma con la voz»"
-    foreground == true -> "con Insto abierto"
-    foreground == false -> "en segundo plano"
-    else -> "sin datos de pantalla"
+    importance == null -> "sin datos de pantalla"
+    importance <= IMPORTANCE_FOREGROUND -> "con Insto abierto"
+    importance <= IMPORTANCE_FOREGROUND_SERVICE -> "con un servicio activo"
+    else -> "en segundo plano"
   }
 
   /** Adds an exit unless the uncaught handler already wrote the same crash; keeps the newest [MAX_ENTRIES]. */
   fun merge(state: State, entry: Entry): State {
     val twin = state.entries.firstOrNull { it.fromHandler && entry.kind == Kind.CRASH && it.kind == Kind.CRASH &&
       kotlin.math.abs(it.at - entry.at) <= HANDLER_MATCH_MILLIS }
-    val entries = if (twin != null) state.entries.map { if (it === twin) it.copy(fromHandler = false, version = it.version ?: entry.version) else it }
+    val entries = if (twin != null) state.entries.map { if (it === twin) it.copy(fromHandler = false, version = it.version ?: entry.version,
+        reason = entry.reason, status = entry.status, importance = it.importance ?: entry.importance, description = entry.description) else it }
       else (state.entries + entry).sortedBy { it.at }.takeLast(MAX_ENTRIES)
     return state.copy(entries = entries)
   }
 
-  /** «Sin cierres inesperados en 7 días» or «Se cerró 2 veces (ANR en el panel, 14:02)». */
+  /**
+   * «Sin cierres inesperados en 7 días», «Se cerró 2 veces (ANR en el panel, 14:02)» or, with several kinds, «Se cerró
+   * 3 veces: 2 por error, 1 por ANR (último: ANR en el panel, 14:02)».
+   */
   fun summary(state: State, now: Long, time: (Long) -> String): String {
     val week = state.entries.filter { now - it.at in 0 until WEEK_MILLIS }
     val last = week.maxByOrNull { it.at } ?: return "Sin cierres inesperados en 7 días"
     val times = if (week.size == 1) "1 vez" else "${week.size} veces"
-    return "Se cerró $times (${last.kind.label} ${last.place}, ${time(last.at)})"
+    val kinds = week.groupingBy { it.label }.eachCount().entries.sortedByDescending { it.value }
+    val latest = "${last.label} ${last.place}, ${time(last.at)}"
+    return if (kinds.size == 1) "Se cerró $times ($latest)"
+      else "Se cerró $times: " + kinds.joinToString(", ") { "${it.value} por ${it.key}" } + " (último: $latest)"
   }
 
   /** Plain text for an issue: the version, Android and each entry with its extract. */
@@ -126,6 +181,7 @@ object CrashLog {
     state.entries.sortedByDescending { it.at }.forEach { e ->
       append("\n\n").append(time(e.at)).append(" · ").append(e.kind.name).append(" · ").append(e.place)
       e.version?.let { append(" · ").append(it) }
+      detail(e)?.let { append('\n').append(it) }
       if (e.trace.isNotBlank()) append('\n').append(e.trace)
     }
   }
@@ -133,6 +189,9 @@ object CrashLog {
   fun encode(state: State): String = JSONObject().put("lastExit", state.lastExit).put("entries", JSONArray(state.entries.map {
     JSONObject().put("at", it.at).put("kind", it.kind.name).put("place", it.place).put("trace", it.trace).put("handler", it.fromHandler)
       .apply { it.version?.let { v -> put("version", v) } }
+      .apply { it.reason?.let { v -> put("reason", v).put("reason_name", reasonName(v)) } }
+      .apply { it.status?.let { v -> put("status", v) }; it.importance?.let { v -> put("importance", v) } }
+      .apply { it.description?.let { v -> put("description", v) } }
   })).toString()
 
   fun decode(text: String): State {
@@ -141,8 +200,10 @@ object CrashLog {
     return State(o.optLong("lastExit"), (0 until a.length()).mapNotNull { i ->
       runCatching {
         val e = a.getJSONObject(i)
+        fun number(key: String) = if (e.has(key)) e.optInt(key) else null
         Entry(e.getLong("at"), Kind.valueOf(e.getString("kind")), e.optString("place"), e.optString("trace").take(MAX_TRACE),
-          e.optBoolean("handler"), e.optString("version").takeIf { it.isNotEmpty() })
+          e.optBoolean("handler"), e.optString("version").takeIf { it.isNotEmpty() },
+          number("reason"), number("status"), number("importance"), e.optString("description").takeIf { it.isNotEmpty() }?.take(MAX_DESCRIPTION))
       }.getOrNull()
     }.takeLast(MAX_ENTRIES))
   }
@@ -174,8 +235,8 @@ object CrashLog {
       if (!first) for (exit in fresh) {
         val kind = classify(exit.reason) ?: continue
         val trace = if (kind == Kind.ANR || kind == Kind.CRASH || kind == Kind.CRASH_NATIVE) traceOf(exit) else ""
-        val foreground = exit.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
-        next = merge(next, Entry(exit.timestamp, kind, place(trace, foreground), trace, version = versionOf(exit)))
+        next = merge(next, Entry(exit.timestamp, kind, place(trace, exit.importance), trace, version = versionOf(exit), reason = exit.reason,
+          status = exit.status, importance = exit.importance, description = systemText(exit.reason, exit.description)))
       }
       next
     }
@@ -217,8 +278,11 @@ object CrashLog {
     override fun uncaughtException(thread: Thread, error: Throwable) {
       try {
         val trace = extract(error.stackTraceToString().lineSequence().take(400).joinToString("\n")).lines().take(60).joinToString("\n")
-        val main = thread === android.os.Looper.getMainLooper()?.thread
-        update(app) { merge(it, Entry(System.currentTimeMillis(), Kind.CRASH, place(trace, if (main) true else null), trace, fromHandler = true, version = AppVersion.line)) }
+        val importance = runCatching {
+          ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState).importance
+        }.getOrNull()?.takeIf { it > 0 }
+        update(app) { merge(it, Entry(System.currentTimeMillis(), Kind.CRASH, place(trace, importance), trace, fromHandler = true,
+          version = AppVersion.line, importance = importance)) }
       } catch (_: Throwable) {
         // Recording must never stand between the crash and Android.
       } finally {
