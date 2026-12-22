@@ -6,5 +6,8 @@ import com.example.BuildConfig
 object AppVersion {
   val line: String = format(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.COMMIT)
 
+  /** The processors this Android runs, the preferred one first («arm64-v8a, armeabi-v7a»): which libraries it needs. */
+  val processors: String get() = android.os.Build.SUPPORTED_ABIS.joinToString()
+
   fun format(name: String, code: Int, commit: String): String = "$name ($code) · $commit"
 }

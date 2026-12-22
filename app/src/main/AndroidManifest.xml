@@ -309,19 +309,27 @@
             android:name=".assist.AssistActivity"
             android:enableOnBackInvokedCallback="true"
             android:excludeFromRecents="true"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleInstance"
             android:noHistory="false"
             android:windowSoftInputMode="adjustResize"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
-            android:theme="@style/Theme.PingAssist.Translucent">
+            android:theme="@style/Theme.PingAssist.Translucent" />
+
+        <!-- The panel takes orders from Insto only. Another app reaches it through these two aliases, which bring text or
+             shared content and nothing else (ExternalPanelIntents). -->
+        <activity-alias
+            android:name=".assist.ProcessTextAlias"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:targetActivity=".assist.AssistActivity">
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <!-- Insto Context (1.47.0): «Entender con Insto», apart from «Insto», which forwards to Instinct. -->
         <activity-alias

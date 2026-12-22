@@ -42,8 +42,8 @@ android {
     applicationId = "com.aistudio.pingassist.qvrtkm"
     minSdk = 33
     targetSdk = 36
-    versionCode = 118
-    versionName = "1.88.0"
+    versionCode = 119
+    versionName = "1.89.0"
     // Fixed: a debug build is not recompiled for every commit. The distributable ones carry theirs (androidComponents below).
     buildConfigField("String", "COMMIT", "\"debug\"")
 
@@ -77,6 +77,10 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
+      // Phones only: Vosk, JNA and the VAD also bring x86, x86_64, mips and armeabi. armeabi-v7a stays until the
+      // Centro de salud («Procesador») shows that nobody needs it: some Moto g run a 32-bit Android. «benchmark»
+      // inherits this (initWith).
+      ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     // Phase 2 (docs/RENDIMIENTO.md): the release build as Macrobenchmark measures it. Same R8 and resources as
     // release, profileable from the shell (src/benchmark/AndroidManifest.xml), signed with the debug key so it installs
@@ -90,6 +94,8 @@ android {
       isDebuggable = false
     }
     debug {
+      // The phones' processors plus the emulators'.
+      ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
       enableUnitTestCoverage = providers.gradleProperty("instoCoverage").isPresent
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

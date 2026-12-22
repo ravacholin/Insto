@@ -96,6 +96,25 @@ class SemanticIntelligenceTest {
       failing.interpret(InterpretationRequest("abrí guasap"), PhoneRoute.Local(PhoneCommand.OpenApp("guasap"))))
   }
 
+  /** One deadline for the whole request: what the reading spent is not given again to the entities. */
+  @Test fun lasEntidadesCompartenElPlazoDelPedidoYSiSeAgotaQuedaLaLectura() = runTest {
+    val opens = InterpretationRequest("abrí guasap")
+    val local = PhoneRoute.Local(PhoneCommand.OpenApp("guasap"))
+    fun coordinator(candidatesMillis: Long, asked: () -> Unit) = GeminiCoordinator(
+      router({ error("No classification") }) { _, _ -> asked(); kotlinx.coroutines.awaitCancellation() },
+      StructuredCommandExtractor { error("No extraction") },
+      entityCandidates = { kotlinx.coroutines.delay(candidatesMillis); apps }, budgetClock = { testScheduler.currentTime })
+    var asked = 0
+    // The apps took 11 s: the model gets the second that is left, not a window of its own.
+    assertEquals(InterpretationResult.Direct(PhoneCommand.OpenApp("guasap")), coordinator(11_000) { asked++ }.interpret(opens, local))
+    assertEquals(12_000L, testScheduler.currentTime)
+    assertEquals(1, asked)
+    // Nothing useful left: no question is sent.
+    assertEquals(InterpretationResult.Direct(PhoneCommand.OpenApp("guasap")), coordinator(11_800) { asked++ }.interpret(opens, local))
+    assertTrue(testScheduler.currentTime <= 24_000L)
+    assertEquals(1, asked)
+  }
+
   private val doubtful = SemanticDecision("torch_on", .7, .7, .99, .99, runnerUp = .25, alternatives = mapOf("torch_off" to .25, "volume_up" to .03))
 
   @Test fun unaClasificacionDudosaSeReconsideraUnaSolaVezConOtraPregunta() = runTest {

@@ -219,6 +219,7 @@ class AssistActivity : ComponentActivity() {
       runCatching {
         startActivity(Intent(this@AssistActivity, MainActivity::class.java)
           .putExtra(MainActivity.EXTRA_FROM_PILL, true)
+          .putExtra(MainActivity.EXTRA_HANDOFF_TOKEN, com.example.ui.PillHandoffToken.issue())
           .putExtra(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction)
           .apply {
             // 1.86.0: the transcriber, in the Insto Main already open if there is one (above Ajustes' own screens).
@@ -228,6 +229,7 @@ class AssistActivity : ComponentActivity() {
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
       }.onFailure {
         // Inicio could not open: the pill stays, as it was; a dictation never keeps listening out of sight.
+        com.example.ui.PillHandoffToken.drop()
         handingOff = false
         session?.completeHandoff(AssistantSession.Surface.HOME)
         panelMotion.expand.snapTo(0f)
@@ -281,6 +283,11 @@ class AssistActivity : ComponentActivity() {
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
     )
     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    if (!acceptIntent(intent)) {
+      refused = true
+      finishPanel()
+      return
+    }
     if (intent?.action == ACTION_OPEN_CHAT) {
       // The agent's Slack DM (1.73.0: no preference decides it any more); without it, Ajustes → Agente. Nothing is drawn.
       if (!viewModel.openAgentChat()) {
@@ -581,21 +588,40 @@ class AssistActivity : ComponentActivity() {
     return true
   }
 
+  /** Another app opened the panel with nothing to read: it leaves without touching the session. */
+  private var refused = false
+
+  /**
+   * Keeps [incoming] as this activity's intent. One that came from another app keeps only its text or shared content
+   * ([com.example.context.ExternalPanelIntents]); false when it brings none.
+   */
+  private fun acceptIntent(incoming: Intent?): Boolean {
+    if (incoming == null || !com.example.context.ExternalPanelIntents.isExternal(incoming, AssistActivity::class.java)) {
+      setIntent(incoming)
+      return true
+    }
+    val content = com.example.context.ExternalPanelIntents.contentOnly(incoming,
+      android.content.ComponentName(this, AssistActivity::class.java))
+    setIntent(content ?: Intent(this, AssistActivity::class.java))
+    return content != null
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    setIntent(intent)
-    if (receiveFromHome(intent)) return
-    receiveSharedText(intent)
-    receiveScreenshotInvocation(intent)
-    receiveProposalConfirmation(intent)
-    receivePendingRun(intent)
-    receivePrefill(intent)
-    receiveNowAction(intent)
-    receiveProactive(intent)
+    if (!acceptIntent(intent)) return
+    val accepted = this.intent ?: return
+    if (receiveFromHome(accepted)) return
+    receiveSharedText(accepted)
+    receiveScreenshotInvocation(accepted)
+    receiveProposalConfirmation(accepted)
+    receivePendingRun(accepted)
+    receivePrefill(accepted)
+    receiveNowAction(accepted)
+    receiveProactive(accepted)
     // A repeated hotkey brings the existing panel forward without destroying its draft. From the home screen's
     // «Acciones recientes»: the history, silently (an empty listening stops; a recording or a draft is kept).
-    if (intent.getBooleanExtra(EXTRA_RECENT_ACTIONS, false)) {
-      intent.removeExtra(EXTRA_RECENT_ACTIONS)
+    if (accepted.getBooleanExtra(EXTRA_RECENT_ACTIONS, false)) {
+      accepted.removeExtra(EXTRA_RECENT_ACTIONS)
       viewModel.openRecentActionsFromHome()
     }
   }
@@ -672,10 +698,10 @@ class AssistActivity : ComponentActivity() {
   override fun onDestroy() {
     com.example.banking.BankingModeAndroid.manager(this).removeReleaser(bankingReleaser)
     if (screenOffRegistered) unregisterReceiver(screenOff)
-    if (isFinishing && !handingOff) viewModel.clearScreenshot()
+    if (isFinishing && !handingOff && !refused) viewModel.clearScreenshot()
     // 1.63.0: the panel ending lets go of the session as its own view model's end always did ([MainViewModel.onCleared]);
     // when Inicio still holds it, the same release is made here. A handoff to Inicio lets go of nothing.
-    val shared = session
+    val shared = session?.takeUnless { refused }
     if (shared != null && isChangingConfigurations) shared.recreating(ownerId)
     else if (shared != null) {
       val cleared = shared.release(ownerId)

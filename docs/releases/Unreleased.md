@@ -1,3 +1,25 @@
+# Insto 1.89.0
+
+Versión Android 119.
+
+- **Un temporizador dañado ya no borra los demás.** Se descarta solo ese y los otros siguen. Si no se puede leer nada de
+  la lista, Insto guarda una copia aparte antes de escribir encima.
+- **Aviso de temporizador perdido:** si uno terminó hace más de 15 minutos y el teléfono no pudo sonar (apagado, por
+  ejemplo), aparece una notificación sin sonido con su nombre o duración y la hora en que terminó. Es una sola aunque
+  sean varios, y no se repite. Hasta 15 minutos de atraso suena como siempre.
+- **Otras apps ya no pueden darle órdenes internas a Insto.** Desde afuera solo entra texto o contenido compartido
+  («Entender con Insto», texto seleccionado). Una app ajena tampoco puede hacer que Inicio abra el micrófono.
+- **App más liviana:** la versión para instalar deja de llevar bibliotecas para procesadores que no son de teléfonos.
+  El Centro de salud muestra qué procesador tiene el tuyo («Procesador»), también en «Copiar informe».
+- **«Abrí tal app»:** la lista de apps se lee una vez, en segundo plano, y se actualiza cuando
+  instalás, borrás o deshabilitás una, o cambiás el idioma.
+- **Un pedido se interpreta en 12 segundos como máximo**, contando todas las consultas. Antes algunas revisiones
+  empezaban a contar aparte. Si el tiempo se acaba, queda lo que ya se había entendido.
+- **Accesibilidad, con menos eventos:** mientras no hay un envío automático en curso, Insto solo recibe los cambios de ventana.
+  Lo demás se activa al preparar un envío de WhatsApp o de ChatGPT y se apaga al terminar.
+- **El historial de envíos se guarda en segundo plano**, en orden y antes de que el pedido salga. Si cerrás el panel
+  justo en ese momento, el pedido no sale y el historial lo dice.
+
 # Insto 1.88.0
 
 Versión Android 118.

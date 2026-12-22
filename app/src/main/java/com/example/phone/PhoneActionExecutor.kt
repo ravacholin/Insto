@@ -193,11 +193,15 @@ internal fun installedAppNamed(context: Context, name: String): Boolean {
   return runCatching { launcherApps(context) }.getOrDefault(emptyList()).any { PhoneCommandParser.normalize(it.label) == wanted }
 }
 
-@Suppress("DEPRECATION")
+/**
+ * The launchable apps, from the process's one [AppCatalog]. A worker thread reads them if needed. The main thread never
+ * waits for a change noticed a moment ago: whoever runs there awaits the catalog first ([AppCatalog.await]).
+ */
 internal fun launcherApps(context: Context): List<AppOption> {
-  val packageManager = context.packageManager
-  val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-  return packageManager.queryIntentActivities(query, 0).map {
-    AppOption(it.loadLabel(packageManager).toString(), it.activityInfo.packageName)
-  }.distinctBy { it.packageName }
+  val catalog = AppCatalog.of(context)
+  catalog.ready()?.let { return it }
+  return catalog.latest()?.takeIf { WorkerThreadAwait.onMainThread() } ?: catalog.load()
 }
+
+/** Whether running [command] looks an app up by its label or package. */
+internal fun PhoneCommand.namesAnApp(): Boolean = this is PhoneCommand.OpenApp

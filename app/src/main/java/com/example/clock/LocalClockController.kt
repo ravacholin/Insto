@@ -23,8 +23,6 @@ import java.util.UUID
  * [LocalClockStore]; each running timer has one exact alarm that [LocalClockReceiver] receives.
  */
 object LocalClockController {
-  /** A timer that ended while the phone was off is still rung up to this late; older ones are dropped. */
-  private const val LATE_LIMIT = 15 * 60_000L
   private const val FIRE = "com.example.clock.TIMER_FIRE"
   private val lock = Any()
 
@@ -226,26 +224,21 @@ object LocalClockController {
 
   internal fun ringing(context: Context): List<LocalTimer> = timers(context).filter { it.state == LocalTimerState.RINGING }
 
-  /** After a reboot, an update or a change of the exact-alarm permission: every running timer gets its alarm again. */
+  /**
+   * After a reboot, an update or a change of the exact-alarm permission: every running timer gets its alarm again. One
+   * that ended too long ago does not ring: it is dropped and told once ([MissedTimersNotice]).
+   */
   fun rearm(context: Context): Unit = synchronized<Unit>(lock) {
     val store = LocalClockStore(context)
     val now = now(context)
-    var timers = store.timers()
-    var rings = false
-    for (timer in timers) {
-      if (timer.state == LocalTimerState.RINGING) {
-        // A ring the process lost: Android ended the service, so ring again only if it is recent.
-        if (now.wall - timer.endsAtWall > LATE_LIMIT) timers = timers.filterNot { it.id == timer.id } else rings = true
-        continue
-      }
-      if (timer.state != LocalTimerState.RUNNING) continue
-      if (timer.remaining(now) > LocalTimers.RING_TOLERANCE) { arm(context, timer, now); continue }
-      val late = timer.overdue(now)
-      val change = LocalTimers.ring(timers, timer.id, now) as? LocalTimers.Change.Done
-      timers = if (late > LATE_LIMIT || change == null) timers.filterNot { it.id == timer.id } else { rings = true; change.timers }
-    }
-    store.saveTimers(timers)
-    if (rings) ringNow(context)
+    val recovery = LocalTimers.recover(store.timers(), now)
+    recovery.arm.forEach { arm(context, it, now) }
+    store.saveTimers(recovery.timers)
+    // Saved first: a process that dies here never tells the same timer twice. A clock moved forward while the service
+    // rings is not a missed ring.
+    val missed = recovery.missed.filterNot { it.timer.state == LocalTimerState.RINGING && TimerRingingService.activeSession != null }
+    if (missed.isNotEmpty()) MissedTimersNotice.show(context, missed, now.wall)
+    if (recovery.rings) ringNow(context)
   }.also { changed(context) }
 
   /**
@@ -317,6 +310,8 @@ object LocalClockController {
   internal fun receive(context: Context, intent: Intent) {
     when (intent.action) {
       FIRE -> intent.data?.schemeSpecificPart?.let { fire(context, it) }
+      // The fallback notification was the ring: swiped away, the person stopped it.
+      TimerRingingService.DISMISSED -> if (TimerRingingService.activeSession == null) stopRinging(context)
       Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED,
       AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
         rearm(context)

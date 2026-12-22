@@ -61,6 +61,7 @@ class FloatingLocalLearningTest {
     pm.addIntentFilterForActivity(component, IntentFilter("android.media.action.MEDIA_PLAY_FROM_SEARCH").apply {
       addCategory(Intent.CATEGORY_DEFAULT)
     })
+    com.example.testsupport.appsChanged(app)
   }
 
   @Test fun tresConfirmacionesEnsenanLaEstructuraYLaCuartaNoUsaProveedores() = runTest {

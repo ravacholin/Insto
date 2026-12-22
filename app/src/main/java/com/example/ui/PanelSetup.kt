@@ -29,6 +29,8 @@ internal class PanelSetup(
     com.example.BackgroundScope.scope.launch { runCatching { TemporaryModeManager(app).reconcile() } }
     // The torch reports its state a moment after its callback is registered: known before any order.
     com.example.BackgroundScope.scope.launch { runCatching { com.example.phone.TorchState.prime(app) } }
+    // The labels «abrí…» looks for: ready before the order, and read once for everyone.
+    com.example.BackgroundScope.scope.launch { runCatching { com.example.phone.launcherApps(app) } }
     val cached = preferencesCache.current
     if (cached != null) applyFloatingPrefs(cached)
     else if (floatingPrefsLoad?.isActive != true) {

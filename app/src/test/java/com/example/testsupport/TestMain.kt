@@ -1,6 +1,10 @@
 package com.example.testsupport
 
+import android.content.Context
 import androidx.lifecycle.viewModelScope
+import androidx.test.core.app.ApplicationProvider
+import com.example.phone.AppCatalog
+import com.example.phone.RouteRecords
 import com.example.ui.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,11 +16,19 @@ import kotlinx.coroutines.test.setMain
 
 private var main: TestDispatcher? = null
 
+/** What Android tells Insto when an app is installed, removed or disabled; the shadows install without telling. */
+fun appsChanged(context: Context) {
+  AppCatalog.of(context).run { invalidate(); load() }
+}
+
 /** [Dispatchers.setMain] for tests that build a [MainViewModel]; pair it with [resetMainForTest]. */
 @OptIn(ExperimentalCoroutinesApi::class)
 fun setMainForTest(dispatcher: TestDispatcher) {
   main = dispatcher
   Dispatchers.setMain(dispatcher)
+  // The record of routed requests keeps its own order on the test's clock, and the list of apps is already read.
+  RouteRecords.useForTest(dispatcher)
+  runCatching { appsChanged(ApplicationProvider.getApplicationContext()) }
 }
 
 /**
@@ -38,5 +50,6 @@ fun resetMainForTest() {
     if (jobs.any { !it.isCompleted }) Thread.sleep(2)
   }
   main = null
+  RouteRecords.useForTest(null)
   Dispatchers.resetMain()
 }

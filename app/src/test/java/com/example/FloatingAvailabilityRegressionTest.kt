@@ -67,6 +67,7 @@ class FloatingAvailabilityRegressionTest {
     pm.addIntentFilterForActivity(ComponentName(info.packageName, info.name), IntentFilter(Intent.ACTION_MAIN).apply {
       addCategory(Intent.CATEGORY_LAUNCHER)
     })
+    com.example.testsupport.appsChanged(app)
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier { awaitCancellation() }))
     try {
       vm.updateFloatingText("abrir spotify"); vm.sendFloatingText { fail("A native app request must not be sent") }; runCurrent()

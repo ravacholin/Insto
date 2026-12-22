@@ -117,6 +117,36 @@ object LocalTimers {
   fun needsRearm(timers: List<LocalTimer>): Boolean =
     timers.any { it.state == LocalTimerState.RUNNING || it.state == LocalTimerState.RINGING }
 
+  /** A timer that ended with the phone unable to ring is still rung up to this late; an older one is only told. */
+  const val LATE_LIMIT = 15 * 60_000L
+
+  /** A timer dropped without ringing, and when it ended by the wall clock. */
+  data class Missed(val timer: LocalTimer, val endedAt: Long)
+
+  /**
+   * What [recover] decides: the [timers] that stay, the running ones to [arm] again, whether any [rings] now, and the
+   * [missed] ones, which are no longer in [timers]: a second pass never tells them again.
+   */
+  data class Recovery(val timers: List<LocalTimer>, val arm: List<LocalTimer>, val rings: Boolean, val missed: List<Missed>)
+
+  fun recover(timers: List<LocalTimer>, now: ClockNow): Recovery {
+    val kept = ArrayList<LocalTimer>()
+    val arm = ArrayList<LocalTimer>()
+    val missed = ArrayList<Missed>()
+    var rings = false
+    for (timer in timers) {
+      if (timer.state == LocalTimerState.PAUSED) { kept += timer; continue }
+      if (timer.state == LocalTimerState.RUNNING && timer.remaining(now) > RING_TOLERANCE) { kept += timer; arm += timer; continue }
+      // Ringing here is a ring the process lost: Android ended the service.
+      val ringing = timer.state == LocalTimerState.RINGING
+      val late = if (ringing) now.wall - timer.endsAtWall else timer.overdue(now)
+      if (late > LATE_LIMIT) { missed += Missed(timer, now.wall - late); continue }
+      rings = true
+      kept += if (ringing) timer else timer.copy(state = LocalTimerState.RINGING, endsAtWall = now.wall)
+    }
+    return Recovery(kept, arm, rings, missed)
+  }
+
   /**
    * 1.54.0: a running timer whose end has passed. Its alarm already went off (Android keeps the PendingIntent), or it
    * never did; either way it is not armed any more.
