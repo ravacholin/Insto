@@ -1,5 +1,8 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Red: si una dirección no conecta, se prueba la siguiente:** cuando Gemini, Groq, Slack, Spotify u otro servicio
+  tiene varias direcciones y la primera no abre la conexión, Insto prueba las demás dentro del mismo plazo, sin que una
+  que no responde lo gaste todo. Solo se repite la conexión: un pedido que pudo haber salido nunca se manda dos veces.
 - **Las palabras ya no rechazan pedidos:** «cuando abre el museo», «cuando vence mi próxima factura», «si llueve,
   ¿conviene salir en bici?», «imaginate un mundo sin internet» o «si baja el dólar avisame» ya no se rechazan por tener
   un «cuando», un «si», una cita o una hipótesis: van a ChatGPT o al agente según corresponda. Una acción del teléfono
