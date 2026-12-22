@@ -172,7 +172,7 @@ data class DraftPlan(
         val answer = ClockTime.reply(text)
         if (ClockTime.isPeriod(answer)) {
           val period = when (ClockTime.compactPeriod(answer)) {
-            "am", "de la manana" -> "AM"
+            "am", "de la manana", "de la madrugada" -> "AM"
             "de la noche" -> if (o.optInt("hour") == 12) "AM" else "PM"
             else -> "PM"
           }

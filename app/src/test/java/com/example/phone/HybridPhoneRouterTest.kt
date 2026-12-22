@@ -40,7 +40,7 @@ class HybridPhoneRouterTest {
   @Test fun recognizedParametersAreValidatedWithoutGenerativeExtraction() {
     assertEquals(PhoneRoute.Local(PhoneCommand.Timer(600)), router.resolve("timer", "temporizador de diez minutos"))
     assertTrue(router.resolve("navigate", "guiame al lugar") is PhoneRoute.Clarify)
-    assertTrue(router.resolve("alarm", "despertame mañana a las ocho") is PhoneRoute.Clarify)
+    assertTrue(router.resolve("alarm", "alarma mañana a las ocho") is PhoneRoute.Clarify)
   }
   @Test fun explicitPlatformSearchesAreRecoveredOnThePhone() {
     for ((text, type) in listOf("buscar rebord en YouTube" to "youtube", "buscar rebord en spotify" to "spotify")) {

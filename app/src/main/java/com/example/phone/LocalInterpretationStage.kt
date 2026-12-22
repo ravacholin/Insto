@@ -174,6 +174,6 @@ internal class LocalInterpretationStage(
 
   private companion object {
     val legacyAgentAddress = Regex("^instinct\\b")
-    val datedAlarmWords = Regex("\\b(?:hoy|manana)\\b")
+    val datedAlarmWords = Regex("\\b(?:hoy|manana|(?:el|este|proximo) (?:domingo|lunes|martes|miercoles|jueves|viernes|sabado))\\b")
   }
 }

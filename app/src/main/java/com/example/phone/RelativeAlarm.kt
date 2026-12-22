@@ -10,10 +10,29 @@ internal object RelativeAlarm {
   const val MAX_SECONDS = 24 * 60 * 60
   const val TOO_FAR = "El Reloj solo pone la próxima vez que llega una hora, así que no puedo asegurar una alarma a más de 24 horas. No la puse."
 
+  /** «El sábado a las 9» when that hour comes first on another day. */
+  fun notThatDay(day: String): String {
+    val name = day.split(' ').first { it in accented }
+    return "No puse la alarma: el Reloj solo pone la próxima vez que llega esa hora, y no sería el ${accented.getValue(name)}."
+  }
+
+  private val accented = mapOf("domingo" to "domingo", "lunes" to "lunes", "martes" to "martes", "miercoles" to "miércoles",
+    "jueves" to "jueves", "viernes" to "viernes", "sabado" to "sábado")
+
   private val phrase = Regex("^(?:para )?(?:en|dentro de|de aca a) (${CommandDuration.PATTERN})$")
 
   /** The seconds of «en 20 minutos», «para dentro de 8 horas»; null when [clock] is not only that. */
   fun seconds(clock: String): Int? = phrase.matchEntire(clock)?.let { CommandDuration.seconds(it.groupValues[1]) }
+
+  /** The day (ISO) on which [hour]:[minute] comes next: the only one the Reloj can be trusted with. */
+  fun nextDate(now: Calendar, hour: Int, minute: Int): String {
+    val next = (now.clone() as Calendar).apply {
+      set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute)
+      set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+      if (timeInMillis <= now.timeInMillis) add(Calendar.DAY_OF_MONTH, 1)
+    }
+    return CalendarSelection.iso(next)
+  }
 
   /**
    * The alarm [seconds] after [now], or null beyond 24 hours. The date is said only past midnight: an hour of today is

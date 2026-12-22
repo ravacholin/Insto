@@ -87,7 +87,7 @@ object SemanticCommandGuard {
     for ((step, paired) in pairs) {
       val stepSyntax = PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(RequestSafetyPolicy.withoutQuotedText(step)))
       val candidates = paired?.let(::listOf) ?: commands
-      if (subjectHead.containsMatchIn(stepSyntax) && candidates.any(::isDeviceEffect))
+      if (subjectHead.containsMatchIn(stepSyntax) && TimedNoticeParser.countdown(stepSyntax) == null && candidates.any(::isDeviceEffect))
         return Verdict.Rejected("La acción del teléfono aparece como tema de una búsqueda o un mensaje, no como orden. No se ejecutó.",
           RejectionReason.OUT_OF_SCOPE)
       direction(stepSyntax, candidates)?.let { return Verdict.Rejected(it) }
@@ -105,18 +105,23 @@ object SemanticCommandGuard {
       return Verdict.Rejected("La interpretación cambió o perdió el porcentaje «${percent.phrase}». No se ejecutó.")
     }
 
-    for (time in times(syntax)) {
-      if (literal(time.phrase) || commands.any(::opaqueTemporal)) continue
-      val fixed = commands.mapNotNull { clockOf(it, now) }
+    times(syntax).forEachIndexed { index, time ->
+      if (literal(time.phrase) || commands.any(::opaqueTemporal)) return@forEachIndexed
+      // The end of an event counts only for a second time or one said as the end («hasta las 17»).
+      val fixed = commands.mapNotNull { clockOf(it, now) } +
+        if (index > 0 || time.until) commands.mapNotNull { endClockOf(it, now) } else emptyList()
+      if (time.named && fixed.isEmpty()) return@forEachIndexed
       when (val parsed = time.clock) {
         is ClockTime.Exact -> if (fixed.none { it.first == parsed.hour && it.second == parsed.minute })
           return Verdict.Rejected("La interpretación cambió o perdió la hora «${time.phrase}». No se ejecutó.")
         ClockTime.Ambiguous -> {
-          val hour = time.hour ?: continue
+          val hour = time.hour ?: return@forEachIndexed
           if (fixed.none { it.first % 12 == hour % 12 })
             return Verdict.Rejected("La interpretación cambió o perdió la hora «${time.phrase}». No se ejecutó.")
           // A model or phrase chose the period the user did not say. Ask, as the local grammar does.
-          if (commands.any { it is PhoneCommand.Alarm || it is PhoneCommand.TemporaryMode && it.deadlineMillis != null })
+          // Only «despertame» with an hour from 4 to 11 says it: the grammar's own reading of that step.
+          if (commands.any { it is PhoneCommand.Alarm && !isMorningCall(it, orderedSteps, now) ||
+              it is PhoneCommand.TemporaryMode && it.deadlineMillis != null })
             return clarifyPeriod(text, now)
         }
         ClockTime.Invalid -> Unit
@@ -132,11 +137,17 @@ object SemanticCommandGuard {
       if (!matches) return Verdict.Rejected("La interpretación no conserva el día pedido («${day.phrase}»). No se ejecutó.")
     }
 
-    repetition(syntax)?.let { wanted ->
+    // A repetition inside the alarm's own name («llamada gimnasio los lunes») is not its schedule.
+    repetition(syntax)?.takeUnless { literal(checkNotNull(repetitionPhrase.find(syntax)).value) }?.let { wanted ->
       val alarms = commands.filterIsInstance<PhoneCommand.Alarm>()
       if (alarms.isNotEmpty() && alarms.none { it.days.toSet() == wanted })
         return Verdict.Rejected("La interpretación cambió los días de repetición. No se ejecutó.")
     }
+
+    // «El sábado a las 9» is one day, never every Saturday.
+    if (grounded && repetition(syntax) == null && oneWeekday.containsMatchIn(syntax) &&
+      commands.any { it is PhoneCommand.Alarm && it.days.isNotEmpty() })
+      return Verdict.Rejected("Pediste la alarma para un solo día y la interpretación la repetía. No se ejecutó.")
 
     if (grounded) {
       val words = PhoneCommandParser.normalize(text).split(' ').filter(String::isNotEmpty)
@@ -147,6 +158,12 @@ object SemanticCommandGuard {
       }
     }
     return Verdict.Accepted
+  }
+
+  private fun isMorningCall(alarm: PhoneCommand.Alarm, steps: List<String>, now: Calendar): Boolean = steps.any { step ->
+    val parser = PhoneCommandParser { now.clone() as Calendar }
+    val own = (step.takeIf(parser::isWakeUp)?.let(parser::parse) as? PhoneRoute.Local)?.command as? PhoneCommand.Alarm
+    own != null && own.hour == alarm.hour && own.minute == alarm.minute
   }
 
   private fun clarifyPeriod(text: String, now: Calendar): Verdict {
@@ -163,7 +180,8 @@ object SemanticCommandGuard {
 
   internal data class Duration(val phrase: String, val seconds: Int)
   internal data class Percent(val phrase: String, val value: Int)
-  internal data class Time(val phrase: String, val clock: ClockTime, val hour: Int?)
+  /** [until]: said as an end («hasta las 17»). [named]: «mediodía» or «medianoche», which may also be mere text. */
+  internal data class Time(val phrase: String, val clock: ClockTime, val hour: Int?, val until: Boolean = false, val named: Boolean = false)
   internal data class Day(val phrase: String, val offset: Int)
 
   private const val NUMBER = "(?:[0-9]+|[a-z]+(?: y [a-z]+)?)"
@@ -171,7 +189,7 @@ object SemanticCommandGuard {
   private val explicitPercent = Regex("\\b($NUMBER) ?(?:%|por ciento)")
   private val contextualPercent = Regex("\\b(?:al?|en) ($NUMBER)\\b(?! ?(?:%|por ciento|horas?|minutos?|segundos?|de la|y media|y cuarto|:))")
   private val levelTopic = Regex("\\b(?:volumen|sonido|brillo)\\b")
-  private val clockPhrase = Regex("\\b(?:a|para|hasta|desde|de) (?:las?) (${ClockTime.PATTERN})")
+  private val clockPhrase = Regex("\\b(?:a|para|hasta|desde|de) (?:las?) (${ClockTime.PATTERN})|\\b(?:al|el|a|para|hasta|a la|hasta la|para la) (?=mediodia\\b|medianoche\\b)([a-z]+)")
   private val dayPhrase = Regex("\\b(pasado manana|manana|hoy)\\b")
 
   internal fun durations(syntax: String): List<Duration> = durationPhrase.findAll(syntax).mapNotNull { match ->
@@ -190,12 +208,15 @@ object SemanticCommandGuard {
   }
 
   internal fun times(syntax: String): List<Time> = clockPhrase.findAll(syntax).mapNotNull { match ->
+    match.groupValues[2].takeIf(String::isNotEmpty)?.let { name ->
+      return@mapNotNull Time(name, ClockTime.parse(name), ClockTime.shown(name)?.first, match.value.startsWith("hasta "), named = true)
+    }
     // «hasta las 23 y un temporizador…», «a las 8 y apagá…»: the conjunction starts another clause, not minutes.
     val full = match.groupValues[1].trim().replace(SemanticCommandGuardPatterns.r2, "")
     listOf(full, full.substringBefore(" y "), full.substringBefore(" menos ")).distinct().firstNotNullOfOrNull { phrase ->
       val clock = ClockTime.parse(phrase)
       if (clock == ClockTime.Invalid) null
-      else Time(phrase, clock, ClockTime.shown(phrase)?.first)
+      else Time(phrase, clock, ClockTime.shown(phrase)?.first, match.value.startsWith("hasta "))
     }
   }.toList()
 
@@ -207,16 +228,10 @@ object SemanticCommandGuard {
     }.toList()
   }
 
-  private val weekdays = mapOf("domingo" to 1, "lunes" to 2, "martes" to 3, "miercoles" to 4,
-    "jueves" to 5, "viernes" to 6, "sabado" to 7)
-  private val everyDay = Regex("\\b(?:todos los dias|cada dia)\\b")
-  private val everyWeekday = Regex("\\b(?:todos los|cada) ((?:domingos?|lunes|martes|miercoles|jueves|viernes|sabados?)(?:(?:, | y )(?:domingos?|lunes|martes|miercoles|jueves|viernes|sabados?))*)")
+  private val repetitionPhrase = Regex("(?<![a-z0-9])(?<!\\b(?:menos|salvo|excepto) )${WeekdayRepetition.PATTERN}")
+  private val oneWeekday = Regex("\\b(?:el|este|proximo) (?:domingo|lunes|martes|miercoles|jueves|viernes|sabado)\\b")
 
-  internal fun repetition(syntax: String): Set<Int>? {
-    if (everyDay.containsMatchIn(syntax)) return (1..7).toSet()
-    val match = everyWeekday.find(syntax) ?: return null
-    return match.groupValues[1].split(SemanticCommandGuardPatterns.r4).mapNotNull { weekdays[it] ?: weekdays[it.removeSuffix("s")] }.toSet()
-  }
+  internal fun repetition(syntax: String): Set<Int>? = repetitionPhrase.find(syntax)?.let { WeekdayRepetition.days(it.value) }
 
   // ---- What the commands represent ------------------------------------------------------------------------
 
@@ -299,6 +314,9 @@ object SemanticCommandGuard {
     is PhoneCommand.CalendarEvent -> local(command.beginMillis, now).let { it.get(Calendar.HOUR_OF_DAY) to it.get(Calendar.MINUTE) }
     else -> null
   }
+
+  private fun endClockOf(command: PhoneCommand, now: Calendar): Pair<Int, Int>? = (command as? PhoneCommand.CalendarEvent)
+    ?.let { local(it.endMillis, now) }?.let { it.get(Calendar.HOUR_OF_DAY) to it.get(Calendar.MINUTE) }
 
   private fun dateOf(command: PhoneCommand, now: Calendar): String? = when (command) {
     is PhoneCommand.Alarm -> command.date
@@ -401,10 +419,9 @@ object SemanticCommandGuard {
 
 /** Patterns used inside functions, compiled once instead of on every call. */
 private object SemanticCommandGuardPatterns {
-  val r1 = Regex("\\b(?:hoy|manana)\\b")
+  val r1 = Regex("\\b(?:hoy|manana|(?:el|este|proximo) (?:domingo|lunes|martes|miercoles|jueves|viernes|sabado))\\b")
   val r2 = Regex(" y (?:un|una|uno)\\b.*$")
   val r3 = Regex("\\b(?:de|por|a) la manana\\b")
-  val r4 = Regex(", | y ")
   val r5 = Regex("\\b(?:apag|desactiv)[a-z]*\\b")
   val r6 = Regex("\\b(?:prend|encend|enciend|activ)[a-z]*\\b")
   val r7 = Regex("\\bdeja(?:me)? de\\b")

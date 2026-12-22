@@ -107,8 +107,9 @@ internal class EverydayCommandParser(private val now: () -> Calendar) {
     }
     // 1.90.0: never the phone's dialler with «mamá por whatsapp» as a name.
     if (whatsappCall.containsMatchIn(structural)) return PhoneRoute.Unsupported(NO_WHATSAPP_CALLS)
-    match("(?:llama|marca)\\s+(?:(?:el\\s+)?numero\\s+de\\s+|(?:a|al)\\s+)(.+)")?.let {
-      return local(PhoneCommand.Dial(r.capture(it, 1).trimEnd('.', '!', '?')))
+    if (laterCall.containsMatchIn(structural)) return PhoneRoute.Unsupported(NO_LATER_CALLS)
+    match("(?:llama|marca)\\s+(?:(?:el\\s+)?numero\\s+de\\s+|(?:a|al)\\s+)(.+?)(?:,?\\s+(?:ahora|ya)(?:\\s+mismo)?)?[.!?]*")?.let {
+      return local(PhoneCommand.Dial(r.capture(it, 1).trimEnd('.', '!', '?', ',')))
     }
     match("prepara el marcador para (.+)")?.let {
       if (!RequestSafetyPolicy.fixedActionHasExtraParameters(r.raw) &&
@@ -141,6 +142,9 @@ internal class EverydayCommandParser(private val now: () -> Calendar) {
     const val WHATSAPP = "(?:whats ?app|whats|wh?ats?ap+|wasap|guasap|wpp|wsp|wp)"
     val whatsappCall = Regex("^(?:(?:(?:video ?)?llama|marca)\\b.*\\b(?:por|en|via|con|desde|a traves de)|" +
       "hace (?:una )?(?:video ?)?llamada\\b.*\\b(?:por|en|de|via|con)) (?:el |un )?$WHATSAPP\\b")
+    /** «Llamá a Juan en 10 minutos»: a later call, never a contact called «Juan en 10 minutos». */
+    val laterCall = Regex("^(?:llama|marca) .+?,? (?:en|dentro de) ${CommandDuration.PATTERN}[.!?]*$")
+    const val NO_LATER_CALLS = "Insto no programa llamadas. No llamé ni busqué el contacto. Pedime la llamada en el momento, por ejemplo, «llamá a mamá»."
     const val NO_WHATSAPP_CALLS = "Insto todavía no hace llamadas de WhatsApp. No llamé a nadie. Para una llamada común, pedí, por ejemplo, «llamá a mamá»."
   }
 

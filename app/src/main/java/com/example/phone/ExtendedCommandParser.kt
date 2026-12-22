@@ -42,7 +42,7 @@ internal object ExtendedCommandParser {
   if (deadlineReply != null && !clockDeadline) return null
   val current = if (clockDeadline) now() else null
   val deadline = if (current != null) {
-   val match = Regex("^(?:(hoy|manana)(?: (?:a )?|$))?(?:las? )?(.*?)(?<!de la)(?: (hoy|manana))?$").matchEntire(timing)
+   val match = Regex("^(?:(hoy|manana)(?: (?:a )?|$))?(?:las? |el (?=mediodia))?(.*?)(?<!de la)(?: (hoy|manana))?$").matchEntire(timing)
    val prefixDay = match?.groupValues?.get(1).orEmpty()
    val clock = match?.groupValues?.get(2).orEmpty()
    val suffixDay = match?.groupValues?.get(3).orEmpty()

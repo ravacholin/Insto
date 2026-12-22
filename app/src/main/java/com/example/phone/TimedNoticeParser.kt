@@ -13,6 +13,12 @@ internal object TimedNoticeParser {
   private val notAText = Regex("^(?:y|o|a las?|a el|hoy|manana|pasado|todos|todas|cada|si|cuando|mientras|hasta|por|como|cuanto|cuanta|cual|quien|donde|mas|menos)\\b")
   private val unaccentedQuestion = Regex("^(?:paso|tal|onda)\\b")
 
+  private val counted = Regex("^(?:conta|contame) (${CommandDuration.PATTERN})$")
+
+  /** «Contame 10 minutos», «contá 5 minutos», whole: a timer. [syntax] is normalized. */
+  fun countdown(syntax: String): PhoneCommand.Timer? = counted.matchEntire(syntax)
+    ?.let { CommandDuration.seconds(it.groupValues[1]) }?.takeIf { it in 1..LocalTimers.MAX_SECONDS }?.let { PhoneCommand.Timer(it) }
+
   fun parse(request: FoldedRequest): PhoneCommand.Timer? {
     val match = notice.matchEntire(request.text) ?: return null
     val (verb, duration, connector, text) = match.destructured

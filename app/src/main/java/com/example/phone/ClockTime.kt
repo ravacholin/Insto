@@ -32,10 +32,12 @@ internal sealed interface ClockTime {
   data object Invalid : ClockTime
 
   companion object {
-    private const val PERIOD = "(?:[ap](?:\\.\\s*|\\s*)m\\.?|de la (?:manana|tarde|noche)|horas)"
+    private const val PERIOD = "(?:[ap](?:\\.\\s*|\\s*)m\\.?|de la (?:manana|tarde|noche|madrugada)|del mediodia|horas)"
     private const val COLON_MINUTE = "[0-9]{1,2}"
     private const val DOT_MINUTE = "[0-9]{2}"
-    private const val SPOKEN_MINUTE = "(?:media|cuarto|(?!que\\b)[a-z]+(?: y (?!que\\b)[a-z]+)?)"
+    /** «8 y 10», «20 y 15»: digits, unless they count something else («a las 8 y 10 minutos de…»). */
+    private const val DIGIT_MINUTE = "[0-9]{1,2}(?![a-z0-9:%/]|\\.[0-9]| (?:segundos?|minutos?|dias?|puntos?|por ciento|%)| horas? \\S)"
+    private const val SPOKEN_MINUTE = "(?:$DIGIT_MINUTE|media|cuarto|(?!que\\b)[a-z]+(?: y (?!que\\b)[a-z]+)?)"
     /** «Menos cuarto», «menos diez»: only these amounts, so «a las 8 menos los sábados» still reads «las 8». */
     private const val BEFORE_MINUTE = "(?:cuarto|un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|" +
       "dieci[a-z]+|veinte|veinti[a-z]+|[0-9]{1,2})(?![a-z0-9:])"
@@ -43,7 +45,18 @@ internal sealed interface ClockTime {
     const val PATTERN = "$HOUR(?::$COLON_MINUTE|\\.$DOT_MINUTE| y $SPOKEN_MINUTE| menos $BEFORE_MINUTE)?(?: ?$PERIOD)?"
     /** Groups: 1 hour, 2 and 3 numeric minutes, 4 spoken minutes with their «y» or «menos», 5 period. */
     private val time = Regex("^($HOUR)(?::($COLON_MINUTE)|\\.($DOT_MINUTE)| (y $SPOKEN_MINUTE|menos $BEFORE_MINUTE))?(?: ?($PERIOD))?$")
-    private val replyPrefix = Regex("^(?:mejor )?(?:(?:a |para )?las? )?")
+    /** The two times with a name of their own; they take no minutes and no period. */
+    private val named = mapOf("mediodia" to Exact(12, 0), "medianoche" to Exact(0, 0))
+    /**
+     * A time inside free text («reunión a las 15 con Juan»): only words that name an hour or its minutes, so the text
+     * after it is never read as part of it. No capturing groups.
+     */
+    private const val HOUR_WORD = "(?:una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|" +
+      "dieciseis|diecisiete|dieciocho|diecinueve|veinte|veintiuna|veintidos|veintitres)"
+    private const val MINUTE_WORD = "(?:media|cuarto|cinco|diez|quince|veinte|veinticinco|(?:treinta|cuarenta|cincuenta)(?: y cinco)?)"
+    const val EMBEDDED = "(?:(?:[0-9]{1,2}|$HOUR_WORD)(?::[0-9]{2}|\\.[0-9]{2}| y (?:$DIGIT_MINUTE|$MINUTE_WORD)| menos $BEFORE_MINUTE)?" +
+      "(?: ?$PERIOD)?|mediodia|medianoche)(?![a-z0-9:]|\\.[0-9])"
+    private val replyPrefix = Regex("^(?:mejor )?(?:(?:(?:a |para )?las? )|(?:al |a |para el )(?=mediodia|medianoche))?")
     private val numericTime = Regex("^[0-9]+[:.]")
     private val period = Regex(PERIOD)
 
@@ -67,6 +80,7 @@ internal sealed interface ClockTime {
     }
 
     fun parse(text: String): ClockTime {
+      named[text]?.let { return it }
       val match = time.matchEntire(text) ?: return Invalid
       val periodText = match.groupValues[5]
       val numericMinute = match.groupValues[2].ifEmpty { match.groupValues[3] }
@@ -79,8 +93,14 @@ internal sealed interface ClockTime {
         return if (meridiem.isEmpty() && numericMinute.isEmpty() && hour in 1..12 && spokenHour in 1..12) Ambiguous else Exact(hour, minute)
       }
       if (hour !in 1..12 || PhoneCommandParser.number(match.groupValues[1]) !in 1..12) return Invalid
+      // «Las doce del mediodía», «la una del mediodía»: around noon only.
+      if (meridiem == "del mediodia") return when (hour) {
+        11, 12 -> Exact(hour, minute)
+        in 1..3 -> Exact(hour + 12, minute)
+        else -> Invalid
+      }
       val adjusted = when (meridiem) {
-        "am", "de la manana" -> hour % 12
+        "am", "de la manana", "de la madrugada" -> hour % 12
         "de la noche" -> if (hour == 12) 0 else hour + 12
         else -> hour % 12 + 12
       }
@@ -105,6 +125,6 @@ internal sealed interface ClockTime {
 
     fun periodOf(text: String): String? = time.matchEntire(text)?.groups?.get(5)?.value
 
-    fun compactPeriod(text: String): String = if (text.startsWith("de la ")) text else text.replace(".", "").replace(" ", "")
+    fun compactPeriod(text: String): String = if (text.startsWith("de")) text else text.replace(".", "").replace(" ", "")
   }
 }

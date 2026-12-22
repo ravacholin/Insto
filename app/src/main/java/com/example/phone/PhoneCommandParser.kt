@@ -114,6 +114,8 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     val registry = LocalIntentRegistry.default
     val phrase = registry.matchPhrase(s)
     if (phrase is PhoneRoute.Local) return phrase
+    // «Contame 10 minutos» counts them; anything after the duration («…de la historia de Roma») is a question.
+    TimedNoticeParser.countdown(s)?.let { return PhoneRoute.Local(it) }
     // SMN queries are questions with an anchored grammar (no negations, explanations or extra actions);
     // resolve them before the generic «qué/cómo/contame» rules below send them to Instinct.
     WeatherIntentParser.parse(text)?.let { return it }
@@ -151,7 +153,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
       val label = when { " para " in body -> body.substringAfter(" para "); " llamado " in body -> body.substringAfter(" llamado "); else -> "" }
       return PhoneRoute.Local(PhoneCommand.Timer(seconds, label))
     }
-    alarmRequest.matchEntire(clockSyntax)?.let { return alarm(it.groupValues[1]) }
+    readAlarm(clockSyntax)?.let { return alarm(it) }
     if (PhoneCommandParserPatterns.r6.matches(s)) {
       return PhoneRoute.Local(PhoneCommand.ClockList(s.endsWith("alarmas")))
     }
@@ -165,6 +167,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     }))
     val torch = PhoneCommandParserPatterns.r8.matchEntire(s)
     if (torch != null) return PhoneRoute.Local(PhoneCommand.Torch(torch.groupValues[1] !in listOf("apaga", "apagar", "apagame", "desactiva", "desactivar")))
+    if (PhoneCommandParserPatterns.otherVolume.containsMatchIn(s)) return PhoneRoute.Unsupported(ONLY_MEDIA_VOLUME)
     if (PhoneCommandParserPatterns.r9.matches(s)) return PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.UP))
     if (PhoneCommandParserPatterns.r10.matches(s)) return PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.DOWN))
     val volume = PhoneCommandParserPatterns.r11.matchEntire(s)
@@ -213,8 +216,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
   internal fun replyToAlarm(source: String, reply: String): PhoneRoute? {
     val time = ClockTime.reply(reply)
     if (!ClockTime.isClockReply(time)) return null
-    val match = alarmRequest.matchEntire(canonicalRequest(normalizeForClock(source))) ?: return null
-    return alarm(match.groupValues[1], time)
+    return readAlarm(canonicalRequest(normalizeForClock(source)))?.let { alarm(it, time) }
   }
 
   internal fun replyToDeadline(source: String, reply: String): PhoneRoute? {
@@ -223,50 +225,78 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     return ExtendedCommandParser.parse(canonicalRequest(normalizeForClock(source)), calendarNow, time)
   }
 
-  private fun alarm(input: String, replacement: String? = null): PhoneRoute {
-    var body = input.trim()
+  /** What was asked of an alarm. [wake]: said with «despertame», where an hour from 4 to 11 is a morning one. */
+  private data class AlarmRequest(val details: String, val wake: Boolean)
+
+  private fun readAlarm(syntax: String): AlarmRequest? {
+    // «Los días de semana despertame a las 7»: the repetition may also come before the verb.
+    val moved = PhoneCommandParserPatterns.leadingRepetition.matchEntire(syntax)?.let {
+      "${canonicalRequest(it.groupValues[2])} ${it.groupValues[1]}"
+    } ?: syntax
+    return alarmRequest.matchEntire(moved)?.let { AlarmRequest(it.groupValues[1], moved.startsWith("despertame")) }
+  }
+
+  /** Whether [text] asks for the alarm with «despertame». */
+  internal fun isWakeUp(text: String): Boolean = readAlarm(canonicalRequest(normalize(text)))?.wake == true
+
+  private fun alarm(request: AlarmRequest, replacement: String? = null): PhoneRoute {
+    val patterns = PhoneCommandParserPatterns
+    var body = request.details.trim()
     var requestedDate: String? = null
-    PhoneCommandParserPatterns.r18.matchEntire(body)?.let { match ->
+    patterns.r18.matchEntire(body)?.let { match ->
       val day = calendarNow().clone() as java.util.Calendar
       if (match.groupValues[1] == "manana") day.add(java.util.Calendar.DAY_OF_MONTH, 1)
-      requestedDate = "%04d-%02d-%02d".format(java.util.Locale.ROOT,day.get(java.util.Calendar.YEAR),day.get(java.util.Calendar.MONTH)+1,day.get(java.util.Calendar.DAY_OF_MONTH))
+      requestedDate = CalendarSelection.iso(day)
       body = match.groupValues[2]
     }
-    val suffix = PhoneCommandParserPatterns.r19.find(body)
-    val clock = body.substring(0, suffix?.range?.first ?: body.length)
-      .removePrefix("para las ").removePrefix("para la ").removePrefix("a las ").removePrefix("a la ")
-      .takeUnless { it in listOf("a las", "a la", "para las", "para la") }.orEmpty()
+    val named = patterns.alarmLabel.find(body)
+    val label = normalize(named?.groupValues?.get(1).orEmpty())
+    if (named != null) body = body.substring(0, named.range.first)
+    // The repetition or the day goes before or after the time, once: a second one stays in the text and is refused.
+    fun take(first: Regex, last: Regex): String? = (first.find(body) ?: last.find(body))?.let { match ->
+      body = body.removeRange(match.range).trim()
+      match.groupValues[1]
+    }
+    val repeating = take(patterns.repetitionFirst, patterns.repetitionLast)
+    val weekday = if (repeating == null) take(patterns.weekdayFirst, patterns.weekdayLast) else null
+    val unknownRepetition = if (repeating == null) patterns.unknownRepetition.find(body) else null
+    if (unknownRepetition != null) body = body.substring(0, unknownRepetition.range.first).trim()
     // 1.90.0: «en 20 minutos», «para dentro de 8 horas»: a moment from now, never with a day or a repetition.
-    val after = body.substring(0, suffix?.range?.first ?: body.length).trim()
-    RelativeAlarm.seconds(after)?.takeIf { replacement == null && requestedDate == null && suffix?.groupValues?.get(1).isNullOrEmpty() }?.let { seconds ->
-      val name = normalize(suffix?.let { it.groupValues[2].ifEmpty { it.groupValues[3] } }.orEmpty())
-      return RelativeAlarm.at(calendarNow(), seconds, name)?.let { PhoneRoute.Local(it) } ?: PhoneRoute.Unsupported(RelativeAlarm.TOO_FAR)
-    }
-    val datePart = clock.replace("de la manana", "")
-    if (PhoneCommandParserPatterns.r20.containsMatchIn(datePart)) {
+    if (replacement == null && requestedDate == null && repeating == null && weekday == null && unknownRepetition == null)
+      RelativeAlarm.seconds(body)?.let { seconds ->
+        return RelativeAlarm.at(calendarNow(), seconds, label)?.let { PhoneRoute.Local(it) } ?: PhoneRoute.Unsupported(RelativeAlarm.TOO_FAR)
+      }
+    val clock = body.replaceFirst(patterns.clockLead, "").takeUnless { it in listOf("a las", "a la", "para las", "para la") }.orEmpty()
+    if (patterns.r20.containsMatchIn(clock.replace("de la manana", "")) || patterns.r21.containsMatchIn(clock) ||
+      weekday != null && (requestedDate != null || clock.isNotEmpty() && !ClockTime.shape(clock)))
       return PhoneRoute.Unsupported("Para una fecha específica, abrí las alarmas del Reloj y completá la fecha allí.")
-    }
-    if (PhoneCommandParserPatterns.r21.containsMatchIn(clock)) {
-      return PhoneRoute.Unsupported("Para una fecha específica, abrí las alarmas del Reloj y completá la fecha allí.")
-    }
     if (clock.isNotEmpty() && !ClockTime.shape(clock))
       return PhoneRoute.Unsupported("No pude interpretar todos los detalles de esa alarma. Indicá la hora completa; para fechas especiales, abrí las alarmas del Reloj.")
-    val repeating = suffix?.groupValues?.get(1).orEmpty()
-    val days = if (repeating in listOf("todos los dias", "cada dia")) (1..7).toList() else if (repeating.isEmpty()) emptyList() else {
-      val names = mapOf("domingo" to 1, "domingos" to 1, "lunes" to 2, "martes" to 3, "miercoles" to 4, "jueves" to 5, "viernes" to 6, "sabado" to 7, "sabados" to 7)
-      val requested = repeating.removePrefix("todos los ").removePrefix("cada ").split(" y ")
-      if (requested.any { it !in names }) return PhoneRoute.Unsupported("No pude interpretar los días de repetición. Indicá los días completos.")
-      requested.map { names.getValue(it) }.distinct().sorted()
-    }
-
+    if (unknownRepetition != null) return PhoneRoute.Unsupported("No pude interpretar los días de repetición. Indicá los días completos.")
+    val days = repeating?.let(WeekdayRepetition::days).orEmpty().sorted()
     if (requestedDate != null && days.isNotEmpty()) return PhoneRoute.Unsupported("Indicá una fecha o una repetición, sin combinar ambas.")
-    val label = normalize(suffix?.let { it.groupValues[2].ifEmpty { it.groupValues[3] } }.orEmpty())
+    val now = calendarNow()
+    if (weekday != null) requestedDate = CalendarSelectionParser(calendarNow).date(weekday, now)?.let(CalendarSelection::iso)
     val resolved = when {
       replacement == null -> clock
       ClockTime.isPeriod(replacement) -> ClockTime.replacePeriod(clock, replacement)
       else -> replacement
     }
-    return when (val time = ClockTime.parse(resolved)) {
+    val said = ClockTime.parse(resolved)
+    val time = if (said == ClockTime.Ambiguous && request.wake) morning(resolved)
+      ?.takeUnless { weekday == null && requestedDate == CalendarSelection.iso(now) && RelativeAlarm.nextDate(now, it.hour, it.minute) != requestedDate } ?: said
+      else said
+    // «El sábado a las 9» is one day. The Reloj only takes an hour, so it is set only when that hour comes next that day.
+    if (weekday != null) {
+      val readings = when (time) {
+        is ClockTime.Exact -> listOf(time)
+        ClockTime.Ambiguous -> listOf("am", "pm").mapNotNull { ClockTime.parse("$resolved $it") as? ClockTime.Exact }
+        ClockTime.Invalid -> emptyList()
+      }
+      if (readings.isNotEmpty() && readings.none { RelativeAlarm.nextDate(now, it.hour, it.minute) == requestedDate })
+        return PhoneRoute.Unsupported(RelativeAlarm.notThatDay(weekday))
+    }
+    return when (time) {
       is ClockTime.Exact -> PhoneRoute.Local(PhoneCommand.Alarm(time.hour, time.minute, days, label, requestedDate))
       ClockTime.Ambiguous -> PhoneRoute.Clarify("¿De la mañana o de la tarde? Indicá el período o una hora como 17:30.", "alarm")
       ClockTime.Invalid -> PhoneRoute.Clarify(
@@ -275,10 +305,18 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     }
   }
 
+  /** «Despertame a las 7» without a period: the morning, only when the hour said and the hour shown are 4 to 11. */
+  private fun morning(clock: String): ClockTime.Exact? {
+    val said = number(clock.substringBefore(' ')) ?: return null
+    val (hour, minute) = ClockTime.shown(clock) ?: return null
+    return ClockTime.Exact(hour, minute).takeIf { said in 4..11 && hour in 4..11 }
+  }
+
   companion object {
+    internal const val ONLY_MEDIA_VOLUME = "Solo manejo el volumen multimedia, no el del timbre, las alarmas ni las notificaciones. No cambié nada."
     private const val COMMAND_PREFIX = "(?:(?:pone|configura|crea|programa|inicia|arranca|activa|establece)\\s+)?(?:(?:un|una|el|la)\\s+)?"
     private val alarmRequest = Regex("^(?:${COMMAND_PREFIX}(?:alarma|despertador)\\b|despertame\\b)(.*)$")
-    private val timerRequest = Regex("^${COMMAND_PREFIX}(?:timer|temporizador|cuenta regresiva|cuenta atras)\\b(.*)$")
+    private val timerRequest = Regex("^${COMMAND_PREFIX}(?:otr[oa] )?(?:timer|temporizador|cuenta regresiva|cuenta atras)\\b(.*)$")
     private val numericDot = Regex("(?<=[0-9])\\.(?=[0-9])")
     private val punctuation = Regex("[¿?¡!,.;]")
     private val clockPunctuation = Regex("[¿?¡!,;]|(?<![0-9])\\.|\\.(?![0-9])")
@@ -443,10 +481,12 @@ private object PhoneCommandParserPatterns {
   val r6 = Regex("^(?:mostra|ver|abrir|abri|muestra) (?:las |los |mis )?(alarmas|timers|temporizadores)$")
   val r7 = Regex("^(?:(inicia|iniciar|arranca|arrancar|pone|pon|pausa|pausar|para|parar|detene|continua|continuar|reanuda|reinicia|reiniciar|resetea|ver|mostra|consulta|abri|abre|abrir) (?:el |un )?)?cronometro$")
   val r8 = Regex("^(prende|prender|prendeme|enciende|encende|encender|encendeme|activa|activar|apaga|apagar|apagame|desactiva|desactivar) (?:la )?linterna$")
-  val r9 = Regex("^(subi|aumenta) (?:el )?volumen$")
-  val r10 = Regex("^(baja|reduce) (?:el )?volumen$")
+  val r9 = Regex("^(subi|aumenta) (?:el )?volumen(?: de la musica)?$")
+  val r10 = Regex("^(baja|reduce) (?:el )?volumen(?: de la musica)?$")
+  /** The Reloj's, the ringtone's and the notices' volumes: Insto only handles the multimedia one. */
+  val otherVolume = Regex("^(?:subi|aumenta|baja|reduce|pone|fija|ajusta) (?:el )?volumen (?:del? |de (?:la|las|los) )(?:timbre|alarmas?|notificaci(?:on|ones)|llamadas?)\\b")
   /** Groups: 1 verb, 2 «a», «al» or «en», 3 the amount, 4 «puntos». */
-  val r11 = Regex("^(?:(pone|fija|ajusta|subi|baja|reduce|aumenta) (?:el )?(?:volumen(?: multimedia)?|sonido)|deja (?:el )?audio multimedia) " +
+  val r11 = Regex("^(?:(pone|fija|ajusta|subi|baja|reduce|aumenta) (?:el )?(?:volumen(?: multimedia| de la musica)?|sonido)|deja (?:el )?audio multimedia) " +
     "(?:(al?|en) )?(.+?)(?: por ciento|%| (puntos))?$")
   val r12 = Regex("^(?:abri|activa|desactiva|apaga|enciende|prende|configura|conecta) (?:el |los |la )?(?:ajustes de )?(wifi|wi fi|wi-fi|bluetooth|conectividad|internet|ajustes)$")
   val r13 = Regex("^(?:abri|lanza)(?: (?:la |una )?(?:app|aplicacion))?$")
@@ -455,7 +495,15 @@ private object PhoneCommandParserPatterns {
   val r16 = Regex("^(?:necesito|quiero|me|pone|pon|encende|encender|encendeme|enciende|prende|prender|prendeme|apaga|apagar|apagame|activa|activar|inicia|iniciar|configura)\\b.*\\b(?:linterna|alarma|timer|temporizador|cronometro|volumen|wifi|bluetooth)\\b")
   val r17 = Regex("\\b(?:linterna|alarmas?|timers?|temporizadores?|cronometro|volumen|wifi|bluetooth)\\b")
   val r18 = Regex("^(?:para )?(hoy|manana)\\b\\s*(.*)$")
-  val r19 = Regex("(?:^| )(todos los dias|cada dia|(?:todos los|cada) [a-z]+(?: y [a-z]+)*)(?: (?:llamad[ao]|con nombre) (.+))?$|(?:^| )(?:llamad[ao]|con nombre) (.+)$")
+  val alarmLabel = Regex("(?:^| )(?:llamad[ao]|con nombre) (.+)$")
+  private const val WEEKDAY = "(?:para )?((?:el proximo|proximo|del|el|este) (?:domingo|lunes|martes|miercoles|jueves|viernes|sabado)(?: que viene| proximo)?)"
+  val repetitionFirst = Regex("^(?:para )?(${WeekdayRepetition.PATTERN})(?= |$)")
+  val repetitionLast = Regex("(?:^| )(?:para )?(${WeekdayRepetition.PATTERN})$")
+  val weekdayFirst = Regex("^$WEEKDAY(?= |$)")
+  val weekdayLast = Regex("(?:^| )$WEEKDAY$")
+  val unknownRepetition = Regex("(?:^| )(?:todos los|cada) [a-z]+(?: y [a-z]+)*$")
+  val leadingRepetition = Regex("^(${WeekdayRepetition.PATTERN}) (.+)$")
+  val clockLead = Regex("^(?:(?:para|a) las? |(?:al|a|para el) (?=(?:mediodia|medianoche)$))")
   val r20 = Regex("\\b(?:manana|pasado|hoy|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\\b|[0-9]+[/-][0-9]+|\\bel [0-9]+")
   val r21 = Regex("\\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\\b")
   val r22 = Regex("\\p{M}+")

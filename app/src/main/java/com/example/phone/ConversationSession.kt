@@ -50,7 +50,7 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     }
     val isCalendar = Regex("^(?:agenda|agendar|agendame|programa(?! (?:un |una |el |la )?(?:alarma|despertador|timer|temporizador)\\b)|crea (?:un |una )?(?:evento|clase|reunion|turno|cita)|agrega (?:un |una )?(?:evento|clase|reunion|turno|cita))\\b").containsMatchIn(normalized)
     val correcting = Regex("^(?:mejor|cambia|cambialo|que dure|durante|a las?|de la|en vez|para |el |hoy|manana|pasado manana)").containsMatchIn(normalized)
-    if (isCalendar || calendarDraft != null && (correcting || ClockTime.isClockReply(ClockTime.reply(text)))) {
+    if (isCalendar || calendarDraft != null && (correcting || ClockTime.isClockReply(ClockTime.reply(text)) || ClockRange.find(normalized)?.range?.first == 0)) {
       return calendar(text, isCalendar)
     }
     if (calendarDraft != null && allowSemantic && parser.parse(text) == PhoneRoute.Instinct) {
@@ -140,12 +140,21 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     return ConversationResult.Pass
   }
 
-  private data class CalendarDraft(var title: String = "", var date: String = "", var time: String = "", var duration: String = "una hora", var description: String? = null)
+  private data class CalendarDraft(var title: String = "", var date: String = "", var time: String = "", var duration: String = "una hora", var description: String? = null,
+    /** The end of «de 15 a 17», null without a range; empty while it is still to be said. */
+    var end: String? = null)
   private fun calendar(input: String, fresh: Boolean): ConversationResult {
     val raw = input.trim().trimStart('¿', '¡').trim()
     val folded = FoldedRequest.of(raw)
     if (fresh) { clear(); calendarDraft = CalendarDraft() }
     val draft = calendarDraft ?: return ConversationResult.Pass
+    val events = CalendarRequestParser(now)
+    if (fresh) events.takeUnless { it.readsInOrder(folded.withCommandHead()) }?.read(folded.withCommandHead())?.let { said ->
+      draft.title = said.title; draft.date = said.date; draft.time = said.begin; draft.end = said.end
+      draft.duration = "${said.durationSeconds} segundos"; draft.description = said.description
+      return finish(draft)
+    }
+    if (!fresh && draft.title.isNotBlank() && draft.date.isNotBlank()) rangeReply(draft, folded.text.trimEnd('.', '!', '?', ' '))?.let { return it }
     val fullSyntax = if (fresh) FoldedRequest.of(maskQuotes(raw)).text else folded.text
     val description = Regex(" (?:con descripcion|descripcion)[: ]+(.+)$").find(fullSyntax)
     if (description != null) draft.description = folded.capture(description, 1)
@@ -157,7 +166,8 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     if (date != null) {
       val resolved = dates.date(date.value)
         ?: return ConversationResult.Prompt("Indicá una fecha válida para el evento.")
-      draft.date = "%02d/%02d/%04d".format(java.util.Locale.ROOT,
+      // «El martes» on a Tuesday stays as said: whether it is today depends on the time.
+      draft.date = if (dates.isTodayByName(date.value, now())) date.value else "%02d/%02d/%04d".format(java.util.Locale.ROOT,
         resolved.get(Calendar.DAY_OF_MONTH), resolved.get(Calendar.MONTH) + 1, resolved.get(Calendar.YEAR))
     }
     if (fresh) {
@@ -166,11 +176,12 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
         val timeStart=Regex("\\ba las?\\b").find(syntax)?.range?.first
         val end = listOfNotNull(date?.range?.first,timeStart).minOrNull() ?: syntax.length
         draft.title = folded.capture(head.range.last + 1 until end)
+          .replace(Regex("\\s+para$", RegexOption.IGNORE_CASE), "")
           .removeSurrounding("\"").removeSurrounding("“", "”").removeSurrounding("«", "»")
       }
     }
     val duration = Regex("(?:que dure |durante |y (?:que dure )?)(${CommandDuration.PATTERN})$").find(syntax)
-    if (duration != null) draft.duration = duration.groupValues[1]
+    if (duration != null) { draft.duration = duration.groupValues[1]; draft.end = null }
     val timeSyntax = syntax.substring(0, duration?.range?.first ?: syntax.length).trimEnd()
     val explicitTime = Regex("(?:\\ba las? |^mejor (?:a las? )?)(${ClockTime.PATTERN})(?=$|[ ,.!?])").find(timeSyntax)
     val time = explicitTime ?: if (!fresh) {
@@ -202,16 +213,44 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
       .trim(' ', ',', '.', '!', '?')
     if(residue.isNotBlank() && !periodOnly && !(fresh && date==null))
       return ConversationResult.Prompt("Hay detalles del evento que todavía no puedo representar. Conservé el borrador; indicá fecha, hora y duración sin condiciones adicionales.")
+    return finish(draft)
+  }
+
+  /** «De 15 a 17», «hasta las 17» or «de la tarde» for an event with a range; null for any other reply. */
+  private fun rangeReply(draft: CalendarDraft, reply: String): ConversationResult? {
+    val said = ClockRange.find(reply)?.takeIf { it.range.first == 0 && it.range.last == reply.lastIndex }
+    if (said != null) {
+      if (said.begin.isNotEmpty()) draft.time = said.begin
+      draft.end = said.end.ifEmpty { draft.end.orEmpty() }
+      return finish(draft)
+    }
+    val end = draft.end ?: return null
+    val answer = ClockTime.reply(reply)
+    if (ClockTime.isPeriod(answer)) {
+      val (begin, until) = ClockRange.withPeriod(draft.time, end, answer)
+      draft.time = begin
+      draft.end = until
+      return finish(draft)
+    }
+    if (end.isEmpty() && draft.time.isNotEmpty() && ClockTime.parse(answer) != ClockTime.Invalid) {
+      draft.end = answer
+      return finish(draft)
+    }
+    return null
+  }
+
+  private fun finish(draft: CalendarDraft): ConversationResult {
     if (draft.title.isBlank()) return ConversationResult.Prompt("¿Qué título le pongo al evento?")
     if (draft.date.isBlank()) return ConversationResult.Prompt("¿Qué día? Podés decir mañana o una fecha completa.")
-    if (draft.time.isBlank()) return ConversationResult.Prompt("¿A qué hora? Conservé el título y la fecha.")
+    if (draft.time.isBlank() && draft.end == null) return ConversationResult.Prompt("¿A qué hora? Conservé el título y la fecha.")
     // CalendarRequestParser validates the full date/time, DST and duration before a plan is offered.
     val seconds = CommandDuration.seconds(draft.duration)
       ?: return ConversationResult.Prompt("Indicá una duración válida para el evento.")
-    val route = CalendarRequestParser(now).create(draft.title, draft.date, draft.time, seconds, draft.description)
+    val route = CalendarRequestParser(now).create(draft.title, draft.date, draft.time, seconds, draft.description, draft.end)
     return when (route) {
       is PhoneRoute.Local -> ConversationResult.Plan(listOf(route.command)).also { lastPlan = it.commands }
-      is PhoneRoute.Clarify -> ConversationResult.Prompt("¿De la mañana o de la tarde? Conservé los demás datos.")
+      is PhoneRoute.Clarify -> ConversationResult.Prompt(
+        if (route.prompt == CalendarRequestParser.PERIOD_PROMPT) "¿De la mañana o de la tarde? Conservé los demás datos." else route.prompt)
       is PhoneRoute.Unsupported -> ConversationResult.Prompt(route.message)
       else -> ConversationResult.Prompt("Completá la fecha y hora del evento.")
     }
