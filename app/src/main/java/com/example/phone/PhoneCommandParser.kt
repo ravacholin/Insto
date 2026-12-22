@@ -164,13 +164,17 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     if (PhoneCommandParserPatterns.r10.matches(s)) return PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.DOWN))
     val volume = PhoneCommandParserPatterns.r11.matchEntire(s)
     if (volume != null) {
+      val (verb, preposition, amount, unit) = volume.destructured
       // «al máximo», «al mínimo», «a la mitad»: the level is said, not a number.
-      val n = when (volume.groupValues[1].trim()) {
-        "maximo", "todo", "full" -> 100
-        "minimo" -> 0
-        "la mitad", "mitad" -> 50
-        else -> number(volume.groupValues[1])
+      val level = SpokenLevel.of(amount)
+      // 1.90.0: «subí el volumen 10» changes it by ten points; only «al 10» or «a 10» names the level.
+      if (level == null && verb in setOf("subi", "aumenta", "baja", "reduce") && preposition !in setOf("a", "al")) {
+        val operation = if (verb == "subi" || verb == "aumenta") VolumeOp.UP else VolumeOp.DOWN
+        if (preposition.isEmpty() && unit.isEmpty() && SpokenLevel.aLittle.matches(amount)) return PhoneRoute.Local(PhoneCommand.Volume(operation))
+        return number(amount)?.takeIf { it in 1..100 }?.let { PhoneRoute.Local(PhoneCommand.Volume(operation, points = it)) }
+          ?: PhoneRoute.Clarify("Indicá cuánto, entre uno y cien puntos, o un nivel: «poné el volumen al 30».", "volume")
       }
+      val n = level ?: number(amount)?.takeIf { unit != "puntos" }
       return if (n != null && n in 0..100) PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.SET, n))
         else PhoneRoute.Clarify("Indicá un volumen entre cero y cien por ciento.", "volume")
     }
@@ -436,7 +440,9 @@ private object PhoneCommandParserPatterns {
   val r8 = Regex("^(prende|prender|prendeme|enciende|encende|encender|encendeme|activa|activar|apaga|apagar|apagame|desactiva|desactivar) (?:la )?linterna$")
   val r9 = Regex("^(subi|aumenta) (?:el )?volumen$")
   val r10 = Regex("^(baja|reduce) (?:el )?volumen$")
-  val r11 = Regex("^(?:(?:pone|fija|ajusta|subi|baja|reduce|aumenta) (?:el )?(?:volumen(?: multimedia)?|sonido)|deja (?:el )?audio multimedia) (?:al? )?(.+?)(?: por ciento|%)?$")
+  /** Groups: 1 verb, 2 «a», «al» or «en», 3 the amount, 4 «puntos». */
+  val r11 = Regex("^(?:(pone|fija|ajusta|subi|baja|reduce|aumenta) (?:el )?(?:volumen(?: multimedia)?|sonido)|deja (?:el )?audio multimedia) " +
+    "(?:(al?|en) )?(.+?)(?: por ciento|%| (puntos))?$")
   val r12 = Regex("^(?:abri|activa|desactiva|apaga|enciende|prende|configura|conecta) (?:el |los |la )?(?:ajustes de )?(wifi|wi fi|wi-fi|bluetooth|conectividad|internet|ajustes)$")
   val r13 = Regex("^(?:abri|lanza)(?: (?:la |una )?(?:app|aplicacion))?$")
   val r14 = Regex("^(?:abri|lanza|inicia) (?:(?:la )?(?:app|aplicacion) )?(.+)$")

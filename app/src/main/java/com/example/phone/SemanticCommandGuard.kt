@@ -278,7 +278,7 @@ object SemanticCommandGuard {
     }
 
   private fun percentOf(command: PhoneCommand): Int? = when (command) {
-    is PhoneCommand.Volume -> command.percent.takeIf { command.operation == VolumeOp.SET }
+    is PhoneCommand.Volume -> if (command.operation == VolumeOp.SET) command.percent else command.points.takeIf { it > 0 }
     is PhoneCommand.TemporaryMode -> command.percent.takeIf { command.kind == ModeKind.MEDIA_VOLUME }
     is PhoneCommand.Platform -> if (command.action == PlatformAction.INSTINCT_CAPABILITY && command.argument == "omniremote_volume")
       runCatching { InstinctCapabilities.platform(command).second.getInt("percent") }.getOrNull() else command.percent

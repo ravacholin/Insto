@@ -249,7 +249,7 @@ object HabitSuggestions {
   internal fun equivalent(a: PhoneCommand, b: PhoneCommand): Boolean = when {
     a is PhoneCommand.Alarm && b is PhoneCommand.Alarm -> a.hour == b.hour && a.minute == b.minute && a.days == b.days
     a is PhoneCommand.Timer && b is PhoneCommand.Timer -> a.seconds == b.seconds
-    a is PhoneCommand.Volume && b is PhoneCommand.Volume -> a.operation == b.operation &&
+    a is PhoneCommand.Volume && b is PhoneCommand.Volume -> a.operation == b.operation && a.points == b.points &&
       (a.operation != VolumeOp.SET || kotlin.math.abs(a.percent - b.percent) <= TOLERANCE)
     a is PhoneCommand.Platform && b is PhoneCommand.Platform && a.action == PlatformAction.BRIGHTNESS && b.action == PlatformAction.BRIGHTNESS ->
       kotlin.math.abs((a.percent ?: 0) - (b.percent ?: 0)) <= TOLERANCE
@@ -267,7 +267,7 @@ object HabitSuggestions {
       if (command.days.isEmpty()) "" else ":" + command.days.sorted().joinToString("")
     is PhoneCommand.Timer -> "timer:${command.seconds}"
     is PhoneCommand.Volume -> "volume:" + command.operation.name.lowercase(Locale.ROOT) +
-      if (command.operation == VolumeOp.SET) ":" + (command.percent + 5) / 10 * 10 else ""
+      if (command.operation == VolumeOp.SET) ":" + (command.percent + 5) / 10 * 10 else if (command.points > 0) ":${command.points}" else ""
     is PhoneCommand.Torch -> "torch:${command.enabled}"
     is PhoneCommand.TemporaryMode -> "mode:${command.kind.name.lowercase(Locale.ROOT)}:${command.seconds}"
     is PhoneCommand.Platform -> "platform:${command.action.name.lowercase(Locale.ROOT)}" +

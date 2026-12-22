@@ -122,6 +122,10 @@ class PhoneActionExecutor(
           else {
             if (command.operation == VolumeOp.SET) {
               audio.setStreamVolume(AudioManager.STREAM_MUSIC, (audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * command.percent.coerceIn(0,100) / 100), 0)
+            } else if (command.points > 0) {
+              val level = ActionOutcomeRules.relativeVolumeIndex(audio.getStreamVolume(AudioManager.STREAM_MUSIC),
+                audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), command.points, command.operation == VolumeOp.UP)
+              audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
             } else audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (command.operation == VolumeOp.UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, 0)
             PhoneActionResult("Volumen multimedia ajustado.")
           }

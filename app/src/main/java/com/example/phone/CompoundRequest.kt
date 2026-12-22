@@ -160,8 +160,8 @@ object CompoundChainPolicy {
     PhoneCommand.EndMode -> "Fin del modo temporal"
     is PhoneCommand.Volume -> when (command.operation) {
       VolumeOp.SET -> "Volumen ${command.percent} %"
-      VolumeOp.UP -> "Más volumen"
-      VolumeOp.DOWN -> "Menos volumen"
+      VolumeOp.UP -> if (command.points > 0) "Volumen +${command.points}" else "Más volumen"
+      VolumeOp.DOWN -> if (command.points > 0) "Volumen −${command.points}" else "Menos volumen"
     }
     is PhoneCommand.Torch -> if (command.enabled) "Linterna" else "Linterna apagada"
     // 1.62.0: one source for the Platform labels, [platformLabel]; the catalogue's summary only when it has none.

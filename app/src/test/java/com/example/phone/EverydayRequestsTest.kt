@@ -4,6 +4,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -207,5 +208,57 @@ class EverydayRequestsTest {
     assertEquals(RelativeAlarm.TOO_FAR, (far.result as InterpretationResult.Rejected).message)
     assertEquals(0, far.calls)
     assertTrue(run("despertame mañana en 20 minutos").result is InterpretationResult.Rejected)
+  }
+
+  // 4. «Subí el volumen 10» changes it by ten points.
+
+  @Test fun anAmountRaisesOrLowersTheVolume() = runTest {
+    val up = PhoneCommand.Volume(VolumeOp.UP, points = 10)
+    direct(
+      "subí el volumen 10" to up, "subi el volumen 10" to up, "¡Subí el volumen en 10!" to up, "subí el volumen en diez" to up,
+      "subí el volumen 10 por ciento" to up, "subí el volumen 10%" to up, "subí el volumen 10 puntos" to up,
+      "bajá el volumen 10" to PhoneCommand.Volume(VolumeOp.DOWN, points = 10),
+      "bajá el volumen en veinte" to PhoneCommand.Volume(VolumeOp.DOWN, points = 20),
+      // A level is a level, as before.
+      "subí el volumen al 10" to PhoneCommand.Volume(VolumeOp.SET, 10),
+      "bajá el volumen a 10" to PhoneCommand.Volume(VolumeOp.SET, 10),
+      "poné el volumen al 30" to PhoneCommand.Volume(VolumeOp.SET, 30),
+      "subí el volumen al máximo" to PhoneCommand.Volume(VolumeOp.SET, 100),
+      "bajá el volumen a la mitad" to PhoneCommand.Volume(VolumeOp.SET, 50),
+      "subí el volumen" to PhoneCommand.Volume(VolumeOp.UP),
+    )
+    assertTrue(run("subí el volumen 0").result is InterpretationResult.Clarification)
+    assertTrue(run("subí el volumen 10 durante una hora").result is InterpretationResult.Clarification)
+    direct("subí el volumen al 10 durante una hora" to PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 3600, 10))
+  }
+
+  @Test fun theRelativeLevelIsBoundedAndChecked() {
+    // Android's fifteen steps: ten points are a step and a half, rounded; never none.
+    assertEquals(9, ActionOutcomeRules.relativeVolumeIndex(7, 15, 10, up = true))
+    assertEquals(5, ActionOutcomeRules.relativeVolumeIndex(7, 15, 10, up = false))
+    assertEquals(8, ActionOutcomeRules.relativeVolumeIndex(7, 15, 1, up = true))
+    assertEquals(15, ActionOutcomeRules.relativeVolumeIndex(14, 15, 50, up = true))
+    assertEquals(0, ActionOutcomeRules.relativeVolumeIndex(1, 15, 100, up = false))
+    val command = PhoneCommand.Volume(VolumeOp.UP, points = 10)
+    fun judge(before: Int, after: Int) = ActionOutcomeRules.judge(command, DeviceReading(volume = before, volumeMax = 15),
+      DeviceReading(volume = after, volumeMax = 15), PhoneActionResult("ok"))
+    assertEquals(OutcomeVerdict.VERIFIED, judge(7, 9).verdict)
+    assertEquals(OutcomeVerdict.NOT_ACHIEVED, judge(7, 8).verdict)
+    assertEquals(OutcomeVerdict.NOT_ACHIEVED, judge(7, 7).verdict)
+    assertEquals(ExecutionAttribution.ALREADY, judge(15, 15).attribution)
+  }
+
+  @Test fun theVolumeRecordsAlreadySavedAreStillRead() {
+    for (old in listOf("""{"type":"volume","operation":"UP","percent":0}""" to PhoneCommand.Volume(VolumeOp.UP),
+        """{"type":"volume","operation":"DOWN"}""" to PhoneCommand.Volume(VolumeOp.DOWN),
+        """{"type":"volume","operation":"SET","percent":30}""" to PhoneCommand.Volume(VolumeOp.SET, 30)))
+      assertEquals(old.second, PhoneCommandCodec.decode(JSONObject(old.first)))
+    val command = PhoneCommand.Volume(VolumeOp.DOWN, points = 10)
+    assertEquals(command, PhoneCommandCodec.decode(PhoneCommandCodec.encode(command)))
+    assertTrue(!PhoneCommandCodec.encode(PhoneCommand.Volume(VolumeOp.UP)).has("points"))
+    assertEquals("Volumen multimedia: bajar 10 puntos", PhoneCommandCodec.summary(command))
+    for (bad in listOf("""{"type":"volume","operation":"UP","points":0}""", """{"type":"volume","operation":"UP","points":101}""",
+        """{"type":"volume","operation":"SET","percent":30,"points":10}"""))
+      assertTrue(bad, runCatching { PhoneCommandCodec.decode(JSONObject(bad)) }.isFailure)
   }
 }

@@ -11,7 +11,7 @@ object PhoneCommandCodec {
    is PhoneCommand.Platform -> obj("platform", "action" to c.action.name, "argument" to c.argument, "percent" to c.percent, "content" to c.content)
    is PhoneCommand.Timer -> obj("timer", "seconds" to c.seconds, "label" to c.label)
    is PhoneCommand.Alarm -> obj("alarm", "hour" to c.hour, "minute" to c.minute, "days" to JSONArray(c.days), "label" to c.label, "date" to c.date)
-   is PhoneCommand.Volume -> obj("volume", "operation" to c.operation.name, "percent" to c.percent)
+   is PhoneCommand.Volume -> obj("volume", "operation" to c.operation.name, "percent" to c.percent, "points" to c.points.takeIf { it > 0 })
    is PhoneCommand.Torch -> obj("torch", "enabled" to c.enabled)
    is PhoneCommand.OpenApp -> obj("open_app", "name" to c.name)
    is PhoneCommand.Navigate -> obj("navigate", "destination" to c.destination, "mode" to c.mode.name)
@@ -141,10 +141,12 @@ object PhoneCommandCodec {
     PhoneCommand.Alarm(integer("hour", 0..23), integer("minute", 0..59), values.distinct(), str("label", ""), date)
    }
    "volume" -> {
-    fields("operation", "percent")
+    fields("operation", "percent", "points")
     val op = VolumeOp.valueOf(str("operation"))
     require(op != VolumeOp.SET || o.has("percent"))
-    PhoneCommand.Volume(op, integer("percent", 0..100, 0))
+    // 1.90.0: only a relative change carries points; a record without them keeps meaning one step.
+    require(op != VolumeOp.SET || !o.has("points"))
+    PhoneCommand.Volume(op, integer("percent", 0..100, 0), if (o.has("points")) integer("points", 1..100) else 0)
    }
    "torch" -> { fields("enabled"); PhoneCommand.Torch(bool("enabled")) }
    "open_app" -> { fields("name"); PhoneCommand.OpenApp(str("name")) }
@@ -285,7 +287,7 @@ object PhoneCommandCodec {
   } ?: "durante ${command.seconds / 60} min"} · restauración ${if(command.approximate) "aproximada" else "programada"}"
   is PhoneCommand.OpenApp -> "Abrir ${command.name}"
   is PhoneCommand.Navigate -> "Ruta a ${command.destination} · ${when(command.mode){TravelMode.DRIVING->"en auto";TravelMode.WALKING->"a pie";TravelMode.BICYCLING->"en bicicleta";TravelMode.TRANSIT->"en transporte público"}}"
-  is PhoneCommand.Volume -> "Volumen multimedia: ${when(command.operation){VolumeOp.UP->"subir un paso";VolumeOp.DOWN->"bajar un paso";VolumeOp.SET->"${command.percent}%"}}"
+  is PhoneCommand.Volume -> "Volumen multimedia: ${when(command.operation){VolumeOp.UP->if(command.points>0) "subir ${command.points} puntos" else "subir un paso";VolumeOp.DOWN->if(command.points>0) "bajar ${command.points} puntos" else "bajar un paso";VolumeOp.SET->"${command.percent}%"}}"
   is PhoneCommand.Torch -> if(command.enabled) "Encender linterna" else "Apagar linterna"
   is PhoneCommand.Alarm -> "Alarma: %02d:%02d".format(command.hour,command.minute) + (command.date?.let {" · $it"} ?: "") + if(command.days.isNotEmpty()) " · ${command.days.joinToString {listOf("", "domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado").getOrElse(it){"día inválido"}}}" else ""
   is PhoneCommand.ClockList -> if(command.alarms) "Mostrar alarmas" else "Mostrar temporizadores"
