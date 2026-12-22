@@ -4,20 +4,16 @@ import com.example.ai.AiFunction
 import com.example.ai.AiModelConfig
 import com.example.ai.AiModelPlanner
 import com.example.ai.AiProfile
-import com.example.ai.InteractivePriority
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
-/** Etapa 3 (docs/INTERPRETACION-HIBRIDA.md): perfil Inteligente, cuota de Decisions y revisión de planes. */
+/** Etapa 3 (docs/INTERPRETACION-HIBRIDA.md): perfil Inteligente y revisión de planes. */
 class SmartInterpretationTest {
   @Before fun setUp() = ReconciliationLog.clear()
   @After fun tearDown() = ReconciliationLog.clear()
@@ -32,46 +28,6 @@ class SmartInterpretationTest {
     assertTrue(AiModelPlanner.all(AiModelConfig(AiProfile.LOCAL_ONLY)).none { it.remote })
     assertEquals(listOf(1, 2, 0, 0, 1), AiProfile.entries.map { it.semanticBudget })
     assertEquals(listOf(AiProfile.SMART), AiProfile.entries.filter { it.reviewsPlans })
-  }
-
-  @Test fun laCuotaNuncaRetieneUnPedidoDeLaPersonaYReservaLaMitadParaElla() {
-    var now = 0L
-    val usage = DecisionsUsage(DecisionsUsage.Limits(requestsPerMinute = 10, requestsPerDay = 1_000, tokensPerMinute = 10_000), { now })
-    repeat(5) { assertTrue(usage.admit(background = true, tokens = 10)); usage.record(10, 100) }
-    assertFalse(usage.admit(background = true, tokens = 10))
-    repeat(20) { assertTrue(usage.admit(background = false, tokens = 10)); usage.record(10, 200) }
-    assertEquals(25, usage.snapshot().requestsLastMinute)
-    now = 60_000
-    assertTrue(usage.admit(background = true, tokens = 10))
-    assertFalse(usage.admit(background = true, tokens = 6_000))
-    // Una respuesta de cuota detiene lo experimental durante un minuto; lo interactivo sigue.
-    usage.record(10, null, quota = true)
-    assertFalse(usage.admit(background = true, tokens = 10))
-    assertTrue(usage.admit(background = false, tokens = 10))
-    now = 120_001
-    assertTrue(usage.admit(background = true, tokens = 10))
-    val snapshot = usage.snapshot()
-    assertEquals(1, snapshot.quotaAnswers)
-    assertEquals(26, snapshot.requestsToday)
-    assertEquals(200L, snapshot.p50Millis)
-    assertEquals(200L, snapshot.p95Millis)
-    now = 86_400_000L
-    assertEquals(0, usage.snapshot().requestsToday)
-  }
-
-  @Test fun elClienteNoEnviaTrabajoExperimentalFueraDeSuParteYCuentaLaCuota() = runBlocking {
-    val usage = DecisionsUsage()
-    val quota = FakeHttp { FakeHttp.Reply(429, "{}") }
-    fun client(http: FakeHttp) = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null,
-      DecisionsModels.Availability { 0L }, null, null, usage)
-    try { client(quota).classify("prendé la linterna"); fail("Must fail") } catch (error: DecisionException) {
-      assertEquals(GeminiFailureKind.QUOTA, error.kind)
-    }
-    assertEquals(1, usage.snapshot().quotaAnswers)
-    val silent = FakeHttp { error("Must not send") }
-    try { InteractivePriority.background { client(silent).classify("prendé la linterna") }; fail("Must be deferred") }
-    catch (_: InteractivePriority.Busy) {}
-    assertTrue(silent.exchanges.isEmpty())
   }
 
   @Test fun unPlanNoPrometeLoQueNingunPasoPuedeProgramarNiSeDeshaceASiMismo() {

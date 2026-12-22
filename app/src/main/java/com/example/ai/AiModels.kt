@@ -124,7 +124,7 @@ object AiModelCatalog {
    * Hydrogen, which it replaces here ([RETIRED]). Reads text, images, audio, video and PDF; structured output. Thinking
    * levels minimal, low, medium, high and xhigh; Google's default is high, so every request names its level
    * explicitly. Offered at «Mínimo» by default, the fastest it accepts: Insto is interactive. Not a recommended
-   * default of any function until measured against 3.5 Flash-Lite (Laboratorio, «Comparación de extracción»).
+   * default of any function until measured against 3.5 Flash-Lite.
    */
   val HELIUM = AiModel("gemini-helium", "Gemini Helium", AiProvider.GEMINI,
     setOf(AiFunction.EXTRACTION, AiFunction.COMPLEX, AiFunction.REWRITE, AiFunction.CONTEXT),

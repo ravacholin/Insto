@@ -8,8 +8,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The calls to the providers, each inside its own stage limit: Decisions' classification (with the circuit breaker
- * and the shadow mode), Groq's verification and the structured extractions. What to do with their answers is decided
+ * The calls to the providers, each inside its own stage limit: Decisions' classification (with the circuit
+ * breaker), Groq's verification and the structured extractions. What to do with their answers is decided
  * by [GeminiCoordinator]; this class only asks, times and normalizes.
  */
 internal class InterpretationProviders(
@@ -24,8 +24,6 @@ internal class InterpretationProviders(
     try {
       val result = try {
         timedStage(InterpretationStage.DECISIONS) { providerStage(4_000) {
-          // The person waits for the whole interpretation, marked interactive by PanelInterpreter: the Lab and the
-          // shadow mode hold their requests meanwhile (com.example.ai.InteractivePriority).
           com.example.ai.forAiFunction(com.example.ai.AiFunction.CLASSIFICATION) { router.classify(request) }
         } }
       } catch (_: TimeoutCancellationException) {
@@ -41,9 +39,6 @@ internal class InterpretationProviders(
         throw DecisionException("Invalid Decisions response", GeminiFailureKind.INVALID_RESPONSE)
       }
       breaker.complete(attempt, null)
-      // The shadow mode (off by default) compares this answer after the request's stage ends; it never waits here.
-      com.example.shadow.ShadowDecisions.offer(request, result, com.example.ai.AiModelCenter.requestConfig(),
-        currentCoroutineContext()[kotlinx.coroutines.Job])
       return result
     } catch (error: DecisionException) {
       breaker.complete(attempt, error.kind, error.retryAfterMillis)

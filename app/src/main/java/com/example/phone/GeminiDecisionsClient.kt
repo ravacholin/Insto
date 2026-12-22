@@ -28,43 +28,35 @@ internal data class DecisionsAnswer(
 
 /**
  * Decisions only classifies; parameters and Android execution are separate boundaries. [mode] is read on every call,
- * so a change in the settings applies to the next request without restarting anything. [pinned] asks one model and
- * never falls back: only the lab's explicit Decision 1 / Decision 2 comparison uses it.
+ * so a change in the settings applies to the next request without restarting anything.
  */
 class GeminiDecisionsClient internal constructor(
   private val key: () -> String?,
   /** Test seam replacing the network; production uses the shared transport. */
   private val transport: Interceptor?,
   private val mode: () -> DecisionsModelMode,
-  private val pinned: String?,
   private val availability: DecisionsModels.Availability,
   /**
-   * The models of the center (docs/MODELOS-IA.md), read on every call; null keeps [mode]'s plan (tests, the lab). An
+   * The models of the center (docs/MODELOS-IA.md), read on every call; null keeps [mode]'s plan (tests). An
    * empty list means classification does not use Decisions in this profile: nothing is sent.
    */
   private val models: ((com.example.ai.AiModelConfig) -> List<String>)? = null,
-  /** The Lab's comparison asks one architecture whatever is configured; null reads it from the request's configuration. */
-  private val pinnedArchitecture: com.example.ai.DecisionsArchitecture? = null,
-  /** Where requests are counted ([DecisionsUsage]); null: the shared one for real requests, none for a test seam. */
-  usage: DecisionsUsage? = null,
 ) : DecisionClassifier {
-  private val usage = usage ?: if (transport == null) DecisionsUsage.shared else null
-
   constructor(
     key: () -> String?,
     transport: Interceptor? = null,
     mode: () -> DecisionsModelMode = { DecisionsModelMode.AUTO },
     models: ((com.example.ai.AiModelConfig) -> List<String>)? = null,
-  ) : this(key, transport, mode, null, DecisionsModels.availability, models)
+  ) : this(key, transport, mode, DecisionsModels.availability, models)
 
   override suspend fun classify(text: String): SemanticDecision =
     classifyDetailed(text).let { it.decision.copy(model = it.model) }
 
-  /** [classify] plus the model that answered, for the connection test, the health probe and the lab. */
+  /** [classify] plus the model that answered, for the connection test and the health probe. */
   internal suspend fun classifyDetailed(text: String): DecisionsAnswer {
     if (text.isBlank() || text.length > 16000) throw DecisionException("El pedido está vacío o es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
     // The architecture of the request's configuration, read once like its models (com.example.ai.AiRequestConfig).
-    val architecture = pinnedArchitecture ?: com.example.ai.AiModelCenter.requestConfig().decisionsArchitecture
+    val architecture = com.example.ai.AiModelCenter.requestConfig().decisionsArchitecture
     return GeminiDiagnostics.measure("ai.gemini") {
       when (architecture) {
         com.example.ai.DecisionsArchitecture.CLASSIC -> ask({ buildRequest(text, it) }) { parseResponse(it, choices.keys) to emptyList() }
@@ -107,7 +99,7 @@ class GeminiDecisionsClient internal constructor(
     val fallback: DecisionsFallbackReason?, val requests: Int, val millis: Long)
 
   private suspend fun <T> send(request: (String) -> JSONObject, parse: (JSONObject) -> T): Sent<T> {
-    val plan = pinned?.let(::listOf) ?: models?.invoke(com.example.ai.AiModelCenter.requestConfig()) ?: DecisionsModels.plan(mode())
+    val plan = models?.invoke(com.example.ai.AiModelCenter.requestConfig()) ?: DecisionsModels.plan(mode())
     if (plan.isEmpty()) throw com.example.ai.AiModelCenter.disabled(com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.CLASSIFICATION))
     val budget = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, DecisionsModels.BUDGET_MILLIS) }
       ?: DecisionsModels.BUDGET_MILLIS
@@ -134,23 +126,14 @@ class GeminiDecisionsClient internal constructor(
       }
       val remaining = if (requests == 0) budget else budget - elapsed()
       if (remaining <= 0) throw DecisionException("Decisions tardó demasiado. El pedido se conserva.", GeminiFailureKind.TIMEOUT)
-      val outgoing = request(model).toString()
-      val tokens = DecisionsUsage.tokens(outgoing)
-      // Experimental work (Lab, shadow) leaves only within its share of the quota; the person's requests always do.
-      if (usage?.admit(currentCoroutineContext()[com.example.ai.InteractivePriority.Background] != null, tokens) == false) {
-        LocalCounters.add(LocalCounters.Key.DECISIONS_BACKGROUND_DEFERRED)
-        throw com.example.ai.InteractivePriority.Busy()
-      }
-      val sentAt = System.nanoTime()
       try {
         requests++
         requested += model
         GeminiDiagnostics.decisionsRequest()
-        val body = GeminiTransport.post(credential, outgoing, DecisionsModels.ENDPOINT, transport, remaining,
+        val body = GeminiTransport.post(credential, request(model).toString(), DecisionsModels.ENDPOINT, transport, remaining,
           modelRejected = if (last) null else DecisionsModels::isModelRejection, modelRejectionNeedsDetail = true,
           // Each model has its own quota: one model's «cuota agotada» suspends that model, not the other.
           model = model)
-        usage?.record(tokens + DecisionsUsage.tokens(body), (System.nanoTime() - sentAt) / 1_000_000L)
         val value = try { parse(JSONObject(body)) } catch (_: Exception) {
           throw DecisionException("Respuesta inválida de Decisions. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
         }
@@ -158,22 +141,18 @@ class GeminiDecisionsClient internal constructor(
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Success)
         return Sent(value, model, plan.first(), requested.toList(), fallback, requests, elapsed()).also {
           GeminiDiagnostics.decisionsAnswered(model, it.millis, fallback)
-          if (pinned == null) com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.CLASSIFICATION, model, it.millis, fallback?.label)
+          com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.CLASSIFICATION, model, it.millis, fallback?.label)
         }
       } catch (_: GeminiTransport.ModelUnavailable) {
-        usage?.record(tokens, null)
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Open(DecisionsModels.MODEL_RECOVERY_MILLIS))
         GeminiDiagnostics.decisionsModelRejected()
         fallback = DecisionsFallbackReason.MODEL_REJECTED
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
-        // A failure after the answer was counted (an invalid body) is not counted twice.
-        if (error !is DecisionException || error.kind != GeminiFailureKind.INVALID_RESPONSE)
-          usage?.record(tokens, null, quota = (error as? DecisionException)?.kind == GeminiFailureKind.QUOTA)
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Neutral)
         (error as? DecisionException)?.let { GeminiDiagnostics.decisionsFailure(it.kind) }
-        if (pinned == null) com.example.ai.AiFunctionStats.failed(com.example.ai.AiFunction.CLASSIFICATION)
+        com.example.ai.AiFunctionStats.failed(com.example.ai.AiFunction.CLASSIFICATION)
         throw error
       } finally {
         if (attempt != null) circuit.abandon(attempt)
@@ -237,16 +216,6 @@ class GeminiDecisionsClient internal constructor(
   }
 
   companion object {
-    /** One model, no fallback: the lab's explicit comparison, never the panel's routing. */
-    internal fun pinned(
-      key: () -> String?, model: String, transport: Interceptor? = null,
-      architecture: com.example.ai.DecisionsArchitecture = com.example.ai.DecisionsArchitecture.CLASSIC,
-    ): GeminiDecisionsClient {
-      require(model == DecisionsModels.PRIMARY || model == DecisionsModels.COMPATIBILITY)
-      return GeminiDecisionsClient(key, transport, { DecisionsModelMode.AUTO }, model, DecisionsModels.availability,
-        pinnedArchitecture = architecture)
-    }
-
     val choices: Map<String, String> get() = CapabilityCatalog.choices
     /** A shortcut opens with no confirmation: kept at .95 for both models until real traffic says otherwise. */
     internal const val SHORTCUT_THRESHOLD = .95

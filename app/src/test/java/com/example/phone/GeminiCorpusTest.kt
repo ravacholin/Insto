@@ -115,16 +115,6 @@ class GeminiCorpusTest {
     val key = System.getenv("GEMINI_API_KEY")?.takeIf { it.isNotBlank() }
     val groqKey = System.getenv("GROQ_API_KEY")?.takeIf { it.isNotBlank() }
     assumeTrue("Gemini and Groq credentials required for comparison", key != null && groqKey != null)
-    // Decision 1 against Decision 2 on the lab's corpus: classification only, one pinned model each, no execution.
-    val models = listOf(DecisionsModels.COMPATIBILITY, DecisionsModels.PRIMARY).map { model ->
-      val client = GeminiDecisionsClient.pinned({ key }, model)
-      com.example.lab.DecisionsModelComparison.Model(model) { text ->
-        client.classifyDetailed(text).let { com.example.lab.DecisionsModelComparison.Classified(it.decision, it.requests) }
-      }
-    }
-    val summaries = com.example.lab.DecisionsModelComparison(models).run(com.example.lab.DecisionsModelComparison.CORPUS)
-    println(com.example.lab.DecisionsModelComparison.text(summaries))
-    summaries.forEach { assertTrue("${it.model} answered nothing", it.errors < it.cases) }
     val parser = PhoneCommandParser(::now)
     val groq = GroqIntentVerifier({ groqKey })
     val entries = corpus().filter { it.getString("group") != "context" }

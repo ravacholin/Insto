@@ -102,7 +102,6 @@ object LocalCounters {
     HYBRID_ENTITY_RESOLVED("hybrid.entity_resolved", "Entidades elegidas por Decisions entre candidatos reales"),
     HYBRID_PLAN_REVIEWED("hybrid.plan_reviewed", "Planes de varios pasos revisados por Decisions (Inteligente)"),
     HYBRID_PLAN_REJECTED("hybrid.plan_rejected", "Planes que Decisions leyó como distintos del pedido"),
-    DECISIONS_BACKGROUND_DEFERRED("decisions.background_deferred", "Consultas experimentales no enviadas para cuidar la cuota"),
     // 1.85.0 (docs/APRENDIZAJE.md): learning and correcting interpretations. Counts only, never the texts.
     LEARNING_SAVED("learning.saved", "Correcciones de interpretación guardadas desde Aprendizaje"),
     LEARNING_APPLIED("learning.applied", "Pedidos resueltos por una corrección guardada"),

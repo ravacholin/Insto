@@ -166,7 +166,6 @@ private fun RoutingLabContent(agent: String) {
         }
       }
     }
-    ArchitectureLabSection()
     TextButton(onClick = {
       scope.launch {
       val cases = withContext(Dispatchers.IO) { RoutingLab.cases(LabStore.of(context).read().cases) }

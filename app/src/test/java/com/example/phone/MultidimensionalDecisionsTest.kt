@@ -5,7 +5,6 @@ import com.example.ai.AiModelConfig
 import com.example.ai.AiProfile
 import com.example.ai.AiRequestConfig
 import com.example.ai.DecisionsArchitecture
-import com.example.lab.DecisionsModelComparison
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -273,25 +272,5 @@ class MultidimensionalDecisionsTest {
     assertEquals(DecisionsArchitecture.CLASSIC, AiModelConfig.decode("""{"v":1,"profile":"auto","functions":{}}""").decisionsArchitecture)
     assertEquals(DecisionsArchitecture.CLASSIC,
       AiModelConfig.decode("""{"v":1,"profile":"auto","decisionsArchitecture":"quantum"}""").decisionsArchitecture)
-  }
-
-  // --- Lab: the same phrases for every variant, nothing of normal use moves
-
-  @Test fun theComparisonAsksEveryVariantTheSamePhrases() = runBlocking {
-    val asked = HashMap<String, MutableList<String>>()
-    val models = listOf("d1", "d2", "d2-md").map { name ->
-      DecisionsModelComparison.Model(name) { text ->
-        asked.getOrPut(name) { ArrayList() } += text
-        DecisionsModelComparison.Classified(SemanticDecision(ExternalChoices.AMBIGUOUS, .9, .9, .99, .99),
-          notes = if (name == "d2-md") listOf("referencia sin resolver") else emptyList())
-      }
-    }
-    val corpus = DecisionsModelComparison.CORPUS
-    val summaries = DecisionsModelComparison(models).run(corpus) { 0L }
-    assertEquals(3, summaries.size)
-    assertTrue(asked.values.all { it == corpus.map(DecisionsModelComparison.Case::text) })
-    assertEquals(corpus.size, summaries.last().policyChanges)
-    assertTrue(summaries.all { it.byGroup.values.sumOf { v -> v.second } == corpus.size })
-    assertTrue(DecisionsModelComparison.text(summaries).contains("Por grupo"))
   }
 }

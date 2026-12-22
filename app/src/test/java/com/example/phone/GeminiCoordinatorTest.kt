@@ -911,7 +911,7 @@ class GeminiCoordinatorTest {
       else FakeHttp.Reply(200, decisionsReply(ExternalChoices.GENERAL_QUERY))
     }
     var fallbackCalls = 0
-    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { 0L })
+    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, DecisionsModels.Availability { 0L })
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") },
       fallback = StructuredCommandExtractor { fallbackCalls++; error("No Groq expected") }, speculation = FallbackSpeculation.NEVER)
     val result = coordinator.interpret(InterpretationRequest("ayudame a estudiar geografía"), PhoneRoute.Instinct)
@@ -925,7 +925,7 @@ class GeminiCoordinatorTest {
 
   @Test fun unaRespuestaValidaDeDecision2EsUnSoloPedidoYLasRutasLocalesNoConsultan() = runBlocking {
     val http = FakeHttp { FakeHttp.Reply(200, decisionsReply(ExternalChoices.DELEGATED_TASK)) }
-    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { 0L })
+    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, DecisionsModels.Availability { 0L })
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") },
       speculation = FallbackSpeculation.NEVER)
     val delegated = coordinator.interpret(InterpretationRequest("fijate si me contestaron el correo de la inmobiliaria"), PhoneRoute.Instinct)
@@ -944,7 +944,7 @@ class GeminiCoordinatorTest {
       else exchange.awaitCancel()
     }
     var groq = 0
-    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { 0L })
+    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, DecisionsModels.Availability { 0L })
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") },
       fallback = StructuredCommandExtractor { groq++; listOf(PhoneCommand.Timer(600)) }, speculation = FallbackSpeculation.NEVER)
     val began = System.nanoTime()
