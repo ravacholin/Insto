@@ -263,7 +263,8 @@ class MainViewModel @JvmOverloads constructor(
     microphone = { floatingState.value.mode == FloatingMode.LISTENING || floatingState.value.mode == FloatingMode.RECORDING })
   /** What came last was a message, a call, Instinct or a shared text: no follow-up listening after it (1.40.0). */
   private var followUpExcluded = false
-  private val panelLocal = PanelLocalAnswers(floatingSession, floatingState, phoneParser, answerSpeech) {
+  private val panelLocal = PanelLocalAnswers(floatingSession, floatingState, phoneParser, answerSpeech,
+    installed = { name -> com.example.phone.installedAppNamed(application, name) }) {
     followUpExcluded = true
   }
   private val panelPhrases = PanelPhraseRequests(application, learnedPhrases, phoneParser, floatingSession, floatingState,

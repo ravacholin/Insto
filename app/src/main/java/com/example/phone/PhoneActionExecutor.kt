@@ -187,6 +187,12 @@ class PhoneActionExecutor(
   }
 }
 
+/** Whether an installed app is called exactly [name]. Reads every label: off the main thread. */
+internal fun installedAppNamed(context: Context, name: String): Boolean {
+  val wanted = PhoneCommandParser.normalize(name)
+  return runCatching { launcherApps(context) }.getOrDefault(emptyList()).any { PhoneCommandParser.normalize(it.label) == wanted }
+}
+
 @Suppress("DEPRECATION")
 internal fun launcherApps(context: Context): List<AppOption> {
   val packageManager = context.packageManager

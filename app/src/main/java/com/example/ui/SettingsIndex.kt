@@ -1,5 +1,8 @@
 package com.example.ui
 
+import com.example.phone.PhoneCommand
+import com.example.phone.PhoneRoute
+import com.example.phone.PlatformAction
 import java.text.Normalizer
 import java.util.Locale
 
@@ -172,6 +175,39 @@ object SettingsIndex {
     val hit = bestSection(subject)
     return Target(hit?.key, subject)
   }
+
+  /**
+   * Where [text] opens Insto's Ajustes given what the phone's parser read ([route]). «Abrí los ajustes del clima» also
+   * reads as an app with that name, or as the settings of an app «clima»: a guess, not a setting Android has. It gives
+   * way to a section of Insto only when the words clearly name it, are no setting of the system and [installed] finds
+   * no app called like that. Any other reading of the parser, and any doubt, stays Android's.
+   */
+  suspend fun voiceTarget(text: String, route: PhoneRoute, installed: suspend (String) -> Boolean): Target? {
+    val command = (route as? PhoneRoute.Local)?.command ?: return parseVoice(text)
+    val app = when {
+      command is PhoneCommand.OpenApp && command.packageName == null && settingsName.containsMatchIn(normalized(command.name)) -> command.name
+      command is PhoneCommand.Platform && command.action == PlatformAction.APP_SETTINGS -> command.argument
+      else -> null
+    } ?: return null
+    return parseVoice(text)?.takeIf { it.sectionKey != null && clearlyNames(it.query, it.sectionKey) && !installed(app) }
+  }
+
+  private val settingsName = Regex("^(?:los |la )?(?:ajustes|configuracion) del? ")
+
+  /** Every word of [subject] is in the title of [section] or of one of its settings, and some is not Android's too. */
+  private fun clearlyNames(subject: String, section: String): Boolean {
+    val words = normalized(subject).split(' ').filter { it.length >= 3 && it !in stopWords }
+    if (words.isEmpty() || words.all { it in systemWords }) return false
+    val titles = listOfNotNull(section(section)?.title) + settings.filter { it.section == section }.map { it.title }
+    return titles.any { title -> normalized(title).split(' ').let { own -> words.all { w -> own.any { it == w || it == w + "s" || w == it + "s" } } } }
+  }
+
+  /** What Android's own settings are about: Android keeps these words. */
+  private val systemWords = setOf("wifi", "bluetooth", "internet", "red", "redes", "datos", "moviles", "conectividad", "conexion", "conexiones",
+    "pantalla", "brillo", "bateria", "sonido", "sonidos", "volumen", "vibracion", "tono", "tonos", "notificacion", "notificaciones", "ubicacion",
+    "accesibilidad", "seguridad", "privacidad", "permisos", "almacenamiento", "memoria", "fecha", "hora", "idioma", "idiomas", "teclado",
+    "aplicacion", "aplicaciones", "app", "apps", "cuenta", "cuentas", "sistema", "telefono", "celular", "android", "nfc", "vpn", "modo", "avion",
+    "fondo", "camara", "microfono", "desarrollador", "actualizacion", "actualizaciones")
 
   /** The section [subject] names: by title or keyword, the best single section. */
   fun bestSection(subject: String): Section? {

@@ -1,5 +1,8 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **«Abrí los ajustes del clima» abre los ajustes del clima:** también «abrí los ajustes de lugares» y las demás
+  secciones de Insto, que terminaban en «No encontré una aplicación…». El wifi, el Bluetooth, la pantalla y el resto de
+  los ajustes de Android siguen como estaban, y una app instalada con ese nombre gana.
 - **«Si podés» ya no es una condición:** «si podés prendé la linterna», «cuando puedas apagá el wifi» o «che, si no es
   molestia, poné una alarma a las 7» se resuelven en el teléfono, sin Internet y sin IA, igual que la orden sin la
   cortesía. Una condición de verdad («si llueve…») sigue sin ejecutarse. Ver
