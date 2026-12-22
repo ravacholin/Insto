@@ -20,21 +20,16 @@ data class SemanticDecision(
   val safetyConfidence: Double,
   /** The highest probability among the other categories: a near tie never delivers externally unasked. */
   val runnerUp: Double = 0.0,
-  /** The multidimensional answers this decision was combined from ([MultidimensionalPolicy]); null for the classic one. */
-  val dimensions: DecisionDimensions? = null,
   /** The model that actually answered, when the client says it (not the configured one); null for tests and oracles. */
   val model: String? = null,
   /**
    * The best other categories and their probabilities, highest first (at most five), for a reconsideration
-   * ([SemanticRecoveryCoordinator]). Empty for tests and oracles; the multidimensional answer reads its intents.
+   * ([SemanticRecoveryCoordinator]). Empty for tests and oracles.
    */
   val alternatives: Map<String, Double> = emptyMap(),
 ) {
-  /** [alternatives], or the multidimensional intents other than the chosen one. */
-  fun candidates(): Map<String, Double> = alternatives.ifEmpty {
-    dimensions?.intent?.filterKeys { it != choice && it != DecisionsDimensions.OTHER }?.entries
-      ?.sortedByDescending { it.value }?.take(5)?.associate { it.key to it.value } ?: emptyMap()
-  }
+  /** The other categories a reconsideration may choose among. */
+  fun candidates(): Map<String, Double> = alternatives
 }
 
 

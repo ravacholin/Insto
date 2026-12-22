@@ -78,9 +78,8 @@ en `AiModelCatalog.RETIRED`, que dice qué modelo lo reemplaza y con qué nombre
 
 - **Configuraciones guardadas y respaldos:** `AiModelCatalog.sanitize` convierte Hydrogen en Helium, como principal y
   como respaldo. Pasa al leer cualquier configuración: la de Ajustes, la de un respaldo restaurado o la de una versión
-  anterior. Se conservan el perfil, el respaldo, si estaba activado, la arquitectura de Decisions y las elecciones de las demás
-  funciones. El nivel de razonamiento se conserva, porque Helium acepta todos los que aceptaba Hydrogen (bajo, medio,
-  alto y muy alto). La próxima vez que se guarda, la configuración ya dice `gemini-helium`.
+  anterior. Se conservan el perfil, el respaldo, si estaba activado y las elecciones de las demás funciones. El nivel de
+  razonamiento se conserva, porque Helium acepta todos los que aceptaba Hydrogen (bajo, medio, alto y muy alto). La próxima vez que se guarda, la configuración ya dice `gemini-helium`.
 - **Perfiles:** no cambian. Quien estaba en Automático sigue en Automático.
 - **Historial:** las estadísticas y diagnósticos que nombran `gemini-4-hydrogen` lo siguen mostrando como «Gemini 4
   Hydrogen» (`AiModelCatalog.label`). No se borra ni se reescribe nada.
@@ -287,11 +286,13 @@ disponibilidad (por las claves guardadas, sin consultar la red), la latencia med
 medían los clientes. Los de voz salen de `TranscriptionDiagnostics`. Ninguna llamada periódica, nada persistido, sin
 texto ni claves.
 
-## Arquitectura de Decisions
+## Cómo se pregunta a Decisions
 
-«Arquitectura de Decisions» (Clásica o Multidimensional experimental) es parte de `AiModelConfig`, se aplica por pedido
-y viaja en el respaldo; solo se guarda si no es la clásica. Ver
-[`DECISIONS-MULTIDIMENSIONAL.md`](DECISIONS-MULTIDIMENSIONAL.md).
+Una categoría y una pregunta de seguridad por pedido: la arquitectura clásica, única desde 1.91.0. La multidimensional
+(siete preguntas en el mismo pedido y una política en el teléfono) fue experimental y se retiró. El motivo es la prueba
+completa del 22/12/2026: en destino, clásica 295 de 300 y multidimensional 293 de 300; en tareas del agente, clásica
+50 de 50 y multidimensional 45 de 50. Una configuración o un respaldo que la nombra se lee igual: esa clave se ignora y
+se conserva lo demás.
 
 ## Pendiente
 

@@ -246,25 +246,6 @@ enum class AiProfile(val id: String, val label: String, val description: String)
 }
 
 /**
- * How Gemini Decisions is asked (docs/DECISIONS-MULTIDIMENSIONAL.md). [CLASSIC], the default, asks one category and
- * one «unconditional» question, as Insto always did. [MULTIDIMENSIONAL] (experimental) asks, in the same single HTTP
- * request, independent questions about the destination, the intent and the request's shape, and a deterministic policy
- * in Kotlin combines them ([com.example.phone.MultidimensionalPolicy]). Both answer the same contract downstream, so
- * the thresholds, the verification and the confirmations are the same for both.
- */
-enum class DecisionsArchitecture(val id: String, val label: String, val description: String) {
-  CLASSIC("classic", "Clásica",
-    "Una categoría y una pregunta de seguridad por pedido. Es la arquitectura probada."),
-  MULTIDIMENSIONAL("multidimensional", "Multidimensional experimental",
-    "En la misma consulta, preguntas independientes sobre destino, intención, prohibiciones, condiciones, pasos y " +
-      "contexto, combinadas en el teléfono. Experimental: comparala en el Laboratorio antes de usarla.");
-
-  companion object {
-    fun of(id: String?): DecisionsArchitecture? = entries.firstOrNull { it.id == id }
-  }
-}
-
-/**
  * What the person saved. [explicit]: false when nothing was saved yet and the profile was inferred from older
  * settings; the first change in the center makes it true.
  */
@@ -272,23 +253,14 @@ data class AiModelConfig(
   val profile: AiProfile = AiProfile.AUTO,
   val custom: Map<AiFunction, AiFunctionChoice> = emptyMap(),
   val explicit: Boolean = false,
-  /** How Decisions is asked; travels with the request ([AiRequestConfig]) like the models. */
-  val decisionsArchitecture: DecisionsArchitecture = DecisionsArchitecture.CLASSIC,
 ) {
   fun choice(function: AiFunction): AiFunctionChoice = AiModelCatalog.sanitize(function, custom[function])
-
-  /** The architecture changes alone: the profile and the manual choices stay as they are. */
-  fun withArchitecture(architecture: DecisionsArchitecture): AiModelConfig =
-    copy(decisionsArchitecture = architecture, explicit = true)
 
   fun withChoice(function: AiFunction, choice: AiFunctionChoice): AiModelConfig =
     copy(profile = AiProfile.CUSTOM, custom = custom + (function to AiModelCatalog.sanitize(function, choice)), explicit = true)
 
   /** The stored form: profile and the sanitized manual choices, by stable ids. */
-  fun encode(): String = JSONObject().put("v", 1).put("profile", profile.id).apply {
-    // Written only when it is not the default, so a configuration that never chose it reads exactly as before.
-    if (decisionsArchitecture != DecisionsArchitecture.CLASSIC) put("decisionsArchitecture", decisionsArchitecture.id)
-  }.put("functions", JSONObject().apply {
+  fun encode(): String = JSONObject().put("v", 1).put("profile", profile.id).put("functions", JSONObject().apply {
     custom.keys.sortedBy { it.ordinal }.forEach { function ->
       val c = choice(function)
       put(function.id, JSONObject().put("primary", c.primary).put("fallbackEnabled", c.fallbackEnabled).apply {
@@ -304,7 +276,8 @@ data class AiModelConfig(
       runCatching { AiProfile.of(JSONObject(text).getString("profile")) != null }.getOrDefault(false)
 
     /**
-     * Reads [text]; damaged or unknown parts read as the recommended configuration, never as an error. [legacyCustom]
+     * Reads [text]; damaged or unknown parts read as the recommended configuration, never as an error. Keys of older
+     * versions («decisionsArchitecture», until 1.90.0) are ignored. [legacyCustom]
      * is the profile of an installation that never saved one: Personalizado when it had chosen a recognizer or a
      * Whisper model by hand (so an update changes nothing), Automático otherwise.
      */
@@ -321,9 +294,7 @@ data class AiModelConfig(
             AiReasoning.of(o.optString("reasoning").takeIf { it.isNotEmpty() }))))
         }
       }
-      return AiModelConfig(AiProfile.of(json.optString("profile")) ?: AiProfile.AUTO, custom, explicit = true,
-        // Missing (every configuration before it existed) or unknown: the classic architecture.
-        decisionsArchitecture = DecisionsArchitecture.of(json.optString("decisionsArchitecture")) ?: DecisionsArchitecture.CLASSIC)
+      return AiModelConfig(AiProfile.of(json.optString("profile")) ?: AiProfile.AUTO, custom, explicit = true)
     }
   }
 }

@@ -20,10 +20,6 @@ internal data class DecisionsAnswer(
   /** HTTP requests sent for this answer: 1, or 2 only after Google rejected the primary model. */
   val requests: Int,
   val millis: Long,
-  /** How Decisions was asked. */
-  val architecture: com.example.ai.DecisionsArchitecture = com.example.ai.DecisionsArchitecture.CLASSIC,
-  /** The deterministic policy's reasons, when it changed a multidimensional answer ([MultidimensionalPolicy]). */
-  val notes: List<String> = emptyList(),
 )
 
 /**
@@ -55,20 +51,7 @@ class GeminiDecisionsClient internal constructor(
   /** [classify] plus the model that answered, for the connection test and the health probe. */
   internal suspend fun classifyDetailed(text: String): DecisionsAnswer {
     if (text.isBlank() || text.length > 16000) throw DecisionException("El pedido está vacío o es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
-    // The architecture of the request's configuration, read once like its models (com.example.ai.AiRequestConfig).
-    val architecture = com.example.ai.AiModelCenter.requestConfig().decisionsArchitecture
-    return GeminiDiagnostics.measure("ai.gemini") {
-      when (architecture) {
-        com.example.ai.DecisionsArchitecture.CLASSIC -> ask({ buildRequest(text, it) }) { parseResponse(it, choices.keys) to emptyList() }
-        com.example.ai.DecisionsArchitecture.MULTIDIMENSIONAL -> {
-          // A JSON input carries a source context or a draft (InterpretationRequest.modelInput): references may resolve.
-          val contextual = text.trimStart().startsWith("{")
-          ask({ DecisionsDimensions.buildRequest(text, it) }) { response ->
-            MultidimensionalPolicy.combine(DecisionsDimensions.parse(response), contextual).let { it.decision to it.notes }
-          }
-        }
-      }.copy(architecture = architecture)
-    }
+    return GeminiDiagnostics.measure("ai.gemini") { ask({ buildRequest(text, it) }) { parseResponse(it, choices.keys) } }
   }
 
   /**
@@ -78,10 +61,9 @@ class GeminiDecisionsClient internal constructor(
    * model on the same endpoint and key would only repeat it. A valid answer is never asked again, whatever its
    * confidence: the thresholds decide what to do with it.
    */
-  private suspend fun ask(request: (String) -> JSONObject, parse: (JSONObject) -> Pair<SemanticDecision, List<String>>): DecisionsAnswer =
+  private suspend fun ask(request: (String) -> JSONObject, parse: (JSONObject) -> SemanticDecision): DecisionsAnswer =
     send(request, parse).let { sent ->
-      DecisionsAnswer(sent.value.first, sent.model, sent.configured, sent.requested, sent.fallback, sent.requests, sent.millis,
-        notes = sent.value.second)
+      DecisionsAnswer(sent.value, sent.model, sent.configured, sent.requested, sent.fallback, sent.requests, sent.millis)
     }
 
   /**
@@ -174,8 +156,8 @@ class GeminiDecisionsClient internal constructor(
         .put("criteria", JSONObject(criteria)))
       .put("unconditional", JSONObject().put("type", "noul")
         .put("instructions", "¿El pedido identifica un solo acceso directo de forma explícita e incondicional?"))) }
-    // A shortcut is always the classic contract: one choice among its candidates and one «unconditional» question.
-    val decision = ask(request) { parseResponse(it, criteria.keys) to emptyList() }.decision
+    // The contract of the classification: one choice among its candidates and one «unconditional» question.
+    val decision = ask(request) { parseResponse(it, criteria.keys) }.decision
     // The same bar for both models: a shortcut opens without asking, so only an affirmative, near-certain choice.
     return options[decision.choice]?.takeIf {
       DecisionsPolicy().hasAffirmativeSafety(decision) && minOf(decision.confidence, decision.probability) >= SHORTCUT_THRESHOLD

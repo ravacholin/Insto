@@ -93,14 +93,6 @@ class HybridInterpretationTest {
     }
   }
 
-  @Test fun laClasificacionMultidimensionalSigueSinRelajarCondiciones() {
-    // The classification's own dimensions still turn a conditioned phone action into «unsupported».
-    val dimensions = DecisionDimensions(mapOf(DecisionsDimensions.INSTO to .97, DecisionsDimensions.CHATGPT to .03),
-      mapOf("torch_on" to .98, DecisionsDimensions.OTHER to .02), request = .9, prohibition = .01, condition = .93,
-      compound = .02, needsContext = .01)
-    assertEquals(ExternalChoices.UNSUPPORTED, MultidimensionalPolicy.combine(dimensions, contextual = false).decision.choice)
-  }
-
   @Test fun unClasificadorSinPreguntasEspecializadasDejaElRechazo() = runTest {
     // Test doubles and older clients only classify: the refusal stands and the circuit is not touched.
     val text = "si tenés ganas, prendé la linterna"

@@ -165,6 +165,19 @@ class ConfigurationBackupManagerTest {
     assertEquals(com.example.ai.AiProfile.AUTO, com.example.ai.AiModelConfig.decode(b.assistant.stored["ai_models"] as String).profile)
   }
 
+  @Test fun aBackupWithTheMultidimensionalArchitectureRestoresTheRest() = runBlocking {
+    val a = configured().apply {
+      assistant.stored["ai_models"] = """{"v":1,"profile":"fast","decisionsArchitecture":"multidimensional","functions":{}}"""
+    }
+    val b = Phone()
+    val plan = open(b, a.manager.export(BackupCategory.entries.toSet(), password))
+    assertEquals(emptyMap<String, String>(), plan.unavailable)
+    assertTrue(b.manager.restore(plan, all(), RestoreOptions()).success)
+    assertEquals(a.assistant.stored, b.assistant.stored)
+    assertEquals(com.example.ai.AiModelConfig(com.example.ai.AiProfile.FAST, explicit = true),
+      com.example.ai.AiModelConfig.decode(b.assistant.stored["ai_models"] as String))
+  }
+
   @Test fun exportWithoutKeysNeverRestoresOrDeletesCredentials() = runBlocking {
     val a = configured()
     val file = a.manager.export(BackupCategory.entries.toSet() - BackupCategory.CREDENTIALS, password)
