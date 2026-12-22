@@ -108,6 +108,30 @@ class AiModelCenterTest {
     assertEquals(AiReasoning.LOW, AiModelPlanner.plan(AiFunction.VERIFICATION, fast).steps.first().reasoning)
   }
 
+  @Test fun elPerfilInteligenteGuardadoSeLeeComoAutomaticoYConservaLoDemas() {
+    val saved = AiModelConfig().withChoice(AiFunction.CONTEXT,
+      AiFunctionChoice("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", true, AiReasoning.LOW))
+    val smart = org.json.JSONObject(saved.encode()).put("profile", "smart").toString()
+    assertTrue(AiModelConfig.valid(smart))
+    assertEquals(saved.copy(profile = AiProfile.AUTO), AiModelConfig.decode(smart))
+    assertEquals("auto", org.json.JSONObject(AiModelConfig.decode(smart).encode()).getString("profile"))
+    // Una reconsideración por pedido en Automático y Personalizado; ninguna en Rápido y Solo local.
+    assertEquals(mapOf(AiProfile.AUTO to 1, AiProfile.FAST to 0, AiProfile.LOCAL_ONLY to 0, AiProfile.CUSTOM to 1),
+      AiProfile.entries.associateWith { it.semanticBudget })
+  }
+
+  @Test fun laArquitecturaMultidimensionalGuardadaSeIgnoraYConservaLoDemas() {
+    val saved = AiModelConfig().withChoice(AiFunction.CONTEXT,
+      AiFunctionChoice("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", true, AiReasoning.LOW))
+    for (profile in listOf(AiProfile.CUSTOM, AiProfile.FAST)) {
+      val config = saved.copy(profile = profile)
+      val old = org.json.JSONObject(config.encode()).put("decisionsArchitecture", "multidimensional").toString()
+      assertTrue(AiModelConfig.valid(old))
+      assertEquals(config, AiModelConfig.decode(old))
+      assertEquals(config.encode(), AiModelConfig.decode(old).encode())
+    }
+  }
+
   @Test fun storedFormRoundTripsAndDamageReadsAsRecommended() {
     val config = AiModelConfig().withChoice(AiFunction.CONTEXT,
       AiFunctionChoice("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", true, AiReasoning.LOW))

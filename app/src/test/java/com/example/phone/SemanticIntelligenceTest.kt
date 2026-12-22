@@ -1,18 +1,13 @@
 package com.example.phone
 
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 
 /** Etapa 2 (docs/INTERPRETACION-HIBRIDA.md): entidades, reconsideración semántica y contexto operativo. */
 class SemanticIntelligenceTest {
-  @Before fun setUp() = ReconciliationLog.clear()
-  @After fun tearDown() = ReconciliationLog.clear()
-
   private val apps = listOf(
     SemanticEntityResolver.Candidate("com.whatsapp", "WhatsApp"),
     SemanticEntityResolver.Candidate("com.whatsapp.w4b", "WhatsApp Business"),
@@ -32,7 +27,7 @@ class SemanticIntelligenceTest {
 
   @Test fun unaCoincidenciaExactaOUnAliasConfirmadoNoConsultaANadie() = runTest {
     for ((query, id) in listOf("spotify" to "com.spotify.music", "la billetera" to "com.mercadopago.wallet")) {
-      val result = SemanticEntityResolver.resolve(SemanticEntityResolver.Kind.APP, query, apps, .95, { _, _ -> error("No model") })
+      val result = SemanticEntityResolver.resolve(query, apps, .95, { _, _ -> error("No model") })
       assertEquals(SemanticEntityResolver.Resolution.Selected(apps.first { it.id == id }, 1.0, semantic = false), result)
     }
   }
@@ -46,14 +41,14 @@ class SemanticIntelligenceTest {
   @Test fun decisionsSoloEligeEntreOpcionesNumeradasYNuncaVeLosIdentificadores() = runTest {
     var input = ""
     var sent: DecisionQuestionSet? = null
-    val result = SemanticEntityResolver.resolve(SemanticEntityResolver.Kind.APP, "guasap", apps, .95, { set, text ->
+    val result = SemanticEntityResolver.resolve("guasap", apps, .95, { set, text ->
       sent = set; input = text; answer(set, "opcion_1")
     })
     assertEquals("com.whatsapp", (result as SemanticEntityResolver.Resolution.Selected).candidate.id)
     assertTrue(result.semantic)
     val body = sent!!.request(input).toString()
     apps.forEach { assertTrue(it.id !in body) }
-    assertEquals(SemanticEntityResolver.VERSION, sent!!.version)
+    assertEquals("entity-app" to SemanticEntityResolver.VERSION, sent!!.id to sent!!.version)
     // A forged identifier is not one of the criteria: the strict contract rejects the whole answer.
     val forged = org.json.JSONObject().put("answers", org.json.JSONObject()
       .put("action", org.json.JSONObject().put("type", "choice").put("choice", "com.whatsapp").put("confidence", .99)
@@ -63,12 +58,12 @@ class SemanticIntelligenceTest {
   }
 
   @Test fun sinCertezaOSinCoincidenciaNoSeEligeNada() = runTest {
-    val unsure = SemanticEntityResolver.resolve(SemanticEntityResolver.Kind.APP, "guasap", apps, .95, { set, _ -> answer(set, "opcion_1", p = .7) })
+    val unsure = SemanticEntityResolver.resolve("guasap", apps, .95, { set, _ -> answer(set, "opcion_1", p = .7) })
     assertTrue(unsure !is SemanticEntityResolver.Resolution.Selected)
-    val none = SemanticEntityResolver.resolve(SemanticEntityResolver.Kind.APP, "guasap", apps, .95, { set, _ -> answer(set, SemanticEntityResolver.NONE) })
+    val none = SemanticEntityResolver.resolve("guasap", apps, .95, { set, _ -> answer(set, SemanticEntityResolver.NONE) })
     assertTrue(none !is SemanticEntityResolver.Resolution.Selected)
     assertEquals(SemanticEntityResolver.Resolution.NoMatch,
-      SemanticEntityResolver.resolve(SemanticEntityResolver.Kind.APP, "qqqqqq", apps, .95, { _, _ -> error("No model") }))
+      SemanticEntityResolver.resolve("qqqqqq", apps, .95, { _, _ -> error("No model") }))
   }
 
   private fun router(classify: suspend (String) -> SemanticDecision, ask: suspend (DecisionQuestionSet, String) -> DecisionAnswers) =

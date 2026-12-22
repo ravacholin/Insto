@@ -11,11 +11,6 @@ class GeminiCoordinatorTest {
   private fun coordinator(choice: String, extractor: StructuredCommandExtractor = StructuredCommandExtractor { error("No extraction expected") }) =
     GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { decision(choice) }), extractor)
 
-  private object NoSpeculation : SpeculationGate {
-    override fun allow(op: SpeculativeOp) = false
-    override fun report(op: SpeculativeOp, sample: SpeculationSample) = Unit
-  }
-
   private class SharedProvider(
     private val verification: VerificationResult,
     private val extraction: suspend () -> List<PhoneCommand>,
@@ -36,38 +31,32 @@ class GeminiCoordinatorTest {
     }
   }
 
-  @Test fun elRespaldoSeSuperponeConDecisionsYConservaLaRevision() = runTest {
+  @Test fun siDecisionsFallaElRespaldoCorreDespuesYConservaLaRevision() = runTest {
     val command = PhoneCommand.Timer(600)
     val c = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier {
       delay(3_000)
       throw DecisionException("Sin acceso", GeminiFailureKind.AUTH)
     }), StructuredCommandExtractor { error("Extracción primaria inesperada") },
-      fallback = StructuredCommandExtractor { delay(5_000); listOf(command) }, speculation = FallbackSpeculation.ALWAYS)
+      fallback = StructuredCommandExtractor { delay(5_000); listOf(command) })
     val result = c.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct)
-    assertEquals(5_000L, currentTime)
+    assertEquals(8_000L, currentTime)
     assertEquals(listOf(command), (result as InterpretationResult.Plan).commands)
     assertTrue(result.fallback)
   }
 
-  @Test fun decisionsConservaPrecedenciaYCancelaElRespaldo() = runTest {
-    var started = false
-    var cancelled = false
+  @Test fun decisionsConservaPrecedenciaSinPreguntarleAlRespaldo() = runTest {
     val c = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier {
       delay(500)
       decision("torch_on")
     }), StructuredCommandExtractor { error("Extracción primaria inesperada") },
-      fallback = StructuredCommandExtractor {
-        started = true
-        try { awaitCancellation() } finally { cancelled = true }
-      }, speculation = FallbackSpeculation.ALWAYS)
+      fallback = StructuredCommandExtractor { error("Respaldo inesperado") })
     assertEquals(InterpretationResult.Direct(PhoneCommand.Torch(true)),
       c.interpret(InterpretationRequest("iluminá acá"), PhoneRoute.Instinct))
-    assertTrue(started && cancelled)
     assertEquals(500L, currentTime)
   }
 
-  @Test fun unRespaldoYaListoNoSalteaLaVerificacionNiLaSeguridad() = runTest {
-    for (speculation in FallbackSpeculation.entries) for (safety in listOf(.99, .3)) {
+  @Test fun tenerUnRespaldoNoSalteaLaVerificacionNiLaSeguridad() = runTest {
+    for (safety in listOf(.99, .3)) {
       var extracted = false
       var verified = false
       val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier {
@@ -75,10 +64,10 @@ class GeminiCoordinatorTest {
         SemanticDecision("torch_on", .89, .89, safety, .99)
       }), StructuredCommandExtractor { error("Extracción primaria inesperada") },
         verifier = IntentVerifier { _, _ -> verified = true; VerificationResult.Denied },
-        fallback = StructuredCommandExtractor { extracted = true; listOf(PhoneCommand.Torch(true)) }, speculation = speculation)
+        fallback = StructuredCommandExtractor { extracted = true; listOf(PhoneCommand.Torch(true)) })
       val result = coordinator.interpret(InterpretationRequest("iluminá acá"), PhoneRoute.Instinct)
-      // Only the speculative policy asks Groq before knowing it is needed; none skips verification or safety.
-      assertEquals(speculation == FallbackSpeculation.ALWAYS, extracted)
+      // The fallback is not asked ahead of need, and a denial or a doubtful safety never reaches it.
+      assertFalse(extracted)
       assertEquals(safety == .99, verified)
       assertTrue(result is InterpretationResult.Rejected)
     }
@@ -94,7 +83,7 @@ class GeminiCoordinatorTest {
     assertEquals(500L, currentTime)
   }
 
-  @Test fun trasUnaFallaDeDecisionsElRespaldoVuelveASuperponerse() = runTest {
+  @Test fun trasUnaFallaDeDecisionsElRespaldoSigueEsperandoSuTurno() = runTest {
     var calls = 0
     val breaker = DecisionsCircuitBreaker(clock = { currentTime })
     val c = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier {
@@ -103,15 +92,13 @@ class GeminiCoordinatorTest {
       throw DecisionException("Problema temporal", GeminiFailureKind.SERVER)
     }), StructuredCommandExtractor { error("Extracción primaria inesperada") },
       fallback = StructuredCommandExtractor { delay(1_000); listOf(PhoneCommand.Timer(600)) }, breaker = breaker)
-    // Healthy circuit: Groq starts after Decisions fails (3 s + 1 s).
-    var start = currentTime
-    c.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct)
-    assertEquals(4_000L, currentTime - start)
-    // Degraded circuit: Groq overlaps with Decisions again; the answer waits only for Decisions (3 s).
-    start = currentTime
-    val result = c.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct)
-    assertEquals(3_000L, currentTime - start)
-    assertEquals(listOf(PhoneCommand.Timer(600)), (result as InterpretationResult.Plan).commands)
+    // Groq starts after Decisions fails (3 s + 1 s), also with a degraded circuit: one provider at a time.
+    repeat(2) {
+      val start = currentTime
+      val result = c.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct)
+      assertEquals(4_000L, currentTime - start)
+      assertEquals(listOf(PhoneCommand.Timer(600)), (result as InterpretationResult.Plan).commands)
+    }
     assertEquals(2, calls)
   }
 
@@ -486,10 +473,11 @@ class GeminiCoordinatorTest {
     val failure = InterpretationResult.Failure(GeminiFailureKind.NETWORK, "sin red")
     for (seconds in listOf(600, 300)) {
       var calls = 0
-      val coordinator = GeminiCoordinator(verifying("timer"), StructuredCommandExtractor { error("No extraction") },
+      val coordinator = GeminiCoordinator(verifying("timer"), StructuredCommandExtractor {
+          throw DecisionException("caído", GeminiFailureKind.SERVER)
+        },
         IntentVerifier { _, _ -> VerificationResult.Failed(failure) },
-        fallback = StructuredCommandExtractor { calls++; listOf(PhoneCommand.Timer(seconds)) },
-        speculation = FallbackSpeculation.NEVER, speculationGate = NoSpeculation)
+        fallback = StructuredCommandExtractor { calls++; listOf(PhoneCommand.Timer(seconds)) })
       val result = coordinator.interpret(request, PhoneRoute.Instinct)
       if (seconds == 600) assertEquals(listOf(PhoneCommand.Timer(600)), (result as InterpretationResult.Plan).commands)
       else assertTrue(result is InterpretationResult.Rejected)
@@ -513,7 +501,7 @@ class GeminiCoordinatorTest {
       })
       val began = currentTime
       val result = GeminiCoordinator(router, StructuredCommandExtractor { listOf(PhoneCommand.Timer(600)) },
-        shared, shared, speculation = FallbackSpeculation.ALWAYS).interpret(request, PhoneRoute.Instinct)
+        shared, shared).interpret(request, PhoneRoute.Instinct)
       assertTrue(result is InterpretationResult.Plan)
       assertEquals(if (canClassify) 0 else 1, shared.extractions)
       assertEquals(if (canClassify) 1 else 0, shared.verifications)
@@ -532,7 +520,7 @@ class GeminiCoordinatorTest {
         val coordinator = GeminiCoordinator(verifying("timer"), StructuredCommandExtractor {
           geminiCalls++
           listOf(PhoneCommand.Timer(seconds))
-        }, groq, groq, speculation = FallbackSpeculation.ALWAYS)
+        }, groq, groq)
         val result = coordinator.interpret(request, PhoneRoute.Instinct)
         if (seconds == 600) assertEquals(listOf(PhoneCommand.Timer(600)), (result as InterpretationResult.Plan).commands)
         else assertTrue(result is InterpretationResult.Rejected)
@@ -623,7 +611,7 @@ class GeminiCoordinatorTest {
     val quota = InterpretationResult.Failure(GeminiFailureKind.QUOTA, "cuota agotada", HealthCode.QUOTA.name)
     val shared = SharedProvider(VerificationResult.Failed(quota)) { error("A shared quota must not trigger another call") }
     val coordinator = GeminiCoordinator(verifying("vibrate_on"), StructuredCommandExtractor { error("No extraction") },
-      shared, shared, speculation = FallbackSpeculation.ALWAYS)
+      shared, shared)
     assertEquals(quota, coordinator.interpret(InterpretationRequest("dejalo solo con vibraciones"), PhoneRoute.Instinct))
     assertEquals(0, shared.extractions)
   }
@@ -793,23 +781,37 @@ class GeminiCoordinatorTest {
 
   @Test fun anEarlyTimeoutDoesNotRepeatTheSameExtraction() = runTest {
     val request = InterpretationRequest("avisame en unos diez minutos")
-    val expected = listOf(PhoneCommand.Timer(600))
-    for (speculate in listOf(true, false)) {
-      val gate = object : SpeculationGate {
-        override fun allow(op: SpeculativeOp) = speculate
-        override fun report(op: SpeculativeOp, sample: SpeculationSample) = Unit
-      }
+    for (fails in listOf(true, false)) {
       var calls = 0
       val coordinator = GeminiCoordinator(verifying("timer"), StructuredCommandExtractor {
         calls++
-        if (speculate && calls == 1) throw DecisionException("plazo anticipado", GeminiFailureKind.TIMEOUT)
-        expected
-      }, IntentVerifier { _, _ -> delay(100); VerificationResult.Confirmed }, speculationGate = gate)
+        if (fails) throw DecisionException("plazo anticipado", GeminiFailureKind.TIMEOUT)
+        listOf(PhoneCommand.Timer(600))
+      }, IntentVerifier { _, _ -> delay(100); VerificationResult.Confirmed })
       val interpreted = coordinator.interpret(request, PhoneRoute.Instinct)
-      if (speculate) assertEquals(GeminiFailureKind.TIMEOUT, (interpreted as InterpretationResult.Failure).kind)
-      else assertEquals(expected, (interpreted as InterpretationResult.Plan).commands)
+      if (fails) assertEquals(GeminiFailureKind.TIMEOUT, (interpreted as InterpretationResult.Failure).kind)
+      else assertEquals(listOf(PhoneCommand.Timer(600)), (interpreted as InterpretationResult.Plan).commands)
       assertEquals(1, calls)
     }
+  }
+
+  @Test fun laExtraccionEnParaleloSoloCorreConSusTresCondiciones() = runTest {
+    // Cuándo empieza la extracción respecto de una confirmación de Groq que tarda 1 s.
+    suspend fun startOf(text: String, health: DecisionsCircuitBreaker, verifier: IntentVerifier?): Long? {
+      val began = currentTime
+      var started: Long? = null
+      GeminiCoordinator(verifying("timer"), StructuredCommandExtractor { started = currentTime - began; listOf(PhoneCommand.Timer(600)) },
+        verifier, extractionHealth = health).interpret(InterpretationRequest(text), PhoneRoute.Instinct)
+      return started
+    }
+    val groq = IntentVerifier { _, _ -> delay(1_000); VerificationResult.Confirmed }
+    fun healthy() = DecisionsCircuitBreaker(clock = { currentTime })
+    assertEquals("junto con la verificación", 0L, startOf("avisame en unos diez minutos", healthy(), groq))
+    assertNull("sin verificador no se extrae", startOf("avisame en unos diez minutos", healthy(), null))
+    assertNull("parámetros leídos en el teléfono", startOf("Estoy cocinando. Poné un temporizador de 10 minutos", healthy(), groq))
+    val failing = healthy().apply { repeat(3) { record(GeminiFailureKind.SERVER) } }
+    assertTrue(failing.openRecently())
+    assertEquals("extracción con fallas recientes: espera a Groq", 1_000L, startOf("avisame en unos diez minutos", failing, groq))
   }
 
   @Test fun modelQuotaIsSharedAcrossInstancesAndIsolatedByModelCredentialAndProvider() {
@@ -911,9 +913,9 @@ class GeminiCoordinatorTest {
       else FakeHttp.Reply(200, decisionsReply(ExternalChoices.GENERAL_QUERY))
     }
     var fallbackCalls = 0
-    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { 0L })
+    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, DecisionsModels.Availability { 0L })
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") },
-      fallback = StructuredCommandExtractor { fallbackCalls++; error("No Groq expected") }, speculation = FallbackSpeculation.NEVER)
+      fallback = StructuredCommandExtractor { fallbackCalls++; error("No Groq expected") })
     val result = coordinator.interpret(InterpretationRequest("ayudame a estudiar geografía"), PhoneRoute.Instinct)
     assertEquals(Destination.CHATGPT, (result as InterpretationResult.External).destination)
     // The deliberately automatic policy: a destination Decisions chose is delivered without another confirmation.
@@ -925,9 +927,8 @@ class GeminiCoordinatorTest {
 
   @Test fun unaRespuestaValidaDeDecision2EsUnSoloPedidoYLasRutasLocalesNoConsultan() = runBlocking {
     val http = FakeHttp { FakeHttp.Reply(200, decisionsReply(ExternalChoices.DELEGATED_TASK)) }
-    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { 0L })
-    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") },
-      speculation = FallbackSpeculation.NEVER)
+    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, DecisionsModels.Availability { 0L })
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") })
     val delegated = coordinator.interpret(InterpretationRequest("fijate si me contestaron el correo de la inmobiliaria"), PhoneRoute.Instinct)
     assertEquals(Destination.DOT, (delegated as InterpretationResult.External).destination)
     assertEquals(1, http.exchanges.size)
@@ -944,9 +945,9 @@ class GeminiCoordinatorTest {
       else exchange.awaitCancel()
     }
     var groq = 0
-    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { 0L })
+    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, DecisionsModels.Availability { 0L })
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") },
-      fallback = StructuredCommandExtractor { groq++; listOf(PhoneCommand.Timer(600)) }, speculation = FallbackSpeculation.NEVER)
+      fallback = StructuredCommandExtractor { groq++; listOf(PhoneCommand.Timer(600)) })
     val began = System.nanoTime()
     val result = coordinator.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct)
     val elapsed = (System.nanoTime() - began) / 1_000_000

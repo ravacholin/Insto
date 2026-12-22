@@ -137,7 +137,6 @@ object AndroidBackup {
           override fun write(book: com.example.phone.NotesBook) = store.replace(book)
         }),
         ContactMemorySection(com.example.phone.AndroidContactMemoryAccess(app)),
-        ActivatedRulesSection(com.example.phone.ActivatedRules.store(app)),
         CustomVocabularySection(com.example.speech.CustomVocabularyStore.of(app)),
       ),
       appVersionName = info?.versionName ?: "",

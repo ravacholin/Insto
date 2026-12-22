@@ -1,3 +1,20 @@
+# Insto 1.91.0
+
+Versión Android 122.
+
+- **Limpieza de la parte que interpreta tus pedidos.** Se van experimentos que ya habían dado su respuesta y código sin
+  uso. Los pedidos se entienden igual que antes, salvo los del punto siguiente.
+- **Cuatro familias de pedidos se resuelven siempre en el teléfono, sin consultar a la IA:** «seguí contando el tiempo»,
+  «dejá de contar el tiempo», «pará lo que estoy escuchando» y «prepará una foto con la cámara». Antes había que
+  activarlas desde «Reglas en prueba».
+- **Perfil Inteligente:** se retira. Si lo tenías elegido, queda Automático con el resto de tu configuración.
+- **Ya no están** el modo sombra, las comparaciones de modelos y de arquitecturas, «Reglas en prueba» ni «Operaciones
+  anticipadas» del Centro de salud. El resumen de llamadas a la IA queda en «Llamadas a la IA».
+- **«Arquitectura de Decisions»:** queda solo la clásica y se va el selector. En la prueba completa del 22/12/2026 acertó el
+  destino en 295 de 300 pedidos, contra 293 de la multidimensional, y en 50 de 50 tareas del agente, contra 45 de 50.
+- **Se conservan** los casos del Laboratorio, el Laboratorio de enrutamiento, «Lo que resolvió la IA» y las frases y
+  correcciones que enseñaste. Los respaldos anteriores se restauran igual.
+
 # Insto 1.90.0
 
 Versión Android 121.
@@ -141,7 +158,7 @@ Versión Android 117. Incluye también lo de «Sin versión todavía», más aba
   la arquitectura multidimensional sin demorar ni cambiar lo que hace Insto, dentro de límites diarios y por unos días.
   Las diferencias se revisan en el teléfono, y el informe se copia, se comparte o se exporta en JSON o CSV sin textos
   por defecto. Los umbrales solo se recomiendan, con datos suficientes. Ver
-  [`docs/DECISIONS-MULTIDIMENSIONAL.md`](../DECISIONS-MULTIDIMENSIONAL.md#modo-sombra).
+  `docs/DECISIONS-MULTIDIMENSIONAL.md` (retirado en 1.91.0).
 - **Decisions más liviano (PR 3):** cuando Decisions ya eligió la categoría, la extracción de Gemini pide solo el
   esquema de ese comando con un presupuesto de salida menor y rechaza una propuesta de otro tipo. Si el parser local
   puede leer los datos de una oración del pedido, no se hace la llamada generativa. La verificación de Groq aparece
@@ -152,7 +169,7 @@ Versión Android 117. Incluye también lo de «Sin versión todavía», más aba
   independientes (destino, intención, pedido, prohibición, condición, compuesto, contexto) y una política determinista
   que solo puede volver la decisión más cuidadosa. Se cambia sin reiniciar. El Laboratorio compara Decision 1 clásica,
   Decision 2 clásica y Decision 2 multidimensional sin ejecutar nada. Ver
-  [`docs/DECISIONS-MULTIDIMENSIONAL.md`](../DECISIONS-MULTIDIMENSIONAL.md).
+  `docs/DECISIONS-MULTIDIMENSIONAL.md` (retirado en 1.91.0).
 - **Gemini Decision 2, robustez (PR 1):** cada pedido conserva sus modelos aunque cambies Ajustes mientras se
   interpreta; Solo local sigue cortando en el acto. Un rechazo de seguridad del proveedor (Decisions, Gemini o Groq)
   ya no se reintenta con otro proveedor: se muestra como tal. «Probar conexión», «Probar IA» y «Probar» en Modelos de

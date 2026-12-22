@@ -1052,25 +1052,20 @@ Ante la duda, Insto pregunta o consulta a la IA. Nunca ejecuta una lectura forza
 
 Lo que la persona enseñó a propósito para esas palabras se consulta antes y sigue ganando. Casos en `EverydayRequestsTest`.
 
-## Reglas en prueba
+## Reglas locales
 
-Familias cerradas de pedidos que el catálogo todavía no entiende y que hoy resuelve la IA. Están en `LocalRules.registry`, cada una con un identificador estable y un estado:
-
-- **`SHADOW` (en prueba).** No ejecuta nada ni agrega llamadas: el pedido sigue yendo a la IA como hoy. En paralelo, fuera del hilo principal, se calcula lo que la regla propondría y se compara con lo que terminó haciendo la IA (`ShadowComparison`, sobre comandos normalizados con `PhoneCommandCodec`: sin paquetes ni mayúsculas de apps, porcentajes y duraciones en segundos). Cada comparación cuenta como **coincide** (misma acción y mismos parámetros, y se ejecutó bien), **difiere** (la IA ejecutó otra cosa, aclaró, mandó a Instinct o rechazó) o **sin veredicto** (la persona canceló, falló la red o no hubo ejecución). Con «Guardar lo que resolvió la IA» encendido se guardan además los textos de las últimas 5 diferencias de cada regla; si no, solo los números.
-- **`ACTIVE`.** Se comporta como cualquier regla local: resuelve el pedido en el teléfono, después del catálogo y antes de las frases aprendidas, con `RequestSafetyPolicy` antes y `SemanticCommandGuard` después.
+Familias cerradas de pedidos que el catálogo no entiende. Están en `LocalRules.registry`, cada una con un identificador estable. Resuelven siempre en el teléfono, después del catálogo y antes de las frases aprendidas, con `RequestSafetyPolicy` antes y `SemanticCommandGuard` después. Hasta 1.90.0 estaban en prueba y había que activarlas; un respaldo con «Reglas activadas» se restaura igual y esa parte se ignora.
 
 Una regla es un conjunto cerrado de formas verbales (voseo, tuteo, infinitivo y el subjuntivo de «quiero que…») seguido de un conjunto cerrado de finales, anclado en los dos extremos. Antes se quitan las muletillas («che», «dale», «a ver», «porfa», «por favor») y las fórmulas «¿podés…?» y «quiero que…». No hay expresiones abiertas. Si una forma coincide con dos reglas de acciones distintas, ninguna propone nada. Las negaciones, condiciones, preguntas, hipótesis y citas las rechaza `RequestSafetyPolicy` antes; el mismo verbo con otro objeto («seguí contando el cuento», «pará lo que estoy haciendo», «prepará algo de comer») no coincide.
 
-| Regla | Estado | Familia | Acción |
-| --- | --- | --- | --- |
-| `stopwatch.keep_counting` | `SHADOW` | «seguí / continuá contando el tiempo», «… con el conteo del tiempo» | Cronómetro: continuar |
-| `stopwatch.stop_counting` | `SHADOW` | «dejá / pará de contar el tiempo (transcurrido)» | Cronómetro: pausar |
-| `media.pause_what_plays` | `SHADOW` | «pausá / pará / detené / frená lo que estoy escuchando / lo que está sonando / lo que suena» | Multimedia: pausar |
-| `camera.prepare_photo` | `SHADOW` | «prepará una foto con la cámara», «prepará la cámara para (sacar / tomar) una foto» | Abrir la cámara de fotos |
+| Regla | Familia | Acción |
+| --- | --- | --- |
+| `stopwatch.keep_counting` | «seguí / continuá contando el tiempo», «… con el conteo del tiempo» | Cronómetro: continuar |
+| `stopwatch.stop_counting` | «dejá / pará de contar el tiempo (transcurrido)» | Cronómetro: pausar |
+| `media.pause_what_plays` | «pausá / pará / detené / frená lo que estoy escuchando / lo que está sonando / lo que suena» | Multimedia: pausar |
+| `camera.prepare_photo` | «prepará una foto con la cámara», «prepará la cámara para (sacar / tomar) una foto» | Abrir la cámara de fotos |
 
 No hay ni habrá reglas de este tipo para llamadas, mensajes, archivos, lugares guardados, rutinas ni planes de varios pasos. Los eventos de calendario siguen pidiendo confirmación.
-
-**Criterio para pasar de `SHADOW` a `ACTIVE`:** al menos **5 coincidencias**, de al menos **3 días distintos**, y **cero diferencias**. Una sola diferencia deja la regla en prueba hasta que se revise. El Centro de salud muestra cada regla en **Reglas en prueba** con sus números. Desde 1.40.0, cuando una regla cumple el criterio aparece **«Activar»**: la persona la activa en su teléfono (`ActivatedRules`, archivo `activated-rules.json`, incluido en la copia de seguridad) y desde ahí resuelve en el teléfono como una regla `ACTIVE`. **«Desactivar»** la devuelve a prueba. Nada se activa solo, y una regla con alguna diferencia nunca ofrece «Activar».
 
 ## Frases aprendidas
 

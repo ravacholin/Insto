@@ -16,10 +16,9 @@ enum class BackupCategory(val id: String, val label: String) {
   SHORTCUTS("shortcuts", "Accesos directos de aplicaciones"),
   /** 1.38.0: the reminders the person dictated («recordame … cuando …»). Older copies do not have it. */
   REMINDERS("reminders", "Recordatorios"),
-  /** 1.40.0: notes and lists, nicknames and remembered contacts, and the local rules the person activated. */
+  /** 1.40.0: notes and lists, nicknames and remembered contacts. */
   NOTES("notes", "Notas y listas"),
   CONTACTS("contacts", "Apodos y contactos elegidos"),
-  LOCAL_RULES("local_rules", "Reglas activadas"),
   /** 1.44.0: the words taught with «Recordar cómo se escribe». Restoring only adds. */
   VOCABULARY("vocabulary", "Vocabulario propio"),
   /** 1.20.0: receiving orders, autonomy, log, mailbox, doorbell and recurring orders. Older copies do not have it. */
@@ -31,7 +30,7 @@ enum class BackupCategory(val id: String, val label: String) {
      * Restore order: least sensitive first, secrets last, so an earlier failure never touches the keys. Instinct goes
      * after the assistant (its contact) and before the API keys.
      */
-    val restoreOrder = listOf(PLACES, SHORTCUTS, ROUTINES, REMINDERS, NOTES, CONTACTS, LOCAL_RULES, VOCABULARY, PHRASES, ASSISTANT, INSTINCT, CREDENTIALS)
+    val restoreOrder = listOf(PLACES, SHORTCUTS, ROUTINES, REMINDERS, NOTES, CONTACTS, VOCABULARY, PHRASES, ASSISTANT, INSTINCT, CREDENTIALS)
   }
 }
 
@@ -64,6 +63,8 @@ object BackupFormat {
   const val FORMAT = "insto-config"
   const val SCHEMA = 1
   private const val LEGACY_FORMAT = "insto-learned-phrases"
+  /** Categories earlier versions exported and this one no longer needs: skipped in silence, never reported as unknown. */
+  private val RETIRED_CATEGORIES = setOf("local_rules") // «Reglas activadas» (1.40.0 to 1.90.0): every rule is always on.
 
   enum class Kind { ENCRYPTED, LEGACY_PHRASES, UNKNOWN }
 
@@ -108,6 +109,7 @@ object BackupFormat {
     val categories = linkedMapOf<BackupCategory, JSONObject>()
     val unknown = mutableListOf<String>()
     for (key in categoriesJson.keys()) {
+      if (key in RETIRED_CATEGORIES) continue
       val category = BackupCategory.byId(key)
       val value = categoriesJson.optJSONObject(key) ?: invalid("La categoría «$key» está dañada.")
       if (category == null) unknown += key.take(40) else categories[category] = value

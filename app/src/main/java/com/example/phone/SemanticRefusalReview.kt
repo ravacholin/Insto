@@ -50,7 +50,6 @@ internal class SemanticRefusalReview(
     val semantic = ReconciliationPolicy.reviewed(answers, refusal.nature)
     val resolution = ReconciliationPolicy.reviewRefusal(local, semantic)
     if (resolution.outcome != ResolutionOutcome.ADOPT_SEMANTIC_CONFIRMED) return keep(refusal, resolution)
-    ReconciliationLog.record(resolution, refusal.nature)
     LocalCounters.add(LocalCounters.Key.HYBRID_REFUSAL_CLEARED)
     LocalCounters.add(LocalCounters.Key.HYBRID_DISCREPANCY)
     return when {
@@ -63,7 +62,6 @@ internal class SemanticRefusalReview(
   }
 
   private fun keep(refusal: RequestSafetyPolicy.Refusal, resolution: Resolution): InterpretationResult {
-    ReconciliationLog.record(resolution, refusal.nature)
     if (resolution.discrepancy != null) LocalCounters.add(LocalCounters.Key.HYBRID_DISCREPANCY)
     if (resolution.outcome == ResolutionOutcome.CONFIRM_REFUSAL) LocalCounters.add(LocalCounters.Key.HYBRID_REFUSAL_CONFIRMED)
     return refusal.asResult()

@@ -1,22 +1,16 @@
 package com.example.phone
 
 /**
- * Local rules on trial (docs/LOCAL-INTENTS.md, «Reglas en prueba»): closed families of requests that the local grammar
- * does not understand yet and that still go to the model. Each rule has a stable [Rule.id] and a [State]. A [State.SHADOW]
- * rule never runs anything: the request follows its usual path to the model and the rule's proposal is only compared with
- * what the model ended up doing ([ShadowComparison]). A [State.ACTIVE] rule resolves the request on the phone like any
- * local rule. Every rule enters as SHADOW; it becomes ACTIVE only in a later change, after [ShadowStats.ready].
+ * Local rules (docs/LOCAL-INTENTS.md, «Reglas locales»): closed families of requests that the local grammar does not
+ * read and that Insto resolves on the phone, like any order of the grammar. Each rule has a stable [Rule.id].
  *
  * A rule is a closed set of verb forms followed by a closed set of tails, anchored at both ends, over the request
  * without its courtesy («che», «porfa»), wrapper («¿podés…?», «quiero que…») and trailing courtesy. No open patterns.
  * Every proposal passes [RequestSafetyPolicy] before and [SemanticCommandGuard] after, like any other interpretation.
  */
 object LocalRules {
-  enum class State { SHADOW, ACTIVE }
-
   data class Rule(
     val id: String,
-    val state: State,
     /** Verb forms after accents are removed: voseo, tuteo, infinitive and the subjunctive of «quiero que…». */
     val verbs: Set<String>,
     /** What follows the verb, word for word. */
@@ -37,18 +31,17 @@ object LocalRules {
   private val whatIsPlaying = listOf("lo que estoy escuchando", "lo que estaba escuchando", "lo que esta sonando",
     "lo que suena", "lo que estoy oyendo")
 
-  /** The registry. Every rule of this change is on trial. */
   val registry: List<Rule> = listOf(
-    Rule("stopwatch.keep_counting", State.SHADOW, keepGoing,
+    Rule("stopwatch.keep_counting", keepGoing,
       setOf("contando el tiempo", "contando el tiempo transcurrido", "con el conteo del tiempo"),
       PhoneCommand.Stopwatch(StopwatchOp.RESUME)),
-    Rule("stopwatch.stop_counting", State.SHADOW, stopDoing,
+    Rule("stopwatch.stop_counting", stopDoing,
       setOf("de contar el tiempo", "de contar el tiempo transcurrido"),
       PhoneCommand.Stopwatch(StopwatchOp.PAUSE)),
-    Rule("media.pause_what_plays", State.SHADOW, pauseVerbs,
+    Rule("media.pause_what_plays", pauseVerbs,
       whatIsPlaying.toSet() + whatIsPlaying.map { "$it ahora" },
       PhoneCommand.Media(MediaOp.PAUSE)),
-    Rule("camera.prepare_photo", State.SHADOW, prepareVerbs,
+    Rule("camera.prepare_photo", prepareVerbs,
       setOf("una foto con la camara", "la camara para una foto", "la camara para sacar una foto",
         "la camara para tomar una foto", "una foto con la camara del telefono"),
       PhoneCommand.Camera(video = false)),
@@ -102,50 +95,5 @@ object LocalRules {
     return Proposal(rule, rule.command)
   }
 
-  /** An [State.ACTIVE] rule's result: it runs like any local rule. A SHADOW rule never returns here. */
-  fun active(request: InterpretationRequest, rules: List<Rule> = registry): InterpretationResult.Direct? =
-    propose(request, rules)?.takeIf { it.rule.state == State.ACTIVE }?.let { InterpretationResult.Direct(it.command) }
-
   fun byId(id: String): Rule? = registry.firstOrNull { it.id == id }
-}
-
-/**
- * Compares a SHADOW rule's proposal with the model's final result, over normalized commands: app aliases and packages
- * resolved away, percentages and durations (seconds) as the codec writes them.
- */
-object ShadowComparison {
-  enum class Verdict { MATCH, DIFFER, NO_VERDICT }
-
-  /** The command as the codec writes it, without what only the executor resolves (packages, an app's spelling). */
-  fun normalized(command: PhoneCommand): String {
-    val json = PhoneCommandCodec.encode(when (command) {
-      is PhoneCommand.OpenApp -> PhoneCommand.OpenApp(PhoneCommandParser.normalize(command.name))
-      is PhoneCommand.Media -> command.copy(packageName = null)
-      is PhoneCommand.Timer -> command.copy(label = PhoneCommandParser.normalize(command.label))
-      else -> command
-    })
-    return json.keys().asSequence().sorted().joinToString(",") { "$it=${json.get(it)}" }
-  }
-
-  fun same(a: PhoneCommand, b: PhoneCommand): Boolean = normalized(a) == normalized(b)
-
-  /**
-   * The verdict the model's interpretation already gives, or null while it depends on the execution: the model proposed
-   * the same single command. Another command, a clarification, Instinct or a rejection differ; a technical failure has
-   * no verdict.
-   */
-  fun interpretation(proposal: PhoneCommand, result: InterpretationResult): Verdict? = when (result) {
-    is InterpretationResult.Direct -> if (same(proposal, result.command)) null else Verdict.DIFFER
-    is InterpretationResult.Plan -> if (result.commands.size == 1 && same(proposal, result.commands[0])) null else Verdict.DIFFER
-    is InterpretationResult.Clarification, is InterpretationResult.External, is InterpretationResult.Rejected,
-    is InterpretationResult.Incomplete -> Verdict.DIFFER
-    is InterpretationResult.Failure -> Verdict.NO_VERDICT
-  }
-
-  /** The execution of the model's command, the same as the proposal: a success matches, anything else has no verdict. */
-  fun execution(proposal: PhoneCommand, command: PhoneCommand, result: PhoneActionResult): Verdict = when {
-    !same(proposal, command) -> Verdict.DIFFER
-    AiResolved.succeeded(command, result) -> Verdict.MATCH
-    else -> Verdict.NO_VERDICT
-  }
 }

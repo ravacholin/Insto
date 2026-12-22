@@ -5,7 +5,6 @@ import com.example.phone.FakeHttp
 import com.example.phone.InterpretationRequest
 import com.example.phone.StructuredCommandClient
 import com.example.speech.DictationRewriter
-import java.util.Calendar
 import java.util.TimeZone
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -106,13 +105,13 @@ class GeminiHeliumTest {
       """"extraction":{"primary":"$hydrogen","fallbackEnabled":false,"reasoning":"low"}}}"""
     assertTrue(AiModelConfig.valid(text))
     val config = AiModelConfig.decode(text)
-    assertEquals(DecisionsArchitecture.MULTIDIMENSIONAL, config.decisionsArchitecture)
     assertEquals(listOf("gemini-decision-1"), AiModelPlanner.plan(AiFunction.CLASSIFICATION, config).models())
     assertEquals(AiReasoning.MEDIUM, config.choice(AiFunction.VERIFICATION).reasoning)
     assertEquals(AiFunctionChoice(helium.id, null, false, AiReasoning.LOW), config.choice(AiFunction.EXTRACTION))
     // Saved again, the configuration names Helium and reads back the same.
     val encoded = config.encode()
     assertFalse(encoded.contains(hydrogen))
+    assertFalse("the retired architecture is ignored", encoded.contains("decisionsArchitecture"))
     assertEquals(config.custom, AiModelConfig.decode(encoded).custom)
     assertEquals(config.profile, AiModelConfig.decode(encoded).profile)
   }

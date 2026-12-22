@@ -2,7 +2,6 @@ package com.example.ui
 
 import android.app.Application
 import com.example.data.LearnedPhraseStore
-import com.example.phone.ActivatedRules
 import com.example.phone.AiOutcomeTracker
 import com.example.phone.AiStage
 import com.example.phone.AndroidShortcutEngine
@@ -15,7 +14,6 @@ import com.example.phone.InterpretationRequest
 import com.example.phone.InterpretationResult
 import com.example.phone.InterpretationTimings
 import com.example.phone.LocalCounters
-import com.example.phone.LocalRules
 import com.example.phone.MissedRequests
 import com.example.phone.OperationalContext
 import com.example.phone.PhrasePatterns
@@ -25,7 +23,6 @@ import com.example.phone.PhoneCommandParser
 import com.example.phone.PhoneRoute
 import com.example.phone.ShortcutAccess
 import com.example.phone.ShortcutResolver
-import com.example.phone.SpeculationGate
 import com.example.phone.StructuredCommandExtractor
 import com.example.speech.GroqKeyStore
 import kotlinx.coroutines.CancellationException
@@ -46,10 +43,9 @@ internal class PanelInterpreter(
   parser: PhoneCommandParser,
   private val shortcuts: AndroidShortcutEngine,
   private val online: () -> Boolean,
-  gate: SpeculationGate,
   private val clock: () -> Long,
   private val origin: () -> MissedRequests.Origin,
-  private val keepOutcomes: (List<AiOutcomeTracker.Event>) -> Unit,
+  private val keepOutcome: (AiOutcomeTracker.Resolved) -> Unit,
   io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
 ) {
   private val destinations = com.example.data.AssistantRoutingSettings(app).destinationPreferences
@@ -58,7 +54,7 @@ internal class PanelInterpreter(
   private val coordinator = GeminiCoordinator(hybrid, extractor, verifier = verifier, fallback = fallback ?: verifier,
     lookupLearnedPhrase = { learned.lookup(it) }, lookupLearnedPattern = learned::lookupPattern,
     operationalContext = context, parseWithShortcuts = parser::parse, resolveShortcutWithDecisions = ::resolveShortcut,
-    online = online, speculationGate = gate, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) },
+    online = online, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) },
     lookupDestination = { request -> destinations.lookup(request.text) },
     lookupCorrection = { request -> com.example.data.RoutingLearningCoordinator.correctionFor(request, learned, destinations) },
     // Gemini off or without a key while classification is remote in this profile and Groq has its key: GPT-OSS 20B
@@ -67,9 +63,8 @@ internal class PanelInterpreter(
     // Installed apps as real candidates for an approximate name (docs/INTERPRETACION-HIBRIDA.md, «Entidades»): only
     // their labels are sent; the package stays on the phone. From the catalog the executor uses too
     // (com.example.phone.AppCatalog): an app the phone already knows opens without waiting for the network.
-    entityCandidates = { kind ->
-      if (kind != com.example.phone.SemanticEntityResolver.Kind.APP) emptyList()
-      else com.example.phone.AppCatalog.of(app).await(io).map { com.example.phone.SemanticEntityResolver.Candidate(it.packageName, it.label) }
+    entityCandidates = {
+      com.example.phone.AppCatalog.of(app).await(io).map { com.example.phone.SemanticEntityResolver.Candidate(it.packageName, it.label) }
     },
     directAlternative = {
       !GeminiSettings(app).isEnabled() &&
@@ -86,10 +81,10 @@ internal class PanelInterpreter(
     patternExample = null
   }
 
-  fun abandoned() = keepOutcomes(outcomes.abandon())
+  fun abandoned() = outcomes.abandon()
 
-  fun executed(command: PhoneCommand, result: PhoneActionResult): List<AiOutcomeTracker.Event> =
-    outcomes.executed(command, result).also(keepOutcomes)
+  fun executed(command: PhoneCommand, result: PhoneActionResult): AiOutcomeTracker.Resolved? =
+    outcomes.executed(command, result)?.also(keepOutcome)
 
   fun recordPattern(command: PhoneCommand, result: PhoneActionResult, inWorkflow: Boolean) {
     val (request, proposed) = patternExample ?: return
@@ -114,21 +109,15 @@ internal class PanelInterpreter(
   suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
     val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
     val began = clock()
-    // One ledger per request: which AI calls it made and what became of each (com.example.ai.AiCallLedger). The whole
-    // interpretation is interactive (com.example.ai.InteractivePriority): no experiment starts between its stages.
+    // One ledger per request: which AI calls it made and what became of each (com.example.ai.AiCallLedger).
     val result = com.example.ai.AiCallLedger.request {
-      withContext(timings) {
-        if (com.example.phone.Simulation.running) coordinator.interpret(request, local, stage)
-        else com.example.ai.InteractivePriority.interactive { coordinator.interpret(request, local, stage) }
-      }
+      withContext(timings) { coordinator.interpret(request, local, stage) }
     }
     val latency = clock() - began
     val aiStage = AiStage.of(timings.snapshot().keys)
     LocalCounters.add(LocalCounters.Key.REQUESTS_INTERPRETED)
     if (aiStage != null) LocalCounters.add(LocalCounters.Key.REQUESTS_NEEDED_AI)
-    val proposal = if (local !is PhoneRoute.Local && request.draft == null && request.sourceContext == null)
-      runCatching { LocalRules.propose(request, ActivatedRules.effective()) }.getOrNull() else null
-    keepOutcomes(outcomes.interpreted(request, result, aiStage, latency, proposal, origin()))
+    outcomes.interpreted(request, result, aiStage, latency, origin())
     return result
   }
 

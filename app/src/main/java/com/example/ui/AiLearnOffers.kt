@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * «¿La próxima vez lo hago sin IA?» (1.40.0): after a request the model resolved ran well ([AiOutcomeTracker.Event.Resolved]),
+ * «¿La próxima vez lo hago sin IA?» (1.40.0): after a request the model resolved ran well ([AiOutcomeTracker.Resolved]),
  * the result card offers to keep the phrase as a learned one ([LearnedPhraseStore.teach]), generalized when the store can
  * generalize its value. The chip is not offered again for a phrase ignored twice or marked «No preguntar por esto».
  * Eligibility is [AiLearnPolicy]; this controller only ties it to the panel's state.
@@ -36,9 +36,9 @@ internal class AiLearnOffers(
   /** The card the chip was shown on, until the person taps it or the card goes. */
   private var shown: Pair<Long, Candidate>? = null
 
-  /** Events of one execution; a [AiOutcomeTracker.Event.Resolved] may become an offer. */
-  fun consider(events: List<AiOutcomeTracker.Event>) {
-    val resolved = events.filterIsInstance<AiOutcomeTracker.Event.Resolved>().lastOrNull() ?: return
+  /** What the model resolved in one execution, if anything: it may become an offer. */
+  fun consider(resolved: AiOutcomeTracker.Resolved?) {
+    if (resolved == null) return
     if (excluded()) return
     if (!AiLearnPolicy.eligible(resolved.command, resolved.origin, chain = false, correction = false)) return
     val key = LearnedPhraseStore.key(InterpretationRequest(resolved.text)) ?: return

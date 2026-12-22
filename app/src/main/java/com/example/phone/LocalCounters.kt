@@ -90,7 +90,6 @@ object LocalCounters {
     ROUTE_DUPLICATE_AVOIDED("route.duplicate_avoided", "Reenvíos que pidieron confirmación porque el pedido ya podía haber llegado"),
     ROUTE_FOLLOW_UP_ANSWERED("route.follow_up_answered", "Consultas sobre el último pedido respondidas en el teléfono"),
     ROUTE_PATTERN_SAVED("route.pattern_saved", "Patrones de destino guardados con autorización"),
-    ROUTE_SPECULATION_SKIPPED("route.speculation_skipped", "Extracciones especulativas evitadas en pedidos claramente externos"),
     ROUTE_ALTERNATIVE_DIRECT("route.alternative_direct", "Pedidos interpretados por Groq sin Gemini disponible"),
     // Hybrid interpretation (docs/INTERPRETACION-HIBRIDA.md): readings of the wording that Decisions reviewed. Counts only.
     HYBRID_REFUSAL_REVIEWED("hybrid.refusal_reviewed", "Rechazos por la forma del pedido revisados por Decisions"),
@@ -100,9 +99,6 @@ object LocalCounters {
     HYBRID_RECONSIDERED("hybrid.reconsidered", "Reconsideraciones semánticas de una clasificación dudosa"),
     HYBRID_RECONSIDERATION_IMPROVED("hybrid.reconsideration_improved", "Reconsideraciones que llegaron a una acción con certeza"),
     HYBRID_ENTITY_RESOLVED("hybrid.entity_resolved", "Entidades elegidas por Decisions entre candidatos reales"),
-    HYBRID_PLAN_REVIEWED("hybrid.plan_reviewed", "Planes de varios pasos revisados por Decisions (Inteligente)"),
-    HYBRID_PLAN_REJECTED("hybrid.plan_rejected", "Planes que Decisions leyó como distintos del pedido"),
-    DECISIONS_BACKGROUND_DEFERRED("decisions.background_deferred", "Consultas experimentales no enviadas para cuidar la cuota"),
     // 1.85.0 (docs/APRENDIZAJE.md): learning and correcting interpretations. Counts only, never the texts.
     LEARNING_SAVED("learning.saved", "Correcciones de interpretación guardadas desde Aprendizaje"),
     LEARNING_APPLIED("learning.applied", "Pedidos resueltos por una corrección guardada"),
@@ -158,7 +154,6 @@ object LocalCounters {
     FOLLOW_UP_LISTENED("follow_up.listened", "Seguimientos escuchados"),
     FOLLOW_UP_USED("follow_up.used", "Seguimientos usados"),
     AI_PHRASE_LEARNED("ai.phrase_learned", "Frases aprendidas desde la IA"),
-    RULE_ACTIVATED("rules.activated", "Reglas activadas"),
     CONTACT_REMEMBERED("contacts.remembered", "Contactos por apodo o elección recordada"),
     CONTACT_DISCARDED("contacts.discarded", "Apodos o elecciones descartados por un cambio en la agenda"),
     SETTINGS_BY_VOICE("settings.voice", "Ajustes abiertos por voz"),

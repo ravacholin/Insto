@@ -16,8 +16,8 @@ import org.junit.Test
 /**
  * Reproducible replay of provider routing: same corpus, same simulated providers, virtual time.
  *
- * Every provider call is counted when it starts, including speculative calls that are later cancelled, so wasted
- * requests are visible (GeminiDiagnostics counts a fallback only when it is used). Latencies are declared
+ * The path is production's: Groq is one endpoint, both the verifier and the fallback, asked only when it is needed.
+ * Every provider call is counted when it starts, also one that is later cancelled. Latencies are declared
  * simulation inputs, not field measurements: they show relative effects of routing, not real network time.
  */
 class InterpretationRoutingMetricsTest {
@@ -124,8 +124,8 @@ class InterpretationRoutingMetricsTest {
     }
   }
 
-  private suspend fun TestScope.replay(scenario: Scenario, speculation: FallbackSpeculation): Summary {
-    val summary = Summary("${scenario.name} ${speculation.name.lowercase(Locale.ROOT)}")
+  private suspend fun TestScope.replay(scenario: Scenario): Summary {
+    val summary = Summary(scenario.name)
     val parser = PhoneCommandParser(::now)
     // One breaker per run, on virtual time, as one app process would keep it across requests.
     val breaker = DecisionsCircuitBreaker(clock = { currentTime })
@@ -151,7 +151,13 @@ class InterpretationRoutingMetricsTest {
         fault(scenario.extraction, "Gemini")
         if (case.group == "negative") misleading else case.expected ?: error("No proposal")
       }
-      val groq = object : StructuredCommandExtractor {
+      val groq = object : StructuredCommandExtractor, IntentVerifier {
+        override suspend fun confirm(request: InterpretationRequest, choice: String): VerificationResult {
+          counts.verify++
+          delay(Latency.VERIFY)
+          fault(scenario.groq, "Groq")
+          return if (case.group == "paraphrase") VerificationResult.Confirmed else VerificationResult.Denied
+        }
         override suspend fun extract(text: String): List<PhoneCommand> {
           counts.groq++
           delay(Latency.GROQ)
@@ -162,14 +168,8 @@ class InterpretationRoutingMetricsTest {
           if (case.group == "query") { counts.groq++; delay(Latency.GROQ); fault(scenario.groq, "Groq"); InterpretationResult.External() }
           else InterpretationResult.Plan(extract(request.modelInput()), fallback = true)
       }
-      val verifier = IntentVerifier { _, _ ->
-        counts.verify++
-        delay(Latency.VERIFY)
-        fault(scenario.groq, "Groq")
-        if (case.group == "paraphrase") VerificationResult.Confirmed else VerificationResult.Denied
-      }
-      val coordinator = GeminiCoordinator(HybridPhoneRouter({ !scenario.geminiOff }, decisions), extraction, verifier = verifier,
-        fallback = groq, breaker = breaker, speculation = speculation, extractionHealth = extractionHealth,
+      val coordinator = GeminiCoordinator(HybridPhoneRouter({ !scenario.geminiOff }, decisions), extraction, verifier = groq,
+        fallback = groq, breaker = breaker, extractionHealth = extractionHealth,
         directAlternative = { scenario.geminiOff && scenario.direct })
       val started = currentTime
       val callsBefore = summary.total()
@@ -220,54 +220,27 @@ class InterpretationRoutingMetricsTest {
     }
   }
 
-  @Test fun speculativeGroqIsMeasuredAgainstNeedTriggeredFallback() = runTest {
-    val results = mutableMapOf<Pair<String, FallbackSpeculation>, Summary>()
-    for (scenario in scenarios) for (policy in FallbackSpeculation.entries) {
-      results[scenario.name to policy] = replay(scenario, policy).also { println(it.line()) }
-    }
+  @Test fun theFallbackIsAskedOnlyWhenItIsNeededAndNeverAtTheCostOfSafety() = runTest {
+    val results = scenarios.associate { it.name to replay(it).also { summary -> println(summary.line()) } }
     for (scenario in scenarios) {
-      val always = results.getValue(scenario.name to FallbackSpeculation.ALWAYS)
-      for (policy in FallbackSpeculation.entries) {
-        val summary = results.getValue(scenario.name to policy)
-        // Safety never depends on the speculation policy.
-        assertEquals(summary.label, 0, summary.unsafe)
-        // The reference without the direct alternative leaves what the phone did not read unclassified (the person
-        // chooses): counted as incorrect, kept only for comparison.
-        if (scenario.direct) assertEquals(summary.label, 0, summary.incorrect)
-        assertEquals(summary.label, 0, summary.lostParameters)
-        // The chosen default must not lose a single correct interpretation compared with the original.
-        if (policy == FallbackSpeculation.WHEN_DEGRADED) assertTrue(summary.label, summary.correct >= always.correct)
-      }
+      val summary = results.getValue(scenario.name)
+      assertEquals(summary.label, 0, summary.unsafe)
+      // The reference without the direct alternative leaves what the phone did not read unclassified (the person
+      // chooses): counted as incorrect, kept only for comparison.
+      if (scenario.direct) assertEquals(summary.label, 0, summary.incorrect)
+      assertEquals(summary.label, 0, summary.lostParameters)
     }
-    // Recent, repeated extraction failures reactivate speculation under the default; far-apart ones do not.
-    for (name in listOf("extraction_5xx", "extraction_timeout")) {
-      val default = results.getValue(name to FallbackSpeculation.WHEN_DEGRADED)
-      val never = results.getValue(name to FallbackSpeculation.NEVER)
-      assertTrue(default.label, default.counts.groq > never.counts.groq)
-      assertTrue(default.label, default.providerLatencies.sum() < never.providerLatencies.sum())
-    }
-    val sparse = results.getValue("extraction_5xx_sparse" to FallbackSpeculation.WHEN_DEGRADED)
-    assertEquals(sparse.label, results.getValue("extraction_5xx_sparse" to FallbackSpeculation.NEVER).counts.groq, sparse.counts.groq)
+    val healthy = results.getValue("healthy")
+    // One provider failing alone is recovered by the other: nothing that worked with all of them is lost.
+    for (name in listOf("decisions_5xx", "decisions_timeout", "extraction_5xx", "extraction_timeout", "extraction_5xx_sparse"))
+      assertTrue(name, results.getValue(name).correct >= healthy.correct)
     // Without Gemini, GPT-OSS 20B answers what the phone did not, in one call, without losing safety or accuracy.
-    val off = results.getValue("gemini_off" to FallbackSpeculation.WHEN_DEGRADED)
-    val offBefore = results.getValue("gemini_off_without_direct" to FallbackSpeculation.WHEN_DEGRADED)
-    assertTrue(off.label, off.correct > offBefore.correct)
+    val off = results.getValue("gemini_off")
+    assertTrue(off.label, off.correct > results.getValue("gemini_off_without_direct").correct)
     assertEquals(off.label, 0, off.counts.decisions + off.counts.extraction + off.counts.verify)
     assertTrue(off.label, off.counts.groq <= off.cases - off.localOnly)
-    val healthyAlways = results.getValue("healthy" to FallbackSpeculation.ALWAYS)
-    val healthyDefault = results.getValue("healthy" to FallbackSpeculation.WHEN_DEGRADED)
-    assertTrue("Healthy providers: speculation must not spend more Groq calls than needed",
-      healthyDefault.counts.groq < healthyAlways.counts.groq)
-    for (summary in results.values) {
-      // What speculation spends (extraction, Groq, verification) never exceeds ALWAYS. Decisions is not speculative:
-      // its calls are the breaker's, and a policy that waits longer per request (no parallel fallback) reaches the end
-      // of a recovery window sooner, so one more half-open probe is the breaker working, not speculation.
-      val spent = summary.counts.extraction + summary.counts.groq + summary.counts.verify
-      val always = results.getValue(summary.label.substringBefore(' ') to FallbackSpeculation.ALWAYS)
-      val alwaysSpent = always.counts.extraction + always.counts.groq + always.counts.verify
-      assertTrue(summary.label, spent <= alwaysSpent)
-      assertTrue(summary.label, summary.counts.decisions <= always.counts.decisions + 1)
-    }
+    // Healthy providers: the fallback is asked only when Decisions finds no category for an order.
+    assertTrue(healthy.line(), healthy.counts.groq <= healthy.cases / 4)
   }
 
   @Test fun locallyKnownOrdersNeverReachAProvider() = runTest {
@@ -279,8 +252,7 @@ class InterpretationRoutingMetricsTest {
           HybridPhoneRouter({ true }, DecisionClassifier { summary.counts.decisions++; error("No provider for a local order") }),
           StructuredCommandExtractor { summary.counts.extraction++; error("No provider for a local order") },
           verifier = IntentVerifier { _, _ -> summary.counts.verify++; VerificationResult.Denied },
-          fallback = StructuredCommandExtractor { summary.counts.groq++; error("No provider for a local order") },
-          speculation = FallbackSpeculation.ALWAYS)
+          fallback = StructuredCommandExtractor { summary.counts.groq++; error("No provider for a local order") })
         val result = coordinator.interpret(InterpretationRequest(case.text, now = now()), parser.parse(case.text))
         record(summary, case, result)
       }

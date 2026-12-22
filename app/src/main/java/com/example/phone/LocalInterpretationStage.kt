@@ -15,7 +15,6 @@ internal class LocalInterpretationStage(
   private val router: HybridPhoneRouter,
   private val operationalContext: OperationalContext?,
   private val parseWithShortcuts: (suspend (String) -> PhoneRoute)?,
-  private val activeRules: () -> List<LocalRules.Rule>,
   private val lookupLearnedPhrase: suspend (InterpretationRequest) -> PhoneCommand?,
   private val lookupLearnedPattern: suspend (InterpretationRequest) -> PhrasePatterns.Match?,
   private val lookupDestination: suspend (InterpretationRequest) -> Destination?,
@@ -125,9 +124,9 @@ internal class LocalInterpretationStage(
         else -> Unit
       }
     }
-    // An ACTIVE rule extends the local grammar (step 3 of docs/LOCAL-LEARNING.md): after it, before learned phrases.
+    // A local rule extends the grammar (step 3 of docs/LOCAL-LEARNING.md): after it, before learned phrases.
     if (isSingleNewTurn && (local == PhoneRoute.Instinct || local is PhoneRoute.Unsupported && local.recoverable))
-      activeRules().takeIf { it.isNotEmpty() }?.let { rules -> LocalRules.active(request, rules)?.let { return it } }
+      LocalRules.propose(request)?.let { return InterpretationResult.Direct(it.command) }
     learnedOrContextual(request, local, isSingleNewTurn)?.let { return it }
     if (isSingleNewTurn && request.sourceContext == null && canGoExternal(request, local, steps)) {
       // A destination the person taught (precedence 6), then unequivocal local readings (precedence 7).

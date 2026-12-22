@@ -33,7 +33,7 @@ internal object GeminiTransport {
 
   private val quotas = ModelQuotas()
   /**
-   * The Lab's, the probes' and the shadow evaluation's own circuits ([Simulation]): a test that hits a quota never
+   * The Lab's and the probes' own circuits ([Simulation]): a test that hits a quota never
    * suspends the panel's provider, and the panel's suspension never decides what a test measures.
    */
   private val simulationQuotas = ModelQuotas()
@@ -74,8 +74,6 @@ internal object GeminiTransport {
     val deadline = com.example.ai.AiDeadline.current()
     if (deadline != null && deadline.remaining() < com.example.ai.AiBudgets.MIN_ATTEMPT_MILLIS) throw DecisionException(
       "Se agotó el tiempo del pedido. El pedido se conserva.", GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED)
-    // An experimental call (Lab, shadow mode) leaves only while no interactive request is in progress.
-    com.example.ai.InteractivePriority.admitBackground()
     val circuit = if (transport == null || circuits !== quotas && circuits !== simulationQuotas)
       circuits.circuit(provider, model ?: url, token) else null
     val attempt = circuit?.acquire()
@@ -100,7 +98,7 @@ internal object GeminiTransport {
     val calls = currentCoroutineContext()[com.example.ai.AiRequestCalls]
     val stage = currentCoroutineContext()[com.example.ai.AiCallPurpose]
     val purpose = stage?.function
-    val speculative = currentCoroutineContext()[SpeculationTrack]?.opId
+    val speculative = currentCoroutineContext()[com.example.ai.AiAheadOfNeed]?.op
     val sent = System.nanoTime()
     fun traced(failure: com.example.ai.AiFailure?, answer: String? = null, cancelled: Boolean = false) {
       val aiProvider = if (provider == Provider.GROQ) com.example.ai.AiProvider.GROQ else com.example.ai.AiProvider.GEMINI
@@ -119,7 +117,6 @@ internal object GeminiTransport {
     return try {
       val result = withTimeoutOrNull(limit) {
         val context = currentCoroutineContext()
-        context[SpeculationTrack]?.call()
         context[InterpretationTimings]?.calledProvider()
         ProviderHttp.postReadingHeaders(url, headers, requestBody,
           ProviderHttp.Limits.json(limit), transport, exchange) { status, header, input ->

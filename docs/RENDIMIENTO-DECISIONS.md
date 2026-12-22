@@ -17,9 +17,10 @@ la extracción de Gemini recibe la categoría en `ExpectedChoice`, igual que la 
   porque el razonamiento comparte ese presupuesto y cortarlo terminaría en `MAX_TOKENS`.
 - **Validación:** `ExpectedChoice.check` exige que todos los pasos sean de ese tipo. Otro tipo es una respuesta
   inválida (de formato), nunca otra decisión. Las aclaraciones y los rechazos pasan sin cambios.
-- **Especulación:** la extracción que se adelanta mientras Groq verifica (`PARALLEL_EXTRACTION`) ya conoce la
-  categoría y la usa. La especulación de respaldo (`FALLBACK_EXTRACTION`) empieza antes de la clasificación, así que
-  sigue con el catálogo entero.
+- **Extracción en paralelo:** la que se adelanta mientras Groq verifica ya conoce la categoría y la usa. Se adelanta
+  siempre que haya verificador, los parámetros no se puedan recuperar en el teléfono y el circuito de extracción esté
+  sano. Si Groq niega la propuesta o el pedido se cancela, se descarta. Desde 1.91.0 no hay política adaptativa ni
+  especulación de respaldo.
 - El catálogo completo se serializa una sola vez (`fullSchema`), no en cada pedido.
 
 ## Recuperación local de parámetros
@@ -74,23 +75,6 @@ Por eso se mantiene la regla actual: un error de cuota **no** reintenta con el o
 se usa solo cuando Google rechaza el modelo mismo. Cambiarlo requeriría medir con claves reales que las cuotas son
 independientes en la práctica, sin multiplicar los pedidos ni esconder un límite agotado.
 
-## Prioridad
-
-Desde la consolidación de 2026-12 la marca cubre **toda la interpretación** (`PanelInterpreter.interpret`:
-clasificación, verificación, extracción y alternativas), no solo la clasificación: entre dos etapas de un mismo pedido no
-se cuela ningún experimento. El modo sombra y el Laboratorio (`ArchitectureComparison` y la comparación de modelos de
-Decisions) esperan hasta 30 s a que no haya un pedido interactivo:
-
-- `InteractivePriority.awaitIdle()` devuelve si quedó libre. Antes volvía igual al vencer el plazo y el experimento
-  salía al lado del pedido. Ahora la sombra omite la comparación (motivo «un pedido en curso tenía prioridad», sin
-  gastar su reserva) y el Laboratorio sigue esperando, sin contarlo como una espera del proveedor.
-- Cada solicitud HTTP experimental (las que corren dentro de `InteractivePriority.background`) se vuelve a admitir en
-  `GeminiTransport` justo antes de salir (`admitBackground`). Si en el medio empezó un pedido interactivo, espera; si el
-  plazo vence, no envía nada (`InteractivePriority.Busy`, que `AiRecovery` trata como cancelación: ningún otro modelo la
-  reemplaza y no cuenta para el circuito).
-- Las cuotas siguen separadas: los experimentos corren dentro de `Simulation.run`, con sus propios circuitos, y la
-  sombra con su presupuesto diario de tokens y su reserva. No agrega llamadas ni cambia modelos.
-
 ## Llamadas por pedido
 
 `AiCallLedger` registra, por cada pedido interactivo que usó IA (los últimos 30, solo en memoria), cada solicitud HTTP
@@ -108,13 +92,13 @@ resultado. Lo registra el transporte (`GeminiTransport`), así que cuenta exacta
 | **recibida sin uso registrado** | respondió y nadie dijo qué pasó con ella (no debería quedar ninguna) | `ai.call.received` |
 
 Antes toda respuesta recibida contaba como útil, aunque el validador la descartara. Una llamada que termina después
-de cerrado su pedido (una especulación cancelada mientras estaba en vuelo) se agrega igual a ese pedido y se cuenta
+de cerrado su pedido (una extracción cancelada mientras estaba en vuelo) se agrega igual a ese pedido y se cuenta
 cuando termina: antes se perdía. Nunca guarda textos, claves ni respuestas. El resumen por función, proveedor y modelo
-aparece en Centro de salud → Operaciones anticipadas. El Laboratorio y la sombra (`Simulation.run`) no se cuentan.
+aparece en Centro de salud → Llamadas a la IA. El Laboratorio (`Simulation.run`) no se cuenta.
 
 ## Pendiente
 
 - Medir con claves reales las llamadas por pedido (`AiCallLedger`) y cuántas extracciones anticipadas se desperdician.
 
-- Medir con claves reales la latencia y los tokens de la extracción reducida frente a la completa (Laboratorio).
+- Medir con claves reales la latencia y los tokens de la extracción reducida frente a la completa.
 - Medir con claves reales cuántas respuestas se descartan por validación en cada función.

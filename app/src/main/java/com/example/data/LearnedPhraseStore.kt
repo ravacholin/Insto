@@ -470,13 +470,6 @@ class LearnedPhraseStore internal constructor(
     return imported.size
   }
 
-  /** Turns the use with other values on or off. The phrase keeps working with its own value. */
-  suspend fun setGeneralize(phrase: String, value: Boolean) {
-    commit { prefs ->
-      write(prefs, entries(prefs).map { if (it.phrase == phrase) it.copy(generalize = value) else it })
-    }
-  }
-
   /** «Bajá la música al {número}» for a phrase that also works with other values, or null. */
   fun template(entry: Entry): String? = entry.takeIf(::generalizable)?.let {
     LearnedPhraseIndex.templateOf(it.toIndexItem())?.let { template -> LearnedPhraseIndex.describe(template, it.display) }

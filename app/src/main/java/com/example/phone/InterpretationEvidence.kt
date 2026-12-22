@@ -154,30 +154,4 @@ object ReconciliationPolicy {
   /** P(yes) below which a pending condition counts as confidently absent, and at or above which it counts as present. */
   const val ABSENT = .05
   const val PRESENT = .5
-
-  /** A Decisions answer as a candidate. */
-  fun semantic(decision: SemanticDecision, policy: DecisionsPolicy): InterpretationCandidate = InterpretationCandidate(
-    EvidenceKind.SEMANTIC, choice = decision.choice, confidence = minOf(decision.probability, decision.confidence),
-    affirmative = policy.hasAffirmativeSafety(decision),
-    note = decision.dimensions?.let { "md:${it.schema}" })
-}
-
-/**
- * The last reconciliations of this process, newest last, for the Centro de salud and the Lab: kinds and outcomes only,
- * never the text. Bounded and in memory.
- */
-object ReconciliationLog {
-  data class Entry(val outcome: ResolutionOutcome, val discrepancy: DiscrepancyKind?, val nature: RefusalNature?, val reason: String)
-
-  private const val SIZE = 50
-  private val entries = ArrayDeque<Entry>()
-
-  @Synchronized fun record(resolution: Resolution, nature: RefusalNature?) {
-    if (Simulation.running) return
-    entries.addLast(Entry(resolution.outcome, resolution.discrepancy?.kind, nature, resolution.reason))
-    while (entries.size > SIZE) entries.removeFirst()
-  }
-
-  @Synchronized fun snapshot(): List<Entry> = entries.toList()
-  @Synchronized internal fun clear() = entries.clear()
 }

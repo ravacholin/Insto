@@ -11,7 +11,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -22,7 +21,6 @@ import com.example.phone.LocalCounterDays
 import com.example.phone.LocalCounters
 import com.example.phone.LocalCountersStore
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Centro de salud: p50 and p95 of the voice latency, per day and stage. Read off the main thread. */
@@ -53,30 +51,14 @@ internal fun VoiceLatencySection() {
   }
 }
 
-/**
- * Centro de salud: what the adaptive policy does with each operation started ahead of need (early transcription,
- * interpretation and extractions), and the evidence behind it. Read only.
- */
+/** Centro de salud: what the last requests cost in AI calls, by function, provider and model (process memory only, no text). */
 @Composable
-internal fun SpeculationSection() {
-  val context = LocalContext.current
+internal fun AiCallsSection() {
   var open by remember { mutableStateOf(false) }
-  var lines by remember { mutableStateOf<List<String>?>(null) }
-  TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar operaciones anticipadas" else "Operaciones anticipadas") }
+  TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar llamadas a la IA" else "Llamadas a la IA") }
   if (!open) return
-  LaunchedEffect(Unit) {
-    lines = withContext(Dispatchers.IO) {
-      com.example.phone.AdaptiveSpeculation.of(context).snapshot().map { (op, state) -> com.example.phone.SpeculationPolicy.describe(op, state) }
-    }
-  }
-  Text("Insto adelanta algunas operaciones para responder antes. Con evidencia de que se aprovechan poco, o de " +
-    "cuota agotada, las reduce solo; sigue probando de vez en cuando y las retoma cuando vuelven a servir. " +
-    "Últimas ${com.example.phone.SpeculationPolicy.WINDOW} de cada una.", style = MaterialTheme.typography.bodySmall)
-  lines?.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-  // What the last requests cost in AI calls, by function, provider and model (process memory only, no text).
-  com.example.ai.AiCallLedger.recent().takeIf { it.isNotEmpty() }?.let {
-    Text(com.example.ai.AiCallLedger.summary(it), style = MaterialTheme.typography.bodySmall)
-  }
+  Text(com.example.ai.AiCallLedger.recent().takeIf { it.isNotEmpty() }?.let { com.example.ai.AiCallLedger.summary(it) }
+    ?: "Todavía no hay llamadas a la IA desde que se abrió Insto.", style = MaterialTheme.typography.bodySmall)
 }
 
 /** Centro de salud: local counters per day (accessibility events, mailbox polls by origin, HTTP exchanges). */
@@ -173,50 +155,6 @@ internal fun AiShareHealthRow() {
       "%.1f".format(java.util.Locale("es", "AR"), 100.0 * needed / total) + " %).",
     style = MaterialTheme.typography.bodyMedium,
   )
-}
-
-/**
- * Centro de salud → «Reglas en prueba»: each rule on trial with its matches and differences against the model. No
- * button activates a rule: that happens in a later change, with the criterion of docs/LOCAL-INTENTS.md.
- */
-@Composable
-internal fun ShadowRulesHealthSection() {
-  val context = LocalContext.current
-  var open by remember { mutableStateOf(false) }
-  var stats by remember { mutableStateOf<Map<String, com.example.phone.AiResolved.RuleStats>?>(null) }
-  TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar reglas en prueba" else "Reglas en prueba") }
-  if (!open) return
-  LaunchedEffect(Unit) {
-    stats = withContext(Dispatchers.IO) { runCatching { com.example.phone.MissedRequestStore.of(context).read().shadow }.getOrNull() }
-  }
-  val loaded = stats ?: return
-  val rulesStore = remember { com.example.phone.ActivatedRules.store(context) }
-  var activated by remember { mutableStateOf(com.example.phone.ActivatedRules.current) }
-  val scope = rememberCoroutineScope()
-  fun change(id: String, on: Boolean) = scope.launch {
-    activated = withContext(Dispatchers.IO) {
-      runCatching { if (on) rulesStore.activate(id) else rulesStore.deactivate(id); rulesStore.read() }.getOrDefault(activated)
-    }
-  }
-  val trial = com.example.phone.LocalRules.registry.filter { it.state == com.example.phone.LocalRules.State.SHADOW }
-  if (trial.isEmpty()) {
-    Text("No hay reglas en prueba.")
-    return
-  }
-  Text("Se comparan con lo que hizo la IA; no ejecutan nada hasta que las activás. «Activar» aparece con 5 coincidencias " +
-    "de 3 días distintos y ninguna diferencia.", style = MaterialTheme.typography.bodySmall)
-  trial.forEach { rule ->
-    val s = loaded[rule.id] ?: com.example.phone.AiResolved.RuleStats()
-    val on = rule.id in activated
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(rule.id, style = MaterialTheme.typography.titleSmall)
-      Text("Coincide ${s.matches} · difiere ${s.differences} · sin veredicto ${s.noVerdict}" +
-        when { on -> " · activada"; s.ready() -> " · lista para activar"; else -> "" })
-      if (on) TextButton(onClick = { change(rule.id, false) }) { Text("Desactivar") }
-      else if (com.example.phone.ActivatedRules.canActivate(rule, s, activated)) TextButton(onClick = { change(rule.id, true) }) { Text("Activar") }
-      s.recentDifferences.forEach { Text("Difirió: «$it»", style = MaterialTheme.typography.bodySmall) }
-    }
-  }
 }
 
 /** Centro de salud (1.58.0): the holiday list's last update, its source and the last failure. */

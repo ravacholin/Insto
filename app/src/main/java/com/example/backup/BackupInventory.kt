@@ -63,14 +63,6 @@ object BackupInventory {
     // 1.59.0: Insto Lab (docs/LAB.md).
     f("lab-cases.json", Class.HISTORY, null,
       "Laboratorio: casos de prueba elegidos por la persona, en noBackupFilesDir; solo sale del teléfono si los exporta"),
-    // Gemini Decision 2 (docs/DECISIONS-MULTIDIMENSIONAL.md): Lab comparison and shadow mode, never backed up.
-    f("architecture-run.json", Class.TRANSIENT, null,
-      "Laboratorio: progreso de «Comparación de arquitecturas» (solo números, ninguna frase tuya), en noBackupFilesDir"),
-    f("shadow-settings.json", Class.TRANSIENT, null,
-      "modo sombra de Decisions: si está activo, su muestra, límites y plazo; no se restaura, para no reactivarlo en otro teléfono"),
-    f("shadow-day.json", Class.TRANSIENT, null, "modo sombra: comparaciones y tokens del día, en noBackupFilesDir"),
-    f("shadow-records.json", Class.HISTORY, null,
-      "modo sombra: comparaciones y revisiones (texto solo con consentimiento), 30 días, en noBackupFilesDir; solo sale si se exporta"),
     f("routed-requests.json", Class.HISTORY, null,
       "pedidos enviados a ChatGPT o al agente: texto, destino y estado, 3 días, en noBackupFilesDir; nunca sale del teléfono"),
     f("context-memory.json", Class.HISTORY, null,
@@ -128,8 +120,6 @@ object BackupInventory {
     f("configured-routines-state.json.previous", Class.DEVICE_BOUND, null, "última copia local válida de rutinas y accesos"),
     f("configured-routines.json", Class.DEVICE_BOUND, null, "archivo legado de rutinas, conservado para la migración"),
     f("quick-actions.json", Class.DEVICE_BOUND, null, "archivo legado de accesos rápidos, conservado para la migración"),
-    f("speculation-policy.json", Class.DEVICE_BOUND, null,
-      "evidencia de las operaciones anticipadas: describe la red y los proveedores de este teléfono, no un ajuste"),
     f("inicio-dismissals.json", Class.TRANSIENT, null, "descartes de «Para decidir» con vencimiento, en noBackupFilesDir"),
     f("action-trace.json", Class.HISTORY, null, "«¿Por qué?» de la bitácora: qué se entendió y quién lo resolvió, por acción"),
     f("missed-requests.json", Class.HISTORY, null,
@@ -225,7 +215,6 @@ object BackupInventory {
     f("notes-lists.json", Class.CONFIG, BackupCategory.NOTES, "notas y listas: ítems, tachados de las últimas 24 h y notas sueltas"),
     f("contact-memory.json", Class.CONFIG, BackupCategory.CONTACTS,
       "apodos y contactos elegidos: id del contacto y número normalizado; al restaurar se revalidan contra la agenda"),
-    f("activated-rules.json", Class.CONFIG, BackupCategory.LOCAL_RULES, "reglas locales que la persona activó desde el Centro de salud"),
     f("ai-learn-declined.json", Class.HISTORY, null,
       "«¿La próxima vez lo hago sin IA?»: claves de las frases ignoradas o con «No preguntar por esto»; nunca sale del teléfono"),
     // 1.44.0

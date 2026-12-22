@@ -4,7 +4,6 @@ import com.example.phone.FakeHttp
 import com.example.phone.InterpretationRequest
 import com.example.phone.StructuredCommandClient
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -127,75 +126,6 @@ class AiCallLedgerTest {
   @Test fun aRequestWithoutAiCallsLeavesNothing() = runBlocking {
     AiCallLedger.request { "local" }
     assertTrue(AiCallLedger.recent().isEmpty())
-  }
-
-  @Test fun anInteractiveRequestHoldsTheBackgroundWork() = runBlocking {
-    val gate = CompletableDeferred<Unit>()
-    val interactive = async { InteractivePriority.interactive { gate.await() } }
-    while (InteractivePriority.inFlight == 0) kotlinx.coroutines.yield()
-    val background = async { InteractivePriority.awaitIdle() }
-    kotlinx.coroutines.delay(50)
-    assertFalse(background.isCompleted)
-    gate.complete(Unit)
-    interactive.await()
-    assertTrue(background.await())
-  }
-
-  /** The wait ran out with the interactive request still going: «not idle», so the experiment does not start. */
-  @Test fun aWaitThatRunsOutSaysTheProviderIsStillBusy() = runBlocking {
-    val gate = CompletableDeferred<Unit>()
-    val interactive = async { InteractivePriority.interactive { gate.await() } }
-    while (InteractivePriority.inFlight == 0) kotlinx.coroutines.yield()
-    try {
-      assertFalse(InteractivePriority.awaitIdle(20))
-    } finally {
-      gate.complete(Unit)
-      interactive.await()
-    }
-    assertTrue(InteractivePriority.awaitIdle(20))
-  }
-
-  /** Each experimental HTTP request is admitted on its own: one that began after the wait is still held. */
-  @Test fun anExperimentalCallIsRefusedWhileAnInteractiveRequestRuns() = runBlocking {
-    val gate = CompletableDeferred<Unit>()
-    val interactive = async { InteractivePriority.interactive { gate.await() } }
-    while (InteractivePriority.inFlight == 0) kotlinx.coroutines.yield()
-    try {
-      val http = FakeHttp { ok() }
-      val refused = runCatching {
-        InteractivePriority.background {
-          InteractivePriority.admitBackground(20)
-          StructuredCommandClient({ "key" }, http).extract("pedido")
-        }
-      }.exceptionOrNull()
-      assertTrue(refused is InteractivePriority.Busy)
-      assertEquals(AiFailure.CANCELLED, AiFailure.of(refused!!))
-      assertEquals(0, http.exchanges.size)
-      // Outside the background mark nothing waits: the interactive request's own calls are never held.
-      InteractivePriority.admitBackground(0)
-    } finally {
-      gate.complete(Unit)
-      interactive.await()
-    }
-  }
-}
-
-class InteractivePriorityTransportTest {
-  /** The transport holds an experimental request until the interactive one ends, then sends it once. */
-  @Test fun theTransportHoldsAnExperimentalRequestUntilTheInteractiveOneEnds() = runBlocking {
-    val http = FakeHttp { FakeHttp.Reply(500, "") }
-    val gate = CompletableDeferred<Unit>()
-    val interactive = async { InteractivePriority.interactive { gate.await() } }
-    while (InteractivePriority.inFlight == 0) kotlinx.coroutines.yield()
-    val experiment = async(kotlinx.coroutines.Dispatchers.Default) {
-      InteractivePriority.background { runCatching { StructuredCommandClient({ "key" }, http).extract("pedido") } }
-    }
-    kotlinx.coroutines.delay(100)
-    assertEquals(0, http.exchanges.size)
-    gate.complete(Unit)
-    interactive.await()
-    experiment.await()
-    assertEquals(1, http.exchanges.size)
   }
 }
 

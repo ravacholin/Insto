@@ -12,7 +12,7 @@ object AiSpeech {
   /** The recognizer the panel uses: the stored one only in Personalizado. */
   fun provider(config: AiModelConfig, stored: TranscriptionProvider): TranscriptionProvider = when (config.profile) {
     AiProfile.CUSTOM -> stored
-    AiProfile.AUTO, AiProfile.SMART, AiProfile.FAST -> TranscriptionProvider.DEFAULT
+    AiProfile.AUTO, AiProfile.FAST -> TranscriptionProvider.DEFAULT
     AiProfile.LOCAL_ONLY -> TranscriptionProvider.LOCAL
   }
 

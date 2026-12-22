@@ -7,7 +7,6 @@ import com.example.phone.HealthCode
 import com.example.phone.HealthStage
 import com.example.phone.LocalPreinterpretation
 import com.example.phone.PhoneRoute
-import com.example.phone.SpeculationGate
 import com.example.speech.FallbackAudioTranscriber
 import com.example.speech.LiveTranscriptionController
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +26,6 @@ internal class PanelCapture(
   private val preinterpretation: LocalPreinterpretation,
   private val floatingState: MutableStateFlow<FloatingAssistantState>,
   private val floatingLevel: MutableStateFlow<Float>,
-  private val speculationGate: SpeculationGate,
   private val transcriber: FallbackAudioTranscriber,
   private val monotonicClock: () -> Long,
   private val recordAssistantLatency: (VoiceLatencyStage, Long) -> Unit,
@@ -79,16 +77,13 @@ internal class PanelCapture(
     floatingSession.discardCapture()
     // «Transcripción anticipada»: off with a screenshot (its transcript becomes the text) and while the setting is
     // unknown (cold start), so it never costs a request the user turned off.
-    // The adaptive policy decides per capture whether the pauses are transcribed ahead ([SpeculativeOp.EARLY_TRANSCRIPTION]).
     // Gemini Transcribe Live 1: the connection starts now, off this thread, so the microphone opens without waiting;
     // the capture hands it the same PCM frames it records. Also with a screenshot (1.75.0): its final text only
     // becomes the query in the box, edited before it is sent; it is never routed as an order.
     val liveTap = liveTranscription.begin(viewModelScope, captureGeneration)
     floatingCapture.setPcmTap(liveTap)
     // With Live streaming, the speculative transcription by file stays off: it would only upload the same audio twice.
-    val early = liveTap == null && !floatingState.value.screenshotSelected &&
-      speculate &&
-      speculationGate.allow(com.example.phone.SpeculativeOp.EARLY_TRANSCRIPTION)
+    val early = liveTap == null && !floatingState.value.screenshotSelected && speculate
     floatingCapture.setSpeculationListener(if (early) speculationListener(captureGeneration) else null)
     // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
     // and used to delay the first captured frame by its reads.

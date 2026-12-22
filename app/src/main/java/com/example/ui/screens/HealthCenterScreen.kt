@@ -261,7 +261,6 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
 
         // 5. Insto Lab (1.59.0): errors as reproducible cases, replayed without effects (docs/LAB.md).
         Folded("Laboratorio", "health_lab") { LabSection { note = it } }
-        Folded("Comparación de extracción", "health_extraction_lab") { ExtractionLabSection() }
 
         // 6. Metrics and registers.
         Folded("Métricas y registros", "health_metrics") {
@@ -290,8 +289,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           com.example.speech.DictationMetrics.shared.lines().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
           LocalCountersSection()
           WeatherSourcesSection()
-          SpeculationSection()
-          ShadowRulesHealthSection()
+          AiCallsSection()
           HorizontalDivider()
           IncidentHistory(snapshot.incidentGroups(), ::label)
           TextButton(onClick = { export.launch("insto-salud.json") }) { Text("Exportar informe técnico") }

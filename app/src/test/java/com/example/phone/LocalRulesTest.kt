@@ -1,15 +1,14 @@
 package com.example.phone
 
-import com.example.phone.AiOutcomeTracker.Event
-import com.example.phone.ShadowComparison.Verdict
 import java.util.Calendar
 import java.util.TimeZone
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The rules on trial: closed families, their negative twins, and the comparison with the model. */
+/** The local rules: closed families that resolve on the phone, their negative twins, and what the AI resolved. */
 class LocalRulesTest {
   private fun now() = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
     clear()
@@ -62,15 +61,38 @@ class LocalRulesTest {
     assertTrue(failures.joinToString("\n"), failures.isEmpty())
   }
 
-  @Test fun `every rule of this change enters on trial`() {
-    assertTrue(LocalRules.registry.all { it.state == LocalRules.State.SHADOW })
-    assertEquals(LocalRules.registry.size, LocalRules.registry.map { it.id }.distinct().size)
-    assertTrue(families.keys == LocalRules.registry.map { it.id }.toSet())
-    assertNull("a SHADOW rule never resolves", LocalRules.active(InterpretationRequest("Seguí contando el tiempo", now = now())))
+  @Test fun `every rule has its family and its own id`() {
+    assertEquals(4, LocalRules.registry.size)
+    assertEquals(families.keys, LocalRules.registry.map { it.id }.toSet())
+  }
+
+  /** Any provider call is a failure: with Gemini off, on or offline, the four rules answer on the phone. */
+  private fun coordinator(enabled: Boolean, online: Boolean = true) = GeminiCoordinator(
+    HybridPhoneRouter({ enabled }, DecisionClassifier { error("No provider for a local rule") }),
+    StructuredCommandExtractor { error("No extraction for a local rule") }, online = { online })
+
+  @Test fun `the four rules always resolve on the phone, with or without a provider`() = runBlocking {
+    val parser = PhoneCommandParser(::now)
+    for (c in listOf(coordinator(true), coordinator(false), coordinator(true, online = false)))
+      for ((id, texts) in families) for (text in texts)
+        assertEquals(text, InterpretationResult.Direct(checkNotNull(LocalRules.byId(id)).command), c.interpret(request(text), parser.parse(text)))
+  }
+
+  @Test fun `a negation, a condition or extra text runs nothing on the phone`() = runBlocking {
+    val parser = PhoneCommandParser(::now)
+    val texts = listOf(
+      "No sigas contando el tiempo", "No dejes de contar el tiempo", "No pares lo que estoy escuchando", "No prepares una foto con la cámara",
+      "Seguí contando el tiempo si no llegué", "Dejá de contar el tiempo cuando suene", "Pará lo que estoy escuchando si entra una llamada",
+      "Prepará una foto con la cámara cuando haya luz",
+      "Seguí contando el tiempo del horno", "Dejá de contar el tiempo de Ana", "Pará lo que estoy escuchando en Spotify",
+      "Prepará una foto con la cámara del auto")
+    val ran = texts.map { it to coordinator(false).interpret(request(it), parser.parse(it)) }
+      .filter { (_, result) -> result is InterpretationResult.Direct || result is InterpretationResult.Plan }
+    assertTrue(ran.joinToString("\n"), ran.isEmpty())
   }
 
   @Test fun `a form in two families with different actions is not deterministic`() {
-    val clash = LocalRules.registry + LocalRules.Rule("x.clash", LocalRules.State.SHADOW, setOf("segui"),
+    val clash = LocalRules.registry + LocalRules.Rule("x.clash", setOf("segui"),
       setOf("contando el tiempo"), PhoneCommand.Stopwatch(StopwatchOp.START))
     assertNull(LocalRules.propose(InterpretationRequest("Seguí contando el tiempo", now = now()), clash))
   }
@@ -82,67 +104,48 @@ class LocalRulesTest {
   }
 
   @Test fun `comparison normalizes app spellings, packages and labels`() {
-    assertTrue(ShadowComparison.same(PhoneCommand.OpenApp("Spotify"), PhoneCommand.OpenApp("spotify", "com.spotify.music")))
-    assertTrue(ShadowComparison.same(PhoneCommand.Media(MediaOp.PAUSE), PhoneCommand.Media(MediaOp.PAUSE, "com.spotify.music")))
-    assertTrue(ShadowComparison.same(PhoneCommand.Volume(VolumeOp.SET, 30), PhoneCommand.Volume(VolumeOp.SET, 30)))
-    assertTrue(!ShadowComparison.same(PhoneCommand.Volume(VolumeOp.SET, 30), PhoneCommand.Volume(VolumeOp.SET, 31)))
-    assertTrue(!ShadowComparison.same(PhoneCommand.Stopwatch(StopwatchOp.PAUSE), PhoneCommand.Stopwatch(StopwatchOp.RESUME)))
-  }
-
-  @Test fun `what the model ended up doing decides the verdict`() {
-    val pause = PhoneCommand.Media(MediaOp.PAUSE)
-    assertNull(ShadowComparison.interpretation(pause, InterpretationResult.Direct(pause)))
-    assertNull(ShadowComparison.interpretation(pause, InterpretationResult.Plan(listOf(pause))))
-    assertEquals(Verdict.DIFFER, ShadowComparison.interpretation(pause, InterpretationResult.Direct(PhoneCommand.Media(MediaOp.STOP))))
-    assertEquals(Verdict.DIFFER, ShadowComparison.interpretation(pause, InterpretationResult.Clarification("¿Qué?", "action")))
-    assertEquals(Verdict.DIFFER, ShadowComparison.interpretation(pause, InterpretationResult.External()))
-    assertEquals(Verdict.DIFFER, ShadowComparison.interpretation(pause, InterpretationResult.Rejected("no")))
-    assertEquals(Verdict.NO_VERDICT, ShadowComparison.interpretation(pause,
-      InterpretationResult.Failure(GeminiFailureKind.NETWORK, "sin red")))
+    assertTrue(CommandEquality.same(PhoneCommand.OpenApp("Spotify"), PhoneCommand.OpenApp("spotify", "com.spotify.music")))
+    assertTrue(CommandEquality.same(PhoneCommand.Media(MediaOp.PAUSE), PhoneCommand.Media(MediaOp.PAUSE, "com.spotify.music")))
+    assertTrue(CommandEquality.same(PhoneCommand.Volume(VolumeOp.SET, 30), PhoneCommand.Volume(VolumeOp.SET, 30)))
+    assertTrue(!CommandEquality.same(PhoneCommand.Volume(VolumeOp.SET, 30), PhoneCommand.Volume(VolumeOp.SET, 31)))
+    assertTrue(!CommandEquality.same(PhoneCommand.Stopwatch(StopwatchOp.PAUSE), PhoneCommand.Stopwatch(StopwatchOp.RESUME)))
   }
 
   private val ok = PhoneActionResult("ok", outcome = PhoneActionOutcome.COMPLETED)
   private fun request(text: String) = InterpretationRequest(text, now = now())
+  private val text = "Cortá la música que está puesta"
+  private val pause = PhoneCommand.Media(MediaOp.PAUSE)
 
-  @Test fun `the tracker matches when the model's same command runs well`() {
+  @Test fun `the tracker keeps what the model resolved when the same command runs well, once`() {
     val tracker = AiOutcomeTracker()
-    val text = "Pará lo que estoy escuchando"
-    val pause = PhoneCommand.Media(MediaOp.PAUSE)
-    assertTrue(tracker.interpreted(request(text), InterpretationResult.Plan(listOf(pause)), AiStage.EXTRACTION, 1_500, propose(text)).isEmpty())
-    val events = tracker.executed(PhoneCommand.Media(MediaOp.PAUSE, "com.spotify.music"), ok)
-    assertTrue(events.contains(Event.Shadow("media.pause_what_plays", Verdict.MATCH, text, MissedRequests.Origin())))
-    assertTrue(events.any { it is Event.Resolved && it.stage == AiStage.EXTRACTION && it.latencyMillis == 1_500L })
-    assertTrue("judged once", tracker.executed(pause, ok).isEmpty())
+    tracker.interpreted(request(text), InterpretationResult.Plan(listOf(pause)), AiStage.EXTRACTION, 1_500)
+    val ran = PhoneCommand.Media(MediaOp.PAUSE, "com.spotify.music")
+    assertEquals(AiOutcomeTracker.Resolved(text, ran, AiStage.EXTRACTION, 1_500, MissedRequests.Origin()), tracker.executed(ran, ok))
+    assertNull("judged once", tracker.executed(pause, ok))
   }
 
-  @Test fun `the tracker records a difference at once and nothing ran locally`() {
+  @Test fun `a pending confirmation waits, and a failure, another command or a cancellation keeps nothing`() {
     val tracker = AiOutcomeTracker()
-    val text = "Seguí contando el tiempo"
-    val events = tracker.interpreted(request(text), InterpretationResult.Direct(PhoneCommand.Stopwatch(StopwatchOp.START)),
-      AiStage.DECISIONS, 800, propose(text))
-    assertEquals(listOf(Event.Shadow("stopwatch.keep_counting", Verdict.DIFFER, text, MissedRequests.Origin())), events)
-  }
-
-  @Test fun `a cancellation, a failure or a confirmation still pending have no verdict yet`() {
-    val text = "Dejá de contar el tiempo"
-    val stop = PhoneCommand.Stopwatch(StopwatchOp.PAUSE)
-    val tracker = AiOutcomeTracker()
-    tracker.interpreted(request(text), InterpretationResult.Direct(stop), AiStage.DECISIONS, 800, propose(text))
-    assertTrue(tracker.executed(stop, PhoneActionResult("¿Seguro?", confirmation = stop)).isEmpty())
-    assertEquals(listOf(Event.Shadow("stopwatch.stop_counting", Verdict.NO_VERDICT, text, MissedRequests.Origin())), tracker.abandon())
-    tracker.interpreted(request(text), InterpretationResult.Direct(stop), AiStage.DECISIONS, 800, propose(text))
-    assertEquals(listOf(Event.Shadow("stopwatch.stop_counting", Verdict.NO_VERDICT, text, MissedRequests.Origin())),
-      tracker.executed(stop, PhoneActionResult("no", outcome = PhoneActionOutcome.REJECTED)))
+    fun interpret() = tracker.interpreted(request(text), InterpretationResult.Direct(pause), AiStage.DECISIONS, 800)
+    interpret()
+    assertNull(tracker.executed(pause, PhoneActionResult("¿Seguro?", confirmation = pause)))
+    assertEquals(pause, tracker.executed(pause, ok)?.command)
+    interpret()
+    assertNull(tracker.executed(pause, PhoneActionResult("no", outcome = PhoneActionOutcome.REJECTED)))
+    interpret()
+    assertNull(tracker.executed(PhoneCommand.Media(MediaOp.NEXT), ok))
+    assertNull(tracker.executed(pause, ok))
+    interpret()
+    tracker.abandon()
+    assertNull(tracker.executed(pause, ok))
   }
 
   @Test fun `local and learned results are not the model's and teach nothing`() {
     val tracker = AiOutcomeTracker()
-    val pause = PhoneCommand.Media(MediaOp.PAUSE)
-    val text = "Pará lo que estoy escuchando"
-    assertTrue(tracker.interpreted(request(text), InterpretationResult.Direct(pause), null, 3, propose(text)).isEmpty())
-    assertTrue(tracker.executed(pause, ok).isEmpty())
-    assertTrue(tracker.interpreted(request(text), InterpretationResult.Direct(pause, learned = true), AiStage.DECISIONS, 3, propose(text)).isEmpty())
-    assertTrue(tracker.executed(pause, ok).isEmpty())
+    tracker.interpreted(request(text), InterpretationResult.Direct(pause), null, 3)
+    assertNull(tracker.executed(pause, ok))
+    tracker.interpreted(request(text), InterpretationResult.Direct(pause, learned = true), AiStage.DECISIONS, 3)
+    assertNull(tracker.executed(pause, ok))
   }
 
   @Test fun `proposing is cheap`() {

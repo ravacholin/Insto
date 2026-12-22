@@ -1,8 +1,5 @@
 package com.example.phone
 
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-
 fun interface DecisionClassifier {
   suspend fun classify(text: String): SemanticDecision
   suspend fun classify(request: InterpretationRequest): SemanticDecision = classify(request.modelInput())
@@ -23,28 +20,23 @@ data class SemanticDecision(
   val safetyConfidence: Double,
   /** The highest probability among the other categories: a near tie never delivers externally unasked. */
   val runnerUp: Double = 0.0,
-  /** The multidimensional answers this decision was combined from ([MultidimensionalPolicy]); null for the classic one. */
-  val dimensions: DecisionDimensions? = null,
   /** The model that actually answered, when the client says it (not the configured one); null for tests and oracles. */
   val model: String? = null,
   /**
    * The best other categories and their probabilities, highest first (at most five), for a reconsideration
-   * ([SemanticRecoveryCoordinator]). Empty for tests and oracles; the multidimensional answer reads its intents.
+   * ([SemanticRecoveryCoordinator]). Empty for tests and oracles.
    */
   val alternatives: Map<String, Double> = emptyMap(),
 ) {
-  /** [alternatives], or the multidimensional intents other than the chosen one. */
-  fun candidates(): Map<String, Double> = alternatives.ifEmpty {
-    dimensions?.intent?.filterKeys { it != choice && it != DecisionsDimensions.OTHER }?.entries
-      ?.sortedByDescending { it.value }?.take(5)?.associate { it.key to it.value } ?: emptyMap()
-  }
+  /** The other categories a reconsideration may choose among. */
+  fun candidates(): Map<String, Double> = alternatives
 }
 
 
 internal fun SemanticDecision.canonical(): SemanticDecision =
   CapabilityCatalog.canonical(choice).let { if (it == choice) this else copy(choice = it) }
 
-/** Registry access and compatibility routing for callers outside the coordinator. */
+/** The classifier, its thresholds and the registry of local intents, for the coordinator's stages. */
 class HybridPhoneRouter(
   private val enabled: () -> Boolean,
   private val classifier: DecisionClassifier,
@@ -67,29 +59,6 @@ class HybridPhoneRouter(
     val id = when (command) { is PhoneCommand.YouTubeSearch -> "youtube"; is PhoneCommand.SpotifySearch -> "spotify"; else -> return null }
     return if (registry.definitions.any { it.id == id } && NativeIntentSpec.forCommand(command) != null) registry.resolve(id,text) as? PhoneRoute.Local else null
   }
-  suspend fun route(text: String): PhoneRoute {
-    if (!enabled()) throw DecisionException("Configurá y activá Gemini Decisions en IA. El pedido se conserva.")
-    val result = classifier.classify(text).canonical()
-    currentCoroutineContext().ensureActive()
-    try {
-      policy.validate(result)
-      require(result.choice in registry.choices)
-    } catch (_: IllegalArgumentException) {
-      throw DecisionException("Respuesta inválida de Gemini Decisions. El pedido se conserva para reintentar.",
-        GeminiFailureKind.INVALID_RESPONSE)
-    }
-    val simpleTurn = ConversationSession.splitSteps(text).size == 1 &&
-      !RequestSafetyPolicy.fixedActionHasExtraParameters(text) && RequestSafetyPolicy.rejection(text) == null
-    if (result.choice in LocalIntentRegistry.fallbackIds || policy.action(result, simpleTurn, text) != DecisionAction.ACCEPT) {
-      return recoverSearch(text) ?: PhoneRoute.Instinct
-    }
-    return registry.resolve(result.choice, text)
-  }
-
-  /** Compatibility for callers migrating from parser-first: the candidate never authorizes execution. */
-  @Suppress("UNUSED_PARAMETER")
-  suspend fun route(text: String, local: PhoneRoute): PhoneRoute = route(text)
-
   fun reply(context: String, text: String, source: Pair<String, java.util.Calendar>? = null): PhoneRoute? =
     context.takeIf { it.startsWith("intent:") }?.removePrefix("intent:")?.let { registry.reply(it, text, source) }
 }

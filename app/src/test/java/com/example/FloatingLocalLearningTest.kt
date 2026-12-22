@@ -11,6 +11,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.LearnedPhraseStore
+import com.example.data.withoutOtherValues
 import com.example.data.PhraseTestDataStore
 import com.example.phone.*
 import com.example.ui.MainViewModel
@@ -79,7 +80,7 @@ class FloatingLocalLearningTest {
         assertNotNull(vm.consumePhoneActionCompletion())
         advanceUntilIdle()
         // Since 1.12 a confirmed phrase also works with other values; switched off here to exercise structures.
-        store.setGeneralize(requireNotNull(LearnedPhraseStore.key(InterpretationRequest(text))), false)
+        store.withoutOtherValues(requireNotNull(LearnedPhraseStore.key(InterpretationRequest(text))))
       }
       assertEquals(3, groq)
       assertEquals("musica al {porcentaje}", store.uiSettings.first().activePatterns.single().template)

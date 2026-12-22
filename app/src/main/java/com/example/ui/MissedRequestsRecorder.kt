@@ -57,15 +57,12 @@ internal class MissedRequestsRecorder(
       dictation = clarification?.let { Regex("message|mensaje|whatsapp|mail|note|nota").containsMatchIn(it) } == true)
   }
 
-  fun keepAiOutcomes(events: List<com.example.phone.AiOutcomeTracker.Event>) {
-    if (events.isEmpty()) return
+  fun keepAiOutcome(resolved: com.example.phone.AiOutcomeTracker.Resolved) {
     val app = application
     viewModelScope.launch(Dispatchers.IO) {
       runCatching {
         val now = System.currentTimeMillis()
-        com.example.phone.MissedRequestStore.of(app).update { current ->
-          events.fold(current) { state, event -> com.example.phone.AiOutcomeTracker.apply(state, event, now) }
-        }
+        com.example.phone.MissedRequestStore.of(app).update { com.example.phone.AiOutcomeTracker.apply(it, resolved, now) }
       }
     }
   }

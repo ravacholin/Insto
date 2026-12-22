@@ -107,9 +107,7 @@ class MainViewModel @JvmOverloads constructor(
   /** The microphone level while listening, for the waveform only (read in its draw phase). */
   val floatingAmplitude: StateFlow<Float> = floatingLevel
   /** The panel's voice and text session: current request, capture and retained audio. See [FloatingSessionController]. */
-  /** Whether to speculate (early transcription, interpretation and extractions), from local evidence of their use. */
-  private val speculationGate: com.example.phone.SpeculationGate = com.example.phone.AdaptiveSpeculation.of(application)
-  private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher, speculationGate, liveTranscription)
+  private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher, liveTranscription)
   private val dictationController = transcription.dictation(viewModelScope, floatingCapture, monotonicClock)
   val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
   fun toggleDictation() = dictationDelivery.toggle(::discardFloatingCapture, answerSpeech::stop)
@@ -192,8 +190,6 @@ class MainViewModel @JvmOverloads constructor(
         }
       }
     }
-    // The rules the person activated in the Centro de salud (1.40.0), read once off the main thread.
-    viewModelScope.launch(audioDispatcher) { runCatching { com.example.phone.ActivatedRules.load(getApplication()) } }
     // The history's buttons follow the same rule [runStructured] applies ([structuredBlock]): never enabled while the
     // view model would refuse the tap, never disabled while it would run it. Cheap: only while the history is open.
     viewModelScope.launch {
@@ -245,7 +241,7 @@ class MainViewModel @JvmOverloads constructor(
   private val preinterpretation = com.example.phone.LocalPreinterpretation(phoneParser::parse,
     validity = { Triple(shortcutEngine.state.value.entries, com.example.phone.RoutineVoice.names, System.currentTimeMillis() / 60_000) })
   private val capturePanel = PanelCapture(viewModelScope, floatingSession, liveTranscription, preinterpretation,
-    floatingState, floatingLevel, speculationGate, transcription.files, monotonicClock, ::recordAssistantLatency)
+    floatingState, floatingLevel, transcription.files, monotonicClock, ::recordAssistantLatency)
   private val routingSettings = com.example.data.AssistantRoutingSettings(application)
   private val requestRouting = RequestRoutingCoordinator(phoneParser, preinterpretation, routingSettings::weather, correctable)
   private val continuation = RequestContinuation(phoneParser, hybridRouter, { shortcutEngine.state.value.entries })
@@ -490,8 +486,8 @@ class MainViewModel @JvmOverloads constructor(
   private val phoneExecutor = PhoneActionExecutor(application, preferredMediaPackage = operationalContext::preferredMediaPackage)
   private val missed = MissedRequestsRecorder(application, viewModelScope, floatingState) { continuation.clarification }
   private val interpreter = PanelInterpreter(application, hybridRouter, structuredExtractor, groqFallback,
-    learnedPhrases, operationalContext, phoneParser, shortcutEngine, { !offlinePipeline }, speculationGate, monotonicClock,
-    { missed.missedOrigin() }, { missed.keepAiOutcomes(it) }, io = audioDispatcher)
+    learnedPhrases, operationalContext, phoneParser, shortcutEngine, { !offlinePipeline }, monotonicClock,
+    { missed.missedOrigin() }, { missed.keepAiOutcome(it) }, io = audioDispatcher)
   /** The destination card of a request that is not a phone action (1.83.0, [PanelDestinationChoice]). */
   private val destinationChoice by lazy { PanelDestinationChoice(application, floatingSession, floatingState) }
 

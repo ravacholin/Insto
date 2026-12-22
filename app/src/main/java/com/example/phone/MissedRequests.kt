@@ -59,8 +59,6 @@ internal object MissedRequests {
     /** «Guardar lo que resolvió la IA» ([AiResolved]), off by default, with its own entries. */
     val aiEnabled: Boolean = false,
     val aiEntries: List<AiResolved.Entry> = emptyList(),
-    /** The rules on trial ([LocalRules]) by id: counts always, texts only while [aiEnabled]. */
-    val shadow: Map<String, AiResolved.RuleStats> = emptyMap(),
   ) {
     fun fresh(): Int = entries.count { it.at > seenAt }
   }
@@ -157,11 +155,11 @@ internal object MissedRequests {
   fun remove(state: State, canonical: String): State = state.copy(entries = state.entries.filterNot { it.canonical == canonical })
 
   /**
-   * Turning the option off deletes everything it kept, «Ignorar» included. «Lo que resolvió la IA» and the counts of
-   * the rules on trial are another option and stay.
+   * Turning the option off deletes everything it kept, «Ignorar» included. «Lo que resolvió la IA» is another
+   * option and stays.
    */
   fun enable(state: State, value: Boolean): State = if (value) state.copy(enabled = true)
-    else State(aiEnabled = state.aiEnabled, aiEntries = state.aiEntries, shadow = state.shadow)
+    else State(aiEnabled = state.aiEnabled, aiEntries = state.aiEntries)
 
   /** Totals of the last 7 days by why they ended, for the health center: numbers only, never the texts. */
   fun weekly(state: State, now: Long): Map<String, Int> = state.entries
@@ -197,9 +195,9 @@ internal object MissedRequests {
     }))
     .put("aiEnabled", state.aiEnabled)
     .put("aiEntries", JSONArray(state.aiEntries.map(AiResolved::encodeEntry)))
-    .put("shadow", AiResolved.encodeStats(state.shadow))
     .toString()
 
+  /** Keys this version does not use (the counts of the rules on trial, until 1.90.0) are ignored. */
   fun decode(text: String): State {
     val json = JSONObject(text)
     val entries = json.optJSONArray("entries") ?: JSONArray()
@@ -208,7 +206,6 @@ internal object MissedRequests {
     return State(
       aiEnabled = json.optBoolean("aiEnabled", false),
       aiEntries = (0 until aiEntries.length()).mapNotNull { runCatching { AiResolved.decodeEntry(aiEntries.getJSONObject(it)) }.getOrNull() },
-      shadow = AiResolved.decodeStats(json.optJSONObject("shadow")),
       enabled = json.optBoolean("enabled", false),
       seenAt = json.optLong("seenAt", 0),
       blocked = (0 until blocked.length()).map(blocked::getString),

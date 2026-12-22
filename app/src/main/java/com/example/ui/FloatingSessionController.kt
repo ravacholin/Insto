@@ -27,8 +27,6 @@ import kotlinx.coroutines.launch
 internal class FloatingSessionController(
   val capture: FloatingAudioCapture,
   private val audioDispatcher: CoroutineDispatcher,
-  /** Measures each early transcription for the adaptive policy ([com.example.phone.SpeculativeOp.EARLY_TRANSCRIPTION]). */
-  private val gate: com.example.phone.SpeculationGate = com.example.phone.SpeculationGate.Always,
   /**
    * Gemini Transcribe Live 1's session of the current capture (docs/TRANSCRIPCION-GEMINI-LIVE.md). Whatever ends the
    * capture here (a pause, a close, a new capture or text) ends its connection too.
@@ -54,8 +52,7 @@ internal class FloatingSessionController(
    * «Transcripción anticipada»: a transcription of a copy of the utterance made during a pause, for the capture of
    * [generation]. Its result replaces the final upload only when the recording ends with the same [lastSpeechMs].
    */
-  class Speculation(val generation: Long, val lastSpeechMs: Long, val file: File, val result: Deferred<String>,
-    internal val track: com.example.phone.SpeculationTrack? = null) {
+  class Speculation(val generation: Long, val lastSpeechMs: Long, val file: File, val result: Deferred<String>) {
     /** Used, failed or discarded: counted once. */
     internal var resolved = false
   }
@@ -71,10 +68,9 @@ internal class FloatingSessionController(
    */
   fun speculate(scope: CoroutineScope, generation: Long, file: File, lastSpeechMs: Long, transcribe: suspend (File) -> String) {
     speculation?.let { previous -> speculation = null; dropSpeculation(previous) }
-    val track = com.example.phone.SpeculationTrack(com.example.phone.SpeculativeOp.EARLY_TRANSCRIPTION, gate)
     // The upload starts when the body runs: a cancellation before it costs nothing, after it Groq may count it.
-    val result = scope.async { try { track.call(); transcribe(file) } finally { track.finished(); file.delete() } }
-    speculation = Speculation(generation, lastSpeechMs, file, result, track)
+    val result = scope.async { try { transcribe(file) } finally { file.delete() } }
+    speculation = Speculation(generation, lastSpeechMs, file, result)
   }
 
   /** The voice resumed after the copy for [lastSpeechMs]: that request is cancelled. */
@@ -110,17 +106,13 @@ internal class FloatingSessionController(
    */
   suspend fun awaitSpeculation(taken: Speculation, finalLastSpeechMs: Long?): String? {
     if (finalLastSpeechMs != taken.lastSpeechMs) { dropSpeculation(taken); return null }
-    taken.track?.needed()
-    var failure: Throwable? = null
     val transcript = try {
       taken.result.await()
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
       // The caller was cancelled (pause, close): the request goes too. Otherwise the request itself was (timeout).
       if (!currentCoroutineContext().isActive) { dropSpeculation(taken); throw cancelled }
-      failure = cancelled
       null
-    } catch (error: Exception) {
-      failure = error
+    } catch (_: Exception) {
       null
     }?.takeIf { it.isNotBlank() }
     if (this.taken === taken) this.taken = null
@@ -128,9 +120,6 @@ internal class FloatingSessionController(
     taken.resolved = true
     LocalCounters.add(if (transcript != null) LocalCounters.Key.SPECULATION_USED else LocalCounters.Key.SPECULATION_FAILED)
     if (transcript == null) com.example.speech.TranscriptionDiagnostics.safely { speculationDiscarded() }
-    if (transcript != null) taken.track?.used()
-    else taken.track?.failed(quota = failure?.let {
-      com.example.speech.TranscriptionFallbackPolicy.kindOf(it) == com.example.phone.ProviderHttp.FailureKind.QUOTA } == true)
     return transcript
   }
 
@@ -143,7 +132,6 @@ internal class FloatingSessionController(
     taken.resolved = true
     LocalCounters.add(LocalCounters.Key.SPECULATION_DISCARDED)
     com.example.speech.TranscriptionDiagnostics.safely { speculationDiscarded() }
-    taken.track?.discarded()
   }
 
   private fun cancelWork() {

@@ -93,7 +93,7 @@ class GeminiDecisionsClientTest {
   private var now = 0L
   private val availability = DecisionsModels.Availability { now }
   private fun client(http: FakeHttp, key: String = "key", mode: () -> DecisionsModelMode = { DecisionsModelMode.AUTO }) =
-    GeminiDecisionsClient({ key }, http, mode, null, availability)
+    GeminiDecisionsClient({ key }, http, mode, availability)
   private fun model(exchange: FakeHttp.Exchange) = JSONObject(exchange.bodyText()).getString("model")
   private fun modelError(code: Int, model: String = DecisionsModels.PRIMARY) = FakeHttp.Reply(code, JSONObject().put("error",
     JSONObject().put("code", code).put("message", "models/$model is not found for API version v1beta, or is not supported for decisions.")
@@ -117,7 +117,7 @@ class GeminiDecisionsClientTest {
   @Test fun anExplicitModelRejectionAsksDecision1OnceInTheSameBudget() = runBlocking {
     for (code in listOf(404, 400)) {
       val http = twoModels { modelError(code) }
-      val answer = GeminiDecisionsClient({ "key-$code" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { now })
+      val answer = GeminiDecisionsClient({ "key-$code" }, http, { DecisionsModelMode.AUTO }, DecisionsModels.Availability { now })
         .classifyDetailed("iluminá acá")
       assertEquals("$code", listOf(DecisionsModels.PRIMARY, DecisionsModels.COMPATIBILITY), http.exchanges.map(::model))
       assertEquals(DecisionsModels.COMPATIBILITY, answer.model)

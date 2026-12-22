@@ -78,7 +78,7 @@ object SettingsIndex {
     Section("omniremote", "Omniremote", services, "control remoto tv dispositivos omniremote casa"),
     Section("whatsapp_reply", "Responder WhatsApp desde Insto", services, "responder contestar respuesta directa whatsapp notificacion respondele contestale decile privacidad"),
 
-    Section("health", "Centro de salud", maintenance, "arreglar reparar permisos avisos salud diagnostico contadores reglas en prueba activar problemas recuperacion"),
+    Section("health", "Centro de salud", maintenance, "arreglar reparar permisos avisos salud diagnostico contadores problemas recuperacion"),
     Section("backup", "Copia de seguridad y restauración", maintenance, "copia seguridad respaldo exportar importar restaurar backup"),
     Section("activity", "Actividad reciente", maintenance, "actividad historial registros registro envios"),
   )
@@ -144,7 +144,6 @@ object SettingsIndex {
     Setting("health", "Puntualidad", "demoras alarmas tarde bateria"),
     Setting("health", "Historial de incidentes", "fallas incidentes"),
     Setting("health", "Exportar informe", "json tecnico sanitizado"),
-    Setting("health", "Reglas en prueba", "activar desactivar"),
     Setting("backup", "Exportar configuración", "respaldo"),
     Setting("backup", "Importar configuración", "restaurar"),
     Setting("activity", "Borrar historial", "registros"),

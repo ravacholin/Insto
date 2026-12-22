@@ -124,7 +124,7 @@ object AiModelCatalog {
    * Hydrogen, which it replaces here ([RETIRED]). Reads text, images, audio, video and PDF; structured output. Thinking
    * levels minimal, low, medium, high and xhigh; Google's default is high, so every request names its level
    * explicitly. Offered at «Mínimo» by default, the fastest it accepts: Insto is interactive. Not a recommended
-   * default of any function until measured against 3.5 Flash-Lite (Laboratorio, «Comparación de extracción»).
+   * default of any function until measured against 3.5 Flash-Lite.
    */
   val HELIUM = AiModel("gemini-helium", "Gemini Helium", AiProvider.GEMINI,
     setOf(AiFunction.EXTRACTION, AiFunction.COMPLEX, AiFunction.REWRITE, AiFunction.CONTEXT),
@@ -221,14 +221,6 @@ data class AiFunctionChoice(
 enum class AiProfile(val id: String, val label: String, val description: String) {
   AUTO("auto", "Automático (recomendado)",
     "Insto elige el modelo de cada función según la tarea, la disponibilidad y la latencia."),
-  /**
-   * The recommended models, with more semantic help when Insto doubts (docs/INTERPRETACION-HIBRIDA.md, «Etapa 3»):
-   * up to two reconsiderations per request and a Decisions review of plans with several steps. More requests to
-   * Decisions, never lower thresholds and never more permissions.
-   */
-  SMART("smart", "Inteligente",
-    "Como Automático, y cuando duda vuelve a leer el pedido con preguntas especializadas y revisa los planes de " +
-      "varios pasos. Hace más consultas a Gemini Decisions."),
   FAST("fast", "Rápido",
     "Prioriza el teléfono y los modelos más rápidos, con el menor razonamiento y sin segundas opiniones."),
   LOCAL_ONLY("local", "Solo local",
@@ -237,39 +229,19 @@ enum class AiProfile(val id: String, val label: String, val description: String)
     "Elegís modelo, respaldo y razonamiento de cada función.");
 
   /**
-   * The extra specialized questions one request may ask Decisions when it doubts (a reconsideration, a plan review;
-   * [com.example.phone.RecoveryBudget]): none in Rápido («sin segundas opiniones») and Solo local, two in Inteligente.
+   * The extra specialized question one request may ask Decisions when it doubts ([com.example.phone.RecoveryBudget]):
+   * none in Rápido («sin segundas opiniones») and Solo local.
    */
   val semanticBudget: Int get() = when (this) {
-    SMART -> 2
     FAST, LOCAL_ONLY -> 0
     AUTO, CUSTOM -> 1
   }
 
-  /** Whether Decisions reviews plans of several steps ([com.example.phone.PlanReview]); only Inteligente. */
-  val reviewsPlans: Boolean get() = this == SMART
-
   companion object {
-    fun of(id: String?): AiProfile? = entries.firstOrNull { it.id == id }
-  }
-}
+    /** «Inteligente», until 1.90.0: a stored one, also in a backup, reads as Automático. */
+    private const val RETIRED_SMART = "smart"
 
-/**
- * How Gemini Decisions is asked (docs/DECISIONS-MULTIDIMENSIONAL.md). [CLASSIC], the default, asks one category and
- * one «unconditional» question, as Insto always did. [MULTIDIMENSIONAL] (experimental) asks, in the same single HTTP
- * request, independent questions about the destination, the intent and the request's shape, and a deterministic policy
- * in Kotlin combines them ([com.example.phone.MultidimensionalPolicy]). Both answer the same contract downstream, so
- * the thresholds, the verification and the confirmations are the same for both.
- */
-enum class DecisionsArchitecture(val id: String, val label: String, val description: String) {
-  CLASSIC("classic", "Clásica",
-    "Una categoría y una pregunta de seguridad por pedido. Es la arquitectura probada."),
-  MULTIDIMENSIONAL("multidimensional", "Multidimensional experimental",
-    "En la misma consulta, preguntas independientes sobre destino, intención, prohibiciones, condiciones, pasos y " +
-      "contexto, combinadas en el teléfono. Experimental: comparala en el Laboratorio antes de usarla.");
-
-  companion object {
-    fun of(id: String?): DecisionsArchitecture? = entries.firstOrNull { it.id == id }
+    fun of(id: String?): AiProfile? = if (id == RETIRED_SMART) AUTO else entries.firstOrNull { it.id == id }
   }
 }
 
@@ -281,23 +253,14 @@ data class AiModelConfig(
   val profile: AiProfile = AiProfile.AUTO,
   val custom: Map<AiFunction, AiFunctionChoice> = emptyMap(),
   val explicit: Boolean = false,
-  /** How Decisions is asked; travels with the request ([AiRequestConfig]) like the models. */
-  val decisionsArchitecture: DecisionsArchitecture = DecisionsArchitecture.CLASSIC,
 ) {
   fun choice(function: AiFunction): AiFunctionChoice = AiModelCatalog.sanitize(function, custom[function])
-
-  /** The architecture changes alone: the profile and the manual choices stay as they are. */
-  fun withArchitecture(architecture: DecisionsArchitecture): AiModelConfig =
-    copy(decisionsArchitecture = architecture, explicit = true)
 
   fun withChoice(function: AiFunction, choice: AiFunctionChoice): AiModelConfig =
     copy(profile = AiProfile.CUSTOM, custom = custom + (function to AiModelCatalog.sanitize(function, choice)), explicit = true)
 
   /** The stored form: profile and the sanitized manual choices, by stable ids. */
-  fun encode(): String = JSONObject().put("v", 1).put("profile", profile.id).apply {
-    // Written only when it is not the default, so a configuration that never chose it reads exactly as before.
-    if (decisionsArchitecture != DecisionsArchitecture.CLASSIC) put("decisionsArchitecture", decisionsArchitecture.id)
-  }.put("functions", JSONObject().apply {
+  fun encode(): String = JSONObject().put("v", 1).put("profile", profile.id).put("functions", JSONObject().apply {
     custom.keys.sortedBy { it.ordinal }.forEach { function ->
       val c = choice(function)
       put(function.id, JSONObject().put("primary", c.primary).put("fallbackEnabled", c.fallbackEnabled).apply {
@@ -313,7 +276,8 @@ data class AiModelConfig(
       runCatching { AiProfile.of(JSONObject(text).getString("profile")) != null }.getOrDefault(false)
 
     /**
-     * Reads [text]; damaged or unknown parts read as the recommended configuration, never as an error. [legacyCustom]
+     * Reads [text]; damaged or unknown parts read as the recommended configuration, never as an error. Keys of older
+     * versions («decisionsArchitecture», until 1.90.0) are ignored. [legacyCustom]
      * is the profile of an installation that never saved one: Personalizado when it had chosen a recognizer or a
      * Whisper model by hand (so an update changes nothing), Automático otherwise.
      */
@@ -330,9 +294,7 @@ data class AiModelConfig(
             AiReasoning.of(o.optString("reasoning").takeIf { it.isNotEmpty() }))))
         }
       }
-      return AiModelConfig(AiProfile.of(json.optString("profile")) ?: AiProfile.AUTO, custom, explicit = true,
-        // Missing (every configuration before it existed) or unknown: the classic architecture.
-        decisionsArchitecture = DecisionsArchitecture.of(json.optString("decisionsArchitecture")) ?: DecisionsArchitecture.CLASSIC)
+      return AiModelConfig(AiProfile.of(json.optString("profile")) ?: AiProfile.AUTO, custom, explicit = true)
     }
   }
 }
@@ -361,7 +323,7 @@ object AiModelPlanner {
   fun plan(function: AiFunction, config: AiModelConfig): AiPlan {
     val owner = function.sharesCallWith ?: function
     return when (config.profile) {
-      AiProfile.AUTO, AiProfile.SMART -> steps(owner, AiModelCatalog.recommended(owner), function)
+      AiProfile.AUTO -> steps(owner, AiModelCatalog.recommended(owner), function)
       AiProfile.CUSTOM -> steps(owner, config.choice(owner), function)
       AiProfile.FAST -> fast(owner, function)
       AiProfile.LOCAL_ONLY -> local(owner, function)

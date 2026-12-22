@@ -48,12 +48,12 @@ class ContrastiveRoutingTest {
     assertTrue(ExternalChoices.descriptions.values.all { it.length <= 150 })
   }
 
-  @Test fun aClearlyExternalRequestStartsNoSpeculativeExtraction() = runTest {
+  @Test fun aClearlyExternalRequestStartsNoExtraction() = runTest {
     var started = false
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier {
       SemanticDecision(ExternalChoices.GENERAL_QUERY, .99, .99, .99, .99)
     }), StructuredCommandExtractor { error("No extraction expected") },
-      fallback = StructuredCommandExtractor { started = true; awaitCancellation() }, speculation = FallbackSpeculation.ALWAYS)
+      fallback = StructuredCommandExtractor { started = true; awaitCancellation() })
     val text = "¿Cuándo juega Boca?"
     val result = coordinator.interpret(InterpretationRequest(text), parser.parse(text))
     assertEquals(Destination.CHATGPT, (result as InterpretationResult.External).destination)
