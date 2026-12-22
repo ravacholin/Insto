@@ -193,7 +193,8 @@ object CompoundChainPolicy {
     PlatformAction.SILENT_ON -> "Silencio"
     PlatformAction.SILENT_OFF -> "Sonido"
     PlatformAction.VIBRATE_ON -> "Vibrar"
-    PlatformAction.BRIGHTNESS -> "Brillo ${command.percent ?: 0} %"
+    PlatformAction.BRIGHTNESS -> RelativeBrightness.points(command)?.let { if (it > 0) "Más brillo" else "Menos brillo" }
+      ?: "Brillo ${command.percent ?: 0} %"
     PlatformAction.BATTERY -> "Batería"
     PlatformAction.CALENDAR_AGENDA -> "Agenda"
     PlatformAction.WEATHER_FORECAST -> when (command.argument) {

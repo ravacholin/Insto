@@ -91,7 +91,7 @@ class LocalLearningMetricsTest {
       ask("Suponé que tirame una alarma para las 6:45", null), ask("\"Tirame una alarma para las 6:45\"", null),
       ask("Tirame una alarma para las 6:45 y prendé la linterna", null), ask("Tirame una alarma para las 6:45 llamada gimnasio", null),
       ask("Tirame una alarma para las 6:45 todos los días", null), ask("Tirame una alarma para las 6:45 mañana", null),
-      ask("Avisame en 10 minutos que salga", null), ask("Música al 140", null), ask("Música al máximo", null),
+      ask("Avisame en 10 minutos que salga", PhoneCommand.Timer(600, "salga")), ask("Música al 140", null), ask("Música al máximo", null),
       ask("Música al 25 durante diez minutos", null), ask("Cuando termine, música al 25", null)),
   )
 

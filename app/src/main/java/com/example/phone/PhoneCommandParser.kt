@@ -134,6 +134,11 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     // An explicit platform search must not be read as a contact or document search for its title.
     if (everyday is PhoneRoute.Local && (everyday.command is PhoneCommand.SpotifySearch || everyday.command is PhoneCommand.YouTubeSearch))
       return everyday
+    if (allowedBySafetyPolicy) {
+      // 1.90.0: «subí el brillo» (from the current level) and «avisame en 10 minutos» (Insto's own timer).
+      RelativeBrightness.parse(s)?.let { return PhoneRoute.Local(it) }
+      TimedNoticeParser.parse(FoldedRequest.of(text))?.let { return PhoneRoute.Local(it) }
+    }
     if (allowedBySafetyPolicy) registry.matchParameters(command)?.let { return it }
     if (PhoneCommandParserPatterns.r5.containsMatchIn(s)) return PhoneRoute.Instinct
     if (everyday != null) return everyday

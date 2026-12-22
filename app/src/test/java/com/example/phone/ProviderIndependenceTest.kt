@@ -71,7 +71,7 @@ class ProviderIndependenceTest {
       AiModelCenter.publish(AiModelConfig(AiProfile.FAST, explicit = true))
       throw DecisionException("5xx", GeminiFailureKind.SERVER)
     }), StructuredCommandExtractor { error("No primary extraction") }, fallback = groq)
-    val result = coordinator.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct)
+    val result = coordinator.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct)
     assertEquals(1, groq.calls)
     assertEquals(listOf(PhoneCommand.Timer(600)), (result as InterpretationResult.Plan).commands)
   }
@@ -83,7 +83,7 @@ class ProviderIndependenceTest {
     val groq = Groq(InterpretationResult.Plan(listOf(PhoneCommand.Timer(600)), fallback = true))
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ false }, DecisionClassifier { decisions++; error("off") }),
       StructuredCommandExtractor { error("No Gemini extraction") }, fallback = groq, directAlternative = { true })
-    val result = coordinator.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct)
+    val result = coordinator.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct)
     assertEquals(0, decisions)
     assertEquals(1, groq.calls)
     // A model proposal still goes through the usual confirmation (a plan, never a direct execution).

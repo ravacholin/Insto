@@ -71,6 +71,9 @@ object PhoneCommandCodec {
     val argument = if(o.has("argument")) str("argument") else null
     val content = if(o.has("content")) str("content") else null
     val percent = if(o.has("percent")) integer("percent",0..100) else null
+    // 1.90.0: a relative brightness carries its signed points and no percentage; a level stays as it was.
+    if (action == PlatformAction.BRIGHTNESS && percent == null)
+      return PhoneCommand.Platform(action, argument, content = content).also { require(RelativeBrightness.points(it) != null) }
     require((percent != null) == (action == PlatformAction.BRIGHTNESS))
     if (action == PlatformAction.EXECUTE_APP_SHORTCUT) {
       require(argument != null && ShortcutResolver.token.matches(argument) &&
@@ -245,7 +248,9 @@ object PhoneCommandCodec {
  }
  fun summary(command: PhoneCommand): String = when(command) {
   is PhoneCommand.Platform -> {
-    if (command.action == PlatformAction.EXECUTE_APP_SHORTCUT) "Abrir acceso directo"
+    val brightness = RelativeBrightness.points(command)
+    if (brightness != null) (if (brightness > 0) "Subir" else "Bajar") + " el brillo ${kotlin.math.abs(brightness)} puntos"
+    else if (command.action == PlatformAction.EXECUTE_APP_SHORTCUT) "Abrir acceso directo"
     else if (command.action == PlatformAction.WEATHER_LOCATION) WeatherIntentParser.locationSummary(command)
     else if (command.action == PlatformAction.INSTINCT_CAPABILITY)
       TeachableActions.omniremoteSummary(command)?.let { "OmniRemote: $it" } ?: command.argument ?: "acción local" else {

@@ -55,7 +55,7 @@ class RejectionReasonTest {
   }
 
   @Test fun pendingRequestIsABlockingCondition() = runTest {
-    val result = rejected("avisame en diez minutos", choice = "general_query")
+    val result = rejected("avisame en unos diez minutos", choice = "general_query")
     assertEquals(RejectionReason.BLOCKING_CONDITION, result.reason)
     assertEquals(GeminiCoordinator.PENDING_PHONE_MESSAGE, result.message)
   }

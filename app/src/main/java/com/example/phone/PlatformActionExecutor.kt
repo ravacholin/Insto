@@ -64,10 +64,14 @@ internal class PlatformActionExecutor(private val context: Context) {
         if(!Settings.System.canWrite(context)) access("Habilitá el acceso para modificar el brillo y reintentá el pedido.",Settings.ACTION_MANAGE_WRITE_SETTINGS)
         else {
           val resolver=context.contentResolver
+          val points=RelativeBrightness.points(command)
+          val percent=if(points==null) command.percent!! else RelativeBrightness.target(
+            runCatching { Settings.System.getInt(resolver,Settings.System.SCREEN_BRIGHTNESS) }.getOrNull(),points)
+            ?: return rejected("No pude leer el brillo actual, así que no lo cambié. Podés pedirme un nivel: «poné el brillo al 50».")
           val ok=Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS_MODE,Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL) &&
             Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS,
-              BrightnessCurve.setting(command.percent!!,perceptual=true))
-          if(ok) PhoneActionResult("Brillo ajustado al ${command.percent}%.") else rejected("Android no permitió ajustar el brillo.")
+              BrightnessCurve.setting(percent,perceptual=true))
+          if(ok) PhoneActionResult("Brillo ajustado al $percent%.") else rejected("Android no permitió ajustar el brillo.")
         }
       }
       PlatformAction.SILENT_ON,PlatformAction.SILENT_OFF,PlatformAction.VIBRATE_ON,PlatformAction.DND_ON,PlatformAction.DND_OFF -> mode(command.action)

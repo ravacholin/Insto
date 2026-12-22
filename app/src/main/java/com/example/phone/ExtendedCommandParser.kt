@@ -15,7 +15,7 @@ internal object ExtendedCommandParser {
    Regex("^pausa (?:la |el )?(?:musica|reproduccion|audio)$").matches(s) -> MediaOp.PAUSE
    Regex("^(?:para|detene|apaga) (?:la |el )?(?:musica|reproduccion|audio)$").matches(s) -> MediaOp.STOP
    Regex("^(?:continua|reanuda|reproduci|inicia) (?:la )?(?:musica|reproduccion)$").matches(s) -> MediaOp.PLAY
-   Regex("^(?:(?:pasa|pasar|salta) (?:al |a la )?)?(?:siguiente|proximo) (?:tema|cancion)$").matches(s) -> MediaOp.NEXT
+   Regex("^(?:(?:pasa|pasar|salta) (?:al |a la )?)?(?:siguiente|proximo) (?:tema|cancion)$|^(?:pasa|pasar|cambia|cambiar|salta) (?:de|la|el) (?:tema|cancion)$").matches(s) -> MediaOp.NEXT
    Regex("^(?:(?:volve|pasa) (?:al |a la )?)?(?:anterior) (?:tema|cancion)$").matches(s) -> MediaOp.PREVIOUS
    s in listOf("que esta sonando", "mostra la musica", "consulta la reproduccion") -> MediaOp.STATUS
    else -> null

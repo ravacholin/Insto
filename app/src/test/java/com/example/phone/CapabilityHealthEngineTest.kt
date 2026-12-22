@@ -83,7 +83,7 @@ class CapabilityHealthEngineTest {
       }), StructuredCommandExtractor { error("No primary extraction") }, fallback = StructuredCommandExtractor {
         GeminiDiagnostics.measure("ai.groq_extraction") { throw DecisionException("Groq", GeminiFailureKind.SERVER) }
       }, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) })
-      repeat(2) { coordinator.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct) }
+      repeat(2) { coordinator.interpret(InterpretationRequest("avisame en unos diez minutos"), PhoneRoute.Instinct) }
       val groups = HealthSnapshot(incidents = seen).incidentGroups()
       assertEquals(2, groups.size)
       for (group in groups) {

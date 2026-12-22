@@ -23,7 +23,7 @@ class CompatibleIntentPipelineTest {
   }
   @Test fun semanticParametersStillUseOneReviewedExtraction() = runTest {
     val result = coordinator("timer") { listOf(PhoneCommand.Timer(600,"Fideos")) }
-      .interpret(InterpretationRequest("avisame en diez minutos por los fideos"), PhoneRoute.Instinct)
+      .interpret(InterpretationRequest("avisame en unos diez minutos por los fideos"), PhoneRoute.Instinct)
     assertEquals(listOf(PhoneCommand.Timer(600,"Fideos")), (result as InterpretationResult.Plan).commands)
   }
   @Test fun pendingFieldsReturnAClarificationInsteadOfAProviderFailure() = runTest {

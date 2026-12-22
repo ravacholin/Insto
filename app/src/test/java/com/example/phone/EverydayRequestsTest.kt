@@ -287,4 +287,70 @@ class EverydayRequestsTest {
     for (text in listOf("subí el brillo en 50", "poné el volumen en 130", "poné el brillo al 30 durante una hora"))
       assertTrue(text, run(text).result is InterpretationResult.Clarification)
   }
+
+  // 7. More requests resolved on the phone.
+
+  @Test fun moreRequestsAreResolvedWithoutAskingDecisions() = runTest {
+    direct(
+      "subí el brillo" to RelativeBrightness.command(up = true),
+      "Bajá el brillo de la pantalla." to RelativeBrightness.command(up = false),
+      "sacá el silencio" to PhoneCommand.Platform(PlatformAction.SILENT_OFF),
+      "sacale el silencio" to PhoneCommand.Platform(PlatformAction.SILENT_OFF),
+      "saca el modo silencio" to PhoneCommand.Platform(PlatformAction.SILENT_OFF),
+      "poné el celu en vibrador" to PhoneCommand.Platform(PlatformAction.VIBRATE_ON),
+      "¿Cuánta batería me queda?" to PhoneCommand.Platform(PlatformAction.BATTERY),
+      "como estoy de bateria" to PhoneCommand.Platform(PlatformAction.BATTERY),
+      "pasá de canción" to PhoneCommand.Media(MediaOp.NEXT),
+      "cambiá de tema" to PhoneCommand.Media(MediaOp.NEXT),
+      "avisame en 10 minutos" to PhoneCommand.Timer(600),
+      "Avisame en 10 minutos que saque la pizza" to PhoneCommand.Timer(600, "saque la pizza"),
+      "recordame en 10 minutos sacar la pizza" to PhoneCommand.Timer(600, "sacar la pizza"),
+      "haceme acordar en diez minutos de sacar la pizza de Ángela." to PhoneCommand.Timer(600, "sacar la pizza de Ángela"),
+      "recordame dentro de media hora que llame a Ana" to PhoneCommand.Timer(1800, "llame a Ana"),
+    )
+  }
+
+  @Test fun whatIsNotAPlainNoticeStaysAsItWas() = runTest {
+    decided("avisame en 30 horas", "recordame a las 18 sacar la pizza", "recordame mañana sacar la pizza",
+      "si llego tarde avisame en 10 minutos", "no me avises en 10 minutos", "avisame en 10 minutos si llueve",
+      "avisame en una hora qué pasó con Boca", "avisame en una hora cómo salió Boca", "cómo subo el brillo")
+    assertEquals(RejectionReason.PROHIBITED, (run("no subas el brillo").result as InterpretationResult.Rejected).reason)
+    assertEquals(RejectionReason.BLOCKING_CONDITION, (run("si llueve subí el brillo").result as InterpretationResult.Rejected).reason)
+    assertTrue(run("me dijo \"subí el brillo\"").result !is InterpretationResult.Direct)
+  }
+
+  @Test fun theRelativeBrightnessStartsFromTheCurrentOne() {
+    for (percent in 20..100) {
+      val read = BrightnessCurve.percent(BrightnessCurve.setting(percent))
+      assertTrue("$percent -> $read", kotlin.math.abs(read - percent) <= 2)
+    }
+    assertEquals(0, BrightnessCurve.percent(0))
+    assertEquals(70, RelativeBrightness.target(BrightnessCurve.setting(50), 20))
+    assertEquals(100, RelativeBrightness.target(255, 20))
+    assertEquals(1, RelativeBrightness.target(0, -20))
+    // An unread or impossible value is not guessed.
+    for (setting in listOf(null, -1, 256, 4095)) assertEquals(null, RelativeBrightness.target(setting, 20))
+    val command = RelativeBrightness.command(up = false)
+    assertEquals(command, PhoneCommandCodec.decode(PhoneCommandCodec.encode(command)))
+    assertEquals("Bajar el brillo 20 puntos", PhoneCommandCodec.summary(command))
+    assertEquals(PhoneCommand.Platform(PlatformAction.BRIGHTNESS, percent = 40),
+      PhoneCommandCodec.decode(JSONObject("""{"type":"platform","action":"BRIGHTNESS","percent":40}""")))
+    for (bad in listOf("""{"type":"platform","action":"BRIGHTNESS"}""", """{"type":"platform","action":"BRIGHTNESS","argument":"20"}""",
+        """{"type":"platform","action":"BRIGHTNESS","argument":"+20","percent":40}"""))
+      assertTrue(bad, runCatching { PhoneCommandCodec.decode(JSONObject(bad)) }.isFailure)
+  }
+
+  // What the person taught wins over every new local reading.
+
+  @Test fun whatThePersonTaughtStillWins() = runTest {
+    val taught = PhoneCommand.Torch(true)
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { error("No model is asked") }),
+      StructuredCommandExtractor { error("No model is asked") }, lookupCorrection = { LearnedCorrection.Internal(taught) })
+    for (text in listOf("cuánto falta para que suene el timer", "qué es lo próximo que tengo en la agenda", "llamá a mamá por WhatsApp",
+        "subí el volumen 10", "despertame en 20 minutos", "poné el brillo en 50", "avisame en 10 minutos", "pasá de canción")) {
+      val local = PhoneCommandParser { at(10, 0, 0) }.parse(text)
+      val result = coordinator.interpret(InterpretationRequest(text, now = at(10, 0, 0)), local)
+      assertEquals(text, taught, (result as? InterpretationResult.Direct)?.command)
+    }
+  }
 }

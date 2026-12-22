@@ -100,7 +100,7 @@ class SemanticRoutingTest {
   }
 
   @Test fun aConditionOnAPhoneActionIsStillRefused() = runTest {
-    for (text in listOf("fijate si hay wifi y prendé la linterna", "si llueve pausá la música", "avisame en diez minutos")) {
+    for (text in listOf("fijate si hay wifi y prendé la linterna", "si llueve pausá la música", "avisame en diez minutos si llueve")) {
       val oracle = Oracle("delegated_task")
       val result = route(text, oracle)
       assertTrue("$text -> $result", result !is InterpretationResult.External && result !is InterpretationResult.Direct)

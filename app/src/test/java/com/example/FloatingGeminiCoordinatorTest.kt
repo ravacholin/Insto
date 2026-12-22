@@ -28,7 +28,7 @@ class FloatingGeminiCoordinatorTest {
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("timer", .99, .99, .99, .99) }),
       structuredExtractor = StructuredCommandExtractor { listOf(PhoneCommand.Timer(600)) })
     try {
-      vm.updateFloatingText("avisame en diez minutos"); vm.sendFloatingText { fail("Phone request") }; runCurrent()
+      vm.updateFloatingText("avisame en unos diez minutos"); vm.sendFloatingText { fail("Phone request") }; runCurrent()
       assertTrue(vm.floatingAssistant.value.needsConfirmation)
       vm.updateFloatingText("mejor veinte minutos")
       assertFalse(vm.floatingAssistant.value.needsConfirmation)

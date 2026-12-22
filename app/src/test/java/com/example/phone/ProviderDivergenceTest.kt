@@ -35,7 +35,7 @@ class ProviderDivergenceTest {
     assertNotExecuted("Supongamos que bajás el volumen", listOf(PhoneCommand.Volume(VolumeOp.DOWN)), "hypothesis")
     assertNotExecuted("No prendas la linterna", listOf(PhoneCommand.Torch(true)), "negation turned affirmative")
     assertNotExecuted("Necesito luz acá", listOf(PhoneCommand.Torch(true), PhoneCommand.Timer(600)), "added an action")
-    assertNotExecuted("Avisame en diez minutos", listOf(PhoneCommand.Timer(300)), "changed an explicit parameter")
+    assertNotExecuted("Avisame en unos diez minutos", listOf(PhoneCommand.Timer(300)), "changed an explicit parameter")
     // With the interjection removed the grammar reads the request itself: the provider's other device never runs.
     val bluetooth = resolve("Che, apagá el bluetooth", listOf(PhoneCommand.Torch(false)))
     assertTrue("$bluetooth", bluetooth is InterpretationResult.Direct &&
@@ -53,7 +53,7 @@ class ProviderDivergenceTest {
     for ((text, proposal) in listOf(
       "Necesito luz acá" to listOf(PhoneCommand.Torch(true)),
       "Dejá de iluminar" to listOf(PhoneCommand.Torch(false)),
-      "Avisame en diez minutos" to listOf(PhoneCommand.Timer(600)),
+      "Avisame en unos diez minutos" to listOf(PhoneCommand.Timer(600)),
       "Bajale un toque al sonido" to listOf(PhoneCommand.Volume(VolumeOp.DOWN)),
     )) {
       val result = resolve(text, proposal)
