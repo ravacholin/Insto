@@ -130,13 +130,15 @@ class DotSlackTest {
     assertEquals(1, DotOutboxPolicy.parts(long.copy(chunked = false)))
   }
 
-  @Test fun `429 waits what Slack asked, other errors back off, and requests expire in 30 minutes`() {
+  @Test fun `429 waits what Slack asked, other errors back off, and requests expire in two hours`() {
     val limited = DotOutboxPolicy.failed(item(), SlackError(SlackError.RATE_LIMITED, retryAfterSeconds = 42), now)
     assertEquals(now + 42_000, limited.nextAt)
     assertEquals(1, limited.attempts)
     assertEquals(DotOutboxPolicy.BASE_BACKOFF, DotOutboxPolicy.backoff(1))
     assertEquals(DotOutboxPolicy.MAX_BACKOFF, DotOutboxPolicy.backoff(30))
     assertTrue(DotOutboxPolicy.failed(item(), SlackError(SlackError.NETWORK, uncertain = true), now).uncertain)
+    assertEquals(2 * 60 * 60_000L, DotOutbox.REQUEST_TTL)
+    assertFalse(DotOutboxPolicy.expired(item(), now + 31 * 60_000L))
     assertFalse(DotOutboxPolicy.expired(item(), now + DotOutbox.REQUEST_TTL - 1))
     assertTrue(DotOutboxPolicy.expired(item(), now + DotOutbox.REQUEST_TTL))
     val ack = item().copy(kind = DotOutboxItem.Kind.ACK)

@@ -74,7 +74,8 @@ internal class PendingRequestsPanel(
       }
       refreshNow()
       stateFlow.value = stateFlow.value.copy(pendingRequest = notice?.let {
-        PendingRequestRow(it.firstId, com.example.phone.PendingRequests.sentence(it, com.example.phone.PendingRequestNotice::clock))
+        PendingRequestRow(it.firstId, com.example.phone.PendingRequests.sentence(it, com.example.phone.PendingRequestNotice::clock),
+          sendAll = it.sendAll)
       })
     }
   }
@@ -130,8 +131,7 @@ internal class PendingRequestsPanel(
       }
       val (request, audio) = prepared
       scope.launch(io) {
-        com.example.phone.PendingRequestNotice.cancel(app)
-        runCatching { com.example.phone.PendingRequestNotice.watch(app) }
+        runCatching { com.example.phone.PendingRequestNotice.settled(app) }
       }
       persistedId = null
       if (audio != null) {
@@ -151,11 +151,36 @@ internal class PendingRequestsPanel(
     val request = store().list().firstOrNull { it.id == id }?.takeIf { it.send != null } ?: return null
     val name = com.example.phone.AgentIdentity.name(app)
     val queued = com.example.phone.DotOutbox.resend(app, request.id)
-    com.example.phone.PendingRequestNotice.cancel(app)
-    runCatching { com.example.phone.PendingRequestNotice.watch(app) }
+    runCatching { com.example.phone.PendingRequestNotice.settled(app) }
     return if (queued == null) "No se pudo volver a poner en cola para $name: sigue en «Pedidos en espera»."
       else if (queued.uncertain) "En cola para $name: antes de mandarlo, Insto revisa en Slack si ya había llegado."
       else "En cola para $name: sale apenas Slack responda."
+  }
+
+  /**
+   * 1.87.0, «Mandar todos»: the sends to the agent go back to the queue; the panel's own requests stay. A second tap
+   * while this runs does nothing.
+   */
+  fun sendAll() {
+    if (preparingRun) return
+    preparingRun = true
+    val generation = session.generation
+    scope.launch {
+      val line = try {
+        withContext(io) {
+          runCatching {
+            val result = com.example.phone.DotOutbox.resendAll(app)
+            com.example.phone.DotOutboxRecovery.resentAll(result, com.example.phone.AgentIdentity.name(app)).also { said ->
+              com.example.phone.PendingRequestNotice.settled(app, said.takeIf { result.left > 0 })
+            }
+          }.getOrNull()
+        }
+      } finally { preparingRun = false }
+      refresh()
+      if (session.lifecycle.isCurrent(generation)) stateFlow.value =
+        if (line != null) stateFlow.value.copy(error = null, status = line)
+        else stateFlow.value.copy(error = "No se pudieron mandar los pedidos en espera.")
+    }
   }
 
   /** «Descartar»: the request and its audio are deleted; nothing runs. */
@@ -163,8 +188,7 @@ internal class PendingRequestsPanel(
     scope.launch {
       val removed = withContext(io) {
         val removed = runCatching { store().remove(id) }.isSuccess
-        com.example.phone.PendingRequestNotice.cancel(app)
-        runCatching { com.example.phone.PendingRequestNotice.watch(app) }
+        runCatching { com.example.phone.PendingRequestNotice.settled(app) }
         removed
       }
       if (!removed) stateFlow.value = stateFlow.value.copy(error = "No se pudo descartar el pedido.")

@@ -10,7 +10,9 @@ enum class FloatingMode { IDLE, LISTENING, RECORDING, TYPING, SENDING, AUDIO_REA
 data class FloatingAttachment(val uri: android.net.Uri, val name: String, val mimeType: String)
 
 /** The panel's row for requests kept without Internet ([com.example.phone.PendingRequestStore]); [id] is the oldest. */
-data class PendingRequestRow(val id: String, val text: String)
+data class PendingRequestRow(val id: String, val text: String,
+  /** 1.87.0: two or more sends to the agent wait: «Mandar todos». */
+  val sendAll: Boolean = false)
 
 data class FloatingAssistantState(
   val mode: FloatingMode = FloatingMode.IDLE,

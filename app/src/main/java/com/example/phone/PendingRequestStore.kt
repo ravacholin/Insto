@@ -16,6 +16,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
 import android.os.PersistableBundle
 import java.io.File
 import java.util.UUID
@@ -63,7 +64,10 @@ object PendingRequests {
     val delivery: DotDelivery? get() = send?.let(DotDelivery::of)
   }
 
-  data class Notice(val count: Int, val oldestAt: Long, val firstId: String)
+  /** [sends]: how many are sends to the agent; from two on, «Mandar todos» is offered. */
+  data class Notice(val count: Int, val oldestAt: Long, val firstId: String, val sends: Int = 0) {
+    val sendAll: Boolean get() = sends >= 2
+  }
 
   /** Live requests only: one older than its lifetime (or from a clock that went back longer than it) is gone. */
   fun live(requests: List<Request>, now: Long): List<Request> = requests.filter { now - it.at in -it.ttl until it.ttl }
@@ -107,7 +111,7 @@ object PendingRequests {
   fun notice(requests: List<Request>, now: Long): Notice? {
     val alive = live(requests, now).sortedBy { it.at }
     val first = alive.firstOrNull() ?: return null
-    return Notice(alive.size, first.at, first.id)
+    return Notice(alive.size, first.at, first.id, alive.count { it.send != null })
   }
 
   /** «Tenés 1 pedido sin hacer de las 14:02» / «Tenés 2 pedidos sin hacer desde las 14:02». */
@@ -342,6 +346,7 @@ object PendingRequestNotice {
   const val CHANNEL_ID = "insto-pending-requests"
   const val ACTION_RUN = "com.example.phone.RUN_PENDING_REQUEST"
   const val ACTION_DISCARD = "com.example.phone.DISCARD_PENDING_REQUEST"
+  const val ACTION_SEND_ALL = "com.example.phone.SEND_ALL_PENDING_REQUESTS"
   const val EXTRA_ID = "pending_request_id"
   private const val NOTIFICATION_ID = 7_343
   private const val EXTRA_AT = "at"
@@ -414,7 +419,22 @@ object PendingRequestNotice {
     }
   }
 
-  private fun show(app: Context, notice: PendingRequests.Notice, text: String = PendingRequests.sentence(notice, ::clock)): Boolean {
+  /**
+   * 1.87.0: a request was resolved (done, sent or discarded, here or in the panel): the notification, if it is still
+   * there, says what is left instead of going away with it; [result] is what just happened, when something stayed.
+   * After «Descartar» the button is not offered again ([discardable]): a second tap must not discard the next one.
+   */
+  fun settled(context: Context, result: String? = null, discardable: Boolean = true) {
+    val app = context.applicationContext
+    val notice = PendingRequests.notice(PendingRequestStore.of(app).list(), System.currentTimeMillis())
+    if (notice == null) cancel(app)
+    else if (runCatching { app.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
+        .any { it.id == NOTIFICATION_ID } }.getOrDefault(false)) show(app, notice, detail = result, discardable = discardable)
+    runCatching { watch(app) }
+  }
+
+  private fun show(app: Context, notice: PendingRequests.Notice, text: String = PendingRequests.sentence(notice, ::clock),
+    detail: String? = null, discardable: Boolean = true): Boolean {
     if (!InstinctProposalCenter.canNotify(app, InstinctProposalCenter.NOTICE_CHANNEL_ID)) return false
     val manager = app.getSystemService(NotificationManager::class.java) ?: return false
     manager.createNotificationChannel(
@@ -427,7 +447,12 @@ object PendingRequestNotice {
       Intent(app, com.example.assist.AssistActivity::class.java).setAction(ACTION_RUN).putExtra(EXTRA_ID, notice.firstId)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val discard = PendingIntent.getBroadcast(app, NOTIFICATION_ID + 1,
-      Intent(app, PendingRequestReceiver::class.java).setAction(ACTION_DISCARD).putExtra(EXTRA_ID, notice.firstId),
+      // Its own data: without it, this notice's button would also change the one of the notice it replaces.
+      Intent(app, PendingRequestReceiver::class.java).setAction(ACTION_DISCARD).setData(Uri.fromParts("insto-pedido", notice.firstId, null))
+        .putExtra(EXTRA_ID, notice.firstId),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val sendAll = PendingIntent.getBroadcast(app, NOTIFICATION_ID + 3,
+      Intent(app, PendingRequestReceiver::class.java).setAction(ACTION_SEND_ALL),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     // Touching the body opens the panel, where the same row waits: it runs nothing.
     val open = PendingIntent.getActivity(app, NOTIFICATION_ID + 2,
@@ -435,8 +460,12 @@ object PendingRequestNotice {
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val notification = InstinctProposalCenter.builder(app, CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info)
       .setContentTitle(text).setOnlyAlertOnce(true).setAutoCancel(true).setContentIntent(open)
-      .addAction(Notification.Action.Builder(null, "Hacer ahora", run).build())
-      .addAction(Notification.Action.Builder(null, "Descartar", discard).build())
+      .apply {
+        detail?.let { setContentText(it).setStyle(Notification.BigTextStyle().bigText(it)) }
+        if (notice.sendAll) addAction(Notification.Action.Builder(null, "Mandar todos", sendAll).build())
+        addAction(Notification.Action.Builder(null, "Hacer ahora", run).build())
+        if (discardable) addAction(Notification.Action.Builder(null, "Descartar", discard).build())
+      }
       .build()
     return runCatching { manager.notify(NOTIFICATION_ID, notification) }.isSuccess
   }
@@ -464,18 +493,27 @@ class PendingExpiryJobService : JobService() {
   override fun onStopJob(params: JobParameters): Boolean = true
 }
 
-/** «Descartar» in the notification: the request and its audio are deleted. Not exported. */
+/**
+ * «Descartar» in the notification (the request and its audio are deleted) and, 1.87.0, «Mandar todos»
+ * ([DotOutbox.resendAll]). Not exported.
+ */
 class PendingRequestReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action != PendingRequestNotice.ACTION_DISCARD) return
-    val id = intent.getStringExtra(PendingRequestNotice.EXTRA_ID) ?: return
+    val all = intent.action == PendingRequestNotice.ACTION_SEND_ALL
+    if (!all && intent.action != PendingRequestNotice.ACTION_DISCARD) return
+    val id = intent.getStringExtra(PendingRequestNotice.EXTRA_ID)
+    if (!all && id == null) return
     val app = context.applicationContext
     val pending = goAsync()
     com.example.BackgroundScope.submit(com.example.WorkPriority.IMMEDIATE) {
       try {
-        runCatching { PendingRequestStore.of(app).remove(id) }
-        PendingRequestNotice.cancel(app)
-        runCatching { PendingRequestNotice.watch(app) }
+        if (all) runCatching {
+          val result = DotOutbox.resendAll(app)
+          PendingRequestNotice.settled(app, DotOutboxRecovery.resentAll(result, AgentIdentity.name(app)).takeIf { result.left > 0 })
+        } else runCatching {
+          PendingRequestStore.of(app).remove(id!!)
+          PendingRequestNotice.settled(app, discardable = false)
+        }
       } finally { pending.finish() }
     }
   }

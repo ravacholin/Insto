@@ -71,7 +71,7 @@ internal object NowStripSources {
       com.example.phone.DotOutbox.pending(app).filter { it.kind.request }.map { item ->
         NowStrip.Item("outbox:${item.id}", NowStrip.Kind.OUTBOX,
           (item.text?.takeIf { it.isNotBlank() }?.let { "«${it.take(60)}»" } ?: item.fileName ?: "Archivo") + " → $agent",
-          item.createdAt + com.example.phone.DotOutbox.REQUEST_TTL, detail = item.id, link = com.example.phone.DotSlackLinks.of(item))
+          NowStrip.queuedUntil(item.createdAt, now), detail = item.id, link = com.example.phone.DotSlackLinks.of(item))
       }
     }.orEmpty()
     // 1.80.0: requests Slack accepted, while their delay or a detected answer is worth a line ([DotTracking]).

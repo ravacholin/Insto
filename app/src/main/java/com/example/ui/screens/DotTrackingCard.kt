@@ -149,8 +149,10 @@ private fun act(context: android.content.Context, row: DotTrackingRow, action: D
     DotTracking.Action.RETRY -> {
       // The same send, by its id, from «Pedidos en espera»: the outbox searches Slack first if it may be there.
       val request = com.example.phone.PendingRequestStore.of(context).list().firstOrNull { it.send?.id == entry.id }
-      if (request != null && com.example.phone.DotOutbox.resend(context, request.id) != null) "Vuelve a la cola, con el mismo id."
-      else "Este pedido ya no está guardado para reintentar."
+      if (request != null && com.example.phone.DotOutbox.resend(context, request.id) != null) {
+        runCatching { com.example.phone.PendingRequestNotice.settled(context) }
+        "Vuelve a la cola, con el mismo id."
+      } else "Este pedido ya no está guardado para reintentar."
     }
     DotTracking.Action.DISCARD ->
       if (com.example.phone.DotOutbox.cancel(context, entry.id)) "Pedido descartado: no se envió." else "Ya está en camino: no se puede descartar."

@@ -676,6 +676,9 @@ fun AssistOverlayScreen(
           // La franja «Ahora» (1.44.0) shows the pending requests among the rest: the 1.43.0 line only without it.
           state.pendingRequest?.takeIf { idleControls && state.now.none { it.kind == com.example.ui.NowStrip.Kind.PENDING } }?.let { pending ->
             PendingRequestLine(pending.text, onRun = { onRunPending(pending.id) }, onDiscard = { onDiscardPending(pending.id) })
+            if (pending.sendAll) TextButton(onClick = extras.now.onSendAll, modifier = Modifier.heightIn(min = 48.dp)) {
+              Text(stringResource(R.string.overlay_pending_send_all))
+            }
           }
 
           if (state.workflowLines.isNotEmpty()) {

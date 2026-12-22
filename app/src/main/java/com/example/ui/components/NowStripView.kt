@@ -73,6 +73,8 @@ data class NowStripActions(
   val onToggle: () -> Unit = {},
   val onAct: (NowStrip.Item) -> Unit = {},
   val onDiscard: (NowStrip.Item) -> Unit = {},
+  /** 1.87.0: «Mandar todos» the sends to the agent that wait. */
+  val onSendAll: () -> Unit = {},
 )
 
 /**
@@ -176,6 +178,8 @@ fun NowStripView(
               NowRow(item, now, { clock.longValue }, enabled, actions.onAct, flash?.takeIf { it.first == item.id }?.second) { discarding = item }
             }
           }
+          if (NowStrip.sendAll(shown)) TextButton(onClick = actions.onSendAll, enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("now_send_all")) { Text("Mandar todos") }
           notice?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
               modifier = Modifier.padding(vertical = 6.dp).testTag("now_strip_notice"))

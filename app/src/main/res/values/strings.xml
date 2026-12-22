@@ -101,6 +101,7 @@
     <string name="overlay_retry">Reintentar</string>
     <string name="overlay_configure_agent">Configurar el agente</string>
     <string name="overlay_pending_run">Hacer ahora</string>
+    <string name="overlay_pending_send_all">Mandar todos</string>
     <string name="overlay_pending_discard">Descartar</string>
     <string name="overlay_proposal_waiting_one">%1$s propuso una acción. Aparece cuando termines o canceles este pedido.</string>
     <string name="overlay_proposal_waiting_many">%2$s propuso %1$d acciones. Aparecen de a una cuando termines o canceles este pedido.</string>
