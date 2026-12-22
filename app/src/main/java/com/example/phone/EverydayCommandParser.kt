@@ -105,6 +105,8 @@ internal class EverydayCommandParser(private val now: () -> Calendar) {
     match("(?:busca|encontra|mostra)\\s+(.+\\s+(?:cerca(?: de mi)?|cercan[oa]s?))[.!?]*")?.let {
       return local(PhoneCommand.MapSearch(r.capture(it, 1)))
     }
+    // 1.90.0: never the phone's dialler with «mamá por whatsapp» as a name.
+    if (whatsappCall.containsMatchIn(structural)) return PhoneRoute.Unsupported(NO_WHATSAPP_CALLS)
     match("(?:llama|marca)\\s+(?:(?:el\\s+)?numero\\s+de\\s+|(?:a|al)\\s+)(.+)")?.let {
       return local(PhoneCommand.Dial(r.capture(it, 1).trimEnd('.', '!', '?')))
     }
@@ -133,6 +135,13 @@ internal class EverydayCommandParser(private val now: () -> Calendar) {
       return PhoneRoute.Unsupported("No pude interpretar todos los detalles del pedido. Indicá el destino, contacto o dirección completos.")
     }
     return null
+  }
+
+  private companion object {
+    const val WHATSAPP = "(?:whats ?app|whats|wh?ats?ap+|wasap|guasap|wpp|wsp|wp)"
+    val whatsappCall = Regex("^(?:(?:(?:video ?)?llama|marca)\\b.*\\b(?:por|en|via|con|desde|a traves de)|" +
+      "hace (?:una )?(?:video ?)?llamada\\b.*\\b(?:por|en|de|via|con)) (?:el |un )?$WHATSAPP\\b")
+    const val NO_WHATSAPP_CALLS = "Insto todavía no hace llamadas de WhatsApp. No llamé a nadie. Para una llamada común, pedí, por ejemplo, «llamá a mamá»."
   }
 
   private fun travelMode(mode: String): TravelMode = when (mode) {

@@ -121,4 +121,19 @@ class EverydayRequestsTest {
       assertEquals(text, 0, it.calls)
     }
   }
+
+  // 3. A WhatsApp call is not a phone call to «mamá por WhatsApp».
+
+  @Test fun aWhatsAppCallIsNeverDialled() = runTest {
+    for (text in listOf("llamá a mamá por WhatsApp", "llama a mama por whatsapp", "¿Podés llamar a mamá por WhatsApp?",
+        "llamá a Juan Pérez por wasap", "llamá por WhatsApp a mamá", "hacé una videollamada por WhatsApp a mamá",
+        "haceme una llamada de WhatsApp a mamá")) {
+      val run = run(text)
+      val rejected = run.result as? InterpretationResult.Rejected
+      assertTrue("$text -> ${run.result}", rejected != null && "llamadas de WhatsApp" in rejected.message && "«llamá a mamá»" in rejected.message)
+      assertEquals(text, 0, run.calls)
+    }
+    direct("llamá a mamá" to PhoneCommand.Dial("mamá"), "llamá al soporte de WhatsApp" to PhoneCommand.Dial("soporte de WhatsApp"))
+    assertEquals(RejectionReason.PROHIBITED, (run("no llames a mamá por WhatsApp").result as InterpretationResult.Rejected).reason)
+  }
 }
