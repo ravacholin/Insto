@@ -156,7 +156,6 @@ object LocalCounters {
     FOLLOW_UP_LISTENED("follow_up.listened", "Seguimientos escuchados"),
     FOLLOW_UP_USED("follow_up.used", "Seguimientos usados"),
     AI_PHRASE_LEARNED("ai.phrase_learned", "Frases aprendidas desde la IA"),
-    RULE_ACTIVATED("rules.activated", "Reglas activadas"),
     CONTACT_REMEMBERED("contacts.remembered", "Contactos por apodo o elección recordada"),
     CONTACT_DISCARDED("contacts.discarded", "Apodos o elecciones descartados por un cambio en la agenda"),
     SETTINGS_BY_VOICE("settings.voice", "Ajustes abiertos por voz"),

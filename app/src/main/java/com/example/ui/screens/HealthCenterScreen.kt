@@ -290,7 +290,6 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           LocalCountersSection()
           WeatherSourcesSection()
           AiCallsSection()
-          ShadowRulesHealthSection()
           HorizontalDivider()
           IncidentHistory(snapshot.incidentGroups(), ::label)
           TextButton(onClick = { export.launch("insto-salud.json") }) { Text("Exportar informe técnico") }

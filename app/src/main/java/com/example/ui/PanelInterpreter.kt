@@ -2,7 +2,6 @@ package com.example.ui
 
 import android.app.Application
 import com.example.data.LearnedPhraseStore
-import com.example.phone.ActivatedRules
 import com.example.phone.AiOutcomeTracker
 import com.example.phone.AiStage
 import com.example.phone.AndroidShortcutEngine
@@ -15,7 +14,6 @@ import com.example.phone.InterpretationRequest
 import com.example.phone.InterpretationResult
 import com.example.phone.InterpretationTimings
 import com.example.phone.LocalCounters
-import com.example.phone.LocalRules
 import com.example.phone.MissedRequests
 import com.example.phone.OperationalContext
 import com.example.phone.PhrasePatterns
@@ -47,7 +45,7 @@ internal class PanelInterpreter(
   private val online: () -> Boolean,
   private val clock: () -> Long,
   private val origin: () -> MissedRequests.Origin,
-  private val keepOutcomes: (List<AiOutcomeTracker.Event>) -> Unit,
+  private val keepOutcome: (AiOutcomeTracker.Resolved) -> Unit,
   io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
 ) {
   private val destinations = com.example.data.AssistantRoutingSettings(app).destinationPreferences
@@ -84,10 +82,10 @@ internal class PanelInterpreter(
     patternExample = null
   }
 
-  fun abandoned() = keepOutcomes(outcomes.abandon())
+  fun abandoned() = outcomes.abandon()
 
-  fun executed(command: PhoneCommand, result: PhoneActionResult): List<AiOutcomeTracker.Event> =
-    outcomes.executed(command, result).also(keepOutcomes)
+  fun executed(command: PhoneCommand, result: PhoneActionResult): AiOutcomeTracker.Resolved? =
+    outcomes.executed(command, result)?.also(keepOutcome)
 
   fun recordPattern(command: PhoneCommand, result: PhoneActionResult, inWorkflow: Boolean) {
     val (request, proposed) = patternExample ?: return
@@ -120,9 +118,7 @@ internal class PanelInterpreter(
     val aiStage = AiStage.of(timings.snapshot().keys)
     LocalCounters.add(LocalCounters.Key.REQUESTS_INTERPRETED)
     if (aiStage != null) LocalCounters.add(LocalCounters.Key.REQUESTS_NEEDED_AI)
-    val proposal = if (local !is PhoneRoute.Local && request.draft == null && request.sourceContext == null)
-      runCatching { LocalRules.propose(request, ActivatedRules.effective()) }.getOrNull() else null
-    keepOutcomes(outcomes.interpreted(request, result, aiStage, latency, proposal, origin()))
+    outcomes.interpreted(request, result, aiStage, latency, origin())
     return result
   }
 

@@ -233,7 +233,7 @@ class NegationRegressionTest {
       modelCalls++
       case.model?.second?.takeIf { it.isNotEmpty() } ?: throw DecisionException("Sin propuesta", GeminiFailureKind.INVALID_RESPONSE)
     }
-    return GeminiCoordinator(HybridPhoneRouter({ true }, classifier), extractor, localRules = emptyList())
+    return GeminiCoordinator(HybridPhoneRouter({ true }, classifier), extractor)
   }
 
   /** The panel's order of stages for a new request with nothing pending (MainViewModel.routeFloatingRequest). */
@@ -302,7 +302,7 @@ class NegationRegressionTest {
     val text = "No hay luz, prendé la linterna"
     fun coordinator(decision: SemanticDecision, verification: VerificationResult) = GeminiCoordinator(
       HybridPhoneRouter({ true }, DecisionClassifier { decision }), StructuredCommandExtractor { error("sin extracción") },
-      verifier = IntentVerifier { _, _ -> verification }, localRules = emptyList())
+      verifier = IntentVerifier { _, _ -> verification })
     // Groq answers confirmed=false: a semantic denial of the proposal, not the user's negation.
     val denied = coordinator(SemanticDecision("torch_on", .89, .89, .99, .99), VerificationResult.Denied)
       .interpret(InterpretationRequest(text), PhoneCommandParser().parse(text))
@@ -319,7 +319,7 @@ class NegationRegressionTest {
     // An invalid answer from Decisions is a provider failure, not a rejection of the request.
     val invalid = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier {
       throw DecisionException("Respuesta inválida", GeminiFailureKind.INVALID_RESPONSE)
-    }), StructuredCommandExtractor { error("sin extracción") }, localRules = emptyList())
+    }), StructuredCommandExtractor { error("sin extracción") })
       .interpret(InterpretationRequest(text), PhoneCommandParser().parse(text))
     assertTrue(invalid.toString(), invalid.failureCause()?.kind == GeminiFailureKind.INVALID_RESPONSE)
   }

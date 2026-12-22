@@ -273,24 +273,19 @@ class IntentCoverageTest {
       println("NEEDS_AI\t${o.case.group}\t${o.case.text}\t${o.route}\texpected=${o.case.commands.map(PhoneCommandCodec::encode)}")
     }
     assertTrue("Una ruta sin clasificar", observations.none { it.outcome == Outcome.OTHER })
-    // Rules on trial over the same corpus: what they would propose, and whether the model agreed.
-    val proposals = observations.filter { it.case.group != "context" }.mapNotNull { o ->
+    // The local rules over the same corpus: what they match runs on the phone, with the expected command.
+    val ruled = observations.filter { it.case.group != "context" }.mapNotNull { o ->
       LocalRules.propose(InterpretationRequest(o.case.text, now = now()))?.let { o to it }
     }
-    val onAi = proposals.filter { it.first.outcome == Outcome.NEEDS_AI }
-    val agree = onAi.count { (o, p) -> o.commands.size == 1 && ShadowComparison.same(o.commands[0], p.command) }
-    val shadowFalsePositives = proposals.count { (o, _) -> o.case.group in guardedGroups }
-    val shadowOnLocal = proposals.count { (o, _) -> o.outcome != Outcome.NEEDS_AI }
-    for ((o, p) in proposals) println("SHADOW\t${p.rule.id}\t${o.case.group}\t${o.case.text}\t${o.route}")
-    println(String.format(Locale.ROOT,
-      "SHADOW_METRICS rules=%d proposals=%d on_needs_ai=%d agree_with_ai=%d differ_from_ai=%d on_local=%d false_positives=%d needs_ai_if_active=%d (%.2f%%)",
-      LocalRules.registry.size, proposals.size, onAi.size, agree, onAi.size - agree, shadowOnLocal, shadowFalsePositives,
-      count(Outcome.NEEDS_AI) - agree, pct(count(Outcome.NEEDS_AI) - agree)))
-    assertTrue("Reglas en prueba sobre restricciones, ambiguos o consultas: $shadowFalsePositives", shadowFalsePositives == 0)
-    assertTrue("Reglas en prueba que difieren de la IA en el corpus", agree == onAi.size)
+    println("LOCAL_RULES_METRICS rules=${LocalRules.registry.size} matched=${ruled.size}")
+    for ((o, p) in ruled) {
+      assertTrue("Regla sobre una restricción, un ambiguo o una consulta: ${o.case.text}", o.case.group !in guardedGroups)
+      assertTrue(o.case.text, o.local && CommandEquality.same(o.commands.single(), p.command))
+      if (o.case.commands.isNotEmpty()) assertTrue(o.case.text, CommandEquality.same(o.case.commands.single(), p.command))
+    }
   }
 
-  /** The rules on trial, forced ACTIVE: their families resolve on the phone, their negative twins never run. */
+  /** The local rules: their families resolve on the phone, their negative twins never run. */
   private val ruleFamilies = listOf(
     Case("Seguí contando el tiempo", "rule", "stopwatch_resume", listOf(PhoneCommand.Stopwatch(StopwatchOp.RESUME))),
     Case("Quiero que sigas contando el tiempo", "rule", "stopwatch_resume", listOf(PhoneCommand.Stopwatch(StopwatchOp.RESUME))),
@@ -324,31 +319,13 @@ class IntentCoverageTest {
     Case("Prepará algo de comer", "negative", "unsupported"),
   )
 
-  private suspend fun observeWithActiveRules(case: Case): Observation {
-    val decisions = mutableListOf<String>()
-    var extractions = 0
-    val router = HybridPhoneRouter({ true }, DecisionClassifier {
-      decisions += case.choice
-      SemanticDecision(case.choice, .99, .99, .99, .99)
-    })
-    val coordinator = GeminiCoordinator(router, StructuredCommandExtractor {
-      extractions++
-      case.commands
-    }, localRules = LocalRules.registry.map { it.copy(state = LocalRules.State.ACTIVE) })
-    val result = coordinator.interpret(InterpretationRequest(case.text, now = now()), parser.parse(case.text))
-    return Observation(case, result, decisions, extractions)
-  }
-
-  @Test fun rulesOnTrialResolveTheirFamiliesAndNeverTheirNegativeTwins() = runBlocking {
+  @Test fun localRulesResolveTheirFamiliesAndNeverTheirNegativeTwins() = runBlocking {
     val failures = (ruleFamilies + ruleTwins).mapNotNull { case ->
-      val active = observeWithActiveRules(case)
-      val shadow = observe(case)
-      val passes = if (case.group == "rule") active.local && active.commands == case.commands &&
-        // On trial, the same request still goes to the model, as today.
-        !shadow.local
+      val observed = observe(case)
+      val passes = if (case.group == "rule") observed.local && observed.commands == case.commands
       // Even with a model that proposes the action, a twin runs nothing.
-      else !active.executes && !shadow.executes
-      if (passes) null else "${case.text}: active=${active.route} local=${active.local}, shadow=${shadow.route}"
+      else !observed.executes
+      if (passes) null else "${case.text}: ${observed.route} local=${observed.local}"
     }
     assertTrue(failures.joinToString("\n"), failures.isEmpty())
   }

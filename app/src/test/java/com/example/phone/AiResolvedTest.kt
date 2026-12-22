@@ -2,7 +2,6 @@ package com.example.phone
 
 import com.example.phone.MissedRequests.Origin
 import com.example.phone.MissedRequests.State
-import com.example.phone.ShadowComparison.Verdict
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,7 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** «Lo que resolvió la IA» and the counts of the rules on trial: what is kept, for how long, and how it is judged. */
+/** «Lo que resolvió la IA»: what is kept, for how long, and how it is judged. */
 class AiResolvedTest {
   private val day = 86_400_000L
   private val on = State(aiEnabled = true)
@@ -63,33 +62,10 @@ class AiResolvedTest {
     assertEquals(PhoneCommand.Media(MediaOp.PAUSE), PhoneCommandCodec.decode(item.getJSONArray("expected").getJSONObject(0)))
   }
 
-  @Test fun `turning it off deletes the texts and keeps the counts`() {
-    val state = AiResolved.shadow(on.add("pará lo que estoy escuchando"), "r", Verdict.DIFFER, "pará lo que estoy escuchando", 1_000)
-    assertEquals(listOf("pará lo que estoy escuchando"), state.shadow.getValue("r").recentDifferences)
-    val off = AiResolved.enable(state, false)
+  @Test fun `turning it off deletes the texts`() {
+    val off = AiResolved.enable(on.add("pará lo que estoy escuchando"), false)
     assertTrue(off.aiEntries.isEmpty())
-    assertTrue(off.shadow.getValue("r").recentDifferences.isEmpty())
-    assertEquals(1, off.shadow.getValue("r").differences)
     assertEquals(off, MissedRequests.decode(MissedRequests.encode(off)))
-  }
-
-  @Test fun `differences keep only the last five texts, and only with the option on`() {
-    var state = on
-    repeat(7) { state = AiResolved.shadow(state, "r", Verdict.DIFFER, "pedido $it", 1_000) }
-    assertEquals((6 downTo 2).map { "pedido $it" }, state.shadow.getValue("r").recentDifferences)
-    val numbersOnly = AiResolved.shadow(State(), "r", Verdict.DIFFER, "pedido", 1_000)
-    assertTrue(numbersOnly.shadow.getValue("r").recentDifferences.isEmpty())
-    assertEquals(1, numbersOnly.shadow.getValue("r").differences)
-  }
-
-  @Test fun `ready means five matches on three days and no difference`() {
-    var state = State()
-    for (d in 0 until 3) repeat(2) { state = AiResolved.shadow(state, "r", Verdict.MATCH, "x", d * day + 1_000, zoneOffsetMillis = 0) }
-    assertTrue(state.shadow.getValue("r").ready())
-    assertFalse(AiResolved.shadow(state, "r", Verdict.DIFFER, "x", 1_000).shadow.getValue("r").ready())
-    var oneDay = State()
-    repeat(6) { oneDay = AiResolved.shadow(oneDay, "r", Verdict.MATCH, "x", 1_000L + it, zoneOffsetMillis = 0) }
-    assertFalse("matches of a single day", oneDay.shadow.getValue("r").ready())
   }
 
   @Test fun `the week counts only numbers`() {

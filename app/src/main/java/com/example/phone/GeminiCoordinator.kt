@@ -36,8 +36,6 @@ class GeminiCoordinator(
    */
   private val online: () -> Boolean = { true },
   private val onTerminal: (InterpretationResult, Long) -> Unit = { _, _ -> },
-  /** Local rules ([LocalRules]): only the ACTIVE ones resolve a request here; SHADOW ones are compared elsewhere. */
-  private val localRules: List<LocalRules.Rule>? = null,
   /** Delivery of ChatGPT and the Dot; by default on the router's own [DecisionsPolicy], one set of thresholds. */
   externalPolicy: ExternalRoutingPolicy? = null,
   /**
@@ -72,7 +70,7 @@ class GeminiCoordinator(
   private val externalPolicy: ExternalRoutingPolicy = externalPolicy ?: ExternalRoutingPolicy(router.policy)
 
   /** The stages: the phone's own reading, the provider calls, and the checks on what a provider proposed. */
-  private val localStage = LocalInterpretationStage(router, operationalContext, parseWithShortcuts, { activeRules },
+  private val localStage = LocalInterpretationStage(router, operationalContext, parseWithShortcuts,
     lookupLearnedPhrase, lookupLearnedPattern, lookupDestination, ::reviewsRefusal)
   private val providers = InterpretationProviders(router, extractor, verifier, fallback, breaker)
   private val validator = ProposalValidator(router)
@@ -87,10 +85,6 @@ class GeminiCoordinator(
    */
   fun reviewsRefusal(refusal: RequestSafetyPolicy.Refusal): Boolean =
     refusal.reviewable && router.isEnabled() && online() && com.example.ai.AiModelCenter.remoteAllowedNow()
-
-  /** Without [localRules], the registry with the rules the person activated in the Centro de salud ([ActivatedRules]). */
-  private val activeRules: List<LocalRules.Rule>
-    get() = (localRules ?: ActivatedRules.effective()).filter { it.state == LocalRules.State.ACTIVE }
 
   /**
    * The extraction a verification will need, started alongside it: the same call that would run afterwards, used when

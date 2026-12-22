@@ -225,7 +225,7 @@ object BackupInventory {
     f("notes-lists.json", Class.CONFIG, BackupCategory.NOTES, "notas y listas: ítems, tachados de las últimas 24 h y notas sueltas"),
     f("contact-memory.json", Class.CONFIG, BackupCategory.CONTACTS,
       "apodos y contactos elegidos: id del contacto y número normalizado; al restaurar se revalidan contra la agenda"),
-    f("activated-rules.json", Class.CONFIG, BackupCategory.LOCAL_RULES, "reglas locales que la persona activó desde el Centro de salud"),
+    f("activated-rules.json", Class.TRANSIENT, null, "retirado en 1.91.0: las reglas locales están siempre activas"),
     f("ai-learn-declined.json", Class.HISTORY, null,
       "«¿La próxima vez lo hago sin IA?»: claves de las frases ignoradas o con «No preguntar por esto»; nunca sale del teléfono"),
     // 1.44.0

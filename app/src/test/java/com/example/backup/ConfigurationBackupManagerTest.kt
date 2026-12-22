@@ -137,6 +137,24 @@ class ConfigurationBackupManagerTest {
     assertNull(b.marker.pending())
   }
 
+  @Test fun anOldBackupWithActivatedRulesRestoresEverythingElse() = runBlocking {
+    val a = configured()
+    val plain = JSONObject(BackupCrypto.decrypt(a.manager.export(BackupCategory.entries.toSet(), password), password).toString(Charsets.UTF_8))
+    // What 1.40.0 to 1.90.0 wrote when a rule was activated.
+    plain.getJSONObject("categories").put("local_rules", JSONObject().put("v", 1).put("rules", JSONArray(listOf("media.pause_what_plays"))))
+    val file = BackupCrypto.encrypt(plain.toString().toByteArray(), password, SecureRandom(), BackupCrypto.MIN_ITERATIONS)
+    val b = Phone()
+    val plan = open(b, file)
+    assertEquals("skipped in silence", emptyMap<String, String>(), plan.unavailable)
+    val report = b.manager.restore(plan, all(), RestoreOptions())
+    assertTrue(report.failure, report.success)
+    assertEquals(groqKey, b.credentials.groq)
+    assertEquals(a.assistant.stored, b.assistant.stored)
+    assertEquals(a.places.stored, b.places.stored)
+    assertEquals(a.phrases.phrases, b.phrases.phrases)
+    assertEquals(a.routines.read(), b.routines.read())
+  }
+
   @Test fun exportWithoutKeysNeverRestoresOrDeletesCredentials() = runBlocking {
     val a = configured()
     val file = a.manager.export(BackupCategory.entries.toSet() - BackupCategory.CREDENTIALS, password)

@@ -190,8 +190,6 @@ class MainViewModel @JvmOverloads constructor(
         }
       }
     }
-    // The rules the person activated in the Centro de salud (1.40.0), read once off the main thread.
-    viewModelScope.launch(audioDispatcher) { runCatching { com.example.phone.ActivatedRules.load(getApplication()) } }
     // The history's buttons follow the same rule [runStructured] applies ([structuredBlock]): never enabled while the
     // view model would refuse the tap, never disabled while it would run it. Cheap: only while the history is open.
     viewModelScope.launch {
@@ -489,7 +487,7 @@ class MainViewModel @JvmOverloads constructor(
   private val missed = MissedRequestsRecorder(application, viewModelScope, floatingState) { continuation.clarification }
   private val interpreter = PanelInterpreter(application, hybridRouter, structuredExtractor, groqFallback,
     learnedPhrases, operationalContext, phoneParser, shortcutEngine, { !offlinePipeline }, monotonicClock,
-    { missed.missedOrigin() }, { missed.keepAiOutcomes(it) }, io = audioDispatcher)
+    { missed.missedOrigin() }, { missed.keepAiOutcome(it) }, io = audioDispatcher)
   /** The destination card of a request that is not a phone action (1.83.0, [PanelDestinationChoice]). */
   private val destinationChoice by lazy { PanelDestinationChoice(application, floatingSession, floatingState) }
 

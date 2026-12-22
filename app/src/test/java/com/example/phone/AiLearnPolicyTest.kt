@@ -24,15 +24,4 @@ class AiLearnPolicyTest {
     assertFalse(AiLearnPolicy.Declines().neverAsk("x").offers("x"))
     assertEquals(d, AiLearnPolicy.decode(AiLearnPolicy.encode(d)))
   }
-
-  @Test fun activationOnlyWhenReady() {
-    val rule = LocalRules.registry.first()
-    val ready = AiResolved.RuleStats(matches = 5, matchDays = listOf(1, 2, 3))
-    assertTrue(ActivatedRules.canActivate(rule, ready, emptySet()))
-    assertFalse(ActivatedRules.canActivate(rule, ready.copy(differences = 1), emptySet()))
-    assertFalse(ActivatedRules.canActivate(rule, AiResolved.RuleStats(matches = 4, matchDays = listOf(1, 2, 3)), emptySet()))
-    val effective = ActivatedRules.effective(setOf(rule.id))
-    assertEquals(LocalRules.State.ACTIVE, effective.first { it.id == rule.id }.state)
-    assertEquals(setOf(rule.id), ActivatedRules.decode(ActivatedRules.encode(setOf(rule.id, "no.existe"))))
-  }
 }

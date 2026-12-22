@@ -81,16 +81,24 @@ class MissedRequestsTest {
     assertEquals(State(), MissedRequests.enable(state, false))
   }
 
-  @Test fun `turning it off keeps what the AI resolved and the rules on trial`() {
+  @Test fun `turning it off keeps what the AI resolved`() {
     val ai = AiResolved.record(on.copy(aiEnabled = true), "pará lo que estoy escuchando",
       PhoneCommand.Media(MediaOp.PAUSE), AiStage.DECISIONS, 900, 1_000)
-      .let { AiResolved.shadow(it, "media.pause_what_plays", ShadowComparison.Verdict.MATCH, "pará lo que estoy escuchando", 1_000) }
       .add("prendeme el coso")
     val off = MissedRequests.enable(ai, false)
     assertTrue(off.entries.isEmpty())
     assertEquals(ai.aiEntries, off.aiEntries)
-    assertEquals(ai.shadow, off.shadow)
     assertEquals(off, MissedRequests.decode(MissedRequests.encode(off)))
+  }
+
+  @Test fun `a file of 1_90_0 with the counts of the rules on trial is still read whole`() {
+    val state = AiResolved.record(on.copy(aiEnabled = true), "pará lo que estoy escuchando",
+      PhoneCommand.Media(MediaOp.PAUSE), AiStage.DECISIONS, 900, 1_000).add("prendeme el coso")
+    val old = org.json.JSONObject(MissedRequests.encode(state)).put("shadow", org.json.JSONObject().put("media.pause_what_plays",
+      org.json.JSONObject().put("matches", 5).put("differences", 1).put("noVerdict", 2)
+        .put("matchDays", org.json.JSONArray(listOf(20_000, 20_001))).put("recent", org.json.JSONArray(listOf("pará lo que suena")))))
+    assertEquals(state, MissedRequests.decode(old.toString()))
+    assertFalse("written again without them", MissedRequests.encode(MissedRequests.decode(old.toString())).contains("matchDays"))
   }
 
   @Test fun `it survives a round trip and the week counts only numbers`() {
