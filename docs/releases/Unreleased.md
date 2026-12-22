@@ -1,3 +1,21 @@
+# Insto 1.88.0
+
+Versión Android 118.
+
+- **La onda de grabación ya no puede cerrar Insto:** si el lienzo quedaba más bajo que una barra, el cálculo del alto
+  fallaba. Es la causa probable, sin confirmar, de los cierres del 12/12 y del 14/12. Con tamaño normal se ve igual.
+- **El registro de cierres dice la causa real:** guarda el motivo, el estado y la importancia que dio Android, y los
+  muestra en «Ver cierres» y «Copiar informe». Distingue pantalla abierta de servicio activo y, si hubo varios tipos de
+  cierre en la semana, cuenta cada uno. Los errores silenciosos llevan la fecha del último.
+- **Un archivo que sube ya no frena un texto para el Dot.** Se conserva el orden entre los textos y dentro de cada hilo.
+- **Sin token de Slack, la cola espera sin gastar batería** y sigue sola apenas guardás uno. Los vencimientos se avisan
+  igual.
+- **El comentario largo de un archivo llega entero:** antes se cortaba a los 3900 caracteres sin avisar. Ahora va como
+  un segundo archivo del mismo mensaje, así el Dot lo toma como un solo pedido.
+- **Un acuse nuevo no espera el reintento de otro envío** (podía demorarse hasta 15 minutos).
+- **Un solo aviso por envío que no salió**, con sus acciones. Antes podían aparecer dos.
+- **Menos lecturas:** los pedidos en espera ya no se releen cada vez que cambia la señal.
+
 # Insto 1.87.0
 
 Versión Android 117. Incluye también lo de «Sin versión todavía», más abajo.

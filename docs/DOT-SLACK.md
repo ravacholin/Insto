@@ -203,7 +203,10 @@ orden = firmar_orden(CLAVE, lineas)       # mismo op si después se reintenta po
   ese tope), como **un solo archivo** `pedido-<id>.txt` con una instrucción corta de comentario («leelo entero y
   tratalo como un único pedido»). El adjunto es predeterminado solo después de una verificación real de adjuntos.
   Los envíos encolados antes de 1.76.0 en partes terminan en partes. La voz sigue saliendo como transcripción
-  definitiva. Un comentario de archivo va hasta 3900.
+  definitiva. El comentario de un archivo va como comentario hasta 3900 caracteres; uno más largo (antes se cortaba sin
+  avisar) va entero, desde 1.88.0, como un segundo archivo `pedido-<id>.txt` **del mismo mensaje**: una sola publicación
+  con los dos archivos y una instrucción corta, así el Dot recibe un solo pedido. Si hubo dudas, encontrar el archivo
+  principal alcanza para saber que llegó todo, porque los dos se publican juntos.
 - **`conversations.history` en apps que no son internas** del workspace: Slack las limita a pocas lecturas por minuto
   y 15 mensajes por página. Insto lo detecta y lee como mucho una vez por minuto; si Slack devuelve 429, espera lo que
   pide (`Retry-After`). Por eso la app tiene que ser interna (paso 1).
@@ -261,13 +264,26 @@ Hasta 1.69.0 había casos en que una orden del Dot se perdía o un envío salía
 - **«En cola» solo si quedó guardado.** El panel dice «En cola» o «Enviado» recién después de releer el envío del
   archivo. Una cola llena (100 pendientes) rechaza el nuevo con «no se pudo guardar el envío en el teléfono» en lugar de
   descartar en silencio uno viejo, como pasaba.
+- **Un archivo no frena un texto (1.88.0).** La cola tiene dos carriles, cada uno con un envío por vez y en orden: los
+  archivos que adjuntás (hasta 90 s de subida) y todo lo demás. Un texto sale mientras sube un archivo; en una misma
+  ronda salen primero los textos. Un texto largo que viaja como archivo sigue en el carril de los textos. Dentro de un
+  mismo hilo se conserva el orden entre los dos carriles.
+- **Un solo cálculo del próximo trabajo (1.88.0).** `DotOutboxSchedule` toma el primer momento útil entre todos los
+  pendientes (próximo intento, respetando `Retry-After`, o vencimiento) y se programa bajo el mismo candado que la
+  lectura: un acuse nuevo ya no espera el reintento de otro envío. Un envío en curso deja un resguardo a los 2 minutos,
+  por si el proceso muere con él.
+- **Sin token, en pausa (1.88.0).** Sin token o sin configuración no se intenta nada: queda programado solo el próximo
+  vencimiento, que se avisa igual. Guardar un token o una configuración rearma la cola y prueba ya lo que Slack había
+  rechazado con los datos anteriores. Un token guardado que no se puede leer en ese momento se vuelve a mirar a los 15
+  minutos.
 - **Rate limits.** Un 429 al mandar frena la cola entera hasta `Retry-After` (antes seguía con los demás y juntaba más
   429). La espera exponencial (30 s a 15 min) no cambió.
 - **Cancelación.** Si el panel deja de esperar porque se cerró (no solo por los 8 s), la cola ya no descarta el envío
   ante un rechazo posterior: nadie más lo tiene, así que sigue hasta «Pedidos en espera».
 
 Pruebas: `DotInboxRoundTest` y `DotOutboxSenderTest` (JVM, bloqueantes, con un Slack falso: `FakeSlack.kt`) y
-`DotSlackPersistenceFlowTest` (Robolectric, informativa: archivos de 1.69, cola llena, destino al encolar).
+`DotSlackPersistenceFlowTest` (Robolectric: archivos de 1.69, cola llena, destino al encolar). Desde 1.88.0,
+`DotOutboxScheduleTest` (JVM: carriles y próximo trabajo) y `DotOutboxLanesFlowTest` (Robolectric, informativa).
 
 ## Pedidos que no salieron (1.76.0)
 
@@ -289,6 +305,9 @@ Antes, un pedido vencido con un archivo (captura, documento, audio) se borraba y
 - **Cuánto duran (1.87.0).** Un envío espera **24 horas** y nunca se descarta para hacer lugar; el tope de 3 y las
   6 horas valen solo para los pedidos del panel. Cerca de una hora antes de que venza el próximo llega una sola
   notificación silenciosa, agrupada. Es un trabajo inexacto del sistema: Android puede demorarlo.
+- **Un solo aviso (1.88.0).** Lo que no salió se avisa una vez, con el motivo y con «Hacer ahora», «Descartar» y, si hay
+  varios, «Mandar todos». Antes podían aparecer dos notificaciones por lo mismo. Los pedidos en espera se releen cuando
+  una red pasa a estar validada, no con cada cambio de señal.
 - **Resolver uno no tapa el resto (1.87.0):** la notificación se actualiza con los que quedan.
 - **«Abrir en Slack»** aparece solo si Slack devolvió un `ts` válido: abre el mensaje o el hilo en
   `app.slack.com`.

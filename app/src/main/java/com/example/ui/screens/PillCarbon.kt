@@ -519,12 +519,19 @@ private fun RecordingWave(level: State<Float>?, modifier: Modifier = Modifier) {
     val gap = (size.width - bar * WAVE_WEIGHTS.size) / (WAVE_WEIGHTS.size - 1)
     WAVE_WEIGHTS.forEachIndexed { i, w ->
       val wobble = 0.75f + 0.25f * sin(v * 23f + i * 1.7f)
-      val h = (size.height * (0.18f + 0.82f * v * w * wobble)).coerceIn(bar, size.height)
+      val h = waveBarHeight(size.height, bar, 0.18f + 0.82f * v * w * wobble)
       drawRoundRect(Ink, topLeft = Offset(i * (bar + gap), (size.height - h) / 2f), size = Size(bar, h),
         cornerRadius = CornerRadius(bar / 2f))
     }
   }
 }
+
+/**
+ * The height of one bar: [share] of [canvas], never thinner than [bar] nor taller than the canvas. While the pill
+ * changes size the canvas may be shorter than the bar, or empty: there `coerceIn` had an empty range and threw (1.88.0).
+ */
+internal fun waveBarHeight(canvas: Float, bar: Float, share: Float): Float =
+  (canvas * share).coerceAtLeast(bar).coerceAtMost(canvas.coerceAtLeast(0f))
 
 private val WAVE_WEIGHTS = floatArrayOf(0.45f, 0.8f, 1f, 0.75f, 0.5f)
 

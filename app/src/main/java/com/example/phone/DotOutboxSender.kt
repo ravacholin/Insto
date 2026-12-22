@@ -57,19 +57,44 @@ object DotOutboxSender {
 
   private fun upload(slack: SlackPort, channel: String, item: DotOutboxItem): DotOutboxPolicy.Result {
     val source = item.file?.let(::File)?.takeIf { it.isFile } ?: return DotOutboxPolicy.Result.Failed(SlackError("archivo_perdido"))
-    val target = when (val url = slack.uploadUrl(item.uploadName, source.length())) {
+    val title = item.fileName ?: item.uploadName
+    val main = when (val put = put(slack, item.uploadName, source, item.mimeType ?: "application/octet-stream")) {
+      is SlackApi.Result.Ok -> SlackApi.FileRef(put.value, title)
+      is SlackApi.Result.Err -> return DotOutboxPolicy.Result.Failed(put.error)
+    }
+    val text = item.text
+    // 1.88.0: a comment past one message's limit was cut. Now it goes whole, as a second file of the same message: one
+    // completion shares both, so the agent gets one request and finding the first file means the text arrived too.
+    val completion = if (text != null && DotOutboxUnit.commentAsFile(text)) {
+      val name = DotOutboxUnit.commentName(item)
+      val body = DotOutboxUnit.commentFile(source)
+      val put = try {
+        body.writeText(text)
+        put(slack, "insto-${item.id.take(8)}-$name", body, "text/plain")
+      } catch (error: java.io.IOException) {
+        SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+        SlackApi.Result.Err(SlackError(SlackError.COMMENT_NOT_WRITTEN))
+      } finally { body.delete() }
+      when (put) {
+        is SlackApi.Result.Ok -> slack.completeUpload(listOf(main, SlackApi.FileRef(put.value, name)), channel,
+          SlackText.escape(DotOutboxUnit.pairInstructions(name, title, text.length)), item.threadTs)
+        is SlackApi.Result.Err -> return DotOutboxPolicy.Result.Failed(put.error)
+      }
+    } else slack.completeUpload(listOf(main), channel, text?.let(SlackText::escape), item.threadTs)
+    return when (completion) {
+      is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent(completion.value.orEmpty())
+      is SlackApi.Result.Err -> DotOutboxPolicy.Result.Failed(completion.error)
+    }
+  }
+
+  /** The bytes of [file], still unseen: only the completion shows a file in the conversation. Gives Slack's file id. */
+  private fun put(slack: SlackPort, name: String, file: File, mimeType: String): SlackApi.Result<String> {
+    val target = when (val url = slack.uploadUrl(name, file.length())) {
       is SlackApi.Result.Ok -> url.value
-      is SlackApi.Result.Err -> return DotOutboxPolicy.Result.Failed(url.error)
+      is SlackApi.Result.Err -> return url
     }
-    // The bytes alone never show in the conversation: only the completion may have.
-    slack.uploadBytes(target.url, source, item.mimeType ?: "application/octet-stream")?.let {
-      return DotOutboxPolicy.Result.Failed(it.copy(uncertain = false))
-    }
-    val comment = item.text?.let { SlackText.escape(it).take(SlackText.MAX_CHARS) }
-    return when (val done = slack.completeUpload(target.fileId, item.fileName ?: item.uploadName, channel, comment, item.threadTs)) {
-      is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent(done.value.orEmpty())
-      is SlackApi.Result.Err -> DotOutboxPolicy.Result.Failed(done.error)
-    }
+    return slack.uploadBytes(target.url, file, mimeType)?.let { SlackApi.Result.Err(it.copy(uncertain = false)) }
+      ?: SlackApi.Result.Ok(target.fileId)
   }
 }
 

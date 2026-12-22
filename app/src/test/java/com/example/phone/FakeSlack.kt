@@ -77,18 +77,28 @@ internal class FakeSlack(var pageSize: Int = 100) : SlackPort {
     return SlackApi.Result.Ok(SlackApi.Upload("https://upload.invalid/$name", "F$name"))
   }
 
-  override fun uploadBytes(url: String, file: File, mimeType: String): SlackError? { calls += "uploadBytes"; return error("uploadBytes") }
+  /** What was uploaded, by its name in Slack (1.88.0). */
+  val bodies = HashMap<String, String>()
+  /** Runs while the bytes of a file go up: blocking there holds an upload in flight (1.88.0). */
+  var duringUpload: (() -> Unit)? = null
+
+  override fun uploadBytes(url: String, file: File, mimeType: String): SlackError? {
+    calls += "uploadBytes"
+    bodies[url.substringAfterLast('/')] = file.readText()
+    duringUpload?.invoke()
+    return error("uploadBytes")
+  }
 
   /** Uploaded files' names with their comment, in order (1.76.0). */
   val comments = ArrayList<Pair<String, String?>>()
   /** When false, Slack has not shared the file yet when it answers: no ts (1.76.0). */
   var shareTs = true
 
-  override fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): SlackApi.Result<String?> {
+  override fun completeUpload(files: List<SlackApi.FileRef>, channel: String, comment: String?, threadTs: String?): SlackApi.Result<String?> {
     calls += "completeUpload:$channel"
     error("completeUpload")?.let { return SlackApi.Result.Err(it) }
-    files += SlackApi.FileRef(fileId, fileId.removePrefix("F"))
-    comments += fileId.removePrefix("F") to comment
+    this.files += files.map { SlackApi.FileRef(it.id, it.id.removePrefix("F")) }
+    comments += files.first().id.removePrefix("F") to comment
     val ts = newTs()
     afterPost?.invoke()
     return SlackApi.Result.Ok(ts.takeIf { shareTs })

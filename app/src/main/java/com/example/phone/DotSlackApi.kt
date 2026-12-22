@@ -129,7 +129,9 @@ data class SlackError(
     const val DESTINATION_CHANGED = "destino_cambiado"
     /** 1.70.0: a doubtful send could not be searched to the end: it is not sent again until it can. */
     const val SEARCH_INCOMPLETE = "busqueda_incompleta"
-    private val TRANSIENT = setOf(NETWORK, TIMEOUT, SERVER, RATE_LIMITED, INVALID, SEARCH_INCOMPLETE, "internal_error", "fatal_error",
+    /** 1.88.0: the file with a long comment could not be written on the phone; nothing was sent. */
+    const val COMMENT_NOT_WRITTEN = "comentario_no_guardado"
+    private val TRANSIENT = setOf(NETWORK, TIMEOUT, SERVER, RATE_LIMITED, INVALID, SEARCH_INCOMPLETE, COMMENT_NOT_WRITTEN, "internal_error", "fatal_error",
       "service_unavailable", "request_timeout")
   }
 }
@@ -154,6 +156,7 @@ object SlackErrors {
     SlackError.JOURNAL -> InstinctProposalIntake.JOURNAL_FAILED
     SlackError.SEARCH_INCOMPLETE -> "No se pudo comprobar en Slack si ya había llegado; no se manda de nuevo hasta saberlo."
     SlackError.DESTINATION_CHANGED -> "Cambió el agente, el espacio de trabajo o el canal desde que se guardó: no se manda a otro destino."
+    SlackError.COMMENT_NOT_WRITTEN -> "No se pudo preparar el texto del envío en el teléfono; se reintenta."
     "msg_too_long" -> "El mensaje es demasiado largo para Slack."
     "file_upload_failed", "upload_failed" -> "No se pudo subir el archivo a Slack."
     else -> "Slack respondió «${error.code}»."
@@ -199,7 +202,8 @@ interface SlackPort {
   fun uploadUrl(name: String, length: Long): SlackApi.Result<SlackApi.Upload>
   fun uploadBytes(url: String, file: File, mimeType: String): SlackError?
   /** 1.76.0: the `ts` of the message that shares the file, when Slack already gives it (null otherwise). */
-  fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): SlackApi.Result<String?>
+  /** 1.88.0: every file of [files] (its id and its title) in one message with [comment]. */
+  fun completeUpload(files: List<SlackApi.FileRef>, channel: String, comment: String?, threadTs: String?): SlackApi.Result<String?>
   fun files(channel: String, user: String?, fromMillis: Long, page: Int = 1): SlackApi.Result<SlackApi.FilePage>
 }
 
@@ -305,8 +309,8 @@ class SlackApi(
     } catch (error: IOException) { network(error, sent = false) }
   }
 
-  override fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): Result<String?> {
-    val body = JSONObject().put("files", JSONArray().put(JSONObject().put("id", fileId).put("title", title)))
+  override fun completeUpload(files: List<FileRef>, channel: String, comment: String?, threadTs: String?): Result<String?> {
+    val body = JSONObject().put("files", JSONArray(files.map { JSONObject().put("id", it.id).put("title", it.name) }))
       .put("channel_id", channel).apply { comment?.let { put("initial_comment", it) }; threadTs?.let { put("thread_ts", it) } }
     return call("files.completeUploadExternal", json = body) { shareTs(it, channel) }
   }

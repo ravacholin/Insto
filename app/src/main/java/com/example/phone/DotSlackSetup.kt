@@ -158,7 +158,7 @@ object DotSlackSetup {
         is SlackApi.Result.Err -> return url.error
       }
       slack.uploadBytes(target.url, file, "text/plain")?.let { return it }
-      (slack.completeUpload(target.fileId, file.name, channel, null, probe.threadTs) as? SlackApi.Result.Err)?.error
+      (slack.completeUpload(listOf(SlackApi.FileRef(target.fileId, file.name)), channel, null, probe.threadTs) as? SlackApi.Result.Err)?.error
     } catch (error: java.io.IOException) {
       SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
       SlackError("archivo_perdido")
