@@ -39,6 +39,14 @@ En `GeminiCoordinator.interpretUnchecked`, de arriba abajo; la primera que respo
 9. Extracción y verificación (solo para acciones del teléfono con parámetros).
 10. Entrega o aclaración.
 
+**Datos propios del teléfono (1.90.0).** Una consulta sobre la agenda, los mensajes, las notificaciones, las alarmas o los
+contactos de la persona nunca va a ChatGPT por una regla local (`RequestSafetyPolicy.asksOwnPhoneData`, en
+`LocalInterpretationStage` y en `DestinationCues.recognized`): si la gramática no la resuelve, decide Decisions. «Qué es
+el subjuntivo», «qué es la agenda 2030» y los destinos explícitos no cambian.
+
+**Preguntas abiertas (1.90.0).** `OpenQuestionFilter` distingue raíces («bateri», «alarm», «notificacion») de palabras
+completas («mi», «me», «mes», «red»). «Mejor» y «mesa» ya no cuentan como palabras del teléfono.
+
 Una acción local incompleta («Poné una alarma para mañana») pide su dato en el teléfono. Una acción local fallida o
 dudosa nunca se convierte en externa.
 

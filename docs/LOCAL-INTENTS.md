@@ -1027,6 +1027,31 @@ Consultar el pronóstico de hoy o de mañana para la localidad en uso o una nomb
 - Alias: «Pronóstico de hoy» y «Pronóstico de mañana» en **Ajustes → SMN y clima → Alias**
 - Disponibilidad: solo gramática local; no lo elige Gemini Decisions. No lo activan «mañana a las 8 poneme una alarma» ni «lluvia de ideas»
 
+## Pedidos comunes sin forzar la lectura (1.90.0)
+
+Ante la duda, Insto pregunta o consulta a la IA. Nunca ejecuta una lectura forzada.
+
+- **«Cuánto (me) falta para…»:** es ruta con «llegar» o si nombra un lugar guardado, «lo de X», «casa», «el trabajo» o una
+  dirección con altura o esquina. «Que suene/termine el timer» consulta el temporizador, con su nombre si lo dice. Lo
+  demás no tiene respuesta local.
+- **Agenda:** «qué es lo próximo que tengo en la agenda» y «qué es lo que sigue en mi agenda» son `calendar_query` con `next`.
+- **WhatsApp:** «llamá a mamá por WhatsApp» explica que esas llamadas no están disponibles. No marca ni busca un contacto.
+- **Volumen con un número:** «subí/bajá el volumen 10» o «en 10» cambia diez puntos, entre 0 y 100. «Al 10» y «a 10» fijan el
+  valor. «Poné el volumen en 30» también lo fija. Android tiene pocos niveles de volumen (suelen ser 15): el cambio va al más
+  cercano y es de un nivel como mínimo. «Subí el volumen 10 durante una hora» pide el nivel.
+- **Volumen y brillo:** «un poco» y «un toque» valen en cualquier orden. El brillo acepta «al máximo», «al mínimo» y «a la mitad».
+- **Brillo relativo:** «subí/bajá el brillo» cambia 20 puntos desde el brillo actual, entre 1 y 100. Si no se puede leer el
+  actual, lo dice y no cambia nada.
+- **Alarmas:** «menos cuarto», «menos diez» y «menos cinco» restan minutos, y el período es el de la hora resultante («12 menos cuarto
+  de la noche» = 23:45). Sin período, pregunta. «Despertame en 20 minutos» y «una alarma para dentro de 8 horas» se redondean
+  al minuto siguiente, con un máximo de 24 horas.
+- **Avisos tras un tiempo:** «avisame / recordame / haceme acordar en 10 minutos (que saque la pizza)» es un `timer` con ese
+  nombre. «Recordame a las 18…», los avisos con fecha y los que exceden el máximo del temporizador siguen como antes.
+- **Otras formas:** «sacá el (modo) silencio» (`silent_off`), «poné el celu en vibrador» (`vibrate_on`), «cuánta batería me
+  queda» y «cómo estoy de batería» (`battery`), «pasá de canción» y «cambiá de tema» (`media_next`).
+
+Lo que la persona enseñó a propósito para esas palabras se consulta antes y sigue ganando. Casos en `EverydayRequestsTest`.
+
 ## Reglas en prueba
 
 Familias cerradas de pedidos que el catálogo todavía no entiende y que hoy resuelve la IA. Están en `LocalRules.registry`, cada una con un identificador estable y un estado:
