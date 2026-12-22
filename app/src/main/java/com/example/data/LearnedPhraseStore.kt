@@ -41,6 +41,8 @@ class LearnedPhraseStore internal constructor(
   private val updates: CoroutineScope = storageScope,
   /** The one launchable app whose label is exactly the given normalized text, or null. Used by «{app}» templates. */
   private val resolveApp: (String) -> PhoneCommand.OpenApp? = { null },
+  /** Has the apps read before [resolveApp] is asked, so the main thread never reads them. */
+  private val awaitApps: suspend () -> Unit = {},
 ) {
   constructor(context: Context) : this(
     context.applicationContext.learnedPhraseDataStore,
@@ -54,6 +56,7 @@ class LearnedPhraseStore internal constructor(
       }.getOrDefault(false)
     },
     resolveApp = { name -> uniqueLauncherApp(context.applicationContext, name) },
+    awaitApps = { com.example.phone.AppCatalog.of(context).await() },
   )
 
   /** AUTOMATIC: learned after a confirmed model proposal. MANUAL: taught or corrected by the user. */
@@ -242,7 +245,8 @@ class LearnedPhraseStore internal constructor(
   private suspend fun lookupSimilar(prefs: Preferences, phrase: String, request: InterpretationRequest): PhoneCommand? {
     val index = phraseIndex(prefs)
     if (index.size == 0) return null
-    // Cheap: compiled once per stored value. The package manager is queried only when an «{app}» template matches.
+    // Cheap: compiled once per stored value. The apps are looked up only when there is an «{app}» template.
+    if (index.namesApps) com.example.runCatchingCancellable { awaitApps() }
     val match = index.match(phrase, resolveApp) { request.now.clone() as java.util.Calendar } ?: return null
     val packageName = (match.command as? PhoneCommand.OpenApp)?.packageName
     if (packageName != null && !isLaunchable(packageName)) return null

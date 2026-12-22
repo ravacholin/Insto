@@ -22,6 +22,7 @@ import com.example.phone.ResultCardText
 import com.example.phone.ResultUndoPolicy
 import com.example.phone.UndoKind
 import com.example.phone.WorkflowRunner
+import com.example.phone.namesAnApp
 import com.example.runCatchingCancellable
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -145,6 +146,7 @@ internal class ChainExecution(
         val refused = PhoneActionResult("No se pudo guardar la ejecución. No la hice.", outcome = PhoneActionOutcome.REJECTED)
         return@use Triple(refused, Observation(OutcomeVerdict.NOT_ACHIEVED, detail = refused.message), null)
       }
+      if (command.namesAnApp()) runCatchingCancellable { com.example.phone.AppCatalog.of(app).await() }
       val raw = executor.execute(command, confirmed, executionId = ticket?.id, healthSession = session, reservation = reservation)
       // A step that asks for something (a confirmation, a choice, a permission) cannot be answered inside a chain.
       val result = if (raw.outcome == PhoneActionOutcome.NEEDS_INPUT || raw.confirmation != null || raw.needsCamera ||

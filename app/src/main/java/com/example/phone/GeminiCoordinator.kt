@@ -178,10 +178,20 @@ class GeminiCoordinator(
       val request = if (taught != null || asked.draft != null) asked
         else CourtesyFormulas.strip(asked.text)?.let { asked.copy(text = it) } ?: asked
       val budget = currentCoroutineContext()[RecoveryBudget] ?: RecoveryBudget(recoveryLimit())
-      val result = taught ?: heldByCondition(request, SemanticCommandGuard.review(request,
-        withContext(fallbackTiming + config + budget) { interpretUnchecked(request, local, stage) }))
-        .let { resolveEntities(request, it) }
-        .let { reviewed -> if (reviewed is InterpretationResult.Plan) withContext(budget) { reviewPlan(request, reviewed) } else reviewed }
+      // One end-to-end deadline for everything below: the reading, the entities and the plan's review. A later step gets
+      // what the earlier ones left; when nothing is left, the reading they produced stands.
+      val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
+      val result = withContext(deadline) {
+        taught ?: heldByCondition(request, SemanticCommandGuard.review(request,
+          withContext(fallbackTiming + config + budget) { interpretUnchecked(request, local, stage) }))
+          .let { reading -> withinDeadline(deadline) { resolveEntities(request, reading) } ?: reading }
+          .let { reviewed ->
+            if (reviewed !is InterpretationResult.Plan) reviewed
+            // The deterministic checks need no time: they hold also when nothing is left for the model's review.
+            else withinDeadline(deadline) { withContext(budget) { reviewPlan(request, reviewed) } }
+              ?: planReview.review(request, reviewed, semantic = false)
+          }
+      }
       currentCoroutineContext().ensureActive()
       fallbackTiming.millis?.let { GeminiDiagnostics.observe("ai.fallback", GeminiDiagnostics.resultCode(result), it) }
       onTerminal(result, (System.nanoTime() - began) / 1_000_000L)
@@ -193,6 +203,12 @@ class GeminiCoordinator(
     }
   }
 
+
+  /** [step] with what is left of [deadline]; null when too little is left to start it, or it ran out before it finished. */
+  private suspend fun <T> withinDeadline(deadline: com.example.ai.AiDeadline, step: suspend () -> T): T? {
+    val left = deadline.remaining()
+    return if (left < com.example.ai.AiBudgets.MIN_ATTEMPT_MILLIS) null else withTimeoutOrNull(left) { step() }
+  }
 
   private suspend fun interpretUnchecked(
     request: InterpretationRequest,
@@ -219,7 +235,8 @@ class GeminiCoordinator(
       PhoneRoute.Cancel -> InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.CANCELLED)
     }
     if (isSingleNewTurn && local == PhoneRoute.Instinct && resolveShortcutWithDecisions != null && ShortcutResolver.explicitTarget(request.text) != null) {
-      return when (val route = timedStage(InterpretationStage.DECISIONS) { resolveShortcutWithDecisions.invoke(request.text) }) {
+      val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
+      return when (val route = withinDeadline(deadline) { timedStage(InterpretationStage.DECISIONS) { resolveShortcutWithDecisions.invoke(request.text) } }) {
         is PhoneRoute.Local -> InterpretationResult.Direct(route.command)
         is PhoneRoute.Clarify -> InterpretationResult.Clarification(route.prompt, route.context)
         is PhoneRoute.Unsupported -> InterpretationResult.Rejected(route.message, route.reason)
@@ -427,10 +444,11 @@ class GeminiCoordinator(
     } catch (error: CancellationException) {
       throw error
     } catch (_: Exception) {
-      breaker.abandon(attempt)
       return result
+    } finally {
+      // Also when the request's deadline ends it: a recovery probe never stays held.
+      breaker.abandon(attempt)
     }
-    breaker.abandon(attempt)
     val selected = resolution as? SemanticEntityResolver.Resolution.Selected ?: return result
     val resolved = command.copy(name = selected.candidate.label, packageName = selected.candidate.id)
     if (selected.semantic) LocalCounters.add(LocalCounters.Key.HYBRID_ENTITY_RESOLVED)

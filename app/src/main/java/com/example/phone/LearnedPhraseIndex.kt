@@ -40,6 +40,8 @@ class LearnedPhraseIndex(items: List<Item>) {
   /** Template derived from each stored phrase, for the settings screen. */
   val templates: Map<String, Template>
   val size: Int = items.size
+  /** Whether [match] may ask for an app by its name. */
+  val namesApps: Boolean get() = templates.values.any { it.slot == Slot.APP }
 
   init {
     canonical = items.groupBy { PhraseCanonicalizer.canonicalTokens(PhraseCanonicalizer.tokens(it.phrase)) }

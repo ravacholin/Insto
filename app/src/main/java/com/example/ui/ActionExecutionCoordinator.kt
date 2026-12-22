@@ -41,6 +41,8 @@ internal class ActionExecutionCoordinator(
   private val readBeforeDispatch: (PhoneCommand) -> Unit,
   private val clock: () -> Long,
   private val recordLatency: (VoiceLatencyStage, Long) -> Unit,
+  /** What a command must read before it can run without blocking the panel's thread; null when nothing is missing. */
+  private val prepare: (PhoneCommand) -> (suspend () -> Unit)? = { null },
   private val verify: suspend (PhoneCommand, PhoneActionResult) -> Observation = { command, result ->
     val verifier = AndroidActionOutcomeVerifier(app)
     verifier.settle(command, null, result, verifier.reread(command, null, result))
@@ -157,23 +159,44 @@ internal class ActionExecutionCoordinator(
       return
     }
 
-    val reservation = ActionResources.acquire(command)
-    if (reservation == null) {
-      complete(ActionResources.busy())
+    fun dispatchNow() {
+      val reservation = ActionResources.acquire(command)
+      if (reservation == null) {
+        complete(ActionResources.busy())
+        return
+      }
+      val result = try {
+        readBeforeDispatch(command)
+        dispatch(Dispatch(request, reservation, canLaunch))
+      } catch (error: Throwable) {
+        reservation.close()
+        ledger.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
+        throw error
+      }
+      if (step != null && OutcomeSettling.timeoutMillis(command, result) > 0) {
+        publish(Update.Waiting(keepAudio = false))
+        observe(settleWorkflowStep(command, result, reservation)) { complete(it) }
+      } else complete(result, reservation)
+    }
+
+    val preparation = prepare(command)
+    if (preparation == null) {
+      dispatchNow()
       return
     }
-    val result = try {
-      readBeforeDispatch(command)
-      dispatch(Dispatch(request, reservation, canLaunch))
-    } catch (error: Throwable) {
-      reservation.close()
-      ledger.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
-      throw error
+    publish(Update.Waiting(keepAudio = true))
+    // As [observe]: with the panel gone the ticket is still settled, and nothing is dispatched.
+    worker.launch(panel.coroutineContext.minusKey(Job)) {
+      try {
+        preparation()
+      } catch (cancelled: CancellationException) {
+        ledger.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
+        throw cancelled
+      } catch (_: Exception) {
+        // The command reads for itself and says what it could not do.
+      }
+      if (!panel.isActive || !isCurrent() || !canLaunch()) complete(null) else dispatchNow()
     }
-    if (step != null && OutcomeSettling.timeoutMillis(command, result) > 0) {
-      publish(Update.Waiting(keepAudio = false))
-      observe(settleWorkflowStep(command, result, reservation)) { complete(it) }
-    } else complete(result, reservation)
   }
 
   /** Even if the panel scope is cancelled, the process settles the ticket on the same dispatcher as admission. */

@@ -147,6 +147,7 @@ class BankingModeFlowTest {
     pm.addOrUpdateActivity(activity)
     pm.addIntentFilterForActivity(android.content.ComponentName(mp, activity.name),
       android.content.IntentFilter(android.content.Intent.ACTION_MAIN).apply { addCategory(android.content.Intent.CATEGORY_LAUNCHER) })
+    com.example.testsupport.appsChanged(app)
   }
 
   @Test fun mercadoPagoFromInstoAndFromTheLauncherTurnsBothKeysAutomatic() {

@@ -165,7 +165,8 @@ class MainViewModel @JvmOverloads constructor(
       phoneExecutor.execute(request.command, request.confirmed, executionId = call.executionId,
         foreground = call.foreground, healthSession = request.session, reservation = call.reservation,
         canLaunch = call.canLaunch, temporaryEdit = request.temporaryEdit, timerEdit = request.timerEdit)
-    }, readBeforeDispatch = actionResults::probe, clock = monotonicClock, recordLatency = ::recordAssistantLatency)
+    }, readBeforeDispatch = actionResults::probe, clock = monotonicClock, recordLatency = ::recordAssistantLatency,
+      prepare = { command -> suspend { appCatalog.await(audioDispatcher); Unit }.takeIf { command.namesAnApp() && appCatalog.ready() == null } })
   }
   /** The result card, its check off the main thread and its «Deshacer» ([PanelActionResults]). */
   private val actionResults = PanelActionResults(application, viewModelScope, generation = { floatingGeneration },
@@ -490,7 +491,7 @@ class MainViewModel @JvmOverloads constructor(
   private val missed = MissedRequestsRecorder(application, viewModelScope, floatingState) { continuation.clarification }
   private val interpreter = PanelInterpreter(application, hybridRouter, structuredExtractor, groqFallback,
     learnedPhrases, operationalContext, phoneParser, shortcutEngine, { !offlinePipeline }, speculationGate, monotonicClock,
-    { missed.missedOrigin() }, { missed.keepAiOutcomes(it) })
+    { missed.missedOrigin() }, { missed.keepAiOutcomes(it) }, io = audioDispatcher)
   /** The destination card of a request that is not a phone action (1.83.0, [PanelDestinationChoice]). */
   private val destinationChoice by lazy { PanelDestinationChoice(application, floatingSession, floatingState) }
 
@@ -516,11 +517,10 @@ class MainViewModel @JvmOverloads constructor(
     override fun prepareProposalRun() { routedRequestText = ""; retryLocalCommand = null; retryLocalText = null }
     override fun previewWorkflow(commands: List<PhoneCommand>) = this@MainViewModel.previewWorkflow(commands)
     override fun runPhoneCommand(command: PhoneCommand) = this@MainViewModel.runPhoneCommand(command)
-    override fun startConfirmedWorkflow(commands: List<PhoneCommand>) {
-      previewWorkflow(commands)
+    override fun startConfirmedWorkflow(commands: List<PhoneCommand>) = previewWorkflow(commands) {
       if (activeWorkflow()?.confirmed == false) {
-        if (!plans.confirm()) { retainDecisionRequest("No se pudo guardar el plan. No se ejecutó ninguna acción."); return }
-        advanceWorkflow()
+        if (plans.confirm()) advanceWorkflow()
+        else retainDecisionRequest("No se pudo guardar el plan. No se ejecutó ninguna acción.")
       }
     }
     override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
@@ -542,7 +542,29 @@ class MainViewModel @JvmOverloads constructor(
   private val workflowLoadError get() = plans.loadError
   private fun activeWorkflow() = plans.active()
   private fun syncWorkflow() = plans.render(confirmation, ::holdFor)
-  private fun previewWorkflow(commands: List<PhoneCommand>) {
+  /** The installed apps, read once for the process ([com.example.phone.AppCatalog]). */
+  private val appCatalog get() = com.example.phone.AppCatalog.of(getApplication())
+
+  private fun previewWorkflow(commands: List<PhoneCommand>) = previewWorkflow(commands) {}
+
+  /** [then] runs once the plan is on screen: at once, or after the list of apps it names has been read. */
+  private fun previewWorkflow(commands: List<PhoneCommand>, then: () -> Unit) {
+    if (commands.size < 2 || commands.none { it.namesAnApp() } || appCatalog.ready() != null) {
+      showWorkflowPreview(commands)
+      then()
+      return
+    }
+    val session = floatingGeneration
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
+    viewModelScope.launch {
+      com.example.runCatchingCancellable { appCatalog.await(audioDispatcher) }
+      if (!sessions.isCurrent(session)) return@launch
+      showWorkflowPreview(commands)
+      then()
+    }
+  }
+
+  private fun showWorkflowPreview(commands: List<PhoneCommand>) {
     val failure = plans.prepare(commands)
     if (failure != null) { retainDecisionRequest(failure); return }
     continuation.seedPlan(commands)
@@ -1432,7 +1454,7 @@ class MainViewModel @JvmOverloads constructor(
   private fun timerEditFor(command: PhoneCommand): com.example.phone.TimerEdit? =
     pendingCorrection?.takeIf { it.command == command }?.timerEdit()
 
-  private fun runCorrection(correction: com.example.phone.ActionCorrection, historyId: String?, text: String): Outcome {
+  private suspend fun runCorrection(correction: com.example.phone.ActionCorrection, historyId: String?, text: String): Outcome {
     interpreter.clearLearning()
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona hizo otro pedido; no se ejecutó."); proposals.proposalCommand = null
     continuation.clear()
@@ -1516,7 +1538,7 @@ class MainViewModel @JvmOverloads constructor(
     finishHandoff(onDispatched)
   }
 
-  private fun applyResolvedRoute(route: PhoneRoute, text: String): Outcome = when (route) {
+  private suspend fun applyResolvedRoute(route: PhoneRoute, text: String): Outcome = when (route) {
     is PhoneRoute.Local -> applyInterpretation(InterpretationResult.Direct(route.command),text)
     is PhoneRoute.Clarify -> applyInterpretation(InterpretationResult.Clarification(route.prompt,route.context),text)
     is PhoneRoute.Unsupported -> {
@@ -1541,7 +1563,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** What follows an interpretation of the current request: learning, then [applyInterpretation]. */
-  private fun applyGeminiResult(request: InterpretationRequest, local: PhoneRoute, text: String, result: InterpretationResult): Outcome {
+  private suspend fun applyGeminiResult(request: InterpretationRequest, local: PhoneRoute, text: String, result: InterpretationResult): Outcome {
     val learning = interpreter.prepareLearning(request, local, result)
     val routing = applyInterpretation(result, text, alreadyRecorded = true)
     interpreter.learnedConfirmation = result is InterpretationResult.Direct && result.learned && confirmation != null
@@ -1550,8 +1572,28 @@ class MainViewModel @JvmOverloads constructor(
     return routing
   }
 
-  private fun applyInterpretation(result: InterpretationResult, text: String, alreadyRecorded: Boolean = false): Outcome {
+  private suspend fun applyInterpretation(result: InterpretationResult, text: String, alreadyRecorded: Boolean = false): Outcome {
     if (!alreadyRecorded) GeminiDiagnostics.routerResult(result)
+    when (result) {
+      is InterpretationResult.Rejected -> {
+        noteMissed(text, MissedRequests.Ending.REJECTED, result.reason)
+        retainOrOfferAgent(text, result.message, result.reason)
+        return Outcome.Handled
+      }
+      is InterpretationResult.Failure -> { retainOrOfferAgent(text, result.message); return Outcome.Handled }
+      is InterpretationResult.Plan -> if (result.commands.any { it.namesAnApp() } && appCatalog.ready() == null) {
+        // The plan is checked against the installed apps; what is learned from it needs the plan already on screen.
+        val session = floatingGeneration
+        com.example.runCatchingCancellable { appCatalog.await(audioDispatcher) }
+        if (!sessions.isCurrent(session)) return Outcome.Handled
+      }
+      else -> Unit
+    }
+    return showInterpretation(result, text)
+  }
+
+  /** What an interpretation puts on the panel or runs, without waiting for anything. */
+  private fun showInterpretation(result: InterpretationResult, text: String): Outcome {
     when (result) {
       is InterpretationResult.External -> return Outcome.External(result, text)
       is InterpretationResult.Direct -> {
@@ -1584,8 +1626,9 @@ class MainViewModel @JvmOverloads constructor(
           queryFloatingWeather(weatherQuery); return Outcome.Handled
         }
         sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-        previewWorkflow(result.commands)
-        if (result.fallback) floatingState.value = floatingState.value.copy(status = "Revisá el pedido interpretado con Groq y confirmá.")
+        previewWorkflow(result.commands) {
+          if (result.fallback) floatingState.value = floatingState.value.copy(status = "Revisá el pedido interpretado con Groq y confirmá.")
+        }
       }
       is InterpretationResult.Incomplete -> {
         sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CLARIFICATION)
@@ -1595,16 +1638,13 @@ class MainViewModel @JvmOverloads constructor(
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null,
           status = result.prompt)
       }
-      is InterpretationResult.Rejected -> {
-        noteMissed(text, MissedRequests.Ending.REJECTED, result.reason)
-        retainOrOfferAgent(text, result.message, result.reason)
-      }
-      is InterpretationResult.Failure -> retainOrOfferAgent(text, result.message)
+      // Answered by [applyInterpretation]: they may end on the destination card.
+      is InterpretationResult.Rejected, is InterpretationResult.Failure -> Unit
     }
     return Outcome.Handled
   }
 
-  private fun retainOrOfferAgent(text: String, message: String, reason: RejectionReason? = null) {
+  private suspend fun retainOrOfferAgent(text: String, message: String, reason: RejectionReason? = null) {
     if (requestRouting.allowsAgentOffer(text, reason, message, offlinePipeline, routingPending(), workflowLoadError != null)) {
       externalRouting.offer(text, InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS), reason = message)
     } else {
@@ -1745,7 +1785,9 @@ class MainViewModel @JvmOverloads constructor(
   fun correctContextChip(chip: ContextChip, value: String) = contextPanel.correct(chip, value)
 
   private fun applyContextResolution(resolution: com.example.context.ReferenceResolver.Resolution, text: String) {
-    contextPanel.present(resolution, { command -> applyInterpretation(InterpretationResult.Plan(listOf(command)), text) },
+    contextPanel.present(resolution, { command ->
+      InterpretationResult.Plan(listOf(command)).let { plan -> GeminiDiagnostics.routerResult(plan); showInterpretation(plan, text) }
+    },
       { retainLocalAudio = true }, ::retainDecisionRequest)
   }
 

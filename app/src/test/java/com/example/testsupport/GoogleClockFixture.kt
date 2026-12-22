@@ -55,4 +55,5 @@ fun installGoogleClock(
     addCategory(Intent.CATEGORY_LAUNCHER)
     addCategory(Intent.CATEGORY_DEFAULT)
   })
+  appsChanged(app)
 }

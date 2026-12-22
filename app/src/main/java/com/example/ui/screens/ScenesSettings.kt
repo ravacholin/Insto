@@ -127,8 +127,9 @@ private fun SceneEditor(scene: SceneDefinition, onCancel: () -> Unit, onSave: (S
         if (step == null) error = "Revisá los datos del paso." else { steps = steps + step; adding = null; error = null }
       }, resolveApp = { label ->
         val wanted = PhoneCommandParser.normalize(label)
-        com.example.phone.launcherApps(context).firstOrNull { PhoneCommandParser.normalize(it.label) == wanted }
-          ?: com.example.phone.launcherApps(context).firstOrNull { PhoneCommandParser.normalize(it.label).contains(wanted) }
+        val apps = com.example.phone.AppCatalog.of(context).await()
+        apps.firstOrNull { PhoneCommandParser.normalize(it.label) == wanted }
+          ?: apps.firstOrNull { PhoneCommandParser.normalize(it.label).contains(wanted) }
       }) }
     }
     // 1.46.0: optional; only proposed, never run by itself (Ajustes › Sugerencias proactivas).
@@ -178,11 +179,12 @@ private fun suggestionSummary(scene: SceneDefinition): String? {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StepForm(kind: String, onAdd: (SceneStep?) -> Unit, resolveApp: (String) -> com.example.phone.AppOption?) {
+private fun StepForm(kind: String, onAdd: (SceneStep?) -> Unit, resolveApp: suspend (String) -> com.example.phone.AppOption?) {
   var first by remember(kind) { mutableStateOf("") }
   var second by remember(kind) { mutableStateOf("") }
   var third by remember(kind) { mutableStateOf("") }
   var choice by remember(kind) { mutableIntStateOf(0) }
+  val scope = rememberCoroutineScope()
   @Composable fun chips(options: List<String>) = FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     options.forEachIndexed { i, option -> FilterChip(selected = choice == i, onClick = { choice = i }, label = { Text(option) }) }
   }
@@ -203,13 +205,13 @@ private fun StepForm(kind: String, onAdd: (SceneStep?) -> Unit, resolveApp: (Str
       "${com.example.phone.AgentIdentity.current}" -> field(first, "Orden para ${com.example.phone.AgentIdentity.current}") { first = it.take(500) }
     }
     OutlinedButton(onClick = {
-      onAdd(when (kind) {
+      if (kind == "Abrir app") scope.launch { onAdd(resolveApp(first.trim())?.let { SceneStep.OpenApp(it.label, it.packageName) }) }
+      else onAdd(when (kind) {
         "No molestar" -> SceneStep.Dnd(on = choice != 2, exceptions = choice == 0)
         "Timbre" -> SceneStep.Ringer(RingerChoice.entries[choice])
         "Brillo" -> first.toIntOrNull()?.takeIf { it in 0..100 }?.let(SceneStep::Brightness)
         "Pausar música" -> SceneStep.PauseMedia
         "Temporizador" -> first.toIntOrNull()?.takeIf { it in 1..1440 }?.let { SceneStep.Timer(it * 60, second.trim()) }
-        "Abrir app" -> resolveApp(first.trim())?.let { SceneStep.OpenApp(it.label, it.packageName) }
         "WhatsApp" -> com.example.phone.PhoneNumbers.canonical(second)?.takeIf { first.isNotBlank() && third.isNotBlank() }
           ?.let { SceneStep.WhatsApp(first.trim(), it, third.trim()) }
         "${com.example.phone.AgentIdentity.current}" -> first.trim().takeIf { it.isNotEmpty() }?.let(SceneStep::Instinct)
