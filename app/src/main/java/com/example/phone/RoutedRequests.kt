@@ -227,11 +227,11 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
   /** The latest request at all (for «mostrame el último pedido», «por qué lo mandaste ahí»). */
   @Synchronized fun latest(): RoutedRequest? = load().entries.maxByOrNull { it.createdAt }
 
-  /** A new, independent request: the previous one is no longer «lo anterior». */
-  @Synchronized fun endContext() {
+  /** A new, independent request, made at [at]: the previous one is no longer «lo anterior». */
+  @Synchronized fun endContext(at: Long = clock()) {
     val state = load()
     if (state.entries.none { it.createdAt > state.contextEndedAt }) return
-    save(state.copy(contextEndedAt = clock()))
+    save(state.copy(contextEndedAt = at))
   }
 
   @Synchronized fun clear() = save(State(emptyList(), clock()))

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.phone.AppCatalog
+import com.example.phone.RouteRecords
 import com.example.ui.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,7 +26,8 @@ fun appsChanged(context: Context) {
 fun setMainForTest(dispatcher: TestDispatcher) {
   main = dispatcher
   Dispatchers.setMain(dispatcher)
-  // The list of apps is already read.
+  // The record of routed requests keeps its own order on the test's clock, and the list of apps is already read.
+  RouteRecords.useForTest(dispatcher)
   runCatching { appsChanged(ApplicationProvider.getApplicationContext()) }
 }
 
@@ -48,5 +50,6 @@ fun resetMainForTest() {
     if (jobs.any { !it.isCompleted }) Thread.sleep(2)
   }
   main = null
+  RouteRecords.useForTest(null)
   Dispatchers.resetMain()
 }

@@ -1375,7 +1375,7 @@ class MainViewModel @JvmOverloads constructor(
     // A new request has one classification gateway. Continuations above retain their selected intent.
     continuation.clear()
     // A new, independent request: «lo anterior» no longer refers to the last routed one (RoutedRequests).
-    com.example.phone.RoutedRequests.of(getApplication()).endContext()
+    externalRouting.endContext()
     dropDestinationCard()
     confirmations.clearReview()
     confirmation = null
