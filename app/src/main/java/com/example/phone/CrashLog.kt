@@ -294,5 +294,5 @@ object CrashLog {
 
   /** Header of «Copiar informe». */
   fun header(): String =
-    "Insto ${AppVersion.line} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}"
+    "Insto ${AppVersion.line} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL} · ${AppVersion.processors}"
 }

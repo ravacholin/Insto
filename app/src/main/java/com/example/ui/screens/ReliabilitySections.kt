@@ -48,6 +48,7 @@ internal fun StabilitySection() {
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
     Text("Estabilidad", style = MaterialTheme.typography.titleSmall)
     Text("Insto ${com.example.phone.AppVersion.line}", style = MaterialTheme.typography.bodySmall)
+    Text("Procesador: ${com.example.phone.AppVersion.processors}", style = MaterialTheme.typography.bodySmall)
     Text(CrashLog.summary(loaded, now, ::formatClock))
     Row {
       TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar cierres" else "Ver cierres") }
