@@ -405,6 +405,14 @@ class MainActivity : ComponentActivity() {
   private fun receiveFromPill(incoming: Intent?, fresh: Boolean = true) {
     if (incoming?.getBooleanExtra(EXTRA_FROM_PILL, false) != true) return
     incoming.removeExtra(EXTRA_FROM_PILL)
+    val token = incoming.getStringExtra(EXTRA_HANDOFF_TOKEN)
+    incoming.removeExtra(EXTRA_HANDOFF_TOKEN)
+    if (!com.example.ui.PillHandoffToken.consume(token)) {
+      // Not from this process's pill: Inicio as the launcher opens it, never the microphone.
+      incoming.removeExtra(PanelMotion.PILL_HEIGHT)
+      incoming.removeExtra(EXTRA_DICTATION)
+      return
+    }
     session?.completeHandoff(AssistantSession.Surface.HOME)
     fromPill.value = true
     handingOff = false
@@ -523,5 +531,7 @@ class MainActivity : ComponentActivity() {
     const val EXTRA_FROM_PILL = "extra_from_pill"
     /** 1.86.0: with [EXTRA_FROM_PILL], a [com.example.ui.DictationHandoff.Order] name: open the transcriber. */
     const val EXTRA_DICTATION = "extra_dictation"
+    /** With [EXTRA_FROM_PILL]: the [com.example.ui.PillHandoffToken] without which neither is taken. */
+    const val EXTRA_HANDOFF_TOKEN = "extra_handoff_token"
   }
 }

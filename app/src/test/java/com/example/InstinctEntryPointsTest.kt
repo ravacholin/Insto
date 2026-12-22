@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -12,7 +13,10 @@ import com.example.assist.ShareToInstinctActivity
 import com.example.testsupport.RecordingAgentTransport
 import com.example.testsupport.resetMainForTest
 import com.example.testsupport.setMainForTest
+import com.example.ui.AssistantSession
+import com.example.ui.DictationHandoff
 import com.example.ui.MainViewModel
+import com.example.ui.PillHandoffToken
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -110,8 +114,93 @@ class InstinctEntryPointsTest {
     } finally { controller.pause().stop().destroy() }
   }
 
+  @Test fun thePanelIsReachedFromOtherAppsOnlyThroughItsTextAndShareAliases() {
+    val panel = app.packageManager.getActivityInfo(ComponentName(app, AssistActivity::class.java), 0)
+    assertFalse(panel.exported)
+    val select = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain").setPackage(app.packageName)
+    val target = app.packageManager.queryIntentActivities(select, PackageManager.MATCH_DEFAULT_ONLY).single()
+    assertEquals(PROCESS_TEXT_ALIAS, target.activityInfo.name)
+    assertTrue(target.activityInfo.exported)
+    assertEquals(AssistActivity::class.java.name, target.activityInfo.targetActivity)
+    assertEquals(app.getString(R.string.app_name), target.loadLabel(app.packageManager).toString())
+  }
+
+  @Test fun anInternalOrderThroughAnAliasOpensNothing() {
+    for (order in internalOrders()) {
+      val controller = Robolectric.buildActivity(AssistActivity::class.java, order.setClassName(app, PROCESS_TEXT_ALIAS)).create()
+      try {
+        assertTrue("$order", controller.get().isFinishing)
+        assertNull(shadowOf(controller.get()).nextStartedActivity)
+        scheduler.runCurrent()
+        assertEquals(0, transport.requests)
+        assertTrue(transport.preparedChats.isEmpty())
+        assertNoLocalLaunch()
+      } finally { controller.destroy() }
+    }
+  }
+
+  @Test fun anInternalOrderHiddenInASelectionLeavesOnlyTheText() {
+    val selection = Intent(Intent.ACTION_PROCESS_TEXT).setClassName(app, PROCESS_TEXT_ALIAS).setType("text/plain")
+      .putExtra(Intent.EXTRA_PROCESS_TEXT, "Un texto").withInternalExtras()
+    val controller = Robolectric.buildActivity(AssistActivity::class.java, selection).create()
+    val vm = AssistantSession.of(controller.get())!!.viewModel()
+    try {
+      assertFalse(controller.get().isFinishing)
+      assertEquals("Un texto", vm.floatingAssistant.value.sourceContext?.text)
+      assertEquals("", vm.floatingAssistant.value.text)
+      assertInternalExtrasGone(controller.get().intent)
+      // Later, to the panel already open: an order changes nothing, a selection replaces the text.
+      for (order in internalOrders()) controller.newIntent(order.setClassName(app, PROCESS_TEXT_ALIAS))
+      controller.newIntent(Intent(selection).putExtra(Intent.EXTRA_PROCESS_TEXT, "Otro texto"))
+      scheduler.runCurrent()
+      assertEquals("Otro texto", vm.floatingAssistant.value.sourceContext?.text)
+      assertEquals("", vm.floatingAssistant.value.text)
+      assertInternalExtrasGone(controller.get().intent)
+      assertEquals(0, transport.requests)
+      assertNull(shadowOf(controller.get()).nextStartedActivity)
+    } finally { vm.dismissFloatingAssistant(); controller.destroy() }
+  }
+
+  @Test fun inicioTakesThePillsOrderOnlyWithItsToken() {
+    fun fromPill(token: String?) = Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FROM_PILL, true)
+      .putExtra(MainActivity.EXTRA_DICTATION, DictationHandoff.Order.START.name).putExtra(MainActivity.EXTRA_HANDOFF_TOKEN, token)
+    PillHandoffToken.drop()
+    val controller = Robolectric.buildActivity(MainActivity::class.java, fromPill("inventado")).create()
+    val vm = AssistantSession.of(controller.get())!!.viewModel()
+    try {
+      assertNull(vm.dictationHandoff.value)
+      val token = PillHandoffToken.issue()
+      controller.newIntent(fromPill(null))
+      controller.newIntent(fromPill("inventado"))
+      assertNull(vm.dictationHandoff.value)
+      controller.newIntent(fromPill(token))
+      assertEquals(DictationHandoff.Order.START, vm.dictationHandoff.value)
+      vm.dictationHandoffFailed()
+      // The same token never works twice.
+      controller.newIntent(fromPill(token))
+      assertNull(vm.dictationHandoff.value)
+    } finally { vm.dismissFloatingAssistant(); controller.destroy() }
+  }
+
+  private fun internalOrders() = listOf(
+    Intent(AssistActivity.ACTION_PROACTIVE_SCENE).putExtra(com.example.phone.ProactiveScheduler.EXTRA_SCENE, "noche"),
+    Intent(AssistActivity.ACTION_PROACTIVE_FORECAST),
+    Intent(AssistActivity.ACTION_OPEN_CHAT),
+    Intent(com.example.phone.PendingRequestNotice.ACTION_RUN).putExtra(com.example.phone.PendingRequestNotice.EXTRA_ID, "x"),
+    Intent().withInternalExtras(),
+  )
+
+  private fun Intent.withInternalExtras() = putExtra(AssistActivity.EXTRA_NOW_ACTION, "TIMER")
+    .putExtra(AssistActivity.EXTRA_PREFILL_TEXT, "abrí Spotify").putExtra(AssistActivity.EXTRA_FROM_HOME, true)
+    .putExtra(AssistActivity.EXTRA_RECENT_ACTIONS, true).putExtra(AssistActivity.EXTRA_SCREEN_INVOCATION, "x")
+
+  private fun assertInternalExtrasGone(intent: Intent) = assertTrue("${intent.extras?.keySet()}",
+    intent.extras?.keySet().orEmpty().all { it == Intent.EXTRA_PROCESS_TEXT })
+
   private fun assertNoLocalLaunch() {
     assertNull(shadowOf(app).nextStartedActivity)
     assertFalse(AutoSendCoordinator.isArmedFor("com.whatsapp"))
   }
+
+  private companion object { const val PROCESS_TEXT_ALIAS = "com.example.assist.ProcessTextAlias" }
 }
