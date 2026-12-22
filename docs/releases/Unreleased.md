@@ -1,5 +1,8 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Un audio cancelado no se envía:** si se cancela mientras se transcribe la grabación del botón de Inicio, no queda
+  nada en la cola del agente y el archivo temporal se borra. Si la transcripción falla de verdad, el audio se manda como
+  siempre, y lo que la cola ya aceptó sale aunque cierres Insto.
 - **Red: si una dirección no conecta, se prueba la siguiente:** cuando Gemini, Groq, Slack, Spotify u otro servicio
   tiene varias direcciones y la primera no abre la conexión, Insto prueba las demás dentro del mismo plazo, sin que una
   que no responde lo gaste todo. Solo se repite la conexión: un pedido que pudo haber salido nunca se manda dos veces.
