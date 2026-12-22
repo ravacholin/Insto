@@ -267,6 +267,8 @@ class TimerRingingService : Service() {
     private const val FALLBACK_CHANNEL = "insto_timer_ring_fallback"
     internal const val STOP = "com.example.clock.TIMER_STOP"
     internal const val SNOOZE = "com.example.clock.TIMER_SNOOZE"
+    /** The fallback notification went away, swiped or after [TIMEOUT]: like the service's own end, nothing rings any more. */
+    internal const val DISMISSED = "com.example.clock.TIMER_FALLBACK_DISMISSED"
     /** Told to the ringing screen so it closes when the ringing ends elsewhere. */
     internal const val CHANGED = "com.example.clock.TIMER_RING_CHANGED"
     private const val TIMEOUT = 10 * 60_000L
@@ -312,6 +314,8 @@ class TimerRingingService : Service() {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
           })
         val builder = builder(app, FALLBACK_CHANNEL, ringing).setTimeoutAfter(TIMEOUT)
+          .setDeleteIntent(PendingIntent.getBroadcast(app, 0, Intent(app, LocalClockReceiver::class.java).setAction(DISMISSED),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         val notification = builder.build().apply { flags = flags or Notification.FLAG_INSISTENT }
         manager.notify(NOTIFICATION_ID, notification)
       }.onFailure { Log.w(TAG, "No se pudo publicar el aviso de respaldo del temporizador", it) }
