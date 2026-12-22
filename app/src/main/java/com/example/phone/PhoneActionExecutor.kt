@@ -94,13 +94,7 @@ class PhoneActionExecutor(
         }
         is PhoneCommand.Alarm -> {
           if (command is PhoneCommand.Alarm && command.date != null) {
-            val current = dateNow()
-            val next = (current.clone() as Calendar).apply {
-              set(Calendar.HOUR_OF_DAY,command.hour);set(Calendar.MINUTE,command.minute)
-              set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)
-              if(timeInMillis<=current.timeInMillis) add(Calendar.DAY_OF_MONTH,1)
-            }
-            val nextDate = "%04d-%02d-%02d".format(java.util.Locale.ROOT,next.get(Calendar.YEAR),next.get(Calendar.MONTH)+1,next.get(Calendar.DAY_OF_MONTH))
+            val nextDate = RelativeAlarm.nextDate(dateNow(), command.hour, command.minute)
             if(nextDate != command.date || command.days.isNotEmpty()) return PhoneActionResult(
               "El Reloj permite preparar la próxima ocurrencia de esa hora, pero no puedo asegurar la fecha ${command.date}. No creé la alarma. Podés completarla en Reloj.",outcome=PhoneActionOutcome.REJECTED)
           }

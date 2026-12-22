@@ -171,7 +171,9 @@ class EverydayRequestsTest {
       "despertame a las 13 menos cuarto" to PhoneCommand.Alarm(12, 45),
       "despertame a las 8 y cuarto de la mañana" to PhoneCommand.Alarm(8, 15),
     )
-    val asks = run("despertame a las 8 menos cuarto")
+    // 1.93.0: «despertame» from 4 to 11 is the morning; an alarm still asks.
+    direct("despertame a las 8 menos cuarto" to PhoneCommand.Alarm(7, 45))
+    val asks = run("alarma a las 8 menos cuarto")
     assertEquals("alarm", (asks.result as InterpretationResult.Clarification).context)
     assertEquals(0, asks.calls)
     val parser = PhoneCommandParser { clock.clone() as Calendar }

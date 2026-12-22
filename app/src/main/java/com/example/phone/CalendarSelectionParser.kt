@@ -6,7 +6,7 @@ import java.util.Locale
 internal class CalendarSelectionParser(private val now: () -> Calendar = { Calendar.getInstance() }) {
   private val weekdays = listOf("domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado")
   private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
-  val datePattern = "(?:pasado manana|manana|hoy|(?:el )?(?:${weekdays.joinToString("|")}|[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{4})?|[0-9]{1,2} de (?:${months.joinToString("|")})(?: de [0-9]{4})?))"
+  val datePattern = "(?:pasado manana|manana|hoy|(?:el )?(?:(?:proximo )?(?:${weekdays.joinToString("|")})(?: que viene| proximo)?|[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{4})?|[0-9]{1,2} de (?:${months.joinToString("|")})(?: de [0-9]{4})?))"
 
   private val agendaName = "(?:(?:mi|la|el) )?(?:agenda|calendario)"
   private val agendaCommand = Regex("^(?:consulta|mostra|ver|lista|revisa|decime) $agendaName(?: (.+))?$")
@@ -61,14 +61,23 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
     return if (open != null) onOrAfter(open, current, current) else completeDate(value, current)
   }
 
+  /** «El martes» said on a Tuesday: today for a question, today or a week later for a new event. */
+  fun isTodayByName(value: String, current: Calendar): Boolean =
+    weekdays.indexOf(value.removePrefix("el ")) + 1 == current.get(Calendar.DAY_OF_WEEK)
+
   private fun completeDate(value: String, current: Calendar): Calendar? = runCatching {
-    val text = value.removePrefix("el ")
+    val spoken = value.removePrefix("el ")
+    val text = spoken.removePrefix("proximo ").removeSuffix(" que viene").removeSuffix(" proximo")
     val result = current.clone() as Calendar
     when {
       text == "hoy" -> Unit
       text == "manana" -> result.add(Calendar.DATE, 1)
       text == "pasado manana" -> result.add(Calendar.DATE, 2)
-      text in weekdays -> result.add(Calendar.DATE, (weekdays.indexOf(text) + 1 - current.get(Calendar.DAY_OF_WEEK) + 7) % 7)
+      text in weekdays -> {
+        val days = (weekdays.indexOf(text) + 1 - current.get(Calendar.DAY_OF_WEEK) + 7) % 7
+        // «El próximo martes», «el martes que viene»: never today.
+        result.add(Calendar.DATE, if (days == 0 && spoken != text) 7 else days)
+      }
       else -> {
         val parts = text.split(if ('/' in text) "/" else " de ")
         val month = if ('/' in text) parts[1].toInt() else months.indexOf(parts[1]) + 1

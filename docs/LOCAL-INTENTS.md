@@ -32,7 +32,7 @@ Crear temporizador con duración y etiqueta opcional.
 Crear alarma con hora, período y repetición opcional; no omitir fechas.
 
 - Equivalentes: poné una alarma a las ocho de la mañana / despertame a las ocho de la mañana
-- Parámetros: hour (entero 0..23, obligatorio): valor explícito del usuario; minute (entero 0..59, obligatorio): valor explícito del usuario; days (días 1..7, opcional): valor explícito del usuario; date (fecha local hoy/mañana sin repetición, opcional): valor explícito del usuario; label (texto, opcional): valor explícito del usuario
+- Parámetros: hour (entero 0..23, obligatorio): valor explícito del usuario; minute (entero 0..59, obligatorio): valor explícito del usuario; days (días 1..7, opcional): valor explícito del usuario; date (fecha local sin repetición, opcional; se crea solo si esa hora llega antes ese día): valor explícito del usuario; label (texto, opcional): valor explícito del usuario
 - Permisos: com.android.alarm.permission.SET_ALARM
 - Ejecución: AlarmClock.ACTION_SET_ALARM
 - Resultado: Solicitud entregada al Reloj; fechas especiales requieren soporte explícito
@@ -1026,6 +1026,20 @@ Consultar el pronóstico de hoy o de mañana para la localidad en uso o una nomb
 - Resultado: tarjeta con «mín.–máx. °C», el día, la localidad, filas por parte del día (sin las ya terminadas hoy) y la fuente nombrada; una mínima ausente no se muestra ni se inventa
 - Alias: «Pronóstico de hoy» y «Pronóstico de mañana» en **Ajustes → SMN y clima → Alias**
 - Disponibilidad: solo gramática local; no lo elige Gemini Decisions. No lo activan «mañana a las 8 poneme una alarma» ni «lluvia de ideas»
+
+## Horas, repeticiones y rangos dichos de otra forma (1.93.0)
+
+Se resuelven en el teléfono, sin sumar entradas al catálogo, y pasan por `SemanticCommandGuard` como el resto:
+
+- **Repetición de una alarma** (`WeekdayRepetition`, que también lee el control final): «todos los días», «de lunes a viernes», «los días de semana», «los lunes y miércoles», «los fines de semana», antes o después de la hora o antes del verbo. Hay una sola por pedido: «los lunes a las 7 y los martes a las 8» no crea nada.
+- **Un solo día** («el sábado», «el próximo sábado»): el Reloj recibe una hora y no una fecha. La alarma se crea solo si la próxima vez que llega esa hora es ese día (`RelativeAlarm.nextDate`, la misma cuenta que hace el ejecutor). Si no, se explica.
+- **Hora** (`ClockTime`, compartida por alarmas, agenda, modos y control final): minutos en cifras («8 y 10», «20 y 15»), «mediodía», «medianoche», «del mediodía» y «de la madrugada». «A las 8 y un timer de 10 minutos» sigue siendo las 8 y otra acción.
+- **«Despertame» sin período**, con una hora de 4 a 11, es de la mañana. «Alarma a las 7», «despertame a las 3» y «despertame a las 12» preguntan. El control final acepta solo ese caso.
+- **Eventos** (`CalendarRequestParser.read`, `ClockRange`): título, fecha y hora en cualquier orden, con un final («de 15 a 17», «a las 15 hasta las 17») y con lo que sigue a la hora dentro del título («reunión en Expanish»). El período del final vale para el comienzo («de 3 a 5 de la tarde»). Un rango invertido, incompleto o con las dos horas ambiguas se pregunta, y la respuesta conserva título y fecha. Lo que no se puede ubicar (otra fecha, una repetición) lleva a la pregunta habitual.
+- **«El próximo martes» y «el martes que viene»** nunca son hoy, al crear, consultar, mover o cancelar. «El martes», dicho un martes con la hora ya pasada, es el siguiente al crear; en una consulta puede ser hoy.
+- **`timer`:** «contame 10 minutos» y «contá 5 minutos», completos, y «(poné) otro timer de 10 minutos», que nunca toca los demás. «Contame 10 minutos de la historia de Roma» es una pregunta.
+- **`dial`:** «ahora» y «ya» al final no son parte del nombre. «En 10 minutos» se explica: Insto no programa llamadas.
+- **Volumen:** «de la música» es el multimedia. El del timbre, las alarmas, las llamadas y las notificaciones se explica sin cambiar nada. «De la tele» sigue siendo de Omniremote.
 
 ## Pedidos comunes sin forzar la lectura (1.90.0)
 

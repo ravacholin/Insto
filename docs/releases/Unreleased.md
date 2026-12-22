@@ -1,3 +1,22 @@
+# Insto 1.93.0
+
+Versión Android 124.
+
+- **Alarmas que se repiten.** Los días van antes o después de la hora: «de lunes a viernes», «los días de semana», «los
+  lunes y miércoles», «los fines de semana», «despertame todos los días a las 7 de la mañana».
+- **Más formas de decir la hora.** «8 y 10 de la mañana», «20 y 15», «al mediodía», «a medianoche» y «3 de la madrugada».
+- **«Despertame a las 7» ya no pregunta.** Entre las 4 y las 11, sin otro dato, es de la mañana. «Alarma a las 7» sigue
+  preguntando.
+- **«El sábado a las 9» es un solo día.** El Reloj recibe una hora, no una fecha: Insto pone la alarma solo si esa hora
+  llega antes ese día. Si no, lo explica y no crea nada.
+- **Eventos con final y en otro orden.** «Agendá reunión mañana de 15 a 17», «agendame mañana a las 15 reunión con Juan».
+  «Agendá reunión mañana a las 15 en Expanish» guarda el lugar en el título. Un horario al revés o incompleto se pregunta.
+- **«El próximo martes» nunca es hoy** y ya no queda «próximo» en el título. «Agendá reunión el martes a las 9», dicho un
+  martes a las 10, es para el martes siguiente. «¿Qué tengo el martes?» puede seguir siendo hoy.
+- **Pedidos que se entendían mal.** «Contame 10 minutos» pone un timer. «Llamá a Juan ahora» busca a Juan. «Llamá a Juan en
+  10 minutos» explica que Insto no programa llamadas. «Subí el volumen de la música» sube el multimedia, y el del timbre
+  o la alarma no se toca. «Poné otro timer de 10 minutos» suma uno a los que ya corren.
+
 # Insto 1.92.0
 
 Versión Android 123.
