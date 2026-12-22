@@ -187,7 +187,7 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
       else -> null
     } ?: return null
     if (edited == last) return null
-    return ActionCorrection(last, edited, summary(last, edited, zone), note(last), ActionCorrectionPolicy.mode(edited))
+    return ActionCorrection(last, edited, summary(last, edited, zone, now().timeInMillis), note(last), ActionCorrectionPolicy.mode(edited))
   }
 
   private fun alarm(body: String, marked: Boolean, last: PhoneCommand.Alarm, zone: TimeZone): PhoneCommand? {
@@ -330,7 +330,8 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
 
   companion object {
     /** «Alarma cambiada: 7:00 → 7:30». */
-    fun summary(previous: PhoneCommand, command: PhoneCommand, zone: TimeZone = TimeZone.getDefault()): String = when {
+    fun summary(previous: PhoneCommand, command: PhoneCommand, zone: TimeZone = TimeZone.getDefault(),
+      now: Long = System.currentTimeMillis()): String = when {
       previous is PhoneCommand.Alarm && command is PhoneCommand.Alarm ->
         "Alarma cambiada: ${clock(previous.hour, previous.minute)} → ${clock(command.hour, command.minute)}"
       previous is PhoneCommand.Timer && command is PhoneCommand.Timer ->
@@ -343,7 +344,7 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
         if (previous.seconds != command.seconds) "Modo temporal cambiado: ${duration(previous.seconds)} → ${duration(command.seconds)}"
         else "Modo temporal cambiado: ${previous.percent} % → ${command.percent} %"
       previous is PhoneCommand.CalendarEvent && command is PhoneCommand.CalendarEvent ->
-        "Evento cambiado: ${moment(previous.beginMillis, zone)} → ${moment(command.beginMillis, zone)}"
+        "Evento cambiado: ${moment(previous.beginMillis, zone, now)} → ${moment(command.beginMillis, zone, now)}"
       previous is PhoneCommand.MusicSearch && command is PhoneCommand.MusicSearch ->
         "Corregido: «${MusicNameResolver.heardName(previous)}» → «${MusicNameResolver.heardName(command)}»"
       else -> "Acción corregida"
@@ -375,9 +376,12 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
 
     private val weekdays = listOf("dom", "lun", "mar", "mié", "jue", "vie", "sáb")
 
-    private fun moment(millis: Long, zone: TimeZone): String {
+    /** «vie 15/1 9:00», with the year only when it is not the current one. */
+    private fun moment(millis: Long, zone: TimeZone, now: Long): String {
       val day = Calendar.getInstance(zone).apply { timeInMillis = millis }
-      return "${weekdays[day.get(Calendar.DAY_OF_WEEK) - 1]} ${day.get(Calendar.DAY_OF_MONTH)}/${day.get(Calendar.MONTH) + 1} " +
+      val year = day.get(Calendar.YEAR)
+      val shownYear = if (year == Calendar.getInstance(zone).apply { timeInMillis = now }.get(Calendar.YEAR)) "" else "/$year"
+      return "${weekdays[day.get(Calendar.DAY_OF_WEEK) - 1]} ${day.get(Calendar.DAY_OF_MONTH)}/${day.get(Calendar.MONTH) + 1}$shownYear " +
         clock(day.get(Calendar.HOUR_OF_DAY), day.get(Calendar.MINUTE))
     }
   }

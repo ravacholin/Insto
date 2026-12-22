@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.provider.CalendarContract
 import androidx.lifecycle.lifecycleScope
+import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,7 +31,7 @@ class CalendarActionActivity : LocalActionActivity() {
         return@launch
       }
       when (matches.size) {
-        0 -> report("No encontré eventos que coincidan con el pedido.")
+        0 -> report("No encontré eventos que coincidan con el pedido" + (selection.otherYear(Calendar.getInstance())?.let { " ($it)." } ?: "."))
         1 -> review(calendar, matches.single(), selection)
         in 2..100 -> {
           val labels = matches.map { calendar.label(it) }

@@ -1,3 +1,18 @@
+# Insto 1.92.0
+
+Versión Android 123.
+
+- **Fechas sin año.** «Agendá dentista el 15 de enero» dicho en diciembre es el 15 de enero que viene. Vale para crear,
+  consultar, cancelar y mover, con «15 de enero» y «15/1». Hoy sigue siendo hoy y un año dicho se respeta. «Mostrame mi
+  agenda desde el 28 de diciembre hasta el 5 de enero» cruza el año. Si la fecha no es de este año, la respuesta o la
+  confirmación muestra el año.
+- **Duraciones que se entendían y después se rechazaban.** Andan «sumale 5 minutos al timer», «adelantá 30 segundos»,
+  «retrocedé 15 segundos», «cancelá el timer de 10 minutos» y «modo clase por 45 minutos». Una duración distinta de la
+  pedida se sigue rechazando.
+- **El texto de un mensaje ya no se toma como una condición.** «Mandale un mensaje a Juan que diga si puede mañana» y
+  «…que diga avisame cuando llegues» llegan a la confirmación con el texto completo. «Si llueve, mandale un mensaje a
+  Juan…» sigue sin hacerse.
+
 # Insto 1.91.0
 
 Versión Android 122.

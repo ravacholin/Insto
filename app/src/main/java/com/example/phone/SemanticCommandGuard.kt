@@ -95,7 +95,7 @@ object SemanticCommandGuard {
     }
 
     for (duration in durations(syntax)) {
-      if (literal(duration.phrase) || commands.any { durationOf(it, now) == duration.seconds || opaqueTemporal(it) || startsAfter(it, duration.seconds, now) }) continue
+      if (literal(duration.phrase) || commands.any { duration.seconds in durationsOf(it) || opaqueTemporal(it) || startsAfter(it, duration.seconds, now) }) continue
       return Verdict.Rejected("La interpretación no conserva la duración o el plazo «${duration.phrase}». " +
         "No se ejecutó; indicá la acción con su duración.")
     }
@@ -263,12 +263,17 @@ object SemanticCommandGuard {
     (command.action in CalendarSelection.actions || command.action == PlatformAction.WEATHER_RAIN || command.action == PlatformAction.WEATHER_FORECAST ||
       command.action == PlatformAction.WEATHER_TEMPERATURE || command.action == PlatformAction.WEATHER_LOCATION || command.action == PlatformAction.CALENDAR_AGENDA)
 
-  private fun durationOf(command: PhoneCommand, now: Calendar): Int? = when (command) {
-    is PhoneCommand.Timer -> command.seconds
+  private fun durationsOf(command: PhoneCommand): List<Int> = when (command) {
+    is PhoneCommand.Timer -> listOf(command.seconds)
+    // What is added, and the length that names the timer («sumale 5 minutos al timer de 10 minutos»).
+    is PhoneCommand.TimerControl -> listOfNotNull(command.seconds.takeIf { it > 0 },
+      CommandDuration.seconds(PhoneCommandParser.normalize(command.label)))
+    is PhoneCommand.Media -> listOfNotNull(command.seconds.takeIf { it > 0 })
+    is PhoneCommand.Scene -> listOfNotNull(command.seconds.takeIf { it > 0 && command.until == null })
     // 1.48.0: «hasta que…» carries its cap, not a duration the person said.
-    is PhoneCommand.TemporaryMode -> command.seconds.takeIf { command.deadlineMillis == null && command.until == null }
-    is PhoneCommand.CalendarEvent -> ((command.endMillis - command.beginMillis) / 1000).toInt()
-    else -> null
+    is PhoneCommand.TemporaryMode -> listOfNotNull(command.seconds.takeIf { command.deadlineMillis == null && command.until == null })
+    is PhoneCommand.CalendarEvent -> listOf(((command.endMillis - command.beginMillis) / 1000).toInt())
+    else -> emptyList()
   }
 
   /** «Despertame en 20 minutos»: the alarm that rings then, give or take the minute between reading and checking. */

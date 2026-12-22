@@ -67,6 +67,15 @@ class DeviceCalendarTest {
     assertEquals(1, store.agenda(selection("¿Cuándo es mi próxima reunión?")).lines().size)
   }
 
+  @Test fun aYearThatIsNotThisOneIsShown() {
+    provider.instances += instance(1, "Plaza", "2026-11-20", 17)
+    provider.instances += instance(2, "Dentista", "2027-01-15", 17)
+    assertEquals("20/11 17:00 a 18:00", store.agendaAnswer(selection("¿Qué tengo el 20/11?")).rows.single().lead)
+    assertEquals("15/01/2027 17:00 a 18:00", store.agendaAnswer(selection("¿Qué tengo el 15 de enero?")).rows.single().lead)
+    assertEquals("No encontré eventos para ese pedido (05/01/2027).", store.agenda(selection("¿Qué tengo el 5 de enero?")))
+    assertEquals("No encontré eventos para ese pedido.", store.agenda(selection("¿Qué tengo el 21/11?")))
+  }
+
   @Test fun emptyAndUnavailableProviderAreDistinct() {
     assertTrue(store.agenda(selection("¿Qué tengo mañana?")).contains("No encontré"))
     provider.unavailable = true
