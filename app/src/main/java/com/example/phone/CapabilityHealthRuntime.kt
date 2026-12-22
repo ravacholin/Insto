@@ -345,6 +345,9 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     val network = app.getSystemService(ConnectivityManager::class.java)
     runCatching { network?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
       private var validated: Boolean? = null
+      // 1.87.0: the pool's idle connections belong to the network that is gone.
+      private val change = DefaultNetworkChange { scope.launch { runCatching { ProviderHttp.dropIdleConnections() } } }
+      override fun onAvailable(network: Network) = change.seen(network.networkHandle)
       override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
         val current = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         if (validated == current) return
