@@ -11,6 +11,8 @@ Versión Android 117. Incluye también lo de «Sin versión todavía», más aba
 - **La cola y el estado ya no se pisan:** compartían el número de trabajo de Android, y programar uno podía frenar al otro.
 - **Cambio de red:** al pasar de wifi a datos (o al revés), Insto cierra las conexiones que habían quedado abiertas sin
   uso, para que el primer pedido no espere por una que ya no sirve. Lo que está en curso no se corta.
+- **Qué compilación tenés:** Ajustes (al final) y el Centro de salud muestran versión, código y commit, y el registro de
+  cierres los guarda.
 
 # Sin versión todavía: dictado, cuentas y aprendizaje
 

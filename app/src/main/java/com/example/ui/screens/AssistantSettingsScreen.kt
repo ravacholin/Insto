@@ -330,6 +330,8 @@ internal fun AssistantSettingsScreen(
               SettingsGroupCard(index + 1, p.group.title, p.group.summary, needsLook,
                 onClick = { openGroup(p.group.key) }, modifier = Modifier.testTag("settings_group_${p.group.key}"))
             }
+            // 1.87.0: which build this is.
+            SettingsDescription("Insto ${com.example.phone.AppVersion.line}", Modifier.padding(8.dp).testTag("settings_version"))
           } else if (hits.isEmpty()) {
             SettingsDescription("No hay ajustes que coincidan con «${query.trim()}».", Modifier.padding(8.dp))
           } else hits.forEach { hit ->

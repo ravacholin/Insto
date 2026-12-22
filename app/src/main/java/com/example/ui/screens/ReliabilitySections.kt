@@ -47,11 +47,12 @@ internal fun StabilitySection() {
   val now = System.currentTimeMillis()
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
     Text("Estabilidad", style = MaterialTheme.typography.titleSmall)
+    Text("Insto ${com.example.phone.AppVersion.line}", style = MaterialTheme.typography.bodySmall)
     Text(CrashLog.summary(loaded, now, ::formatClock))
     Row {
       TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar cierres" else "Ver cierres") }
       TextButton(onClick = {
-        val report = CrashLog.report(loaded, CrashLog.header(context), ::formatHealthTime) + "\n\n" + swallowedReport(swallowed)
+        val report = CrashLog.report(loaded, CrashLog.header(), ::formatHealthTime) + "\n\n" + swallowedReport(swallowed)
         val copied = runCatching {
           context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Informe de Insto", report))
         }.isSuccess
@@ -62,7 +63,7 @@ internal fun StabilitySection() {
     if (open) {
       if (loaded.entries.isEmpty()) Text("Todavía no hay cierres registrados.", style = MaterialTheme.typography.bodySmall)
       loaded.entries.sortedByDescending { it.at }.forEach { entry ->
-        Text("${formatHealthTime(entry.at)} · ${entry.kind.label} ${entry.place}", style = MaterialTheme.typography.bodySmall)
+        Text("${formatHealthTime(entry.at)} · ${entry.kind.label} ${entry.place}" + entry.version?.let { " · $it" }.orEmpty(), style = MaterialTheme.typography.bodySmall)
       }
     }
     val failing = swallowed.filter { it.count > 0 }

@@ -35,6 +35,16 @@ class CrashLogTest {
     assertEquals("en el panel", CrashLog.place(kept, foreground = false))
   }
 
+  @Test fun `a record keeps the build that closed and the ones written before still read`() {
+    val version = AppVersion.format("1.87.0", 117, "3adc6810")
+    assertEquals("1.87.0 (117) · 3adc6810", version)
+    val state = CrashLog.State(9, listOf(CrashLog.Entry(5, CrashLog.Kind.ANR, "en el panel", "x", version = version)))
+    assertEquals(state, CrashLog.decode(CrashLog.encode(state)))
+    assertTrue(version in CrashLog.report(state, "h") { "" })
+    val old = CrashLog.decode("""{"lastExit":9,"entries":[{"at":5,"kind":"CRASH","place":"en el panel","trace":"x","handler":true}]}""")
+    assertEquals(CrashLog.Entry(5, CrashLog.Kind.CRASH, "en el panel", "x", fromHandler = true), old.entries.single())
+  }
+
   @Test fun `the handler's crash is not counted twice and the summary names the last one`() {
     val now = 10 * CrashLog.WEEK_MILLIS
     val fromHandler = CrashLog.Entry(now - 60_000, CrashLog.Kind.CRASH, "en el panel", "x", fromHandler = true)

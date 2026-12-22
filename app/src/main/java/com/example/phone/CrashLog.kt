@@ -20,7 +20,9 @@ object CrashLog {
     OTHER("cierre forzado"),
   }
 
-  data class Entry(val at: Long, val kind: Kind, val place: String, val trace: String, val fromHandler: Boolean = false)
+  data class Entry(val at: Long, val kind: Kind, val place: String, val trace: String, val fromHandler: Boolean = false,
+    /** 1.87.0: the build that closed ([AppVersion.line]); null in older records and when Android did not keep it. */
+    val version: String? = null)
   data class State(val lastExit: Long = 0, val entries: List<Entry> = emptyList())
 
   const val FILE = "crash-log.json"
@@ -104,7 +106,7 @@ object CrashLog {
   fun merge(state: State, entry: Entry): State {
     val twin = state.entries.firstOrNull { it.fromHandler && entry.kind == Kind.CRASH && it.kind == Kind.CRASH &&
       kotlin.math.abs(it.at - entry.at) <= HANDLER_MATCH_MILLIS }
-    val entries = if (twin != null) state.entries.map { if (it === twin) it.copy(fromHandler = false) else it }
+    val entries = if (twin != null) state.entries.map { if (it === twin) it.copy(fromHandler = false, version = it.version ?: entry.version) else it }
       else (state.entries + entry).sortedBy { it.at }.takeLast(MAX_ENTRIES)
     return state.copy(entries = entries)
   }
@@ -123,12 +125,14 @@ object CrashLog {
     if (state.entries.isEmpty()) append("\n\nSin cierres registrados.")
     state.entries.sortedByDescending { it.at }.forEach { e ->
       append("\n\n").append(time(e.at)).append(" · ").append(e.kind.name).append(" · ").append(e.place)
+      e.version?.let { append(" · ").append(it) }
       if (e.trace.isNotBlank()) append('\n').append(e.trace)
     }
   }
 
   fun encode(state: State): String = JSONObject().put("lastExit", state.lastExit).put("entries", JSONArray(state.entries.map {
     JSONObject().put("at", it.at).put("kind", it.kind.name).put("place", it.place).put("trace", it.trace).put("handler", it.fromHandler)
+      .apply { it.version?.let { v -> put("version", v) } }
   })).toString()
 
   fun decode(text: String): State {
@@ -138,7 +142,7 @@ object CrashLog {
       runCatching {
         val e = a.getJSONObject(i)
         Entry(e.getLong("at"), Kind.valueOf(e.getString("kind")), e.optString("place"), e.optString("trace").take(MAX_TRACE),
-          e.optBoolean("handler"))
+          e.optBoolean("handler"), e.optString("version").takeIf { it.isNotEmpty() })
       }.getOrNull()
     }.takeLast(MAX_ENTRIES))
   }
@@ -171,11 +175,22 @@ object CrashLog {
         val kind = classify(exit.reason) ?: continue
         val trace = if (kind == Kind.ANR || kind == Kind.CRASH || kind == Kind.CRASH_NATIVE) traceOf(exit) else ""
         val foreground = exit.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
-        next = merge(next, Entry(exit.timestamp, kind, place(trace, foreground), trace))
+        next = merge(next, Entry(exit.timestamp, kind, place(trace, foreground), trace, version = versionOf(exit)))
       }
       next
     }
   }
+
+  /**
+   * 1.87.0: leaves this process's build with Android, which returns it with its exit: after an update, an exit of the
+   * version before is not attributed to this one.
+   */
+  fun noteVersion(context: Context) {
+    context.getSystemService(ActivityManager::class.java)?.setProcessStateSummary(AppVersion.line.toByteArray().take(128).toByteArray())
+  }
+
+  private fun versionOf(exit: ApplicationExitInfo): String? =
+    exit.processStateSummary?.toString(Charsets.UTF_8)?.takeIf { it.isNotBlank() }
 
   private fun traceOf(exit: ApplicationExitInfo): String = runCatching {
     exit.traceInputStream?.use { stream ->
@@ -203,7 +218,7 @@ object CrashLog {
       try {
         val trace = extract(error.stackTraceToString().lineSequence().take(400).joinToString("\n")).lines().take(60).joinToString("\n")
         val main = thread === android.os.Looper.getMainLooper()?.thread
-        update(app) { merge(it, Entry(System.currentTimeMillis(), Kind.CRASH, place(trace, if (main) true else null), trace, fromHandler = true)) }
+        update(app) { merge(it, Entry(System.currentTimeMillis(), Kind.CRASH, place(trace, if (main) true else null), trace, fromHandler = true, version = AppVersion.line)) }
       } catch (_: Throwable) {
         // Recording must never stand between the crash and Android.
       } finally {
@@ -214,8 +229,6 @@ object CrashLog {
   }
 
   /** Header of «Copiar informe». */
-  fun header(context: Context): String {
-    val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
-    return "Insto $version · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}"
-  }
+  fun header(): String =
+    "Insto ${AppVersion.line} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}"
 }
