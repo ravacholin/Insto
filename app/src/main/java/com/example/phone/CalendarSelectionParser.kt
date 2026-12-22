@@ -11,6 +11,9 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
   private val agendaName = "(?:(?:mi|la|el) )?(?:agenda|calendario)"
   private val agendaCommand = Regex("^(?:consulta|mostra|ver|lista|revisa|decime) $agendaName(?: (.+))?$")
   private val agendaQuestion = Regex("^(?:que tengo|que hay|tengo algo|que eventos tengo|hay (?:algo|eventos))(?: (.+))?$")
+  /** 1.90.0: «qué es lo próximo que tengo en la agenda», «qué es lo que sigue en mi agenda». */
+  private val agendaNext = Regex("^(?:(?:que|cual) es |que )?(?:lo (?:proximo|siguiente|que (?:sigue|viene))|sigue|viene)" +
+    "(?: que (?:tengo|hay|sigue|viene))? (?:en|de) (?:mi|la|el) (?:agenda|calendario)$")
   private val agendaReference = Regex("(?:^| )en $agendaName(?= |$)")
 
   fun date(value: String, current: Calendar = now()): Calendar? = runCatching {
@@ -102,6 +105,7 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
     }
     if (Regex("^(?:(?:cuales son|mostra|lista|consulta) )?(?:mis |los )?proximos eventos$").matches(text))
       return result(PlatformAction.CALENDAR_QUERY, CalendarSelection(next = true))
+    if (agendaNext.matches(text)) return result(PlatformAction.CALENDAR_QUERY, CalendarSelection(next = true))
     Regex("^(?:cuando es|a que hora es) (?:mi )?proxim[ao] (.+)$").matchEntire(text)?.let {
       return result(PlatformAction.CALENDAR_QUERY, CalendarSelection(title = request.capture(it, 1), next = true))
     }

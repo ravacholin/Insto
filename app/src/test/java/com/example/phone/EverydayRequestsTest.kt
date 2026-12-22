@@ -92,4 +92,33 @@ class EverydayRequestsTest {
       "avisale a Laura cuánto me falta para llegar" to PhoneCommand.Arrival("laura"),
     )
   }
+
+  // 2. What the phone holds of the person never leaves by a local rule.
+
+  private val nextEvent = CalendarSelection(next = true).command(PlatformAction.CALENDAR_QUERY)
+
+  @Test fun theNextThingInTheAgendaIsReadOnThePhone() = runTest {
+    direct(
+      "qué es lo próximo que tengo en la agenda" to nextEvent,
+      "¿Qué es lo próximo que tengo en la agenda?" to nextEvent,
+      "que es lo que sigue en mi agenda" to nextEvent,
+      "¿qué sigue en mi agenda?" to nextEvent,
+      "cuál es lo próximo en mi calendario" to nextEvent,
+    )
+  }
+
+  @Test fun aQuestionAboutOnesOwnDataIsLeftToDecisions() = runTest {
+    decided("qué es este mensaje que me llegó", "¿Qué es la notificación que tengo?", "contame qué alarmas tengo",
+      "explicame mis notificaciones", "contame mis mensajes", "contame los mensajes nuevos",
+      "qué es lo último que me escribió Ana", "qué es lo próximo que tengo", "explicame quién es este contacto")
+  }
+
+  @Test fun aGeneralQuestionStillGoesToChatGptWithoutAsking() = runTest {
+    for (text in listOf("qué es el subjuntivo", "¿Qué es el subjuntivo?", "explicame cómo cambio el brillo",
+        "qué es la agenda 2030", "¿qué es la agenda 2030?", "qué es una alarma", "qué es un contacto",
+        "explicame cómo funcionan las notificaciones")) run(text).let {
+      assertEquals(text, InterpretationResult.External.recognized(Destination.CHATGPT, DestinationBasis.LOCAL_RULE), it.result)
+      assertEquals(text, 0, it.calls)
+    }
+  }
 }

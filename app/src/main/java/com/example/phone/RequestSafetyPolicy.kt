@@ -59,6 +59,29 @@ object RequestSafetyPolicy {
   }
 
   fun isExplicitQuery(text: String): Boolean = explicitQuery.containsMatchIn(PhoneCommandParser.normalize(text))
+
+  private const val OWN_DATA = "(?:agenda|calendario|eventos?|recordatorios?|mensajes?|mensajitos?|whatsapps?|sms|chats?|" +
+    "notificacion(?:es)?|avisos?|alarmas?|despertador(?:es)?|timers?|temporizador(?:es)?|contactos?|llamadas?)"
+  private const val MINE = "(?:mis?|nuestr[oa]s?|est[aeo]s?|es[aeo]s?|tengo|tenemos|tuve|recibi|recibimos|perdi)"
+  private val ownDataNoun = Regex("\\b$OWN_DATA\\b")
+  private val mine = Regex("\\b$MINE\\b")
+  private val inMyAgenda = Regex("\\ben (?:la|el) (?:agenda|calendario)(?=$| (?:de |para )?(?:hoy|manana|esta|este|la semana|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo))\\b)")
+  /** What someone or something sent to this phone: «lo último que me escribió Ana», «el mensaje que me llegó». */
+  private val receivedHere = Regex("\\bme (?:llego|llegaron|escribio|escribieron|mando|mandaron|envio|enviaron|llamo|llamaron|contesto|contestaron|respondio|respondieron)\\b")
+  private val nextOfMine = Regex("\\blo (?:proximo|siguiente|que sigue) que tengo\\b|\\blo que tengo (?:hoy|manana|pasado manana|esta semana)\\b")
+  private val tellOwn = Regex("^contame (?:que |cuales |cuantas |cuantos )?(?:son |hay )?(?:las |los |la |el )?$OWN_DATA(?: (?:hay|nuev[oa]s?|pendientes?|de hoy|de manana|sin leer))*$")
+
+  /**
+   * 1.90.0: whether [text] asks about what this phone holds of the person: their agenda, messages, notifications, alarms
+   * or contacts. Such a question is never handed to ChatGPT by a local rule («qué es» is not enough); Decisions reads
+   * it. Naming the thing in general («qué es una alarma», «qué es la agenda 2030») is not asking for one's own.
+   */
+  fun asksOwnPhoneData(text: String): Boolean {
+    val s = PhoneCommandParser.normalize(withoutQuotedText(text))
+    return ownDataNoun.containsMatchIn(s) && mine.containsMatchIn(s) || inMyAgenda.containsMatchIn(s) ||
+      receivedHere.containsMatchIn(s) || nextOfMine.containsMatchIn(s) || tellOwn.matches(s)
+  }
+
   // A question may contain «cuando» or «si». It still goes through intent selection:
   // for example «cuánta batería queda» has a native answer.
   fun isQuestion(text: String): Boolean {
