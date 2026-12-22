@@ -92,6 +92,8 @@ open class InstoApplication:Application() {
    { com.example.phone.InstinctCatalogPublisher.changed(app) },
    // 1.69.0: what 1.68.0's answers in Insto left on the phone goes, once and silently.
    { com.example.phone.DotRepliesLeftovers.clean(app) },
+   // 1.91.0: the files of the experiments the interpretation layer no longer has, the same way.
+   { com.example.phone.InterpretationLeftovers.clean(app.noBackupFilesDir) },
   )
  }
  /**

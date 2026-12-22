@@ -14,7 +14,7 @@ Se implementa en tres etapas, una por PR, cada una con su propio rollback:
 | --- | --- | --- |
 | 1 | Contratos de evidencia, política de reconciliación, rechazos por la forma revisados por Decisions | Este documento |
 | 2 | Preguntas especializadas versionadas, reconsideración semántica, resolvedor de entidades, contexto operativo | Pendiente |
-| 3 | Perfil Inteligente, cuotas, planes, aprendizaje semántico, laboratorio y modo sombra ampliados | Pendiente |
+| 3 | Revisión de planes y preguntas especializadas en el laboratorio. El perfil Inteligente, la cuota de Decisions y el modo sombra se retiraron en 1.91.0 | Vigente en parte |
 
 ## Auditoría: caminos que terminan antes de Decisions (Etapa 1)
 
@@ -96,8 +96,7 @@ son inferencias del parser sobre la forma. Todas cerraban el pedido igual.
      explícita y casi segura (≥ 0,95) puede revisarla, y lo que resulta se confirma antes de ejecutarse.
   4. Sin esa certeza, o si la lectura semántica falla, queda la lectura conservadora. Una falla técnica nunca relaja
      un rechazo.
-- `ReconciliationLog`: las últimas 50 reconciliaciones (sólo tipos y resultados, nunca el texto), para el Centro de
-  salud y el laboratorio. Contadores `hybrid.*` en `LocalCounters`.
+- Contadores `hybrid.*` en `LocalCounters`: sólo números, nunca el texto.
 
 ## Preguntas especializadas (`DecisionQuestions.kt`)
 
@@ -182,16 +181,14 @@ Internet, se ejecuta directo si esa orden ya se ejecutaba directo y se confirma 
 
 ### `SemanticEntityResolver` (`entity-1`)
 
-Un solo resolvedor para todos los tipos de entidad (`Kind`: apps, contactos, música, video, dispositivos, rutinas,
-calendario, alarmas, temporizadores, recordatorios y archivos). Primero busca una coincidencia exacta o por alias
+Resuelve nombres de aplicaciones, el único tipo de entidad que usa Insto. Primero busca una coincidencia exacta o por alias
 (sin red); si no hay, arma una lista corta (como mucho 12) por parecido de texto y le pregunta a Decisions cuál de las
 opciones numeradas nombra el pedido, con «ninguno» siempre disponible. Selecciona sólo con probabilidad y lectura
 explícita ≥ 0,95; con menos devuelve ambigüedad (para preguntarle a la persona) o nada. Una opción que no está en la
 lista se rechaza: la IA no puede inventar un identificador porque nunca los ve.
 
-Hoy está conectado para **apps** (`PanelInterpreter` entrega las apps del lanzador). Una app resuelta por la IA se
-devuelve como plan que la persona confirma, no como ejecución directa. Los demás tipos tienen el contrato listo pero
-no su fuente de candidatos: conectarlos es agregar el proveedor, sin tocar el resolvedor. Los accesos directos
+`PanelInterpreter` entrega las apps del lanzador. Una app resuelta por la IA se devuelve como plan que la persona
+confirma, no como ejecución directa. Los accesos directos
 conservan su pedido clásico en `GeminiDecisionsClient.chooseShortcut` (mismo formato y umbral): moverlos al
 resolvedor sumaba unos 300 ms a la primera consulta en frío y rompía la prueba de presupuesto de tiempo.
 
@@ -232,51 +229,29 @@ Revertir el PR. Sin `entityCandidates` (pruebas y laboratorio) el coordinador se
   `reconsider-1` sobre los pedidos retenidos.
 - **En un teléfono:** falta probar «abrí el guasap» por voz.
 
-## Etapa 3: perfil Inteligente, cuota, planes, aprendizaje y laboratorio
+## Etapa 3: planes, aprendizaje y laboratorio
+
+En 1.91.0 se retiraron el perfil Inteligente, la revisión de planes con Decisions (`plan-review-1`), la cuota propia de
+Decisions (`DecisionsUsage`), que sólo frenaba experimentos, y el modo sombra. Un perfil «smart» guardado, también en un
+respaldo, se lee como Automático y conserva lo demás.
 
 ### Causas y criterios de aceptación
 
 - **C6, un único nivel de ayuda semántica.** Las preguntas especializadas tenían el mismo límite en todos los
-  perfiles. Criterio: el centro de modelos existente decide cuántas (`AiProfile.semanticBudget`: Inteligente 2,
-  Automático y Personalizado 1, Rápido y Solo local 0), sin otra configuración y sin tocar Solo local.
-- **C7, la cuota sólo se veía cuando Google contestaba 429.** Nada sabía cuántas consultas se hicieron en el último
-  minuto o en el día, ni su latencia. Criterio: contar RPM, RPD, TPM estimados, respuestas de cuota y latencia p50,
-  p90 y p95, y que el trabajo experimental ceda la cuota a los pedidos de la persona, sin límites que la frenen a ella.
+  perfiles. Criterio: el centro de modelos existente decide cuántas (`AiProfile.semanticBudget`: Automático y
+  Personalizado 1, Rápido y Solo local 0), sin otra configuración y sin tocar Solo local.
 - **C8, los planes de varios pasos no se revisaban contra el pedido.** Un plan podía ejecutar ahora lo que se pidió
   para más tarde, o deshacer en un paso lo que hacía otro. Criterio: esos planes no se ejecutan; se pregunta.
 - **C9, el laboratorio no simulaba las preguntas especializadas.** Su clasificador no sabía hacerlas, así que un
   pedido que el panel revisa con Decisions figuraba en el laboratorio como rechazado.
 
-### Perfil «Inteligente»
-
-`AiProfile.SMART` («smart»), en Ajustes › Voz e IA › Modelos de IA, con los demás perfiles. Usa los modelos de
-Automático; sólo cambia el presupuesto de preguntas especializadas por pedido (`RecoveryBudget`) y suma la revisión
-semántica de planes. Se guarda con el mismo formato; una copia con «smart» restaurada en una versión anterior se lee
-como Automático (perfil desconocido), que es su equivalente sin las preguntas extra.
-
-### Cuota de Decisions (`DecisionsUsage`)
-
-Cuenta cada consulta real a Decisions (panel, laboratorio y sombra comparten la clave y la cuota). Un pedido de la
-persona nunca se retiene acá: lo limitan sólo la respuesta de Google (un 429 abre el circuito de ese modelo) y la
-prioridad interactiva que ya existía. El trabajo experimental (`InteractivePriority.background`) no sale si usaría
-más de la mitad de una ventana o durante el minuto siguiente a una respuesta de cuota; se cuenta en
-`decisions.background_deferred`.
-
-Supuestos, no números publicados para la clave (dependen del nivel del proyecto): 60 consultas por minuto, 10.000
-por día y 250.000 tokens por minuto, con tokens estimados a cuatro caracteres. Son altos a propósito: sólo frenan
-experimentos. El día se cuenta en UTC; Google puede reiniciar el suyo a otra hora.
-
 ### Planes (`PlanReview`)
 
-Para un plan de dos o más pasos, antes de la tarjeta de confirmación:
-
-1. **Siempre, sin red:** si el pedido deja algo para más tarde («en diez minutos», «mañana», «a las 8») y ningún paso
-   lo programa (alarma, temporizador, evento, modo temporal, llegada, escena), no se ejecuta nada y se explica que
-   Insto todavía no deja pasos programados. Si un paso deshace otro (linterna prendida y apagada), se pregunta qué
-   debe quedar. El texto citado no cuenta.
-2. **Sólo en Inteligente, con presupuesto, red y Decisions:** `plan-review-1` pregunta si los pasos (las mismas
-   etiquetas que ve la persona) hacen lo pedido, todo y nada más, ahora. Sólo un «no» claro (≤ 0,05) detiene el plan;
-   la duda o una falla lo dejan para la confirmación de siempre.
+Para un plan de dos o más pasos que no trae borrador (`Plan.draft`), antes de la tarjeta de confirmación, siempre y sin
+red: si el pedido deja algo para más tarde («en diez minutos», «mañana», «a las 8») y ningún paso lo programa (alarma,
+temporizador, evento, modo temporal, llegada, escena), no se ejecuta nada y se explica que Insto todavía no deja pasos
+programados. Si un paso deshace otro (linterna prendida y apagada), se pregunta qué debe quedar. El texto citado no
+cuenta.
 
 Nunca agrega pasos ni quita confirmaciones. Lo que no cubre: dependencias entre pasos con datos que produce otro paso
 (Insto no tiene esa infraestructura) y la ejecución parcial, que sigue siendo responsabilidad del ejecutor de planes.
@@ -288,29 +263,17 @@ Auditado, sin cambios de código: una frase sólo se aprende después de una eje
 rechazo por la forma no se aprende nunca. Una app resuelta por la IA (Etapa 2) llega como plan que la persona
 confirma: recién ahí puede aprenderse.
 
-### Laboratorio y modo sombra
+### Laboratorio
 
 El laboratorio ahora hace las mismas preguntas especializadas que el panel (revisión de rechazos, reconsideración,
-entidades, planes) con el proveedor real, dentro de `Simulation.run`: sin ejecutar nada, sin contadores ni
+entidades) con el proveedor real, dentro de `Simulation.run`: sin ejecutar nada, sin contadores ni
 aprendizaje del panel. Cada informe dice qué conjuntos se preguntaron. Así, los pedidos que el teléfono rechaza por
-la forma (y que antes nunca llegaban a la IA) se pueden comparar. El modo sombra sigue comparando sólo
-clasificaciones; sus consultas cuentan en la cuota como experimentales.
-
-### Rollback de la Etapa 3
-
-Revertir el PR. Sin revertir: elegir Automático vuelve al presupuesto de la Etapa 2. Nada nuevo se persiste salvo el
-id «smart» del perfil, que una versión anterior lee como Automático.
+la forma (y que antes nunca llegaban a la IA) se pueden comparar.
 
 ### Pruebas de la Etapa 3
 
-- **Simuladas (JVM, bloqueantes):** `SmartInterpretationTest` (perfil guardado y leído, mismos modelos que
-  Automático, Solo local sin remotos, presupuestos por perfil; cuota: lo interactivo nunca se retiene, la mitad para
-  lo experimental, enfriamiento tras un 429, día, percentiles; el cliente no envía trabajo experimental fuera de su
-  parte y cuenta la cuota; planes: promesas sin programación, pasos que se deshacen, texto citado; revisión semántica
-  sólo con presupuesto y perfil, sólo un «no» claro la detiene, duda y falla sin cambios).
-- **Con proveedores reales:** no corridas. Falta medir `plan-review-1` en el laboratorio y la latencia real con la
-  cuota contada.
-- **En un teléfono:** falta elegir Inteligente en el centro de modelos y probar un plan de dos pasos.
+- **Simuladas (JVM, bloqueantes):** `PlanReviewTest` (promesas sin programación, pasos que se deshacen, texto citado,
+  sin consultas) y `AiModelCenterTest` («smart» guardado, presupuestos por perfil).
 
 ## Rollback
 

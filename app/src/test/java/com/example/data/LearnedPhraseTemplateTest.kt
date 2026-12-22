@@ -32,11 +32,11 @@ class LearnedPhraseTemplateTest {
     assertEquals(2L, store.uiSettings.first().entries.single().uses)
   }
 
-  @Test fun generalizationCanBeTurnedOffPerPhrase() = runTest {
+  @Test fun aPhraseWithoutGeneralizationKeepsOnlyItsOwnValue() = runTest {
     val store = store()
     store.teach("modo pelicula al 20", PhoneCommand.Volume(VolumeOp.SET, 20), display = "Modo película al 20")
     assertEquals(PhoneCommand.Volume(VolumeOp.SET, 40), store.lookup(request("modo película al 40")))
-    store.setGeneralize("modo pelicula al 20", false)
+    store.withoutOtherValues("modo pelicula al 20")
     assertNull(store.lookup(request("modo película al 40")))
     assertEquals(PhoneCommand.Volume(VolumeOp.SET, 20), store.lookup(request("modo película al 20")))
     assertNull(store.template(store.uiSettings.first().entries.single()))

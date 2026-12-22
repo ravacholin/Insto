@@ -154,10 +154,4 @@ object ReconciliationPolicy {
   /** P(yes) below which a pending condition counts as confidently absent, and at or above which it counts as present. */
   const val ABSENT = .05
   const val PRESENT = .5
-
-  /** A Decisions answer as a candidate. */
-  fun semantic(decision: SemanticDecision, policy: DecisionsPolicy): InterpretationCandidate = InterpretationCandidate(
-    EvidenceKind.SEMANTIC, choice = decision.choice, confidence = minOf(decision.probability, decision.confidence),
-    affirmative = policy.hasAffirmativeSafety(decision),
-    note = decision.dimensions?.let { "md:${it.schema}" })
 }

@@ -40,24 +40,8 @@ agota una cuota o ve rechazado a Decision 2 nunca suspende al proveedor del pane
 decide lo que mide una prueba. Las pruebas de conexión usan el mismo aislamiento (`AiProbe`). El Laboratorio arma
 Decisions como el panel (`GeminiSettings.decisionsClient()`, con el plan de Modelos de IA).
 
-### Comparación Gemini Decision 1 / Decision 2
-
-«Comparar Gemini Decision 1 y 2», en el Laboratorio de enrutamiento, clasifica un corpus fijo de 36 frases
-rioplatenses con cada modelo, fijo y sin respaldo entre ellos. Lo hace solo después de un diálogo que dice cuántos
-pedidos se envían y que consumen cuota. Informa el acierto de categoría y de destino, los ambiguos, las negaciones que
-actuarían, los parámetros conservados, la distribución de confianza y de `noul`, la latencia mediana y p90 y los
-pedidos HTTP extra. Solo clasifica, dentro de `Simulation.run`. «Comparar arquitecturas de Decisions» suma la variante
-multidimensional (Decision 1 clásica, Decision 2 clásica y Decision 2 multidimensional) y además informa tokens,
-aciertos por grupo y cambios de la política; ver [`DECISIONS-MULTIDIMENSIONAL.md`](DECISIONS-MULTIDIMENSIONAL.md). Desde el PR 4 eso está en «Comparación de arquitecturas» (prueba rápida de 30
-frases o completa de 300, reanudable), junto al modo sombra; el paquete `com.example.shadow` cumple las mismas reglas
-de aislamiento (`LabIsolationTest`). Ver
-[`releases/migracion-gemini-decision-2.md`](releases/migracion-gemini-decision-2.md).
-
-### Comparación de extracción (Helium y 3.5 Flash-Lite)
-
-Centro de salud → «Comparación de extracción»: las mismas 24 frases y el mismo contexto a Gemini 3.5 Flash-Lite y a
-Gemini Helium, cada uno solo y sin respaldo, con el cliente de extracción de producción. Mismas reglas de aislamiento
-(`LabIsolationTest` incluye su pantalla). Ver [`MODELOS-IA.md`](MODELOS-IA.md#comparar-helium-y-35-flash-lite).
+Las comparaciones de modelos y arquitecturas de Decisions, la de extracción (Helium y 3.5 Flash-Lite) y el modo sombra
+se retiraron en 1.91.0: ya habían dado su respuesta. Quedan los casos guardados y el Laboratorio de enrutamiento.
 
 ### Casos de enrutamiento (1.85.0)
 

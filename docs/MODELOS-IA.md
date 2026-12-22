@@ -62,8 +62,8 @@ presenta como el sucesor de Gemini 4 Hydrogen, y en Insto lo reemplaza.
   plan pago cuesta USD 1,50 la entrada y USD 7,50 la salida por millón de tokens (el razonamiento se cobra como salida).
 - **Contexto:** 1.048.576 tokens; salida de hasta 65.536 por pedido.
 - **En Insto:** se puede elegir en Personalizado para extracción, pedidos complejos, reescritura y contexto e imágenes,
-  como principal o como respaldo. **No es predeterminado de ninguna función:** Automático, Inteligente y Rápido siguen
-  con 3.5 Flash-Lite hasta compararlo con los pedidos de Insto (ver «Comparar Helium y 3.5 Flash-Lite»).
+  como principal o como respaldo. **No es predeterminado de ninguna función:** Automático y Rápido siguen
+  con 3.5 Flash-Lite.
 - **Resiliencia:** usa los mismos clientes que los demás modelos Gemini. Tiene los mismos plazos, presupuestos y
   respaldos (`AiRecovery`). Su circuito de cuota es propio, por modelo y clave. Lo registran la bitácora de llamadas,
   las estadísticas por función, el diagnóstico de disponibilidad y el Centro de salud.
@@ -85,30 +85,13 @@ en `AiModelCatalog.RETIRED`, que dice qué modelo lo reemplaza y con qué nombre
 - **Historial:** las estadísticas y diagnósticos que nombran `gemini-4-hydrogen` lo siguen mostrando como «Gemini 4
   Hydrogen» (`AiModelCatalog.label`). No se borra ni se reescribe nada.
 
-### Comparar Helium y 3.5 Flash-Lite
-
-Centro de salud → **Comparación de extracción** (`lab/ExtractionModelComparison.kt`). Manda las mismas 24 frases de
-prueba de Insto, con resultados esperados fijos y el mismo contexto (fecha y hora fijas), a 3.5 Flash-Lite en
-razonamiento mínimo y a Helium en el nivel elegido. Usa el cliente de extracción de producción, con un solo modelo y
-sin respaldo para cada lado (`AiRequestConfig`). Lo hace solo después de un diálogo que dice cuántos pedidos manda
-(48) y que consumen cuota. Va a 15 pedidos por minuto y cede el paso a un pedido real en curso. Corre dentro de
-`Simulation`: no toca contadores, salud ni circuitos del panel. Informa, por modelo:
-
-- latencia total, P50 y P95;
-- precisión semántica (las órdenes esperadas, comparadas con `PhoneCommandCodec`);
-- respuestas estructuradas válidas, inválidas y errores;
-- pedidos HTTP y tokens que informó Google.
-
-No ejecuta, no envía ni guarda nada, y el informe no lleva ninguna frase tuya.
-
 ## Perfiles
 
 - **Automático (recomendado):** los modelos recomendados. Usa el respaldo cuando el principal no está disponible.
   Elige el modelo de pedidos complejos cuando el pedido tiene varios pasos o un borrador en curso.
-- **Inteligente:** los mismos modelos y respaldos que Automático. Cuando Insto duda, hace hasta dos preguntas
-  especializadas más a Decisions por pedido (reconsiderar una clasificación dudosa, revisar un plan de varios pasos).
-  Más consultas, mismos umbrales, confirmaciones y permisos ([INTERPRETACION-HIBRIDA.md](INTERPRETACION-HIBRIDA.md)).
-  Automático y Personalizado hacen como mucho una; Rápido y Solo local, ninguna.
+  Cuando Insto duda, Automático y Personalizado hacen como mucho una pregunta especializada más a Decisions por pedido
+  ([INTERPRETACION-HIBRIDA.md](INTERPRETACION-HIBRIDA.md)); Rápido y Solo local, ninguna. El perfil Inteligente se
+  retiró en 1.91.0: si estaba guardado, también en un respaldo, se lee como Automático.
 - **Rápido:** los mismos modelos, con el razonamiento más bajo que acepta cada uno. Desactiva la interpretación
   alternativa, que es una llamada adicional, y las preguntas especializadas de segunda lectura. Fija Whisper Turbo.
   **La verificación semántica sigue activa.**
@@ -249,8 +232,7 @@ El orden de preferencia es este:
   esperar un fallo previsible de Gemini. Sus propuestas siguen pasando por la verificación final y la confirmación
   (un plan, nunca una ejecución directa). Un destino que propone Groq solo es una sugerencia para confirmar: no tiene
   probabilidades calibradas.
-- **Gemini degradado o con el circuito abierto:** como antes, el respaldo responde enseguida, sin esperar la falla. Si
-  Decisions falló hace poco, se adelanta en paralelo (`FallbackSpeculation.WHEN_DEGRADED`).
+- **Gemini degradado o con el circuito abierto:** como antes, el respaldo responde enseguida, sin esperar la falla.
 - No cambia nada si la clasificación se fijó a mano en «Reglas del teléfono»: eso es una elección, no una caída. Lo
   mismo con **Rápido**, que desactiva la interpretación alternativa, y con **Solo local**.
 - Nunca se agrega una consulta especulativa: el respaldo directo reemplaza a Decisions, no se suma.

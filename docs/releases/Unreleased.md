@@ -1,3 +1,18 @@
+# Insto 1.91.0
+
+Versión Android 122.
+
+- **Limpieza de la parte que interpreta tus pedidos.** Se van experimentos que ya habían dado su respuesta y código sin
+  uso. Los pedidos se entienden igual que antes, salvo los del punto siguiente.
+- **Cuatro familias de pedidos se resuelven siempre en el teléfono, sin consultar a la IA:** «seguí contando el tiempo»,
+  «dejá de contar el tiempo», «pará lo que estoy escuchando» y «prepará una foto con la cámara». Antes había que
+  activarlas desde «Reglas en prueba».
+- **Perfil Inteligente:** se retira. Si lo tenías elegido, queda Automático con el resto de tu configuración.
+- **Ya no están** el modo sombra, las comparaciones de modelos y de arquitecturas, «Reglas en prueba» ni «Operaciones
+  anticipadas» del Centro de salud. El resumen de llamadas a la IA queda en «Llamadas a la IA».
+- **Se conservan** los casos del Laboratorio, el Laboratorio de enrutamiento, «Lo que resolvió la IA» y las frases y
+  correcciones que enseñaste. Los respaldos anteriores se restauran igual.
+
 # Insto 1.90.0
 
 Versión Android 121.
