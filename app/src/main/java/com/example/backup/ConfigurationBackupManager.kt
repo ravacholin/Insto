@@ -3,6 +3,10 @@ package com.example.backup
 import java.io.File
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 enum class RestoreMode { MERGE, REPLACE }
@@ -236,12 +240,16 @@ class ConfigurationBackupManager(
       } catch (error: Exception) {
         val rolledBack = mutableListOf<BackupCategory>()
         val notRolledBack = mutableListOf<BackupCategory>()
-        // The failed category may be partly written; it is restored too.
-        for (done in (committed + category).asReversed()) {
-          val capture = captures.first { it.first == done }.second
-          try { capture.restore(); rolledBack += done } catch (_: Exception) { notRolledBack += done }
+        // The failed category may be partly written; it is restored too. A cancelled restoration also goes back, in
+        // NonCancellable because its own coroutine can no longer write, and only then the cancellation goes on.
+        withContext(NonCancellable) {
+          for (done in (committed + category).asReversed()) {
+            val capture = captures.first { it.first == done }.second
+            try { capture.restore(); rolledBack += done } catch (_: Exception) { notRolledBack += done }
+          }
         }
         if (notRolledBack.isEmpty()) marker.end()
+        currentCoroutineContext().ensureActive()
         val tail = if (notRolledBack.isEmpty()) " Se volvió a la configuración anterior."
           else " No se pudo volver al estado anterior de: ${notRolledBack.joinToString { it.label }}. Revisalas."
         return RestoreReport(false, emptyList(), emptyList(), "${category.label}: ${message(error)}$tail",

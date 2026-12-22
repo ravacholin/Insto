@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import com.example.runCatchingCancellable
 import com.example.ui.theme.FilterChip
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
@@ -56,7 +57,7 @@ internal fun WeatherHomeSection() {
   fun save(name: String) {
     busy = true
     scope.launch {
-      val resolved = runCatching { weather.saveHome(name) }.getOrNull()
+      val resolved = runCatchingCancellable { weather.saveHome(name) }.getOrNull()
       message = resolved?.let { "Localidad habitual: $it." } ?: "No encontré esa localidad del SMN"
       if (resolved != null) draft = ""
       reload()

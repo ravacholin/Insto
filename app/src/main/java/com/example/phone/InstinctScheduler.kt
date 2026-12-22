@@ -38,6 +38,7 @@ object InstinctScheduler {
   /** Runs a firing started by the phone's state (headphones, unlock) off the caller; tests run it inline. */
   internal var launch: (suspend () -> Unit) -> Unit = { block ->
     // Off the main thread: a firing reads and writes the schedule file, the journal and the calendar.
+    // Cancelación: se traga a propósito, no queda nada por hacer después del bloque.
     com.example.BackgroundScope.scope.launch { runCatching { block() } }
   }
 
@@ -416,6 +417,7 @@ class InstinctScheduleReceiver : BroadcastReceiver() {
         com.example.BackgroundScope.scope.launch {
           try {
             runCatching { Punctuality.observe(context, intent, Punctuality.Kind.INSTINCT_ORDER) }
+            // Cancelación: se traga a propósito, solo queda avisarle a Android que terminó.
             runCatching { InstinctScheduler.fire(context, id, token) }
           } finally { pending.finish() }
         }

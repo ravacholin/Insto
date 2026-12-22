@@ -32,6 +32,7 @@ import com.example.ui.components.SettingsSwitch
 import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -70,7 +71,8 @@ fun LearnedPhrasesContent(
           context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray(Charsets.UTF_8)) }
         }
         onMessage("Copia guardada.")
-      } catch (_: Exception) { onMessage("No pude guardar la copia.") }
+      } catch (cancelled: CancellationException) { throw cancelled }
+      catch (_: Exception) { onMessage("No pude guardar la copia.") }
     }
   }
   val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -92,7 +94,8 @@ fun LearnedPhrasesContent(
         }
         val count = store.import(text)
         if (count == 1) "Importé una frase." else "Importé $count frases."
-      } catch (error: IllegalArgumentException) {
+      } catch (cancelled: CancellationException) { throw cancelled }
+      catch (error: IllegalArgumentException) {
         (error.message ?: "El archivo no es válido.") + " Se conservaron tus frases."
       } catch (_: Exception) { "No pude leer el archivo. Se conservaron tus frases." })
     }

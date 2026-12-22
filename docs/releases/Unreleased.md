@@ -1,5 +1,8 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Cancelar corta de verdad:** varias lecturas y guardados seguían de largo al cancelarse, como si solo hubieran
+  fallado. Ahora se detienen, y un guardado o una restauración de copia que se cancela a mitad de camino vuelve a lo que
+  había.
 - **Un audio cancelado no se envía:** si se cancela mientras se transcribe la grabación del botón de Inicio, no queda
   nada en la cola del agente y el archivo temporal se borra. Si la transcripción falla de verdad, el audio se manda como
   siempre, y lo que la cola ya aceptó sale aunque cierres Insto.

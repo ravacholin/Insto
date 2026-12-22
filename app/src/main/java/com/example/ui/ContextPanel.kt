@@ -22,6 +22,7 @@ import com.example.context.Tier
 import com.example.phone.LocalCounters
 import com.example.phone.PhoneCommand
 import com.example.phone.PhoneCommandParser
+import com.example.runCatchingCancellable
 import java.util.TimeZone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -121,7 +122,7 @@ internal class ContextPanel(
 
   private suspend fun read(shared: SharedImage?, written: String?, origin: EntityOrigin) {
     setState(state().copy(contextReading = true, contextNote = null))
-    val outcome = runCatching { extractor.extract(written, shared, origin) }
+    val outcome = runCatchingCancellable { extractor.extract(written, shared, origin) }
       .getOrElse { ContextExtractionClient.Outcome.Failed("Gemini no respondió.") }
     if (shared != null && image !== shared || written != null && text?.text != written) return
     when (outcome) {

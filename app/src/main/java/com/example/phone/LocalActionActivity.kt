@@ -44,7 +44,7 @@ abstract class LocalActionActivity : ComponentActivity() {
   }
   protected fun work(block:suspend ()->String) {
     lifecycleScope.launch {
-      val message=try {withContext(Dispatchers.IO) {block()}} catch(_:Exception) {"No se pudo completar el pedido. Revisá el resultado antes de reintentar; no se repetirá automáticamente."}
+      val message=try {withContext(Dispatchers.IO) {block()}} catch(cancelled:kotlinx.coroutines.CancellationException) {throw cancelled} catch(_:Exception) {"No se pudo completar el pedido. Revisá el resultado antes de reintentar; no se repetirá automáticamente."}
       report(message)
     }
   }

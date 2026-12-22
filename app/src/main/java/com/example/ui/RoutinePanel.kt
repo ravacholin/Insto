@@ -12,6 +12,7 @@ import com.example.phone.RoutineDemonstration
 import com.example.phone.RoutineVoiceRequest
 import com.example.phone.SceneParser
 import com.example.phone.SceneStore
+import com.example.runCatchingCancellable
 import com.example.session.SessionState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
@@ -135,7 +136,7 @@ internal class RoutinePanel(
       val outcome = withContext(Dispatchers.IO) {
         val scenes = runCatching { SceneStore(app).read() }.getOrDefault(emptyList()).flatMap { SceneParser.entry(it).keys }.toSet()
         val replacing = RoutineDemonstration.key(name).takeIf { draft.replaces }
-        val learned = runCatching { learned(name) }.getOrDefault(false)
+        val learned = runCatchingCancellable { learned(name) }.getOrDefault(false)
         RoutineDemonstration.nameProblem(name, scenes, meaning, { learned }, replacing)?.let { return@withContext Outcome.Problem(it) }
         val commands = draft.steps.filterIndexed { i, step -> i in draft.checked && step.included }.map { it.command }
         when (val saved = RoutineDemonstration.save(PanelHistory.routines(app), name, commands, draft.replaces)) {

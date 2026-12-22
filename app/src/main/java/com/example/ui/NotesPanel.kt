@@ -18,6 +18,7 @@ import com.example.phone.PhoneRoute
 import com.example.phone.PlatformAction
 import com.example.phone.RequestSafetyPolicy
 import com.example.phone.ResultUndoPolicy
+import com.example.runCatchingCancellable
 import com.example.session.SessionState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
@@ -249,7 +250,7 @@ internal class NotesPanel(
           status = "¿Vacío ${NotesLists.phrase(list.name)}? Tiene ${list.items.size} ${if (list.items.size == 1) "ítem" else "ítems"}.")
         return@launch
       }
-      val line = withContext(Dispatchers.IO) { runCatching { applyNow(command) }.getOrNull() }
+      val line = withContext(Dispatchers.IO) { runCatchingCancellable { applyNow(command) }.getOrNull() }
       if (generation != session.generation) return@launch
       if (line == null) {
         session.lifecycle.transition(session.generation, SessionState.FAILED)

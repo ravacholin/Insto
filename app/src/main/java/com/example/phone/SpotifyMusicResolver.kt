@@ -1,5 +1,6 @@
 package com.example.phone
 
+import com.example.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -179,7 +180,7 @@ internal class SpotifyMusicResolver(
   private suspend fun ask(options: List<MusicCandidate>, pool: List<MusicCandidate>, trace: MusicTrace, attempt: SpotifyAttempt): MusicCandidate {
     val start = clock()
     val index = try {
-      attempt.measure(SpotifyStage.CHOICE) { runCatching { memory.choose(options) }.getOrNull() }
+      attempt.measure(SpotifyStage.CHOICE) { runCatchingCancellable { memory.choose(options) }.getOrNull() }
     } finally {
       trace.stages["eleccion"] = clock() - start
     }

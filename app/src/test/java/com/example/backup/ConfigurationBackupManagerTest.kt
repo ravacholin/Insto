@@ -6,6 +6,11 @@ import com.example.phone.PhoneCommand
 import java.io.File
 import java.nio.file.Files
 import java.security.SecureRandom
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,7 +45,15 @@ class ConfigurationBackupManagerTest {
   class FakeAssistant : AssistantAccess {
     val stored = linkedMapOf<String, Any>()
     override suspend fun values() = stored.toMap()
-    override suspend fun write(set: Map<String, Any>, remove: Set<String>) { remove.forEach(stored::remove); stored.putAll(set) }
+    /** Runs once, after the next write and before its caller knows. */
+    var written: (() -> Unit)? = null
+    // Like DataStore, a cancelled coroutine neither writes nor gets the answer of a write.
+    override suspend fun write(set: Map<String, Any>, remove: Set<String>) {
+      currentCoroutineContext().ensureActive()
+      remove.forEach(stored::remove); stored.putAll(set)
+      written?.let { now -> written = null; now() }
+      currentCoroutineContext().ensureActive()
+    }
   }
 
   class FakePlaces : PlacesAccess {
@@ -202,6 +215,22 @@ class ConfigurationBackupManagerTest {
     assertNull(b.credentials.groq)
     assertNull("Complete rollback clears the marker", b.marker.pending())
     assertFalse(report.failure!!.contains(groqKey))
+  }
+
+  @Test fun aRestorationCancelledHalfwayAlsoGoesBackAndStaysCancelled() = runBlocking {
+    val file = configured().manager.export(BackupCategory.entries.toSet(), password)
+    val b = Phone().apply { assistant.stored["night_start_hour"] = 19; places.stored["casa"] = "Original 1" }
+    val plan = open(b, file)
+    var report: RestoreReport? = null
+    lateinit var job: Job
+    job = launch(start = CoroutineStart.LAZY) { report = b.manager.restore(plan, all(RestoreMode.REPLACE), RestoreOptions()) }
+    b.assistant.written = { job.cancel() }
+    job.join()
+    assertTrue(job.isCancelled)
+    assertNull("A cancelled restoration reports nothing", report)
+    assertEquals(mapOf<String, Any>("night_start_hour" to 19), b.assistant.stored)
+    assertEquals(mapOf("casa" to "Original 1"), b.places.stored)
+    assertNull("Complete rollback clears the marker", b.marker.pending())
   }
 
   @Test fun invalidContentChangesNothingAndIsReportedPerCategory() = runBlocking {

@@ -231,6 +231,7 @@ object ProactiveScheduler {
     // The weekly download runs apart and evaluates again when it ends; it never holds this worker.
     if (HolidayStore.dueInBackground(app, now)) com.example.BackgroundScope.scope.launch {
       // Each request has its own limits in [ProviderHttp]; a failure is recorded, so it is not tried again for hours.
+      // Cancelación: se traga a propósito, nadie cancela este trabajo del proceso y lo que sigue no suspende.
       runCatching { HolidayStore.refresh(app, now = now) }
       if (!HolidayStore.dueInBackground(app, clock())) signal(app)
     }

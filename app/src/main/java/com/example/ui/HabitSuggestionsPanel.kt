@@ -11,6 +11,7 @@ import com.example.phone.LocalCounters
 import com.example.phone.PanelHistory
 import com.example.phone.ProactiveScheduler
 import com.example.phone.TemporaryModeManager
+import com.example.runCatchingCancellable
 import java.util.TimeZone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +76,7 @@ internal class HabitSuggestionsPanel(
     if (suggestion.kind == HabitSuggestions.Kind.PROACTIVE) {
       val scene = (suggestion.command as? com.example.phone.PhoneCommand.Scene)?.name ?: return
       scope.launch(Dispatchers.IO) { runCatching { ProactiveScheduler.dismissed(app, scene) } }
-    } else scope.launch { runCatching { saveMute(suggestion.key) } }
+    } else scope.launch { runCatchingCancellable { saveMute(suggestion.key) } }
   }
 
   /** The panel opened: the chips of this slot and circumstances, from the cache or computed now in the background. */

@@ -5,6 +5,7 @@ import com.example.phone.HolidayAnswers
 import com.example.phone.HolidayQuestion
 import com.example.phone.HolidayStore
 import com.example.phone.Holidays
+import com.example.runCatchingCancellable
 import com.example.session.SessionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +30,7 @@ internal class HolidayPanel(
     scope.launch {
       val today = HolidayStore.today()
       val snapshot = withContext(Dispatchers.IO) {
-        runCatching { HolidayStore.fresh(app, HolidayStore.QUESTION_BUDGET_MILLIS) }.getOrNull()
+        runCatchingCancellable { HolidayStore.fresh(app, HolidayStore.QUESTION_BUDGET_MILLIS) }.getOrNull()
       }
       if (generation() != request) return@launch
       val incomplete = snapshot?.incomplete(today.year) ?: true

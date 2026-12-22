@@ -13,7 +13,10 @@ import com.example.phone.PhoneCommandCodec
 import com.example.phone.PhoneCommandParser
 import com.example.phone.PhoneRoute
 import com.example.phone.PhraseCanonicalizer
+import com.example.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * Bidirectional learning of intents and destinations (1.85.0, docs/APRENDIZAJE.md). One small coordinator over the two
@@ -172,14 +175,14 @@ class RoutingLearningCoordinator(
   /** What was learned, by kind: phrases, destinations, structures and rewrites. */
   suspend fun rules(): List<Rule> {
     val out = mutableListOf<Rule>()
-    val entries = runCatching { phrases.entries() }.getOrDefault(emptyList())
+    val entries = runCatchingCancellable { phrases.entries() }.getOrDefault(emptyList())
     for (entry in entries) {
-      val template = runCatching { phrases.template(entry) }.getOrNull()
+      val template = runCatchingCancellable { phrases.template(entry) }.getOrNull()
       out += Rule(if (template != null) Kind.STRUCTURE else Kind.INTERNAL, template ?: (entry.display ?: entry.phrase),
         LearningTarget.INSTO, PhoneCommandCodec.summary(entry.command), entry.phrase, entry.correction,
         entry.source == LearnedPhraseStore.Source.MANUAL, entry.date, entry.command)
     }
-    runCatching { phrases.backupData().patterns }.getOrDefault(emptyList()).filter { it.active }.forEach { pattern ->
+    runCatchingCancellable { phrases.backupData().patterns }.getOrDefault(emptyList()).filter { it.active }.forEach { pattern ->
       out += Rule(Kind.STRUCTURE, pattern.template, LearningTarget.INSTO, pattern.action.label, "pattern:${pattern.template}",
         date = pattern.date)
     }
@@ -188,7 +191,7 @@ class RoutingLearningCoordinator(
         LearningTarget.of(entry.destination).label(agent()), (if (entry.pattern) "frame:" else "exact:") + entry.phrase,
         entry.correction, manual = true, date = entry.savedAt)
     }
-    runCatching { rewrites.read() }.getOrDefault(emptyList()).forEach { rule ->
+    runCatchingCancellable { rewrites.read() }.getOrDefault(emptyList()).forEach { rule ->
       out += Rule(Kind.REWRITE, rule.from, LearningTarget.INSTO, "se toma como «${rule.to}»", "rewrite:${rule.from}",
         manual = true, date = rule.at)
     }
@@ -197,7 +200,7 @@ class RoutingLearningCoordinator(
 
   /** Removes one learned rule. Nothing else changes. */
   suspend fun revoke(rule: Rule): Boolean {
-    val done = runCatching {
+    val done = runCatchingCancellable {
       when {
         rule.key.startsWith("pattern:") -> phrases.deletePattern(rule.key.removePrefix("pattern:"))
         rule.key.startsWith("frame:") -> destinations.forget(rule.key.removePrefix("frame:"), pattern = true)
@@ -316,10 +319,13 @@ class RoutingLearningCoordinator(
   }
 
   private suspend fun rollback(destinationsBefore: String?, touched: Map<String, LearnedPhraseStore.Entry?>): Boolean =
-    runCatching {
-      destinations.restore(destinationsBefore)
-      touched.forEach { (phrase, entry) -> phrases.restore(phrase, entry) }
-    }.isSuccess
+    // Also undoes a cancelled save, whose coroutine can no longer write: in NonCancellable nothing cancels this block.
+    withContext(NonCancellable) {
+      runCatchingCancellable {
+        destinations.restore(destinationsBefore)
+        touched.forEach { (phrase, entry) -> phrases.restore(phrase, entry) }
+      }.isSuccess
+    }
 
   private fun internalKey(text: String): String? = ExplicitAssociations.key(text)
 

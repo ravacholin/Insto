@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import com.example.runCatchingCancellable
 import com.example.ui.theme.CarbonDialog
 import com.example.ui.theme.Checkbox
 import com.example.ui.theme.FilterChip
@@ -71,7 +72,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
   var plan by remember { mutableStateOf<RestorePlan?>(null) }
   var report by remember { mutableStateOf<Pair<RestoreReport, List<String>>?>(null) }
 
-  LaunchedEffect(revision) { current = withContext(Dispatchers.IO) { runCatching { manager.describeCurrent() }.getOrDefault(emptyMap()) } }
+  LaunchedEffect(revision) { current = withContext(Dispatchers.IO) { runCatchingCancellable { manager.describeCurrent() }.getOrDefault(emptyMap()) } }
 
   val creator = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
     val bytes = pendingFile
@@ -147,6 +148,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
       scope.launch {
         val result = withContext(Dispatchers.Default) {
           try { Result.success(manager.export(selection, password, secrets)) }
+          catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
           catch (error: BackupException) { Result.failure(error) }
           catch (error: Exception) { Result.failure(IllegalStateException("No se pudo preparar la copia.")) }
           finally { password.fill('\u0000') }
@@ -181,7 +183,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
         scope.launch {
           val result = withContext(Dispatchers.IO) { manager.restore(ready, choices, options) }
           val attention = if (result.success) withContext(Dispatchers.IO) {
-            runCatching { AndroidBackup.pendingAttention(context, phrases) }.getOrDefault(emptyList())
+            runCatchingCancellable { AndroidBackup.pendingAttention(context, phrases) }.getOrDefault(emptyList())
           } else emptyList()
           plan = null
           report = result to attention

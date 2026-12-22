@@ -22,6 +22,7 @@ import com.example.phone.ResultCardText
 import com.example.phone.ResultUndoPolicy
 import com.example.phone.UndoKind
 import com.example.phone.WorkflowRunner
+import com.example.runCatchingCancellable
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -153,7 +154,7 @@ internal class ChainExecution(
       val first = runCatching { verifier.reread(command, before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
       val observation = if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0 ||
         result.outcome == PhoneActionOutcome.REJECTED) first
-        else withContext(Dispatchers.IO) { runCatching { verifier.settle(command, before, result, first) }.getOrDefault(first) }
+        else withContext(Dispatchers.IO) { runCatchingCancellable { verifier.settle(command, before, result, first) }.getOrDefault(first) }
       val judged = if (result.outcome == PhoneActionOutcome.REJECTED)
         Observation(ActionAssurance.verdict(result, observation), detail = result.message) else observation
       if (ticket != null) withContext(Dispatchers.IO) {
