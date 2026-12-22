@@ -31,6 +31,7 @@ import com.example.banking.BankingTrigger
 import com.example.ui.AccessibilitySetup
 import com.example.ui.components.SettingsChoices
 import com.example.ui.components.SettingsDescription
+import com.example.ui.components.SettingsGroupHeader
 import com.example.ui.components.SettingsSwitch
 import com.example.ui.theme.HorizontalDivider
 import com.example.ui.theme.OutlinedButton
@@ -75,7 +76,7 @@ internal fun BankingModeSettingsSection() {
     config = settings.config()
   }, "Cuando una app de la lista pasa a primer plano, Insto desactiva su accesibilidad al instante y la deja así mientras " +
     "la uses. También antes de abrirla si se lo pedís a Insto. El ícono de dinero manual sigue igual: 2 minutos.")
-  Text("Apps bancarias", style = MaterialTheme.typography.titleMedium)
+  SettingsGroupHeader("Apps bancarias")
   val shown = config.packages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.sortedBy { it.label.lowercase() }
   if (shown.isEmpty()) SettingsDescription("Ninguna app instalada en la lista.")
   shown.forEach { app ->
@@ -90,7 +91,7 @@ internal fun BankingModeSettingsSection() {
   OutlinedButton(onClick = { picking = true }, modifier = Modifier.testTag("banking_apps_add")) {
     Text(stringResource(R.string.settings_screen_excluded_add))
   }
-  Text("Espera al salir", style = MaterialTheme.typography.titleMedium)
+  SettingsGroupHeader("Espera al salir")
   SettingsDescription("Tiempo en otra app antes de dar por terminada la sesión bancaria. Cubre un cambio rápido, las " +
     "apps recientes o una página de pago que se abre en el navegador.")
   SettingsChoices(BankingAutoConfig.GRACE_OPTIONS, config.graceMs, {

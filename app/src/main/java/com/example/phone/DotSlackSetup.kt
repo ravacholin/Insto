@@ -4,7 +4,7 @@ import android.content.Context
 import java.util.UUID
 
 /**
- * Ajustes → Agente → Slack (1.67.0): «Probar conexión» and «Mandar un mensaje de prueba». Blocking (network): call
+ * Ajustes → Agente y ChatGPT → Slack (1.67.0): «Probar conexión» and «Mandar un mensaje de prueba». Blocking (network): call
  * them off the main thread. Nothing here logs the token or any message text.
  */
 object DotSlackSetup {

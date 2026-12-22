@@ -74,7 +74,7 @@ y cuántas veces cambió algo la política.
 
 ## Comparación de arquitecturas
 
-En Ajustes → Agente → Enrutamiento automático → Laboratorio de enrutamiento, «Comparación de arquitecturas» ofrece:
+En Ajustes → Agente y ChatGPT → Enrutamiento automático → Laboratorio de enrutamiento, «Comparación de arquitecturas» ofrece:
 
 - **Prueba rápida** (30 frases: 3 de cada grupo, de las dos mitades).
 - **Prueba completa** (300 frases).

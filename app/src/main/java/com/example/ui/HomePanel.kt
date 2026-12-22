@@ -5,7 +5,6 @@ import android.content.Context
 import com.example.assist.AssistantRoleHelper
 import com.example.assist.PingAutoSendAccessibilityService
 import com.example.audio.VoiceRecorderManager
-import com.example.context.ContextRoutingEngine
 import com.example.data.AssistantPreferences
 import com.example.data.AssistantPreferencesRepository
 import com.example.data.PingActionLog
@@ -39,32 +38,20 @@ internal class HomePanel(
    */
   val recordingUi: StateFlow<RecordingUiState> = recordingState
   private val systemState = MutableStateFlow(readSystemState(application))
-  private val contextRefreshTick = MutableStateFlow(0L)
   private val bannerState = MutableStateFlow<Pair<String?, Boolean>>(null to false)
 
   /** The home screen's recording ([MainRecording]); its jobs are still cancelled in [onCleared]. */
   private val mainRecording = MainRecording(application, viewModelScope, recorder, recordingState, bannerState,
     livePreferences = livePreferences, log = ::logAction, transcribe = transcribe)
 
-  /**
-   * Preferences with their route. 1.73.0: the route reads only the preferences and the hour (the night window), so it
-   * changes with the preferences or [refreshSystemStatus], never with an audio device coming or going.
-   */
-  private val routedPreferences =
-    combine(repository.preferencesFlow, contextRefreshTick) { prefs, _ ->
-        prefs to ContextRoutingEngine.resolveRoute(prefs)
-      }
-      .flowOn(Dispatchers.Default)
-
   val uiState: StateFlow<PingAssistUiState> =
     combine(
-        routedPreferences,
+        repository.preferencesFlow.flowOn(Dispatchers.Default),
         systemState,
         bannerState,
-      ) { (prefs, route), sys, banner ->
+      ) { prefs, sys, banner ->
         PingAssistUiState(
           preferences = prefs,
-          effectiveRoute = route,
           systemState = sys,
           statusBanner = banner.first,
           isBannerError = banner.second,
@@ -78,7 +65,6 @@ internal class HomePanel(
 
   fun refreshSystemStatus() {
     systemState.value = readSystemState(application)
-    contextRefreshTick.value = System.currentTimeMillis()
   }
 
   fun clearBanner() {

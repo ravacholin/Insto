@@ -189,7 +189,7 @@ internal class ContextPanel(
     when (read) {
       is com.example.context.SharedContentIntents.Read.Image -> {
         if (!enabled()) {
-          replace(null, "Activá Context en Ajustes › Voz e IA para que entienda imágenes.")
+          replace(null, "Activá Insto Context en Ajustes › Personal para que entienda imágenes.")
           return
         }
         replace(null, null)
@@ -348,7 +348,7 @@ internal class ContextPanel(
           else ContextMemoryStore.keep(app, entity, Tier.DELIBERATE)
         }
       }
-      show(if (chip.kept) "Lo olvidé." else "Lo guardo hasta que lo borres (Ajustes › Context).")
+      show(if (chip.kept) "Lo olvidé." else "Lo guardo hasta que lo borres (Ajustes › Insto Context).")
     }
   }
 

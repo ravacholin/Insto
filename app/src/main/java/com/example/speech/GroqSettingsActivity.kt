@@ -6,7 +6,6 @@ import android.content.Intent
 import androidx.core.net.toUri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,7 +16,6 @@ import com.example.ui.theme.Button
 import com.example.ui.theme.TextButton
 import com.example.ui.theme.OutlinedButton
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -40,9 +38,12 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+/** One page of Voz e IA, chosen by [EXTRA_PROVIDER]: Transcripción (the default), Interpretación or Frases aprendidas. */
 class GroqSettingsActivity : ComponentActivity() {
   companion object {
     const val EXTRA_PROVIDER = "com.example.speech.SETUP_PROVIDER"
+    /** Opened from Ajustes to look around: saving a key stays here. Without it (a request that lacked the key), it returns. */
+    const val EXTRA_STAY = "com.example.speech.STAY"
     const val PROVIDER_GROQ = "groq"
     const val PROVIDER_GEMINI = "gemini"
     const val SECTION_PHRASES = "phrases"
@@ -58,8 +59,9 @@ class GroqSettingsActivity : ComponentActivity() {
   @OptIn(ExperimentalMaterial3Api::class)
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    val requestedProvider = intent.getStringExtra(EXTRA_PROVIDER)
-      ?.takeIf { it == PROVIDER_GROQ || it == PROVIDER_GEMINI || it == SECTION_PHRASES }
+    val section = intent.getStringExtra(EXTRA_PROVIDER)
+      ?.takeIf { it == PROVIDER_GEMINI || it == SECTION_PHRASES } ?: PROVIDER_GROQ
+    val returnOnSave = !intent.getBooleanExtra(EXTRA_STAY, false)
     val store = GroqKeyStore(this)
     val preferences = AssistantPreferencesRepository(this)
     val gemini = GeminiSettings(this)
@@ -70,7 +72,6 @@ class GroqSettingsActivity : ComponentActivity() {
     } }
     setContent {
       PingAssistTheme {
-        var section by rememberSaveable { mutableStateOf(requestedProvider) }
         val snackbars = remember { SnackbarHostState() }
         var value by remember { mutableStateOf("") }
         val initialGroq = remember { store.read().status }
@@ -95,34 +96,21 @@ class GroqSettingsActivity : ComponentActivity() {
           lifecycle.addObserver(observer)
           onDispose { probeJob?.cancel(); lifecycle.removeObserver(observer) }
         }
-        val back = {
-          if (requestedProvider != null || section == null) finish()
-          else {
-            probeJob?.cancel()
-            probing = false
-            value = ""
-            geminiValue = ""
-            message = null
-            section = null
-          }
-        }
-        BackHandler(enabled = section != null && requestedProvider == null, onBack = back)
         LaunchedEffect(message) {
           message?.let { snackbars.showSnackbar(it) }
           message = null
         }
 
         val title = when (section) {
-          PROVIDER_GROQ -> "Transcripción"
           PROVIDER_GEMINI -> "Interpretación"
           SECTION_PHRASES -> "Frases aprendidas"
-          else -> "Voz e IA"
+          else -> "Transcripción"
         }
         Scaffold(
           modifier = Modifier.imePadding(),
           containerColor = MaterialTheme.colorScheme.background,
           snackbarHost = { SnackbarHost(snackbars) },
-          topBar = { SettingsTopBar(title, onBack = back) },
+          topBar = { SettingsTopBar(title, onBack = ::finish) },
         ) { padding ->
           Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             key(section) {
@@ -131,36 +119,6 @@ class GroqSettingsActivity : ComponentActivity() {
                 verticalArrangement = Arrangement.spacedBy(20.dp),
               ) {
                 when (section) {
-                  null -> {
-                    SettingsSection("Transcripción con Groq") {
-                      ConnectionStatus(when {
-                        configured -> "Clave guardada"
-                        groqUnreadable -> "Clave ilegible"
-                        else -> "Sin clave"
-                      }, configured)
-                      if (groqUnreadable) SettingsDescription(GroqKeyStore.UNREADABLE_MESSAGE)
-                      SettingsDescription("Convierte tus grabaciones en texto para interpretar pedidos de voz.")
-                      OutlinedButton(onClick = { section = PROVIDER_GROQ }) { Text("Configurar Groq") }
-                    }
-                    SettingsSection("Interpretación con Gemini") {
-                      ConnectionStatus(
-                        label = when {
-                          geminiUnreadable -> "Clave ilegible"
-                          !geminiConfigured -> "Sin clave"
-                          hybridEnabled -> "Activo"
-                          else -> "En pausa"
-                        },
-                        active = geminiConfigured && hybridEnabled,
-                      )
-                      if (geminiUnreadable) SettingsDescription(GroqKeyStore.UNREADABLE_MESSAGE)
-                      SettingsDescription("Ayuda a entender pedidos que los comandos locales no reconocen.")
-                      OutlinedButton(onClick = { section = PROVIDER_GEMINI }) { Text("Configurar Gemini") }
-                    }
-                    SettingsSection("Frases aprendidas") {
-                      SettingsDescription("Mirá, agregá y corregí las frases que Insto entiende como atajos de comandos.")
-                      OutlinedButton(onClick = { section = SECTION_PHRASES }) { Text("Gestionar frases") }
-                    }
-                  }
                   PROVIDER_GEMINI -> SettingsSection("Gemini Decisions") {
                     SettingsDescription("Los comandos reconocidos se resuelven en el teléfono. Gemini interpreta pedidos nuevos y te pide confirmación antes de ejecutar propuestas generativas.")
                     SettingsDescription("Requiere internet. El texto se procesa según los términos de Google. Insto no comparte contactos, archivos ni notificaciones con Gemini.")
@@ -177,7 +135,7 @@ class GroqSettingsActivity : ComponentActivity() {
                         geminiConfigured = true
                         geminiUnreadable = false
                         hybridEnabled = true
-                        if (requestedProvider == PROVIDER_GEMINI) {
+                        if (returnOnSave) {
                           setResult(RESULT_OK)
                           finish()
                         } else {
@@ -246,7 +204,7 @@ class GroqSettingsActivity : ComponentActivity() {
                           value = ""
                           configured = true
                           groqUnreadable = false
-                          if (requestedProvider == PROVIDER_GROQ) {
+                          if (returnOnSave) {
                             setResult(RESULT_OK)
                             finish()
                           } else {
@@ -254,7 +212,7 @@ class GroqSettingsActivity : ComponentActivity() {
                           }
                         }
                           .onFailure { message = "No se pudo guardar la clave. Revisá el valor e intentá otra vez." }
-                      }, enabled = value.isNotBlank()) { Text(if (requestedProvider == PROVIDER_GROQ) "Guardar y volver" else "Guardar clave") }
+                      }, enabled = value.isNotBlank()) { Text(if (returnOnSave) "Guardar y volver" else "Guardar clave") }
                       if (configured || groqUnreadable) TextButton(onClick = {
                         runCatching { store.clear() }.onSuccess { configured = false; groqUnreadable = false; value = ""; message = "Clave borrada." }
                           .onFailure { message = "No se pudo borrar la clave." }
@@ -262,20 +220,6 @@ class GroqSettingsActivity : ComponentActivity() {
                       TextButton(onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, "https://console.groq.com/keys".toUri())) } }) { Text("Abrir Groq para obtener una clave") }
                     }
                     GroqTranscriptionSettingsSection(assistantPrefs, preferences, onMessage = { message = it })
-                    SettingsSection("Panel del asistente") {
-                      SettingsSwitch(
-                        "Abrir teclado con el asistente",
-                        checked = assistantPrefs?.openKeyboardWithAssistant == true,
-                        enabled = assistantPrefs != null,
-                        description = "Muestra el teclado al abrir el panel, mientras Insto escucha.",
-                        onCheckedChange = { enabled ->
-                          scope.launch {
-                            try { preferences.setOpenKeyboardWithAssistant(enabled) }
-                            catch (_: IOException) { message = "No se pudo guardar el ajuste del teclado." }
-                          }
-                        },
-                      )
-                    }
                     SettingsSection("Transcripción anticipada") {
                       SettingsSwitch(
                         "Transcribir durante la pausa",
@@ -302,18 +246,6 @@ class GroqSettingsActivity : ComponentActivity() {
         }
       }
     }
-  }
-}
-
-@Composable
-private fun ConnectionStatus(label: String, active: Boolean) {
-  val colors = MaterialTheme.colorScheme
-  Surface(
-    shape = MaterialTheme.shapes.small,
-    color = if (active) colors.primaryContainer else colors.surfaceVariant,
-    contentColor = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
-  ) {
-    Text(label, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
   }
 }
 

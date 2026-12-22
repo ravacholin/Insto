@@ -9,22 +9,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsIndexTest {
-  private fun source(): String {
-    val path = "src/main/java/com/example/ui/screens/AssistantSettingsScreen.kt"
+  private fun source(name: String): String {
+    val path = "src/main/java/com/example/ui/$name"
     return listOf(File(path), File("app/$path")).first { it.exists() }.readText()
   }
 
-  /** Every section of Ajustes has its entry in the index, so the search and the voice can find it. */
-  @Test fun everySectionOfTheScreenIsIndexed() {
-    val text = source()
+  /** The index and the screen say the same: every section has its content, and no content is out of the index. */
+  @Test fun everySectionHasItsContentAndNothingElse() {
+    val text = source("screens/SettingsSections.kt")
     val constants = Regex("const val (\\w+) = \"(\\w+)\"").findAll(text).associate { it.groupValues[1] to it.groupValues[2] }
     val keys = Regex("SettingsEntry\\(\\s*(?:\"(\\w+)\"|SettingsKeys\\.(\\w+))").findAll(text).map { m ->
       m.groupValues[1].ifEmpty { constants.getValue(m.groupValues[2]) }
-    }.toSet()
-    assertTrue(keys.size >= 20)
-    val indexed = SettingsIndex.sections.map { it.key }.toSet()
-    assertEquals(emptySet<String>(), keys - indexed)
-    assertTrue(SettingsIndex.settings.all { s -> s.section in indexed })
+    }.toList()
+    assertEquals(SettingsIndex.sections.map { it.key }.sorted(), keys.sorted())
+    assertTrue(SettingsIndex.settings.all { SettingsIndex.section(it.section) != null })
+  }
+
+  /** No category is a catch-all again: each has a few sections, and each section is in one of them. */
+  @Test fun theCategoriesAreBalanced() {
+    val sizes = SettingsIndex.sections.groupingBy { it.group }.eachCount()
+    assertEquals(SettingsIndex.groups.toSet(), sizes.keys)
+    assertTrue("$sizes", sizes.values.all { it in 2..7 })
+    assertEquals(SettingsIndex.groups.size, SettingsIndex.groups.map { it.key }.toSet().size)
+  }
+
+  /** The buttons of the panel's errors and of the Centro de salud lead to sections that exist. */
+  @Test fun everyLinkToASectionLeadsSomewhere() {
+    val links = Regex("OpenSettings\\(\"(\\w+)\"").findAll(source("PanelErrors.kt")).map { it.groupValues[1] }.toSet() +
+      listOf("ai.learned_phrases", "ai.gemini", "agent.slack", "instinct.channel", "omniremote", "alarm.listening", "screen.capture",
+        "whatsapp.autosend", "whatsapp.reply", "assistant.role", "routes.key", "spotify", "location.background",
+        com.example.phone.ShortcutResolver.CAPABILITY).map { checkNotNull(HealthFixes.section(it)) { it } }
+    assertEquals(emptySet<String>(), links - SettingsIndex.sections.map { it.key }.toSet())
+    assertEquals("whatsapp_reply", HealthFixes.section("whatsapp.reply"))
   }
 
   @Test fun searchIgnoresAccentsCaseAndPartialWords() {
@@ -68,15 +84,17 @@ class SettingsIndexTest {
     assertEquals("weather", section("Abrí los ajustes del clima", "Clima", "Spotify"))
   }
 
-  /** 1.53.0: the words the search matches live in the index only; the screen does not repeat them. */
-  @Test fun theScreenTakesItsKeywordsFromTheIndex() {
-    val text = source()
-    assertTrue(text.contains("SettingsIndex.section(key)?.keywords"))
-    assertTrue(Regex("SettingsEntry\\([^{]*,\\s*\"[a-z ñáéíóú]+\"\\)\\s*\\{").find(text) == null)
+  /** A section named by its title comes before the settings inside it, and those before a mere keyword. */
+  @Test fun searchPutsWhatIsNamedFirst() {
+    assertEquals("Lugares", SettingsIndex.search("lugares").first().let { it.setting?.title ?: it.section.title })
+    assertEquals("Botón flotante", SettingsIndex.search("botón flotante").first().setting?.title)
+    assertEquals("Abrir con la tecla de volumen", SettingsIndex.search("volumen").first().setting?.title)
   }
 
   @Test fun eachSettingIsFoundWhereItsControlLives() {
-    assertEquals("driving", SettingsIndex.search("boomerang").first().section.key)
+    assertEquals("panel", SettingsIndex.search("teclado").first().section.key)
+    assertEquals("chatgpt", SettingsIndex.search("enviar capturas").first().section.key)
+    assertEquals("context", SettingsIndex.search("compartís").first().section.key)
     assertEquals("health", SettingsIndex.search("arreglar").first().section.key)
     assertEquals("health", SettingsIndex.parseVoice("abrí los ajustes de salud")?.sectionKey)
   }

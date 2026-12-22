@@ -242,7 +242,7 @@ agrega estados:
 
 ## Movimiento (`theme/Motion.kt`, `theme/MotionProfile.kt`)
 
-En **Ajustes › Puesta en marcha › Apariencia**. Se guarda en `insto_appearance/motion_profile`.
+En **Ajustes › Inicio y apariencia › Apariencia**. Se guarda en `insto_appearance/motion_profile`.
 
 | Perfil | Duraciones | Hundimiento | Cascadas y bucles | Resorte | Vibraciones de acompañamiento |
 |---|---|---|---|---|---|

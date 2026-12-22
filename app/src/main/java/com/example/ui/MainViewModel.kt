@@ -16,17 +16,11 @@ import com.example.audio.FloatingVoiceCapture
 import com.example.audio.RecordedAudio
 import com.example.audio.VoiceLatencyStage
 import com.example.context.SharedTextContext
-import com.example.data.AssistantActivationMode
 import com.example.data.AssistantPreferences
 import com.example.data.AssistantPreferencesRepository
 import com.example.data.LearnedPhraseStore
 import com.example.data.PhraseVoiceCommand
 import com.example.data.PhraseVoiceCommands
-import com.example.data.FloatingPillMode
-import com.example.data.OrbHoldBehavior
-import com.example.data.VoiceRecordingMode
-import com.example.data.VolumeKeyTrigger
-import com.example.data.WhatsAppFlavor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -2183,15 +2177,7 @@ class MainViewModel @JvmOverloads constructor(
 
   fun markMicPermissionPrompted() = settings.markMicPermissionPrompted()
   fun savePinnedContact(name: String, phone: String) = settings.savePinnedContact(name, phone)
-  fun setActivationMode(mode: AssistantActivationMode) = settings.setActivationMode(mode)
-  fun setOrbHoldBehavior(behavior: OrbHoldBehavior) = settings.setOrbHoldBehavior(behavior)
-  fun setPreferredFlavor(flavor: WhatsAppFlavor) = settings.setPreferredFlavor(flavor)
-  fun setVoiceRecordingMode(mode: VoiceRecordingMode) = settings.setVoiceRecordingMode(mode)
-  fun setVolumeKeyTrigger(trigger: VolumeKeyTrigger) = settings.setVolumeKeyTrigger(trigger)
-  fun setFloatingPillMode(mode: FloatingPillMode) = settings.setFloatingPillMode(mode)
   fun setEyesFreeAudioCues(enabled: Boolean) = settings.setEyesFreeAudioCues(enabled)
-  fun setBoomerangReturn(enabled: Boolean) = settings.setBoomerangReturn(enabled)
-  fun setNightWindowEnabled(enabled: Boolean) = settings.setNightWindowEnabled(enabled)
 
   fun testEyesFreeCue() = settings.testEyesFreeCue(uiState.value.preferences.eyesFreeAudioCues)
 

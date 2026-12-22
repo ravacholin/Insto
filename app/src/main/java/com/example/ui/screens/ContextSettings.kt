@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import com.example.ui.theme.CarbonDialog
-import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
@@ -30,7 +29,6 @@ import com.example.context.ContextSession
 import com.example.context.ContextSettings
 import com.example.context.Tier
 import com.example.ui.components.SettingsDescription
-import com.example.ui.components.SettingsGroupHeader
 import com.example.ui.components.SettingsSwitch
 import com.example.ui.theme.OutlinedButton
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Voz e IA › Context (1.47.0): its switch, «Leer con Gemini», «Recordar por 7 días» and the memory, to look at,
+ * Personal › Insto Context (1.47.0): its switch, «Leer con Gemini», «Recordar por 7 días» and the memory, to look at,
  * correct or delete. Turning a switch off stops it at once and never deletes what the person kept on purpose.
  */
 @Composable
@@ -54,8 +52,6 @@ internal fun ContextSettingsSection() {
   fun reload() = scope.launch { memory = withContext(Dispatchers.IO) { runCatching { ContextMemoryStore.all(context) }.getOrDefault(emptyList()) } }
   LaunchedEffect(Unit) { reload() }
 
-  HorizontalDivider()
-  SettingsGroupHeader("Insto Context")
   SettingsSwitch("Entender lo que compartís", enabled, onCheckedChange = {
     enabled = it; settings.setEnabled(it)
     if (!it) ContextSession.shared.clear()

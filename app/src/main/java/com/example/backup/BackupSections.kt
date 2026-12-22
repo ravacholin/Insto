@@ -1,9 +1,7 @@
 package com.example.backup
 
-import com.example.data.AssistantActivationMode
 import com.example.data.FloatingPillMode
 import com.example.data.OrbHoldBehavior
-import com.example.data.VoiceRecordingMode
 import com.example.data.VolumeKeyTrigger
 import com.example.data.WhatsAppFlavor
 import com.example.phone.ConfiguredRoutine
@@ -155,7 +153,6 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
   private sealed interface Type {
     data class Choice(val names: Set<String>) : Type
     data object Flag : Type
-    data object Hour : Type
     data object Name : Type
     data object Phone : Type
     /** «No sugerir esto»: keys of [com.example.phone.HabitSuggestions], never free text. */
@@ -169,14 +166,11 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
   /** Must match AssistantPreferencesRepository.BACKUP_KEYS; a test checks it. */
   private val schema: Map<String, Type> = linkedMapOf(
     "contact_name" to Type.Name, "contact_phone" to Type.Phone,
-    "activation_mode" to choices(AssistantActivationMode.entries.toTypedArray()),
     "orb_hold_behavior" to choices(OrbHoldBehavior.entries.toTypedArray()),
     "whatsapp_flavor" to choices(WhatsAppFlavor.entries.toTypedArray()),
-    "voice_recording_mode" to choices(VoiceRecordingMode.entries.toTypedArray()),
     "volume_key_trigger" to choices(VolumeKeyTrigger.entries.toTypedArray()),
     "floating_pill_mode" to choices(FloatingPillMode.entries.toTypedArray()),
-    "eyes_free_cues" to Type.Flag, "boomerang_return" to Type.Flag,
-    "night_window_enabled" to Type.Flag, "night_start_hour" to Type.Hour, "night_end_hour" to Type.Hour,
+    "eyes_free_cues" to Type.Flag,
     "groq_vocabulary" to Type.Flag, "groq_pinned_contact_hints" to Type.Flag, "early_transcription" to Type.Flag,
     "groq_whisper_model_choice" to choices(com.example.speech.GroqWhisperModel.entries.toTypedArray()),
     "groq_language_auto" to Type.Flag,
@@ -212,7 +206,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
     val rawValues = json.optJSONObject("values") ?: JSONObject()
     val values = linkedMapOf<String, Any>()
     for (name in rawValues.keys()) {
-      // A setting from a newer Insto, or one retired (1.73.0: the driving mode's): skipped, never guessed.
+      // A setting from a newer Insto, or one retired ([com.example.data.RetiredPreferences]): skipped, never guessed.
       val type = schema[name] ?: continue
       // 1.73.0: a pill «only in the car or with Bluetooth» from an older file restores as «off», like the migration.
       val value = rawValues.get(name).let {
@@ -222,7 +216,6 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
       val valid = when (type) {
         is Type.Choice -> value is String && value in type.names
         Type.Flag -> value is Boolean
-        Type.Hour -> value is Int && value in 0..23
         Type.Name -> value is String && value.isNotBlank() && value.length <= 100
         Type.Phone -> value is String && value.length <= 40 && PhoneNumberUtils.isValidPhoneNumber(value)
         Type.HabitKeys -> value is String && com.example.phone.HabitSuggestions.validMuted(value)

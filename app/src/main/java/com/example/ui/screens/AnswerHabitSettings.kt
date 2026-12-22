@@ -9,8 +9,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import com.example.data.AssistantPreferences
+import com.example.data.FloatingPillMode
+import com.example.data.VolumeKeyTrigger
 import com.example.data.AssistantPreferencesRepository
 import com.example.speech.AnswerSpeechMode
 import com.example.ui.components.SettingsChoices
@@ -19,9 +23,9 @@ import com.example.ui.components.SettingsGroupHeader
 import com.example.ui.components.SettingsSwitch
 import kotlinx.coroutines.launch
 
-/** Voz e IA → «Respuestas y sugerencias» (1.39.0): reading answers aloud and the suggestions from habits. */
+/** Voz e IA → «Respuestas en voz alta» (1.39.0): reading answers, listening again after one and pausing the audio. */
 @Composable
-internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
+internal fun AnswerSettingsSection(prefs: AssistantPreferences) {
   val context = LocalContext.current
   val repository = remember { AssistantPreferencesRepository(context.applicationContext) }
   val scope = rememberCoroutineScope()
@@ -74,7 +78,14 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
       description = "La música o un video se pausan mientras Insto escucha y responde, y siguen al terminar. Apagado, " +
         "solo bajan el volumen mientras lee la respuesta.")
   }
-  HorizontalDivider()
+}
+
+/** Automatización → «Atajos según tus hábitos» (1.39.0, docs/AMBIENT-CONTEXT.md): the chips the panel suggests. */
+@Composable
+internal fun HabitSettingsSection(prefs: AssistantPreferences) {
+  val context = LocalContext.current
+  val repository = remember { AssistantPreferencesRepository(context.applicationContext) }
+  val scope = rememberCoroutineScope()
   SettingsSwitch("Sugerencias según tus hábitos", prefs.habitSuggestions,
     onCheckedChange = { value -> scope.launch { runCatchingCancellable { repository.setHabitSuggestions(value) } } },
     description = "Insto Ambient: hasta 3 atajos según lo que solés pedir a esta hora y en estas circunstancias (auriculares, " +
@@ -102,17 +113,45 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
       Text("Volver a sugerir todo")
     }
   }
-  ContextSettingsSection()
 }
 
-/** Ajustes › Panel (1.49.0): «Mantener para confirmar». */
+/**
+ * Asistente y panel → «Panel y formas de abrirlo»: the floating button and the volume key (both through Insto's
+ * accessibility service), the keyboard, and «Mantener para confirmar» (1.49.0).
+ */
 @Composable
-internal fun PanelSettingsSection(prefs: AssistantPreferences) {
+internal fun PanelSettingsSection(prefs: AssistantPreferences, accessibilityOn: Boolean) {
   val context = LocalContext.current
   val repository = remember { AssistantPreferencesRepository(context.applicationContext) }
   val scope = rememberCoroutineScope()
+  fun save(block: suspend () -> Unit) { scope.launch { runCatchingCancellable { block() } } }
+  if (!accessibilityOn) {
+    SettingsDescription("El botón flotante y la tecla de volumen necesitan la Accesibilidad de Insto, que está desactivada.")
+    OutlinedButton(onClick = { com.example.ui.AccessibilitySetup.open(context) }) { Text("Abrir Accesibilidad") }
+  }
+  SettingsGroupHeader("Botón flotante")
+  SettingsChoices(
+    options = FloatingPillMode.entries,
+    selected = prefs.floatingPillMode,
+    onSelect = { mode -> save { repository.setFloatingPillMode(mode) } },
+    label = { it.label },
+    itemModifier = { Modifier.testTag("pill_mode_${it.name}") },
+  )
+  SettingsGroupHeader("Abrir con la tecla de volumen")
+  SettingsChoices(
+    options = VolumeKeyTrigger.entries,
+    selected = prefs.volumeKeyTrigger,
+    onSelect = { trigger -> save { repository.setVolumeKeyTrigger(trigger) } },
+    label = { it.label },
+    itemModifier = { Modifier.testTag("volume_key_${it.name}") },
+  )
+  SettingsDescription("Un toque corto sigue cambiando el volumen.")
+  HorizontalDivider()
+  SettingsSwitch("Abrir teclado con el asistente", prefs.openKeyboardWithAssistant,
+    onCheckedChange = { value -> save { repository.setOpenKeyboardWithAssistant(value) } },
+    description = "Muestra el teclado al abrir el panel, mientras Insto escucha.")
   SettingsSwitch("Mantener para confirmar llamadas, mensajes y borrados", prefs.confirmHold,
-    onCheckedChange = { value -> scope.launch { runCatchingCancellable { repository.setConfirmHold(value) } } },
+    onCheckedChange = { value -> save { repository.setConfirmHold(value) } },
     description = "Lo que sale del teléfono o no se puede deshacer (una llamada, un mensaje, borrar o mover un archivo, " +
-      "borrar un evento) se confirma manteniendo apretado el botón. Apagado, alcanza con tocarlo.")
+      "borrar un evento) se confirma manteniendo apretado el botón. Desactivado, alcanza con tocarlo.")
 }

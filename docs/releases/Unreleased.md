@@ -1,5 +1,16 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Ajustes, ordenados:** ocho categorías cortas (Asistente y panel, Inicio y apariencia, Voz e IA, Agente y ChatGPT,
+  Personal, Automatización, Servicios y Mantenimiento) en lugar de un cajón de diez secciones llamado «Puesta en
+  marcha». El buscador muestra una sola lista, sin repetidos, y primero lo que se llama como lo que escribiste.
+  - Todo lo que se envía solo en ChatGPT está junto, en **Agente y ChatGPT › Envío en ChatGPT**, con su diagnóstico.
+  - **Panel y formas de abrirlo** suma el botón flotante y la tecla de volumen, que funcionaban sin control a la vista,
+    y «Abrir teclado», que estaba en Transcripción.
+  - Insto Context pasa a Personal; los atajos según tus hábitos, a Automatización; responder WhatsApp, a Servicios.
+  - Transcripción, Interpretación y Frases aprendidas se abren directo, y guardar una clave desde Ajustes no te saca de
+    esa pantalla. El diccionario personal se edita en un solo lugar.
+  - Se fueron dos interruptores que no hacían nada: «Volver a Maps o Waze» (Insto vuelve siempre a la app anterior) y
+    «Modo de voz nocturno». Una copia de seguridad vieja se restaura igual y los saltea.
 - **«Abrí los ajustes del clima» abre los ajustes del clima:** también «abrí los ajustes de lugares» y las demás
   secciones de Insto, que terminaban en «No encontré una aplicación…». El wifi, el Bluetooth, la pantalla y el resto de
   los ajustes de Android siguen como estaban, y una app instalada con ese nombre gana.

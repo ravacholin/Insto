@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Ajustes → Agente → Enrutamiento automático → Laboratorio de enrutamiento (1.85.0, docs/ENRUTAMIENTO-SEMANTICO.md): how
+ * Ajustes → Agente y ChatGPT → Enrutamiento automático → Laboratorio de enrutamiento (1.85.0, docs/ENRUTAMIENTO-SEMANTICO.md): how
  * Insto would route a request, with the production pipeline in simulation ([RoutingLab]). Folded by default: nothing
  * of it is composed, read or built until the person opens it. It never analyzes while the person types.
  */

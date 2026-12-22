@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
  * «Diccionario personal» (1.44.0 «Vocabulario propio», extended): the words taught with «Recordar cómo se escribe»,
  * to add, edit, pause and delete, plus the switch of the whole dictionary. Suggestions appear apart, only after «Ver
  * sugerencias» (or paused by the recovery of a #177 file), and are sent only once checked. Shown in Ajustes →
- * Reconocimiento e interpretación and in Voz e IA → Transcripción. Read and written off the main thread.
+ * Reconocimiento e interpretación. Read and written off the main thread.
  */
 @Composable
 internal fun CustomVocabularySection() {

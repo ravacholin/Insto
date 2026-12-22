@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Ajustes → Agente → «Slack y tu Dot» (1.67.0): the User OAuth Token (only ever shown masked), «Probar conexión» and
+ * Ajustes → Agente y ChatGPT → «Slack y tu Dot» (1.67.0): the User OAuth Token (only ever shown masked), «Probar conexión» and
  * the choice of the Dot among the workspace's bots, «Dónde le escribe Insto» (1.67.1: the DM or a channel),
  * «Mandar un mensaje de prueba» and «Mudar Insto a <nombre>».
  * Every network call runs off the main thread. See docs/DOT-SLACK.md.

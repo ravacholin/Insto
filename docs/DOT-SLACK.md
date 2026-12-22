@@ -66,7 +66,7 @@ En la app: **OAuth & Permissions → Install to Workspace**. Después copiá el 
 
 ## 3. Cargarlo en Insto y elegir el Dot
 
-**Ajustes → Agente → Slack y tu Dot**:
+**Ajustes → Agente y ChatGPT → Slack y tu Dot**:
 
 1. Pegá el token y tocá **Guardar**. Se guarda cifrado con el Android Keystore y solo se muestra como `••••abcd`.
 2. Tocá **Probar conexión**. Insto llama a `auth.test` y lista los usuarios y bots del workspace.
@@ -78,7 +78,7 @@ Si algo falla, el error aparece en castellano (token rechazado, falta un permiso
 
 ## Usar un canal (recomendado)
 
-Desde 1.67.1, en **Ajustes → Agente → Slack y tu Dot → Dónde le escribe Insto** elegís **Chat directo** (como en
+Desde 1.67.1, en **Ajustes → Agente y ChatGPT → Slack y tu Dot → Dónde le escribe Insto** elegís **Chat directo** (como en
 1.67.0) o **Canal de Slack**. Con canal, todo lo que antes iba al DM va al canal: pedidos, archivos, mensaje de
 prueba, instrucciones enviadas por Slack, «Abrir el chat» y la lectura de órdenes (el historial del canal y los hilos
 que abrió Insto).

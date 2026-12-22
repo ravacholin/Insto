@@ -4,8 +4,8 @@ import android.content.Context
 import android.os.Build
 
 /**
- * The last [MAX] ChatGPT attempts ([ChatGptTrace]), as text the person can read and share from Ajustes → Agente →
- * Enrutamiento automático («Compartir diagnóstico»): the last attempt in full and one line per earlier attempt. A
+ * The last [MAX] ChatGPT attempts ([ChatGptTrace]), as text the person can read and share from Ajustes → Agente y
+ * ChatGPT → Envío en ChatGPT («Compartir diagnóstico»): the last attempt in full and one line per earlier attempt. A
  * rotating history, never sent anywhere by Insto, without the query, the conversation, images or personal data: only a
  * random technical id, outcomes, times per stage, the send method, what was observed after it, versions and the
  * screen's structure. An attempt's later update (the passive check after the send) replaces its own entry.
