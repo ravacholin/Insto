@@ -28,6 +28,9 @@ internal object TimerControlParser {
   private val status = Regex("^(?:cuanto (?:tiempo )?(?:le )?(?:falta|queda)n?|cuanto falta|como va|ver|mira|consulta) " +
     "(?:al?|a la|del?|de la|en el|en la|el|la|para el|para la|para) $ARTICLE$NOUN$TAIL$")
   private val statusBare = Regex("^cuanto (?:tiempo )?le (?:falta|queda)n?(?: (?:a|al|a la|a los|a las) (.+))?$")
+  /** 1.90.0: «cuánto falta para que suene el timer», «…para que termine el temporizador de la pasta». */
+  private val statusUntil = Regex("^cuanto (?:tiempo )?(?:(?:le|me) )?(?:falta|queda) para que (?:suene|se termine|termine|acabe|finalice) " +
+    "$ARTICLE$NOUN$TAIL$")
   private val stopwatch = Regex("^(?:cuanto (?:tiempo )?(?:lleva|va|marca|tiene)|que marca|como va|por donde va) (?:el )?cronometro$")
   /** A tail with these words is not a name: a condition, a time or another action. */
   private val notAName = Regex("\\b(?:cuando|si|hasta|despues|antes|luego|mientras|apenas|y (?:despues|luego|tambien|pone|manda|abri|llama))\\b")
@@ -46,6 +49,7 @@ internal object TimerControlParser {
       return PhoneRoute.Clarify("¿Cuánto tiempo le sumo? Por ejemplo, sumale dos minutos al timer.", "timer_add")
     }
     status.matchEntire(s)?.let { m -> return control(TimerOp.STATUS, m.groupValues[1]) }
+    statusUntil.matchEntire(s)?.let { m -> return control(TimerOp.STATUS, m.groupValues[1]) }
     statusBare.matchEntire(s)?.let { m -> return control(TimerOp.STATUS, m.groupValues[1]) }
     return null
   }
