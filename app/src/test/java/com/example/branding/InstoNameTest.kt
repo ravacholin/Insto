@@ -38,7 +38,8 @@ class InstoNameTest {
   }
 
   @Test fun `no Kotlin string literal shows an old name`() {
-    val literal = Regex("\"(?:[^\"\\\\]|\\\\.)*\"")
+    // Possessive: the alternation inside a loop took stack for every character, and the longest literal (2,085) overflowed.
+    val literal = Regex("\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+\"")
     val found = File(root, "src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }.flatMap { file ->
       file.readLines().withIndex().flatMap { (i, line) ->
         literal.findAll(line).map { it.value }.filter { old.containsMatchIn(it) }.map { "${file.relativeTo(root)}:${i + 1}: $it" }
