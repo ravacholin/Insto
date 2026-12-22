@@ -239,7 +239,7 @@ object RequestSafetyPolicy {
    */
   private fun conditionedSyntax(text: String): Pair<String, String>? {
     val syntax = withoutQuotedText(withoutDictated(text).replace(interrogativeWhen, " "))
-    val conditionText = withoutPayload(PhoneCommandParser.normalize(syntax))
+    val conditionText = withoutPayload(withoutMessageText(text, PhoneCommandParser.normalize(syntax)))
     val conditioned = withoutArrivalWhen(PhoneCommandParser.canonicalRequest(conditionText), conditionText)
     if (!conditionClause.containsMatchIn(conditioned)) return null
     if (UntilParser.accepts(PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(withoutQuotedText(text))))) return null
@@ -441,6 +441,22 @@ object RequestSafetyPolicy {
     "contest[aá]le|respond[eé](?:le)?|anot[aá](?:me)?|apunt[aá](?:me)?)(?![\\p{L}])[^:]*):\\s.*$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
   private fun withoutDictated(text: String): String = dictated.matchEntire(text.trim())?.groupValues?.get(1) ?: text
+
+  private val messageInterjections = Regex("^(?:(?:che|dale|bueno|ok|okey|eh|ey|hola|mira|escucha) )+")
+  /** «…que diga “hola” cuando llegue»: the quotes delimit the words, so what follows them is the order's again. */
+  private val quotedMessage = Regex("\\b(?:que diga|que dice|con el texto|diciendo)\\s*:?\\s*[\"“«]", RegexOption.IGNORE_CASE)
+
+  /**
+   * «Mandale un mensaje a Juan que diga si puede mañana» → «manda un mensaje a juan»: after the connector come the words
+   * to send, and a «si» or a «cuando» in them is not a condition. Only an order the message grammar reads as one, with
+   * its recipient; whatever comes before the connector is still checked. [normalized] is [text]'s own syntax.
+   */
+  private fun withoutMessageText(text: String, normalized: String): String {
+    if (quotedMessage.containsMatchIn(text)) return normalized
+    // «Quiero que le mandes un mensaje a Juan que diga…»: the clitic stands before the verb.
+    val order = PhoneCommandParser.canonicalRequest(PhoneCommandParser.canonicalRequest(normalized.replace(messageInterjections, "")).removePrefix("le "))
+    return ExtendedLocalIntents.messageHead(order) ?: normalized
+  }
 
   /** [normalized] without the content of generated text or of a relayed request: only the order's own syntax. */
   internal fun withoutPayload(normalized: String): String =

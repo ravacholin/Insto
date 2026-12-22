@@ -16,7 +16,52 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
     "(?: que (?:tengo|hay|sigue|viene))? (?:en|de) (?:mi|la|el) (?:agenda|calendario)$")
   private val agendaReference = Regex("(?:^| )en $agendaName(?= |$)")
 
-  fun date(value: String, current: Calendar = now()): Calendar? = runCatching {
+  private val dayOfYear = Regex("^(?:el )?([0-9]{1,2})(?:/([0-9]{1,2})| de (${months.joinToString("|")}))$")
+
+  /** Month and day of a date said without its year («15/1», «15 de enero»); null for any other date. */
+  private fun withoutYear(value: String): Pair<Int, Int>? = dayOfYear.matchEntire(value)?.destructured?.let { (day, number, name) ->
+    (number.toIntOrNull() ?: (months.indexOf(name) + 1)) to day.toInt()
+  }
+
+  private fun position(day: Calendar) = (day.get(Calendar.MONTH) + 1) * 100 + day.get(Calendar.DAY_OF_MONTH)
+
+  private fun inYear(date: Pair<Int, Int>, year: Int, current: Calendar): Calendar? = runCatching {
+    CalendarSelection.day("%04d-%02d-%02d".format(Locale.ROOT, year, date.first, date.second), current)
+  }.getOrNull()
+
+  /** The next [date] from the day of [from], that day included. */
+  private fun onOrAfter(date: Pair<Int, Int>, from: Calendar, current: Calendar): Calendar? =
+    inYear(date, from.get(Calendar.YEAR) + if (date.first * 100 + date.second < position(from)) 1 else 0, current)
+
+  /** The last [date] up to the day of [until], that day included. */
+  private fun onOrBefore(date: Pair<Int, Int>, until: Calendar, current: Calendar): Calendar? =
+    inYear(date, until.get(Calendar.YEAR) - if (date.first * 100 + date.second > position(until)) 1 else 0, current)
+
+  /**
+   * The first and last day of an interval. A date without its year takes it from the other end, so «del 28 de diciembre
+   * al 5 de enero» crosses the year, also when it already began. Null when it is not an interval or, across the year,
+   * is longer than the agenda reads: its ends were said backwards.
+   */
+  private fun interval(first: String, last: String, current: Calendar): Pair<Calendar, Calendar>? {
+    val openFirst = withoutYear(first)
+    val openLast = withoutYear(last)
+    val fixedFirst = if (openFirst == null) date(first, current) ?: return null else null
+    val end = (if (openLast == null) date(last, current) else onOrAfter(openLast, fixedFirst ?: current, current)) ?: return null
+    val begin = fixedFirst ?: onOrBefore(openFirst!!, end, current) ?: return null
+    if (begin.after(end)) return null
+    val inferred = openFirst != null || openLast != null
+    if (inferred && begin.get(Calendar.YEAR) != end.get(Calendar.YEAR) &&
+      end.timeInMillis - begin.timeInMillis >= CalendarSelection.MAX_DAYS * 86_400_000L) return null
+    return begin to end
+  }
+
+  /** A date without its year is the next one: this year's or, once that day passed, next year's. Today is today. */
+  fun date(value: String, current: Calendar = now()): Calendar? {
+    val open = withoutYear(value)
+    return if (open != null) onOrAfter(open, current, current) else completeDate(value, current)
+  }
+
+  private fun completeDate(value: String, current: Calendar): Calendar? = runCatching {
     val text = value.removePrefix("el ")
     val result = current.clone() as Calendar
     when {
@@ -29,7 +74,7 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
         val month = if ('/' in text) parts[1].toInt() else months.indexOf(parts[1]) + 1
         result.clear()
         result.isLenient = false
-        result.set(parts.getOrNull(2)?.toInt() ?: current.get(Calendar.YEAR), month - 1, parts[0].toInt())
+        result.set(parts[2].toInt(), month - 1, parts[0].toInt())
       }
     }
     CalendarSelection.day(CalendarSelection.iso(result), current)
@@ -79,10 +124,9 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
         return result(PlatformAction.CALENDAR_QUERY, CalendarSelection(from = CalendarSelection.iso(monday), until = CalendarSelection.iso(nextMonday), afternoon = afternoon))
       }
       Regex("^(?:desde|entre) ($datePattern) (?:hasta|y) ($datePattern)$").matchEntire(period)?.let {
-        val begin = date(it.groupValues[1], current)
-        val end = date(it.groupValues[2], current)?.apply { add(Calendar.DATE, 1) }
-        if (begin != null && end != null && end.after(begin)) {
-          val selection = CalendarSelection(from = CalendarSelection.iso(begin), until = CalendarSelection.iso(end), afternoon = afternoon)
+        interval(it.groupValues[1], it.groupValues[2], current)?.let { (begin, end) ->
+          val next = (end.clone() as Calendar).apply { add(Calendar.DATE, 1) }
+          val selection = CalendarSelection(from = CalendarSelection.iso(begin), until = CalendarSelection.iso(next), afternoon = afternoon)
           return result(PlatformAction.CALENDAR_QUERY, selection)
         }
         return PhoneRoute.Clarify("Indicá un intervalo válido para consultar tu agenda.", "intent:calendar_query")

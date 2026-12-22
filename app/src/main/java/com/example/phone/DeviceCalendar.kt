@@ -161,7 +161,7 @@ internal class DeviceCalendar(private val resolver: ContentResolver, private val
   fun agendaAnswer(selection: CalendarSelection): InfoAnswer {
     val matches = find(selection, if (selection.next && selection.title != null) 1 else 21)
     val actions = InfoActions.agenda(selection, now)
-    if (matches.isEmpty()) return InfoAnswer.text("Tu agenda", "No encontré eventos para ese pedido.", source = "Calendario")
+    if (matches.isEmpty()) return InfoAnswer.text("Tu agenda", "No encontré eventos para ese pedido" + (selection.otherYear(now)?.let { " ($it)." } ?: "."), source = "Calendario")
       .copy(actions = actions)
     val shown = matches.take(20)
     val more = matches.size > 20
@@ -178,10 +178,12 @@ internal class DeviceCalendar(private val resolver: ContentResolver, private val
     }, source = "Calendario", spoken = spoken, actions = actions)
   }
 
-  /** «03/12 10:00 a 11:00», «03/12 · todo el día»: the date and hours of [label], without the year. */
+  /** «03/12 10:00 a 11:00», «03/12 · todo el día»: the date and hours of [label]; the year only when it is not this one. */
   private fun whenLabel(event: Occurrence): String {
-    if (event.allDay) return format(event.begin, "dd/MM", TimeZone.getTimeZone("UTC")) + " · todo el día"
-    val start = format(event.begin, "dd/MM HH:mm")
+    val zone = if (event.allDay) TimeZone.getTimeZone("UTC") else now.timeZone
+    val date = if (format(event.begin, "yyyy", zone) == format(now.timeInMillis, "yyyy")) "dd/MM" else "dd/MM/yyyy"
+    if (event.allDay) return format(event.begin, date, zone) + " · todo el día"
+    val start = format(event.begin, "$date HH:mm")
     return when {
       event.end == event.begin -> start
       format(event.begin, "yyyy-MM-dd") == format(event.end, "yyyy-MM-dd") -> "$start a ${format(event.end, "HH:mm")}"

@@ -33,11 +33,25 @@ internal data class CalendarSelection(
     val end = until?.let { day(it, now) } ?: (begin.clone() as Calendar).apply {
       add(Calendar.DAY_OF_MONTH, if (from != null) 1 else if (next) 30 else 90)
     }
-    require(end.timeInMillis > begin.timeInMillis && end.timeInMillis - begin.timeInMillis <= 91L * 86_400_000)
+    require(end.timeInMillis > begin.timeInMillis && end.timeInMillis - begin.timeInMillis <= MAX_DAYS * 86_400_000L)
     return begin.timeInMillis to end.timeInMillis
   }
 
+  /**
+   * The days asked for, with their year, when one is not this year («05/01/2027», «28/12/2026 al 05/01/2027»); null
+   * when there is nothing to tell apart. What the person reads when the agenda has no event to show the date.
+   */
+  fun otherYear(now: Calendar): String? {
+    val first = from?.let { day(it, now) } ?: return null
+    val last = until?.let { day(it, now).apply { add(Calendar.DAY_OF_MONTH, -1) } } ?: first
+    if (listOf(first, last).all { it.get(Calendar.YEAR) == now.get(Calendar.YEAR) }) return null
+    fun shown(day: Calendar) = SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).apply { timeZone = day.timeZone }.format(day.time)
+    return listOf(first, last).map(::shown).distinct().joinToString(" al ")
+  }
+
   companion object {
+    /** The longest interval the agenda reads. */
+    const val MAX_DAYS = 91
     val actions = setOf(PlatformAction.CALENDAR_QUERY, PlatformAction.CALENDAR_UPDATE, PlatformAction.CALENDAR_DELETE)
     val types = actions.map { it.name.lowercase(Locale.ROOT) }.toSet()
     val fields = setOf("from", "until", "at", "afternoon", "next", "newDate", "newTime", "durationSeconds")

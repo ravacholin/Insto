@@ -184,6 +184,13 @@ internal object ExtendedLocalIntents {
   private val trailingChannel = Regex("$MESSAGE_HEAD(.+?) (?:por|en) ($WHATSAPP)(?: $CONNECTOR)? (.+)$")
   /** «…a Ana que diga Hola». */
   private val withConnector = Regex("$MESSAGE_HEAD(.+?) $CONNECTOR (.+)$")
+  /** The same order up to its connector: who gets the message and how, without its words. */
+  private val beforeConnector = Regex("($MESSAGE_HEAD.+?) $CONNECTOR\\b.+$")
+
+  /** What [order] (canonical) says before the words it dictates; null when it is not a message with a connector. */
+  internal fun messageHead(order: String): String? = beforeConnector.find(order)
+    ?.takeIf { it.groups[2] != null || it.groups[3] != null }?.groupValues?.get(1)
+
   /** «WhatsApp a Meme Te amo»: the contacts decide where the name ends. */
   private val bare = Regex("$MESSAGE_HEAD(.+)$")
   private val leadingNumber = Regex("^\\+?[0-9][0-9 ()-]{5,}?(?=\\s+\\D)")
