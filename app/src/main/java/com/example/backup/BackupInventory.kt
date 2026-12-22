@@ -253,8 +253,8 @@ object BackupInventory {
     f("swallowed-failures.json", Class.HISTORY, null, "errores tragados por área: cantidad y clase de excepción"),
     f("saved-data-events.json", Class.HISTORY, null, "archivos apartados o recuperados de su copia anterior"),
     f("punctuality.json", Class.HISTORY, null, "atraso de los disparos programados: solo duraciones"),
-    f("pending-requests.json", Class.TRANSIENT, null, "pedidos en espera de Internet (vencen a las 6 horas)"),
-    Item("pending-requests", Kind.DIRECTORY, Class.TRANSIENT, null, "audios de los pedidos en espera"),
+    f("pending-requests.json", Class.TRANSIENT, null, "pedidos en espera: los del panel vencen a las 6 horas y los envíos al agente a las 24"),
+    Item("pending-requests", Kind.DIRECTORY, Class.TRANSIENT, null, "audios y archivos de los pedidos en espera"),
     Item("music-rehear", Kind.DIRECTORY, Class.TRANSIENT, null,
       "caché: el audio de un pedido de música, solo hasta su segunda escucha (a lo sumo 90 s)"),
   )

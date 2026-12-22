@@ -115,7 +115,7 @@ object NowStrip {
       // 1.76.0: a kept send to the agent says how far it got and opens its message in Slack when it has one.
       val label = p.text?.takeIf { it.isNotBlank() }?.let { "«${it.take(60)}»" } ?: p.send?.fileName ?: "Audio guardado"
       items += Item("pending:${p.id}", Kind.PENDING, p.delivery?.let { "$label · ${it.label.lowercase()}" } ?: label,
-        p.at + PendingRequests.TTL_MILLIS, detail = p.id, link = p.send?.let(com.example.phone.DotSlackLinks::of))
+        p.expiresAt, detail = p.id, link = p.send?.let(com.example.phone.DotSlackLinks::of))
     }
     reminders.filter { it.expiresAt > now }.forEach { r ->
       items += Item("reminder:${r.id}", if (r.place) Kind.PLACE_REMINDER else Kind.STATE_REMINDER, r.title, r.expiresAt, detail = r.id)

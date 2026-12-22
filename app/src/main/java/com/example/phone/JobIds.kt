@@ -22,6 +22,7 @@ internal object JobIds {
   /** Until 1.86 the outbox used [STATE_HEARTBEAT]'s id and its late read [DOORBELL_RING]'s. */
   const val OUTBOX = 7_324
   const val OUTBOX_INBOX_CHECK = 7_325
+  const val PENDING_EXPIRY = 7_326
 
   /**
    * Whether [id] is pending for [service]. After an update a job of an older version may still hold the id for another
