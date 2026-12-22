@@ -334,7 +334,8 @@ object DotOutbox {
         else { save(app, all + item); items(app).firstOrNull { it.id == id } }
       }
       if (stored == null) { copy?.delete(); return null }
-      reschedule(app)
+      // Already kept: a failure to arm the job must not read as a send that was not.
+      runCatching { reschedule(app) }.onFailure { schedule(app, 0) }
       stored
     } catch (error: Exception) {
       SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
