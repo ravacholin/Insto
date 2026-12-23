@@ -18,7 +18,7 @@ class StructuredCommandClient(
   /** Test seam replacing the network; production uses the shared transport. */
   private val transport: Interceptor? = null,
   private val timeoutMillis: Long = 8_000,
-) : StructuredCommandExtractor {
+) : StructuredCommandExtractor, RequestReader {
   override suspend fun extract(text: String): List<PhoneCommand> = when (val result = interpret(InterpretationRequest(text))) {
     is InterpretationResult.Plan -> result.commands
     else -> throw DecisionException("El pedido necesita aclaración. Se conserva.", GeminiFailureKind.INVALID_REQUEST)
@@ -72,6 +72,37 @@ class StructuredCommandClient(
     }
   }
 
+  override fun ready(): Boolean = com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.EXTRACTION).steps
+    .any { it.model.provider == com.example.ai.AiProvider.GEMINI } && !runCatching(key).getOrNull().isNullOrBlank()
+
+  /** «IA primero»: one call per attempt, on the models of the center for this request ([RequestContract]). */
+  override suspend fun attempts(request: InterpretationRequest): List<ReadAttempt> {
+    if (runCatching(key).getOrNull().isNullOrBlank()) return emptyList()
+    val function = if (request.draft != null || request.steps.size > 1) com.example.ai.AiFunction.COMPLEX else com.example.ai.AiFunction.EXTRACTION
+    return com.example.ai.AiModelCenter.requestPlan(function).steps.filter { it.model.provider == com.example.ai.AiProvider.GEMINI }.map { step ->
+      ReadAttempt(com.example.ai.AiProvider.GEMINI, step.model.id) { input ->
+        val body = input.json()
+        if (body.length > 16000) throw DecisionException("El pedido o su contexto es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
+        GeminiDiagnostics.measure("ai.llm") {
+          val started = System.nanoTime()
+          try {
+            val budget = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, timeoutMillis) } ?: timeoutMillis
+            val answer = post(contractRequest(body, input.request.now, step.reasoning?.id ?: "minimal").toString(), step.model.id, budget, modelError(step.model.id))
+            val reading = try { RequestContract.parse(content(answer)) } catch (error: DecisionException) { throw error } catch (_: Exception) {
+              throw DecisionException("Respuesta inválida de Gemini. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
+            }
+            com.example.ai.AiFunctionStats.answered(function, step.model.id, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), null)
+            GeminiDiagnostics.extractionModel(step.model.id)
+            reading
+          } catch (error: Exception) {
+            if (error !is kotlinx.coroutines.CancellationException) com.example.ai.AiFunctionStats.failed(function)
+            throw error
+          }
+        }
+      }
+    }
+  }
+
   private suspend fun post(
     payload: String,
     model: String,
@@ -116,6 +147,13 @@ class StructuredCommandClient(
       require(parts.length() == 1)
       return JSONObject(parts.getJSONObject(0).getString("text"))
     }
+
+    internal fun contractRequest(input: String, now: Calendar, thinkingLevel: String): JSONObject = JSONObject()
+      .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", RequestContract.instructions(now)))))
+      .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", input)))))
+      .put("generationConfig", JSONObject().put("maxOutputTokens", com.example.ai.AiReasoning.outputTokens(thinkingLevel, RequestContract.OUTPUT_TOKENS))
+        .put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
+        .put("responseMimeType", "application/json").put("responseJsonSchema", RequestContract.schema))
 
     /** Legacy decoder retained for existing callers and recorded fixtures. */
     fun parseResponse(body: String): List<PhoneCommand> = when (val result = parseInterpretation(body)) {
@@ -166,7 +204,10 @@ class StructuredCommandClient(
       val drafts = (0 until steps.length()).map { index ->
         val step = steps.getJSONObject(index)
         require(step.keys().asSequence().toSet() == setOf("id", "command"))
-        CommandDraft(step.getString("id"), step.getJSONObject("command"))
+        val command = step.getJSONObject("command")
+        val spec = requireNotNull(CapabilityCatalog.specs[command.getString("type")])
+        require(command.keys().asSequence().all { it == "type" || it in spec.fields })
+        CommandDraft(step.getString("id"), command)
       }
       val result = DraftPlan(drafts).result(now)
       if (!allowLegacy && kind == "draft") require(result is InterpretationResult.Incomplete)

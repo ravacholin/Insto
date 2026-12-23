@@ -147,7 +147,7 @@ internal class ProviderStageLimit(val millis: Long) : kotlin.coroutines.Abstract
   companion object Key : kotlin.coroutines.CoroutineContext.Key<ProviderStageLimit>
 }
 
-private suspend fun <T> providerStage(millis: Long, block: suspend () -> T): T? {
+internal suspend fun <T> providerStage(millis: Long, block: suspend () -> T): T? {
   // Never longer than what is left of the request (com.example.ai.AiDeadline); a stage that cannot finish is not started.
   val limit = com.example.ai.AiDeadline.cap(millis)
   if (limit < com.example.ai.AiBudgets.MIN_ATTEMPT_MILLIS) throw DecisionException(

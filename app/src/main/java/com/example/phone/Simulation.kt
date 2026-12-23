@@ -35,9 +35,9 @@ class SimulationReadings(
    * panel's), no operational context (it would remember the request) and no shortcuts (they launch).
    */
   fun coordinator(router: HybridPhoneRouter, extractor: StructuredCommandExtractor, verifier: IntentVerifier?,
-    fallback: StructuredCommandExtractor?, online: () -> Boolean): GeminiCoordinator =
+    fallback: StructuredCommandExtractor?, readers: List<RequestReader> = emptyList(), online: () -> Boolean): GeminiCoordinator =
     GeminiCoordinator(router, extractor, verifier = verifier, fallback = fallback, breaker = DecisionsCircuitBreaker(),
       lookupLearnedPhrase = phrase, lookupLearnedPattern = pattern,
       extractionHealth = DecisionsCircuitBreaker(), online = online, lookupDestination = destination,
-      lookupCorrection = correction)
+      lookupCorrection = correction, readers = readers, modelFirst = { readers.isNotEmpty() })
 }

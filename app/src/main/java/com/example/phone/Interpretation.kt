@@ -93,7 +93,15 @@ sealed interface InterpretationResult {
    * for now ([SemanticRefusalReview]). Always confirmed by the person; never a learned phrase.
    */
   data class Plan(val commands: List<PhoneCommand>, val fallback: Boolean = false, val draft: DraftPlan? = null,
-    val reviewed: Boolean = false) : InterpretationResult
+    val reviewed: Boolean = false,
+    /** The grammar read it with no model to ask, and a free text may hold another part of the request: said before anything runs. */
+    val partial: Boolean = false) : InterpretationResult {
+    val notice: String? get() = when {
+      partial -> "Entendí solo esto, y puede faltar una parte del pedido. Revisalo y confirmá."
+      fallback -> "Revisá el pedido interpretado con Groq y confirmá."
+      else -> null
+    }
+  }
   data class Incomplete(val draft: DraftPlan, val prompt: String = draft.prompt(), val fallback: Boolean = false,
     val failure: Failure? = null,
     /** The question is about something the person did not say; false when it is about a part Insto could not represent. */
@@ -130,7 +138,8 @@ enum class RejectionReason {
   PROHIBITED,
   /**
    * A phone action joined to a query or a task for ChatGPT or the Dot («Bajá el volumen y revisá mis correos»): nothing
-   * runs partially and nothing is delegated whole; the person splits it.
+   * runs partially and nothing is delegated whole; the person splits it. Also a request with a part no action represents
+   * ([ModelProposalCheck]): what was understood and what is missing are said, and nothing runs.
    */
   MIXED;
 
