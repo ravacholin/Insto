@@ -3,8 +3,11 @@
 Pausa real del servicio de accesibilidad de Insto («Insto · accesibilidad», `PingAutoSendAccessibilityService`)
 durante 120 segundos, para usar aplicaciones bancarias que se niegan a funcionar con un servicio de accesibilidad
 activo. Insto no oculta ni simula nada: llama a la API pública `AccessibilityService.disableSelf()` y Android saca al
-servicio de su lista de servicios habilitados. No usa ADB, Shizuku, root, permisos privilegiados ni dependencias
-externas.
+servicio de su lista de servicios habilitados. La app no usa ADB, Shizuku, root ni dependencias externas.
+
+Desde la 1.100.0, Insto puede además **volver a encender su propio servicio** al terminar la pausa, si la persona le
+concedió `WRITE_SECURE_SETTINGS` una vez desde una computadora. Sin ese permiso, todo lo demás sigue igual y la vuelta
+es a mano. Ver [Reactivación automática](#reactivación-automática).
 
 Hay dos formas de entrar:
 
@@ -32,7 +35,7 @@ distingue de la manual a simple vista, y su descripción dice «automático».
 | Disponible (servicio conectado) | Inicia la pausa |
 | Servicio apagado / habilitado sin conectar | Explica por qué no hay pausa (aviso breve) |
 | Desactivando | Nada (botón deshabilitado) |
-| En pausa / pausa vencida / reactivando / automático / automático terminado | Abre la página de accesibilidad de Android para Insto (`AccessibilitySetup`) |
+| En pausa / pausa vencida / reactivando / automático / automático terminado | Con el permiso, reactiva ahí mismo; sin él (o si ya falló), abre la página de accesibilidad de Android para Insto (`AccessibilitySetup`) |
 | Error | Descarta el aviso y vuelve al estado que informa Android |
 
 El estado se contrasta con Android cada vez que la pantalla vuelve a primer plano y cada vez que cambia
@@ -98,7 +101,10 @@ esperaba para siempre. Desde la consolidación de 2026-12, a los 5,25 s (el lím
 - Título «Insto · Modo bancario», cuenta regresiva con el cronómetro nativo (`setUsesChronometer` +
   `setChronometerCountDown`, `when` = fin de la pausa): no hay actualizaciones por segundo.
 - Acciones «+2 minutos» (difusión al `BankingModeReceiver`) y «Reactivar accesibilidad» (actividad sin ventana
-  `BankingModeReactivateActivity`, que marca `REACTIVATING` y abre `AccessibilitySetup`).
+  `BankingModeReactivateActivity`: reactiva directo con el permiso; si no, marca `REACTIVATING` y abre
+  `AccessibilitySetup`).
+- El texto dice lo que va a pasar de verdad: si Insto la reactiva solo o si le toca a la persona
+  (`BankingModeText.notice`). Mientras Insto la reactiva no hay acciones, y al confirmarse desaparece sin sonido.
 - El fin es una alarma RTC del sistema (exacta si Android lo permite, si no `setAndAllowWhileIdle`): no depende del
   pill, de una Activity ni del servicio. Al vencer, la notificación pasa a decir que la accesibilidad sigue desactivada
   y que hay que reactivarla. El receptor también atiende el arranque, la actualización de Insto y los cambios de hora o
@@ -108,8 +114,60 @@ esperaba para siempre. Desde la consolidación de 2026-12, a los 5,25 s (el lím
 
 ## Reactivación
 
-Android no permite que una aplicación vuelva a habilitar su propio servicio de accesibilidad con APIs públicas: la
-reactivación siempre la hace la persona. Insto la lleva a la página de su servicio (`AccessibilitySetup`, con el
+### Reactivación automática
+
+`Settings.Secure` solo lo puede escribir una app con `WRITE_SECURE_SETTINGS`, un permiso que Android no ofrece en
+Ajustes: se concede desde una computadora con `pm grant`. Insto lo declara, lo comprueba con `checkSelfPermission` en
+cada uso (sin guardar copia) y nunca lo pide ni ejecuta ADB por su cuenta. Los pasos están en Ajustes › Modo banco.
+
+**Qué escribe.** `BankingAccessibility.enable()`, implementada en `BankingModeAndroid`, es el único lugar de Insto que
+escribe `Settings.Secure`. Lee `ENABLED_ACCESSIBILITY_SERVICES`, agrega el componente de Insto al final si falta
+(`EnabledServices`, pura; las demás entradas quedan idénticas) y pone `ACCESSIBILITY_ENABLED` en 1. Nada más.
+
+**Qué pausas.** Solo las propias y confirmadas: el registro guarda `own` cuando `disableSelf()` se llamó de verdad. Si
+la persona apagó Accesibilidad, si la pausa se resolvió sin respuesta del servicio, si ella empezó a activarlo a mano o
+si el registro es de una versión anterior, `own` es falso e Insto no lo enciende.
+
+**Cuándo** (`BankingModePolicy.mayReactivate`):
+
+| Motivo | Permiso | Interruptor | Acceso de uso | Momento |
+| --- | --- | --- | --- | --- |
+| Salida del banco | sí | sí | sí | al cumplirse la espera |
+| Pausa manual | sí | sí | sí | al vencer los 2 minutos |
+| Abrir Insto Main (no el panel) | sí | sí | sí | enseguida, si ya se estuvo en el banco y se salió |
+| Toque: notificación, ícono de dinero, Ajustes | sí | no hace falta | no hace falta | enseguida |
+
+Las órdenes, el Dot, el buzón, las escenas y la IA no tienen ningún camino hasta acá.
+
+**Antes de escribir** se vuelve a mirar qué app está adelante, desde 15 minutos antes de la pausa. Con un banco de la
+lista adelante no se escribe, tampoco por un toque: la pausa sigue como automática y termina al salir, aunque «Activar
+automáticamente» esté apagado. Con acceso de uso, si Insto Main se abre y el banco todavía figura adelante, se mira una
+vez más un segundo después (los eventos pueden venir atrasados).
+
+**Escribir no es éxito.** El intento se guarda antes de escribir y el estado pasa a `REACTIVATING`; termina con
+`onServiceConnected()`.
+
+```
+AWAITING_REACTIVATION / PAUSED ─▶ REACTIVATING (intento 1) ─ 10 s ─▶ (intento 2) ─ 10 s ─▶ AWAITING_REACTIVATION
+                                        └──────── onServiceConnected() ────────┴─▶ IDLE
+```
+
+- Android rechaza la escritura: `AWAITING_REACTIVATION` enseguida, sin reintento; un toque abre la página de Android.
+- Después de un intento terminado, esa pausa no tiene otro: los toques llevan a la página de Android, como siempre.
+- Si el servicio sale de la lista después de la escritura, alguien lo apagó: no se reintenta.
+- Una conexión tardía igual termina la pausa.
+- El límite de 10 s corre en el proceso y, por si muere, en la alarma de comprobación: el intento guardado se retoma
+  donde estaba, nunca se repite. Un reinicio o un cambio de hora pasan por la misma decisión.
+- Al reconectar por un intento de Insto, si un banco de la lista está adelante, empieza otra pausa. No se ejecuta nada
+  que haya quedado armado antes.
+
+**Probar** (Ajustes) pide confirmación, pausa y reactiva por el mismo camino, y dice si Android reconectó y cuánto
+tardó. La última reactivación (fecha y resultado) y el interruptor «Reactivar al salir del banco» viven en
+`banking_auto`, fuera de toda copia de seguridad; el permiso lo guarda Android y se pierde al desinstalar.
+
+### A mano
+
+Sin el permiso, la reactivación la hace la persona. Insto la lleva a la página de su servicio (`AccessibilitySetup`, con el
 resaltado donde Android lo admite) y detecta la vuelta con `onServiceConnected()`. Al confirmarse:
 
 - termina el modo bancario, cancela la alarma y la notificación;
@@ -139,17 +197,20 @@ Investigado, no modificado: Insto no cambia la configuración del atajo.
 - Estado real: «Accesibilidad de Insto: activa en Android y conectada / habilitada, todavía sin conectar / desactivada
   en Android» (lo que dicen `ENABLED_ACCESSIBILITY_SERVICES` y la instancia conectada, nunca lo que Insto supone) y el
   estado del modo (manual o automático, activo, terminado, reactivando, error). Con el servicio desactivado aparece
-  «Reactivar accesibilidad», que lleva directo a la página de Android.
+  «Reactivar accesibilidad».
 - «Activar automáticamente» (encendido por defecto).
 - Apps bancarias: Mercado Pago (`com.mercadopago.wallet`) de entrada; se agregan con el mismo selector de apps
   instaladas que Captura (`InstalledAppPickerDialog`, extraído para no duplicarlo) y se quitan con «Quitar». Solo se
   listan las instaladas.
 - Espera al salir: 10 s, 30 s (por defecto), 1, 2 o 5 minutos.
+- Reactivación automática: permiso, acceso de uso, última reactivación, «Reactivar al salir del banco» (encendido por
+  defecto; deshabilitado sin permiso), los pasos con «Copiar comando» y «Probar».
 - Acceso de uso: concedido o no, con «Conceder acceso de uso» (`Settings.ACTION_USAGE_ACCESS_SETTINGS`).
 
 Se guarda en `SharedPreferences` `banking_auto` (vinculado a este teléfono en `BackupInventory`, excluido del respaldo
 de Android: las apps son las instaladas acá). El registro de la pausa suma `trigger` (`MANUAL`/`AUTO`), `app` (el
-paquete en primer plano) y `leftAt`; un registro anterior se lee como manual.
+paquete en primer plano) y `leftAt`; un registro anterior se lee como manual. Desde la 1.100.0 suma `own`, `unseen` (Insto pidió abrir el banco y
+todavía no se lo vio adelante), `test` y `attempt` (el intento de reactivación).
 
 ### Detección
 
@@ -180,7 +241,8 @@ cualquier pausa + onServiceConnected()         ─▶ IDLE
 
 - Sin temporizador: ni la alarma de 2 minutos, ni «+2 minutos», ni la cuenta regresiva. Dura lo que dure la app
   bancaria en primer plano (probado con más de 10 minutos).
-- Al salir, Insto **no** puede reactivar la accesibilidad: la pausa pasa a `AWAITING_REACTIVATION` y la notificación
+- Al salir, con el permiso Insto reactiva la accesibilidad (ver [arriba](#reactivación-automática)). Sin él, la pausa pasa a
+  `AWAITING_REACTIVATION` y la notificación
   existente (la misma, sin sonido) dice que se salió y ofrece «Reactivar accesibilidad». No hay notificaciones nuevas
   ni avisos emergentes.
 - Una pausa automática que falló (`ERROR`) no se reintenta por la misma app durante 60 s: no hay bucles de intentos.
@@ -224,10 +286,12 @@ Análisis del código (se conserva el mismo mecanismo):
 
 ## Limitaciones de Android
 
-- La reactivación es siempre manual (Ajustes o el atajo de volumen). Insto no promete restaurarla sola, tampoco al
-  salir de una app bancaria: solo actualiza la notificación y ofrece la acción directa.
+- Sin `WRITE_SECURE_SETTINGS` la reactivación es siempre manual (Ajustes o el atajo de volumen): Insto solo actualiza la
+  notificación y ofrece la acción directa.
+- Algunos fabricantes pueden bloquear la escritura aunque el permiso esté concedido: se informa como rechazada o sin
+  reconectar, y queda el camino manual.
 - Sin «Acceso de uso» Insto no nota la salida de la app bancaria: la pausa automática queda activa hasta que la persona
-  la reactive. La entrada sí se detecta (la ve el servicio mientras está activo).
+  la reactive (con el permiso, alcanza un toque). La entrada sí se detecta (la ve el servicio mientras está activo).
 - La detección de salida no es instantánea: hasta 20 s más la espera configurada, y con la pantalla apagada espera a
   que el teléfono despierte (la alarma no lo despierta a propósito).
 - Con el servicio ya apagado (por ejemplo, después de salir) volver a Mercado Pago no se detecta como entrada; no hace
@@ -252,6 +316,9 @@ Análisis del código (se conserva el mismo mecanismo):
   abre recién sin servicio), ambos a la vez, cambio entre apps bancarias, más de 2 minutos, salida, recientes y
   bloqueo, manual y automático simultáneos, sin acceso de uso, servicio apagado o sin conectar, fallo y límite de 5 s,
   restauración de la accesibilidad y muerte del proceso.
+- `BankingReactivationTest` (JVM, dobles y tiempo virtual): con y sin permiso, automático, manual, Insto Main y toques,
+  banco todavía adelante, sin acceso de uso, escritura rechazada, reintento único, conexión tardía, toques simultáneos,
+  muerte del proceso, cambio de hora, Accesibilidad apagada por la persona, «Probar» y la lista de servicios de Android.
 - `BankingModeFlowTest` (Robolectric, nivel informativo): los dos botones sobre el mismo gestor, la pausa, la
   reactivación y la recuperación; «Abrí Mercado Pago» por `PhoneActionExecutor` (nada se abre antes de la baja) y desde
   el launcher, con el indicador automático en los dos botones.
@@ -276,6 +343,11 @@ Lo siguiente no puede comprobarse en CI:
    primer arranque?), desde «Abrí Mercado Pago» a Insto (¿se abre solo, sin aviso?), quedarse más de 2 minutos, pasar
    por recientes y el panel de notificaciones, bloquear la pantalla, salir al inicio y esperar: la notificación cambia a
    «Saliste…» sin sonido. Repetir sin acceso de uso.
-7. **Robustez.** Reiniciar el teléfono durante la pausa (la notificación y la alarma vuelven), forzar la detención de
+7. **Reactivación automática.** Conceder el permiso con los pasos de Ajustes, tocar «Probar» y anotar cuánto tarda.
+   Entrar a Mercado Pago, salir y esperar: la notificación desaparece sola y el pill vuelve. Repetir abriendo Insto Main
+   antes de la espera, tocando la notificación dentro del banco (debe seguir en pausa) y con la pausa manual de 2 minutos.
+   Con otro servicio de accesibilidad activo (por ejemplo TalkBack), comprobar que sigue activo. Apagar Insto a mano en
+   Android: no debe volver solo. Actualizar la app: el permiso sigue. Quitarlo con `pm revoke`: vuelve el camino manual.
+8. **Robustez.** Reiniciar el teléfono durante la pausa (la notificación y la alarma vuelven), forzar la detención de
    Insto durante la pausa, cambiar la hora, denegar notificaciones, y activar un modo temporal (volumen, No molestar) en
    simultáneo.

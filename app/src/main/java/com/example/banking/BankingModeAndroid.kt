@@ -6,11 +6,13 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.AtomicFile
 import com.example.MainActivity
 import com.example.assist.PingAutoSendAccessibilityService
@@ -43,6 +45,7 @@ object BankingModeAndroid {
 
   private fun create(app: Context): BankingModeManager {
     val main = Handler(Looper.getMainLooper())
+    val settings = BankingAutoSettings(app)
     return BankingModeManager(
       storage = FileStorage(File(app.noBackupFilesDir, "banking-mode.json")),
       accessibility = ServiceAccessibility(app),
@@ -51,8 +54,9 @@ object BankingModeAndroid {
       clock = System::currentTimeMillis,
       delays = { millis, block -> main.postDelayed(block, millis) },
       swallowed = { com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.PROGRAMACION, it) },
-      autoConfig = BankingAutoSettings(app)::config,
+      autoConfig = settings::config,
       foreground = UsageForeground(app),
+      log = settings,
     )
   }
 
@@ -77,6 +81,22 @@ object BankingModeAndroid {
     launch()
   }
 
+  /**
+   * Whether the person granted `WRITE_SECURE_SETTINGS` from a computer (Ajustes › Modo banco has the steps). Asked of
+   * Android at each use: a revoked permission counts at once. Insto never asks for it, runs ADB or needs root.
+   */
+  fun canReactivate(context: Context): Boolean =
+    context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+
+  /** Insto Main resumed: see [BankingModeManager.onMainOpened]. Off the main thread: it may read the usage events. */
+  fun onMainOpened(context: Context) {
+    val app = context.applicationContext
+    com.example.BackgroundScope.submit(com.example.WorkPriority.IMMEDIATE, "banking-main-opened") {
+      runCatching { manager(app).onMainOpened() }
+        .onFailure { com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.PROGRAMACION, it) }
+    }
+  }
+
   /** Whether the person gave Insto usage access: without it the automatic pause cannot notice the banking app was left. */
   fun hasUsageAccess(context: Context): Boolean = UsageForeground(context.applicationContext).available()
 
@@ -92,23 +112,39 @@ object BankingModeAndroid {
   }
 
   /** Ajustes › Modo banco, in shared preferences of this phone (the apps are the ones installed here). */
-  class BankingAutoSettings(context: Context) {
+  class BankingAutoSettings(context: Context) : BankingReactivationLog {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     fun config(): BankingAutoConfig = BankingAutoConfig.from(
       if (prefs.contains(KEY_ENABLED)) prefs.getBoolean(KEY_ENABLED, true) else null,
       if (prefs.contains(KEY_PACKAGES)) prefs.getStringSet(KEY_PACKAGES, emptySet()).orEmpty().toSet() else null,
       if (prefs.contains(KEY_GRACE)) prefs.getLong(KEY_GRACE, BankingAutoConfig.DEFAULT_GRACE_MS) else null,
+      if (prefs.contains(KEY_REACTIVATE)) prefs.getBoolean(KEY_REACTIVATE, true) else null,
     )
     fun setEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_ENABLED, value).apply()
     fun setPackages(value: Set<String>) = prefs.edit().putStringSet(KEY_PACKAGES, value.toSet()).apply()
     fun setGraceMs(value: Long) = prefs.edit().putLong(KEY_GRACE, value).apply()
+    fun setReactivate(value: Boolean) = prefs.edit().putBoolean(KEY_REACTIVATE, value).apply()
+
+    override fun last(): BankingReactivation? {
+      val result = prefs.getString(KEY_LAST_RESULT, null) ?: return null
+      return BankingReactivation(prefs.getLong(KEY_LAST_AT, 0L),
+        BankingReactivationResult.entries.firstOrNull { it.name == result } ?: return null,
+        if (prefs.contains(KEY_LAST_TOOK)) prefs.getLong(KEY_LAST_TOOK, 0L) else null)
+    }
+    override fun note(value: BankingReactivation) = prefs.edit().putLong(KEY_LAST_AT, value.at)
+      .putString(KEY_LAST_RESULT, value.result.name)
+      .apply { value.tookMs?.let { putLong(KEY_LAST_TOOK, it) } ?: remove(KEY_LAST_TOOK) }.apply()
 
     companion object {
       const val FILE = "banking_auto"
       private const val KEY_ENABLED = "enabled"
       private const val KEY_PACKAGES = "packages"
       private const val KEY_GRACE = "grace_ms"
+      private const val KEY_REACTIVATE = "reactivate"
+      private const val KEY_LAST_AT = "last_reactivation_at"
+      private const val KEY_LAST_RESULT = "last_reactivation_result"
+      private const val KEY_LAST_TOOK = "last_reactivation_took"
     }
   }
 
@@ -155,10 +191,25 @@ object BankingModeAndroid {
   }
 
   /** Android's list of enabled services and the connected instance: the same checks the rest of Insto uses. */
-  private class ServiceAccessibility(private val app: Context) : BankingAccessibility {
+  internal class ServiceAccessibility(private val app: Context) : BankingAccessibility {
     override fun status() = AccessibilityStatus(PingAutoSendAccessibilityService.isEnabled(app),
       PingAutoSendAccessibilityService.isConnected())
     override fun disable(done: (Boolean) -> Unit): Boolean = PingAutoSendAccessibilityService.enterBankingPause(done)
+    override fun canEnable(): Boolean = canReactivate(app)
+
+    /**
+     * The one place of Insto that writes [Settings.Secure]: its own component in the list (read right before, every
+     * other service untouched) and accessibility on. No other key, and nothing is ever taken out.
+     */
+    override fun enable(): Boolean {
+      if (!canEnable()) return false
+      val resolver = app.contentResolver
+      val component = ComponentName(app, PingAutoSendAccessibilityService::class.java).flattenToString()
+      val current = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+      return Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        EnabledServices.with(current, component)) &&
+        Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+    }
   }
 
   private class SystemAlarms(private val app: Context) : BankingAlarms {
@@ -185,10 +236,10 @@ object BankingModeAndroid {
     override fun allowed(): Boolean =
       app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED &&
         manager.areNotificationsEnabled()
-    override fun show(record: BankingRecord, now: Long): Boolean {
+    override fun show(record: BankingRecord, now: Long, alone: Boolean): Boolean {
       if (!allowed()) return false
       manager.createNotificationChannel(NotificationChannel(CHANNEL, BankingModeText.TITLE, NotificationManager.IMPORTANCE_LOW))
-      manager.notify(NOTIFICATION_ID, notification(app, record, now))
+      manager.notify(NOTIFICATION_ID, notification(app, record, now, alone))
       return true
     }
     override fun cancel() = manager.cancel(NOTIFICATION_ID)
@@ -197,18 +248,14 @@ object BankingModeAndroid {
   /**
    * Low importance and alert-once: neither the start nor the end interrupts the banking app in front. While the pause
    * runs, the system's own countdown chronometer counts to [BankingRecord.expiresAt]: nothing updates it each second.
+   * [alone]: Insto turns the service back on by itself ([BankingModeText.notice]).
    */
-  fun notification(context: Context, record: BankingRecord, now: Long): Notification {
+  fun notification(context: Context, record: BankingRecord, now: Long, alone: Boolean = false): Notification {
     val auto = record.trigger == BankingTrigger.AUTO
     // An automatic pause has no countdown and no «+2 minutos»: it lasts while the banking app is in front.
-    val running = !auto && record.expiresAt > now && record.phase != BankingPhase.AWAITING_REACTIVATION
-    val text = when {
-      record.phase == BankingPhase.REACTIVATING -> BankingModeText.REACTIVATING
-      auto && record.phase == BankingPhase.AWAITING_REACTIVATION -> BankingModeText.AUTO_ENDED
-      auto -> BankingModeText.AUTO_PAUSED
-      running -> BankingModeText.PAUSED
-      else -> BankingModeText.EXPIRED
-    }
+    val running = !auto && record.expiresAt > now && record.phase != BankingPhase.AWAITING_REACTIVATION &&
+      !record.reactivating
+    val text = BankingModeText.notice(record, now, alone)
     val extend = PendingIntent.getBroadcast(context, REQUEST_EXTEND,
       Intent(context, BankingModeReceiver::class.java).setAction(ACTION_EXTEND),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -231,8 +278,13 @@ object BankingModeAndroid {
       .setShowWhen(running)
       .setUsesChronometer(running)
       .setChronometerCountDown(running)
-      .apply { if (!auto) addAction(Notification.Action.Builder(null, BankingModeText.EXTEND, extend).build()) }
-      .addAction(Notification.Action.Builder(null, BankingModeText.REACTIVATE, reactivate).build())
+      .apply {
+        // Already on its way back: nothing left to tap.
+        if (!record.reactivating) {
+          if (!auto) addAction(Notification.Action.Builder(null, BankingModeText.EXTEND, extend).build())
+          addAction(Notification.Action.Builder(null, BankingModeText.REACTIVATE, reactivate).build())
+        }
+      }
       .build()
   }
 

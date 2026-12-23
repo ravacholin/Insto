@@ -111,6 +111,12 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
     readiness("system.battery", InstinctReadiness.Capability.BATTERY)
     readiness("system.exact_alarms", InstinctReadiness.Capability.EXACT_ALARMS)
     readiness("system.accessibility", InstinctReadiness.Capability.ACCESSIBILITY)
+    // Optional: without the permission (granted from a computer) the person turns accessibility back on by hand.
+    add("system.banking_reactivation", "Reactivar la accesibilidad después del modo banco") {
+      bankingReactivation(com.example.banking.BankingModeAndroid.canReactivate(app),
+        com.example.banking.BankingModeAndroid.BankingAutoSettings(app).config().reactivate,
+        com.example.banking.BankingModeAndroid.hasUsageAccess(app))
+    }
     // 1.53.0: in InstinctReadiness since 1.20, but never checked here.
     readiness("system.dnd", InstinctReadiness.Capability.DND_ACCESS)
     readiness("camera.permission", InstinctReadiness.Capability.CAMERA)
@@ -523,6 +529,15 @@ internal fun status(code: HealthCode, configured: Boolean? = null, authorized: B
 internal fun configured(value: Boolean) = status(if (value) HealthCode.PREFLIGHT else HealthCode.CONFIG, configured = value)
 /** 1.53.0: an optional feature; off is the person's choice, not a fault. */
 internal fun optional(value: Boolean) = status(if (value) HealthCode.PREFLIGHT else HealthCode.DISABLED, configured = value)
+/**
+ * Insto turning its own accessibility back on after Modo banco: an extra, so nothing missing here is a fault. Without
+ * the usage access it still works, but only when the person taps.
+ */
+internal fun bankingReactivation(permission: Boolean, switch: Boolean, usageAccess: Boolean) = when {
+  !permission || !switch -> optional(false)
+  !usageAccess -> status(HealthCode.LIMITED, configured = true, authorized = false)
+  else -> optional(true)
+}
 internal fun permission(value: Boolean) = status(if (value) HealthCode.PREFLIGHT else HealthCode.PERMISSION, authorized = value)
 
 internal fun Context.internetValidated(): Boolean {

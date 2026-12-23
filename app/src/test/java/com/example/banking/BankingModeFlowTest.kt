@@ -183,6 +183,29 @@ class BankingModeFlowTest {
     bothSay(BankingButton.AUTO)
   }
 
+  /** The real write: refused without the permission, and with it only Insto's own entry is added. */
+  @Test fun androidsListGetsInstosServiceBackAndKeepsTheOthers() {
+    val resolver = app.contentResolver
+    val others = "com.google.android.marvin.talkback/.TalkBackService"
+    val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    Settings.Secure.putString(resolver, key, others)
+    Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+    val real = BankingModeAndroid.ServiceAccessibility(app)
+    try {
+      shadowOf(app).denyPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS)
+      assertTrue(!real.canEnable() && !real.enable())
+      assertEquals(others, Settings.Secure.getString(resolver, key))
+      shadowOf(app).grantPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS)
+      repeat(2) { assertTrue(real.enable()) }
+      assertEquals("$others:${app.packageName}/com.example.assist.PingAutoSendAccessibilityService", Settings.Secure.getString(resolver, key))
+      assertEquals(1, Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED))
+      assertTrue(real.status().enabled)
+    } finally {
+      Settings.Secure.putString(resolver, key, "")
+      shadowOf(app).denyPermissions(android.Manifest.permission.WRITE_SECURE_SETTINGS)
+    }
+  }
+
   @Test fun aServiceAlreadyOffIsShownOnBothKeysAndExplained() {
     service.status = AccessibilityStatus(enabled = false, connected = false)
     showBoth()

@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
     super.onResume()
     com.example.alarmvoice.AlarmVoiceStopService.refreshTimerStandby(this)
     AppForegroundCoordinator.onAppOpened(this)
+    com.example.banking.BankingModeAndroid.onMainOpened(this)
     viewModel.resumeFloatingAssistant()
     if (homeDrawn) prepareHomeAssistant()
     resumedTick.intValue++
