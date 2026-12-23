@@ -55,8 +55,8 @@ Reglas comunes:
   cola push, catálogo y estado publicados), escritos con `writeAtomically` (`phone/InstinctAutonomy.kt`) o
   `AtomicFile`.
 - Salud y métricas: `capability-health.json` (`phone/CapabilityHealth*.kt`), `autosend-metrics.json`
-  (`assist/AutoSendMetricsStore.kt`), `voice-latency.json` (`audio/VoiceLatencyStore.kt`) y
-  `local-counters.json` (`phone/LocalCountersStore.kt`).
+  (`assist/AutoSendMetricsStore.kt`), `voice-latency.json` (`audio/VoiceLatencyStore.kt`),
+  `local-counters.json` (`phone/LocalCountersStore.kt`) y `request-outcomes.json` (`phone/RequestOutcomes.kt`).
 - Recordatorios a una hora: `time-reminders.json` (`phone/TimeReminder.kt`, 1.94.0), con `DurableFiles` y `DurableRecords`:
   un registro dañado no borra los demás. Viaja en la copia de Insto, dentro de «Recordatorios».
 - Estado operativo: `phone-workflow.json` (`phone/WorkflowStore.kt`), `temporary-phone-mode.json`
