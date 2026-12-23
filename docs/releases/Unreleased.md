@@ -1,3 +1,10 @@
+# Insto 1.99.3
+
+Versión Android 133.
+
+- **El Centro de salud ya no pide «Superposición en pantalla».** Insto no usa ese permiso (la píldora flotante funciona con
+  el de accesibilidad) y por eso Android no lo mostraba en la lista. El aviso era un error y desaparece solo.
+
 # Insto 1.99.2
 
 Versión Android 132.
