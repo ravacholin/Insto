@@ -235,7 +235,7 @@ object BackupInventory {
     f("temporary-phone-mode.json", Class.TRANSIENT, null, "modo temporal activo"),
     f("banking-mode.json", Class.TRANSIENT, null, "pausa del modo bancario"),
     Item("banking_auto", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,
-      "modo banco automático: interruptor, apps bancarias de este teléfono y espera al salir"),
+      "modo banco automático: interruptor, apps bancarias de este teléfono, espera al salir, «Reactivar al salir del banco» y la última reactivación"),
     f("place-presence.json", Class.TRANSIENT, null, "si estás en casa o en el trabajo según el wifi o la ubicación (1.39.0)"),
     f("place-geocode.json", Class.DEVICE_BOUND, null, "coordenadas de casa y trabajo, calculadas de nuevo si cambia la dirección"),
     f("day-briefing-days.txt", Class.HISTORY, null,

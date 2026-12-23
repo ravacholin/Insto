@@ -42,6 +42,11 @@ responden sin abrirla.
 | Apps, música y servicios | abrir apps y enlaces, accesos directos, YouTube, Spotify, Google Routes |
 | Dispositivos de la casa | Omniremote y sus dispositivos |
 
+«Reactivar la accesibilidad después del modo banco» (`system.banking_reactivation`, 1.100.0) es optativa: sin el permiso
+`WRITE_SECURE_SETTINGS`, o con el interruptor apagado, figura como desactivada y no cuenta como aviso. Con el permiso pero
+sin acceso de uso queda «con limitaciones» (solo funciona con un toque). El botón lleva a Ajustes › Modo banco. Ver
+[MODO-BANCARIO.md](MODO-BANCARIO.md#reactivación-automática).
+
 No hay comprobación de «superposición en pantalla»: Insto no declara `SYSTEM_ALERT_WINDOW` (por eso Android no lo
 lista en «Mostrar sobre otras apps») y no lo necesita, porque la píldora flotante es una ventana de accesibilidad
 (`TYPE_ACCESSIBILITY_OVERLAY`). Hasta la 1.99.2 se pedía igual y el aviso no se podía resolver.

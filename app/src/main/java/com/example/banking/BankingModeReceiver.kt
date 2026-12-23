@@ -28,14 +28,16 @@ class BankingModeReceiver : BroadcastReceiver() {
 }
 
 /**
- * «Reactivar accesibilidad» in the notification: marks the reactivation and opens Android's page for Insto's service
- * ([AccessibilitySetup]), then leaves. No window of its own (a notification may open an activity, not a receiver).
+ * «Reactivar accesibilidad» in the notification: Insto turns its service back on when it has the permission, or else
+ * opens Android's page for it ([AccessibilitySetup]); then leaves. No window of its own (a notification may open an activity, not a receiver).
  */
 class BankingModeReactivateActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    runCatching { BankingModeAndroid.manager(this).requestReactivation() }
-    AccessibilitySetup.open(this)
+    val result = runCatching { BankingModeAndroid.manager(this).reactivate() }
+      .getOrDefault(BankingTapResult(openSettings = true))
+    if (result.openSettings) AccessibilitySetup.open(this)
+    result.message?.let { android.widget.Toast.makeText(applicationContext, it, android.widget.Toast.LENGTH_LONG).show() }
     finish()
   }
 }

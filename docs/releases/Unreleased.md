@@ -1,3 +1,15 @@
+# Insto 1.100.0
+
+Versión Android 135.
+
+- **La accesibilidad vuelve sola después del banco.** Con un permiso que se da una sola vez desde una computadora, Insto
+  reactiva su accesibilidad al salir de la app bancaria, al terminar los 2 minutos de la pausa manual o al abrir Insto.
+  «Reactivar accesibilidad» y el ícono de dinero la reactivan sin pasar por los ajustes de Android.
+- **Los pasos están en Ajustes › Modo banco**, con el comando para copiar, el estado real, la última reactivación, un
+  interruptor y «Probar». Sin el permiso, todo sigue como antes.
+- **Con cuidado:** no reactiva con una app bancaria adelante, no toca los servicios de otras apps y, si apagaste la
+  accesibilidad vos, no la enciende. Si Android no la reconecta, prueba una vez más y te deja el camino de siempre.
+
 # Insto 1.99.4
 
 Versión Android 134.

@@ -44,7 +44,7 @@ class BankingModeAutoPolicyTest {
     assertEquals(ForegroundSample.Bank(mp), BankingForegroundReader.read(listOf(mp to 1L, "com.android.systemui" to 2L,
       "com.google.android.permissioncontroller" to 3L, "android" to 4L, "com.google.android.inputmethod.latin" to 5L), banks))
     // Home, then the recents screen (the launcher): left since the first of them.
-    assertEquals(ForegroundSample.Other(10L), BankingForegroundReader.read(listOf(mp to 1L, "launcher" to 10L,
+    assertEquals(ForegroundSample.Other(10L, bankAt = 1L), BankingForegroundReader.read(listOf(mp to 1L, "launcher" to 10L,
       "com.android.systemui" to 11L, "launcher" to 12L), banks))
     // Back from the recents screen to the bank: in again.
     assertEquals(ForegroundSample.Bank(mp), BankingForegroundReader.read(listOf(mp to 1L, "launcher" to 10L, mp to 12L), banks))

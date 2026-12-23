@@ -19,7 +19,21 @@ internal class FakeBankingService(var status: AccessibilityStatus = Accessibilit
   val calls = mutableListOf<(Boolean) -> Unit>()
   var phaseAtCall: BankingPhase? = null
   var storage: FakeBankingStorage? = null
+  /** `WRITE_SECURE_SETTINGS`, off as on a phone that never got it. */
+  var permission = false
+  var enables = 0
+  var acceptsWrite = true
+  /** What Android's list says after a write it took. */
+  var listsAfterWrite = true
+  var recordAtEnable: BankingRecord? = null
   override fun status() = status
+  override fun canEnable() = permission
+  override fun enable(): Boolean {
+    enables++
+    recordAtEnable = storage?.record
+    if (acceptsWrite && listsAfterWrite) status = status.copy(enabled = true)
+    return acceptsWrite
+  }
   override fun disable(done: (Boolean) -> Unit): Boolean {
     if (!status.connected) return false
     phaseAtCall = storage?.record?.phase
@@ -47,9 +61,11 @@ internal class FakeBankingAlarms : BankingAlarms {
 internal class FakeBankingForeground(var available: Boolean = true, var sample: ForegroundSample = ForegroundSample.Unchanged) :
   BankingForeground {
   var looks = 0
+  var from: Long? = null
   override fun available() = available
   override fun sample(banks: Set<String>, from: Long, now: Long): ForegroundSample {
     looks++
+    this.from = from
     if (!available) return ForegroundSample.Unknown
     val s = sample
     return if (s is ForegroundSample.Bank && s.app !in banks) ForegroundSample.Other(now) else s
@@ -58,7 +74,13 @@ internal class FakeBankingForeground(var available: Boolean = true, var sample: 
 
 internal class FakeBankingNotices(var allowedValue: Boolean = true) : BankingNotices {
   var shown: BankingRecord? = null
-  override fun show(record: BankingRecord, now: Long): Boolean { if (!allowedValue) return false; shown = record; return true }
+  var alone = false
+  override fun show(record: BankingRecord, now: Long, alone: Boolean): Boolean {
+    if (!allowedValue) return false
+    shown = record
+    this.alone = alone
+    return true
+  }
   override fun cancel() { shown = null }
   override fun allowed() = allowedValue
 }

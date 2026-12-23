@@ -41,7 +41,7 @@ object SettingsIndex {
     Section("assistant", "Asistente predeterminado", start, "asistente predeterminado boton inicio mantener apretado rol android gesto digital panel flotante"),
     Section("accessibility", "Accesibilidad", start, "accesibilidad reloj alarma servicio permisos envio automatico whatsapp cronometro"),
     Section("panel", "Panel y formas de abrirlo", start, "panel confirmar mantener apretado llamadas mensajes borrados boton flotante burbuja tecla volumen teclado"),
-    Section("banking", "Modo banco", start, "modo banco bancario mercado pago dinero pagos apps bancarias accesibilidad acceso de uso automatico"),
+    Section("banking", "Modo banco", start, "modo banco bancario mercado pago dinero pagos apps bancarias accesibilidad acceso de uso automatico reactivar permiso adb"),
 
     Section("inicio", "Inicio y Mi día", look, "inicio hoy portada pestanas secciones mostrar ocultar esconder mi dia tu dia resumen del dia como viene el dia bitacora ahora para decidir accesos rapidos"),
     Section("appearance", "Apariencia", look, "apariencia movimiento animaciones perfil carbon pure fluid kinetic vibracion tactil reducir movimiento"),
@@ -92,6 +92,7 @@ object SettingsIndex {
     Setting("panel", "Mantener para confirmar llamadas, mensajes y borrados", "confirmacion apretar sostener seguridad"),
     Setting("accessibility", "Abrir Accesibilidad", "servicio reloj alarma timer"),
     Setting("banking", "Activar automáticamente", "mercado pago app bancaria"),
+    Setting("banking", "Reactivar al salir del banco", "reactivacion automatica accesibilidad permiso computadora adb usb"),
     Setting("inicio", "Pestañas de Inicio", "notas rutinas aprender agente ocultar"),
     Setting("inicio", "Portada de Hoy", "temperatura titular lluvia lo proximo pronostico feriado"),
     Setting("inicio", "Secciones de Hoy", "ahora para decidir bitacora accesos rapidos ultima respuesta"),
