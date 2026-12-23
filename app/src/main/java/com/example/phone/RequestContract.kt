@@ -87,9 +87,10 @@ Reglas:
 - No inventes hora, fecha, duración, porcentaje, aplicación, destinatario ni contenido. Si no lo dijo, omitilo.
 - Fechas: siempre yyyy-MM-dd absolutas y futuras. Convertí «el 28», «en dos semanas» o «Nochebuena» con la fecha de hoy.
 - Horas: HH:mm de 24 horas; hour y minute en alarm, con period 24H. Si no se puede saber si es de mañana o de tarde, poné la hora tal como la dijo y kind=draft con la pregunta.
-- calendar: durationSeconds solo si la dijo. calendar_query, calendar_update y calendar_delete filtran con from (inclusive), until (exclusive), at, title; los cambios van en newDate, newTime y durationSeconds.
+- calendar: title es lo que se agenda, aunque sea una sola palabra (clase, dentista): no pidas otro. durationSeconds solo si la dijo. calendar_query, calendar_update y calendar_delete filtran con from (inclusive), until (exclusive), at, title; los cambios van en newDate, newTime y durationSeconds.
 - reminder es a una hora; reminder_when es al llegar o salir de un lugar o cuando el teléfono cambia de estado, con condition literal en presente («llegue a casa», «desbloquee el teléfono»). Avisar o recordar algo dentro de un rato («en 10 minutos») es un timer con label.
-- message manda un WhatsApp a contact con content. dial prepara una llamada ahora.
+- message manda un WhatsApp a contact con content: es decirle, avisarle, preguntarle o mandarle algo a una persona, y content es todo lo que hay que decirle, aunque tenga una condición. dial prepara una llamada ahora.
+- Reproducir música sin decir cuál es media PLAY; con artista, canción o género es music. spotify y youtube solo buscan, y solo si nombró esa aplicación.
 Catálogo:
 $catalogue
 Ahora: ${java.text.SimpleDateFormat("EEEE yyyy-MM-dd'T'HH:mm:ssXXX", Locale("es", "AR")).apply { timeZone = now.timeZone }.format(now.time)}; zona ${now.timeZone.id}.

@@ -41,7 +41,7 @@ internal class ModelFirstStage(
       val attempt = pending.removeAt(0)
       calls++
       try {
-        val reading = ask(attempt, input, if (backup || pending.isEmpty()) FALLBACK_MILLIS else PRIMARY_MILLIS, backup)
+        val reading = ask(attempt, input, if (guarded && !backup) PRIMARY_MILLIS else FALLBACK_MILLIS, backup)
         circuit?.let { breaker.complete(it, null) }
         return Outcome(judged(request, reading, backup), calls = calls)
       } catch (error: DecisionException) {
@@ -117,6 +117,9 @@ internal class ModelFirstStage(
 
   private fun outside(request: InterpretationRequest, kind: String, backup: Boolean): InterpretationResult = when {
     request.draft != null -> InterpretationResult.Rejected("Hay un pedido pendiente. Completalo o cancelalo antes de enviar una consulta.", RejectionReason.BLOCKING_CONDITION)
+    // «Si llueve, pausá la música»: doubtful only for its condition, which Insto cannot wait for. Said, never offered to others.
+    kind == ExternalChoices.AMBIGUOUS && RequestSafetyPolicy.refusal(request.text)?.nature == RefusalNature.CONDITION ->
+      RequestSafetyPolicy.refusal(request.text)!!.asResult()
     kind == ExternalChoices.AMBIGUOUS -> InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS)
     // Unasked only when the phone's own reading also says it is a question for anyone, never about the person's data.
     kind == ExternalChoices.GENERAL_QUERY && !backup && request.sourceContext == null && request.generalRequest && !request.joinedActions &&
@@ -128,7 +131,8 @@ internal class ModelFirstStage(
   companion object {
     const val MAX_CALLS = 2
     /** Leaves room for the backup inside [com.example.ai.AiBudgets.COMMAND_MILLIS]. */
-    private const val PRIMARY_MILLIS = 6_500L
+    /** With another provider waiting, a slow first one is not waited for: in the evaluation of 1.99.2 it cost 6.5 s eleven times. */
+    private const val PRIMARY_MILLIS = 4_000L
     private const val FALLBACK_MILLIS = 8_000L
 
     /** What no model reviews: a real prohibition, a retraction and a forbidden delivery. */

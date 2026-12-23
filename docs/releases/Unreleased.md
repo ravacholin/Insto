@@ -1,3 +1,14 @@
+# Insto 1.99.3
+
+Versión Android 133.
+
+- **Menos espera cuando Gemini no contesta.** Con Groq configurado, Insto pasa a él a los 4 segundos, no a los 6,5.
+- **Un recordatorio no toma la hora de otro evento.** «Agendá dentista el jueves a las 15 y recordame llevar los estudios»
+  pregunta a qué hora recordártelo.
+- **«Si llueve, pausá la música»** dice que no puede esperar una condición; ya no ofrece mandarlo a ChatGPT o al agente.
+- **Instrucciones más claras para el modelo:** mensajes a otras personas, música sin nombre y títulos de una sola palabra.
+- **Evaluación:** dos formas de escribir el mismo día en la agenda cuentan como iguales.
+
 # Insto 1.99.2
 
 Versión Android 132.

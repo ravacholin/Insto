@@ -137,6 +137,27 @@ class ModelFirstTest {
     assertTrue(!hinted)
   }
 
+  @Test fun aReminderDoesNotBorrowTheEventsHour() {
+    val event = """{"type":"calendar","title":"dentista","date":"2026-12-17","time":"15:00"}"""
+    fun reminder(time: String) = """{"type":"reminder","text":"llevar los estudios","date":"2026-12-17","time":"$time"}"""
+    assertTrue(read("Agendá dentista el jueves a las 15 y recordame llevar los estudios", event, reminder("15:00")) is InterpretationResult.Incomplete)
+    assertTrue(read("Agendá dentista el jueves a las 15 y recordame a las 14 llevar los estudios", event, reminder("14:00")) is InterpretationResult.Plan)
+  }
+
+  @Test fun aConditionTheModelDoubtsIsSaidAndNeverOfferedToOthers() {
+    val doubtful = answer(kind = "ambiguous")
+    assertTrue(coordinator(Reader(AiProvider.GEMINI, answer = doubtful)).read("si llueve pausá la música") is InterpretationResult.Rejected)
+    assertTrue(coordinator(Reader(AiProvider.GEMINI, answer = doubtful)).read("lo de siempre, viste") is InterpretationResult.External)
+  }
+
+  @Test fun aSlowFirstProviderIsNotWaitedForWhenAnotherOneCanAnswer() = kotlinx.coroutines.test.runTest {
+    val slow = Reader(AiProvider.GEMINI) { kotlinx.coroutines.awaitCancellation() }
+    val groq = Reader(AiProvider.GROQ, answer = answer("""{"type":"torch","enabled":true}"""))
+    val result = coordinator(slow, groq).interpret(InterpretationRequest("necesito luz acá", now = now()), PhoneRoute.Instinct)
+    assertTrue("$result", result is InterpretationResult.Direct)
+    assertTrue("${testScheduler.currentTime}", testScheduler.currentTime <= 4_000)
+  }
+
   @Test fun prohibitionsEndOnThePhoneAndQuotedOrdersStayText() {
     val reader = Reader(AiProvider.GEMINI, answer = answer("""{"type":"torch","enabled":true}"""))
     assertTrue(coordinator(reader).read("no prendas la linterna") is InterpretationResult.Rejected)

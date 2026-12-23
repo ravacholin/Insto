@@ -44,7 +44,8 @@ pendiente, lo enseñado y el destino elegido a mano. «No me dejes olvidar de…
   sigue con `CapabilityCatalog.specs`. Lo que puede ordenar el Dot (`InstinctProposals.allowed`) no cambió.
 - **Quién contesta:** el primer modelo de Gemini del plan de Modelos de IA (extracción, o pedidos complejos si hay
   borrador o varios pasos). Solo ante una falla técnica o una respuesta inválida se pregunta una vez más, primero al otro
-  proveedor. Nunca hay una tercera llamada, y todo entra en `AiBudgets.COMMAND_MILLIS` (12 s). Si el circuito del primero
+  proveedor. Si hay otro proveedor, al primero se lo espera 4 s.
+  Nunca hay una tercera llamada, y todo entra en `AiBudgets.COMMAND_MILLIS` (12 s). Si el circuito del primero
   está abierto, contesta directamente el otro. Una lectura válida que el código rechaza no se vuelve a preguntar.
 - **Dos excepciones con su propia pregunta:** un acceso directo pedido por su nombre que el teléfono no encuentra (una
   sola llamada, en lugar de esta) y una app con un nombre aproximado, que usa la segunda llamada si quedó libre.
@@ -58,6 +59,7 @@ y hora de 24 horas.
 - Una duración, un porcentaje o una hora que nadie dijo se quita y se pregunta. Si la hora puede ser de la mañana o de la
   tarde, se pregunta cuál.
 - Una aplicación que nadie nombró se quita. Un evento no se mueve a un día anterior al suyo: vale el siguiente con ese nombre.
+- Un recordatorio no toma la hora de un evento del mismo pedido: si su parte no dice ninguna, se pregunta.
 - La fecha tiene que existir, ser futura y coincidir con el día nombrado. Una dicha de una forma que el teléfono no lee
   («Nochebuena») se acepta porque hay una palabra que la nombra, y la persona la ve en la confirmación.
 - Si algo quedó sin representar, porque el modelo lo declaró o porque el código encontró una hora, una duración, un
@@ -109,7 +111,10 @@ cantidad.
 versionado) usan respuestas simuladas: prueban lo que hace el código, **no** cuánto acierta un modelo. Eso se mide en
 **Laboratorio › Evaluar el corpus con IA real**. La corrida
 del 23/12/2026 en el teléfono del dueño, con la 1.99.1 y una sola pasada, dio 150 de 157 bien en «IA primero» (p50 22 ms, p95
-3036 ms) y 131 de 157 en «Clásica» (p50 15 ms, p95 542 ms). Los tiempos incluyen lo que cierra el teléfono. La de la 1.99.0 no midió al modelo: Gemini rechazaba las llamadas.
+3036 ms) y 131 de 157 en «Clásica» (p50 15 ms, p95 542 ms). Los tiempos incluyen lo que cierra el teléfono. Con la 1.99.2,
+«IA primero» dio 149 (p95 7094 ms: Gemini no contestó a tiempo 11 veces y se cayó 7). La diferencia entre 150 y 149 está dentro de
+lo que varía una sola pasada. Parte de las instrucciones se ajustó mirando estas mismas frases: el número no predice el acierto
+con frases nuevas; para eso está «Bien al primer intento». La de la 1.99.0 no midió al modelo: Gemini rechazaba las llamadas.
 
 # Interpretación híbrida AI-first (Clásica)
 
