@@ -149,8 +149,14 @@ En `GeminiCoordinator.interpretUnchecked` y en `MainViewModel.routeTurn`, de arr
 5. Interpretación local (`PhoneCommandParser`, reglas locales activas).
 6. Frases y estructuras aprendidas; destinos aprendidos (generalización).
 7. Reglas semánticas locales (`DestinationCues.recognized`).
-8. Gemini Decisions, una sola llamada.
+8. El modelo. Con **«IA primero»** (1.99.0, por defecto), una sola llamada con el contrato único; con **Clásica**, Gemini
+   Decisions y lo que encadena.
 9. Respaldos.
+
+Con «IA primero», el paso 3 termina solo las prohibiciones reales, las retractaciones y los envíos prohibidos: las
+condiciones, las hipótesis y los pedidos mixtos leídos por la forma pasan al modelo. El paso 5 termina solo si la lectura es
+completa (`CompleteReading`). Lo enseñado sigue ganando igual. Ver
+[INTERPRETACION-HIBRIDA.md](INTERPRETACION-HIBRIDA.md). Las notas y los recordatorios que lee el modelo no se aprenden.
 
 Una asociación no se aplica a borradores, texto compartido ni cancelaciones, y nunca evita permisos ni
 confirmaciones: el ejecutor los aplica como a cualquier pedido. `SemanticCommandGuard.review` no la vuelve a juzgar,
