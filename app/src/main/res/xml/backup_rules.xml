@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?><!--
    Android's own backup (Android 11 and earlier; see data_extraction_rules.xml for Android 12+).
    noBackupFilesDir is never copied. What BackupInventory classifies as bound to this phone or not exportable is
-   excluded here; BackupInventoryTest checks it. Insto's own backup file is the way to move a configuration.
+   excluded here; BackupInventoryTest checks it. notes-reminders-copy.json is copied on purpose (AndroidCopy, 1.98.0). Insto's own backup file is the way to move a configuration.
 -->
 <full-backup-content>
     <exclude domain="file" path="datastore/learned_phrases.preferences_pb"/>

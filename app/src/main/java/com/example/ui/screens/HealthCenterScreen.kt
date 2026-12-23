@@ -217,6 +217,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
         note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = InstoCarbon.Content.secondary,
           modifier = Modifier.testTag("health_note")) }
         DoorbellMutedCard()
+        FullBackupDueRow { onOpenSection("backup") }
 
         // 2. What needs attention, by area, each with its fix.
         if (overview.issues.isNotEmpty()) {

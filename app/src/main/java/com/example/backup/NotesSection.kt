@@ -17,8 +17,7 @@ interface NotesAccess {
 class NotesSection(private val access: NotesAccess) : BackupSection {
   override val category = BackupCategory.NOTES
 
-  override suspend fun export(): JSONObject? = access.read().takeIf { it.lists.isNotEmpty() || it.notes.isNotEmpty() }
-    ?.let { JSONObject(NotesBook.encode(it)) }
+  override suspend fun export(): JSONObject? = encode(access.read())
 
   override suspend fun describeCurrent(): String? = describe(access.read())
 
@@ -40,6 +39,10 @@ class NotesSection(private val access: NotesAccess) : BackupSection {
   }
 
   companion object {
+    /** Null when there is nothing to save. Also for the copy Android's backup takes ([AndroidCopy], 1.98.0). */
+    fun encode(book: NotesBook): JSONObject? =
+      book.takeIf { it.lists.isNotEmpty() || it.notes.isNotEmpty() }?.let { JSONObject(NotesBook.encode(it)) }
+
     /** Throws [IllegalArgumentException] for anything [NotesBook.decode] would not accept. */
     fun decode(json: JSONObject): NotesBook =
       runCatching { NotesBook.decode(json.toString()) }.getOrElse { throw IllegalArgumentException("Notas inválidas en el respaldo.") }

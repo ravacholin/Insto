@@ -32,8 +32,12 @@ internal object TimeReminders {
   /** The real time; tests replace it. */
   internal var clock: () -> Long = System::currentTimeMillis
 
-  private fun book(app: Context) = TimeReminderBook(File(app.noBackupFilesDir, TimeReminderBook.FILE), Notices(app),
-    { at -> arm(app, at) }, clock, ZoneId::systemDefault)
+  /** 1.98.0: what Android's backup kept comes back first; throws when it could not. */
+  private fun book(app: Context): TimeReminderBook { com.example.backup.AndroidCopies.ready(app); return rawBook(app) }
+
+  /** For the restoration itself ([com.example.backup.AndroidCopies]). */
+  internal fun rawBook(app: Context) = TimeReminderBook(File(app.noBackupFilesDir, TimeReminderBook.FILE), Notices(app),
+    { at -> arm(app, at) }, clock, ZoneId::systemDefault) { com.example.backup.AndroidCopies.changed(app) }
 
   /** Those still to be told, the next one first. Empty when they cannot be read. */
   fun all(context: Context): List<TimeReminder> = runCatching { book(context.applicationContext).all() }

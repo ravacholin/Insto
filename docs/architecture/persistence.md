@@ -25,7 +25,8 @@ Reglas comunes:
   copia `filesDir` y las SharedPreferences, nunca `noBackupFilesDir`. Lo que viaja en una copia de seguridad pasa
   por las secciones de `backup/`, no por el backup de Android. Desde 1.95.0 esas secciones incluyen `scenes.json`,
   `phrase_rewrites`, `assistant_routing` (sin las correcciones contadas) y `proactive`; cada dato se valida por separado
-  y uno inválido se omite y se avisa (`backup/PersonalSettingsSections.kt`).
+  y uno inválido se omite y se avisa (`backup/PersonalSettingsSections.kt`). La excepción es el espejo de notas y
+  recordatorios (abajo).
 - **Un lock por archivo, no por instancia.** Los stores se crean en cada llamada; usá `DurableFiles.lockFor(file)` o
   un lock del `companion object`.
 - **Un archivo que no decodifica se aparta, no se pisa** (`DurableFiles.readOrSetAside`), para no borrar en silencio
@@ -61,6 +62,31 @@ Reglas comunes:
 - Estado operativo: `phone-workflow.json` (`phone/WorkflowStore.kt`), `temporary-phone-mode.json`
   (`phone/TemporaryModeManager.kt`), `app-shortcuts.json` (`phone/AndroidShortcutEngine.kt`), rutinas
   configuradas, alias de Omniremote y los archivos de «Callar alarma con la voz».
+
+### Espejo para la copia de Android (1.98.0)
+
+`filesDir/notes-reminders-copy.json` (`backup/AndroidCopy.kt`; las rutas y los almacenes reales, en `AndroidCopies.kt`) lleva
+lo que exportan `NotesSection` y `UserRemindersSection`, y nada más. Los originales siguen en `noBackupFilesDir` y en el diario.
+
+- **Escritura.** Cada cambio pide una actualización: las de 2 segundos se agrupan, corren fuera del hilo principal y se
+  escriben de forma atómica. Al iniciar el proceso se pone al día. Si falla, queda en «Guardado de archivos» del Centro de
+  salud y el original no se toca. Si un original no se puede leer o se perdió, el espejo conserva su última versión de esa parte.
+- **Restauración.** `noBackupFilesDir/notes-reminders-copy-ready` marca que esta instalación ya pasó por ahí, y se escribe
+  antes que el primer espejo. Un espejo sin marca solo puede venir de la copia de Android. Cada parte se recupera si su
+  original nunca existió: un archivo dañado, apartado o con copia anterior cuenta como existente.
+- **Orden.** Los almacenes llaman a `ready()` antes de leer o escribir, bajo el mismo lock que escribe el espejo. Si la
+  restauración falla, guardar también falla y se reintenta: un almacén vacío nunca reemplaza el espejo.
+- **Interruptor.** `filesDir/notes-reminders-copy-off` existe mientras está apagado. Viaja en la copia de Android para que un
+  teléfono nuevo respete la elección.
+- **Permisos.** Un recordatorio por estado vuelve activo aunque falten permisos; sin notificaciones espera y no se gasta.
+
+`filesDir/last-full-backup` guarda la fecha de la última copia completa exportada (`backup/FullBackups.kt`).
+
+### Escena activa
+
+`scene-active.json` (`phone/SceneRunner.kt`, `phone/SceneSteps.kt`) se escribe antes y después de cada paso. `trying` es el
+valor que el paso en curso está por aplicar. Al retomar, `SceneLeases.settle` lo compara con el teléfono y lo pasa a
+`applied` solo si coincide. Un temporizador o un mensaje se anota como `uncertain` antes de hacerse y no se repite.
 
 ### SharedPreferences (históricas)
 

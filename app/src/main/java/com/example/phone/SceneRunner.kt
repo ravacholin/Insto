@@ -1,14 +1,10 @@
 package com.example.phone
 
 import android.app.AlarmManager
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
-import android.media.session.PlaybackState
-import android.provider.Settings
 import android.util.AtomicFile
 import java.io.File
 import org.json.JSONArray
@@ -29,12 +25,21 @@ data class SceneLease(
   val steps: List<SceneStepResult> = emptyList(),
   /** «Hasta que…» (1.48.0): the condition that ends it; then [endsAt] is its cap. It goes with the lease. */
   val until: UntilCondition? = null,
+  /** 1.98.0: what the step being done is about to set; empty between steps ([SceneLeases.settle]). */
+  val trying: SceneState = SceneState(),
 ) {
   val failed: List<SceneStepResult> get() = steps.filter { !it.ok }
 
+  /** With [result] in the place of its step's earlier one, and that step over. */
+  internal fun with(result: SceneStepResult): SceneLease =
+    copy(steps = (steps.filter { it.index != result.index } + result).sortedBy { it.index }, trying = SceneState())
+
   fun encode(): String = JSONObject().put("name", name).put("startedAt", startedAt).put("endsAt", endsAt)
     .put("previous", previous.json()).put("applied", applied.json())
-    .put("steps", JSONArray().apply { steps.forEach { put(it.json()) } }).apply { until?.let { put("until", it.json()) } }.toString()
+    .put("steps", JSONArray().apply { steps.forEach { put(it.json()) } }).apply {
+      until?.let { put("until", it.json()) }
+      if (trying != SceneState()) put("trying", trying.json())
+    }.toString()
 
   companion object {
     fun decode(text: String?): SceneLease? = runCatching {
@@ -42,7 +47,7 @@ data class SceneLease(
       SceneLease(o.getString("name"), o.getLong("startedAt"), o.optLong("endsAt"),
         SceneState.of(o.optJSONObject("previous")), SceneState.of(o.optJSONObject("applied")),
         o.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { SceneStepResult.of(a.optJSONObject(it)) } }.orEmpty(),
-        UntilCondition.read(o.optJSONObject("until")))
+        UntilCondition.read(o.optJSONObject("until")), SceneState.of(o.optJSONObject("trying")))
     }.getOrNull()
   }
 }
@@ -56,6 +61,10 @@ data class SceneState(
   /** The app that was playing (before), or the one the scene paused (applied). */
   val playing: String? = null,
 ) {
+  /** This with what [other] says on top. */
+  internal operator fun plus(other: SceneState) = SceneState(other.interruptionFilter ?: interruptionFilter, other.ringerMode ?: ringerMode,
+    other.brightness ?: brightness, other.brightnessMode ?: brightnessMode, other.playing ?: playing)
+
   fun json(): JSONObject = JSONObject().apply {
     interruptionFilter?.let { put("filter", it) }
     ringerMode?.let { put("ringer", it) }
@@ -72,13 +81,20 @@ data class SceneState(
   }
 }
 
-/** How one step went: [error] is the message whose fix the card offers ([com.example.ui.PanelErrors]). */
-data class SceneStepResult(val index: Int, val label: String, val ok: Boolean, val error: String? = null) {
-  fun json(): JSONObject = JSONObject().put("index", index).put("label", label).put("ok", ok).apply { error?.let { put("error", it) } }
+/**
+ * How one step went: [error] is the message whose fix the card offers ([com.example.ui.PanelErrors]). [uncertain]
+ * (1.98.0): a timer or a message that was started and whose end is not known; it is never done again in this scene.
+ */
+data class SceneStepResult(val index: Int, val label: String, val ok: Boolean, val error: String? = null, val uncertain: Boolean = false) {
+  fun json(): JSONObject = JSONObject().put("index", index).put("label", label).put("ok", ok).apply {
+    error?.let { put("error", it) }
+    if (uncertain) put("uncertain", true)
+  }
 
   companion object {
     fun of(o: JSONObject?): SceneStepResult? = o?.let {
-      runCatching { SceneStepResult(it.getInt("index"), it.getString("label"), it.getBoolean("ok"), it.optString("error").takeIf(String::isNotBlank)) }.getOrNull()
+      runCatching { SceneStepResult(it.getInt("index"), it.getString("label"), it.getBoolean("ok"), it.optString("error").takeIf(String::isNotBlank),
+        it.optBoolean("uncertain")) }.getOrNull()
     }
   }
 }
@@ -107,15 +123,47 @@ object SceneLeases {
 
   /**
    * The steps to run now (1.95.0): all of a new scene; of the same one again, those that failed or that a dead process
-   * never got to. A step already done, a timer included, never runs twice.
+   * never got to. A step already done never runs twice; nor does a timer or a message that may have been done (1.98.0).
    */
-  fun pending(lease: SceneLease, steps: Int): Set<Int> = (0 until steps).toSet() - lease.steps.filter { it.ok }.map { it.index }.toSet()
+  fun pending(lease: SceneLease, steps: Int): Set<Int> =
+    (0 until steps).toSet() - lease.steps.filter { it.ok || it.uncertain }.map { it.index }.toSet()
+
+  /**
+   * After a process that died in the middle of a step (1.98.0): what [now] shows that step did set becomes [SceneLease.applied];
+   * the rest never happened, or the person changed it since, and is dropped.
+   */
+  fun settle(lease: SceneLease, now: SceneState): SceneLease {
+    val trying = lease.trying
+    if (trying == SceneState()) return lease
+    var done = lease.applied
+    if (trying.interruptionFilter != null && now.interruptionFilter == trying.interruptionFilter) done = done.copy(interruptionFilter = trying.interruptionFilter)
+    if (trying.ringerMode != null && now.ringerMode == trying.ringerMode) done = done.copy(ringerMode = trying.ringerMode)
+    if (trying.playing != null) done = done.copy(playing = trying.playing)
+    if (trying.brightness != null && now.brightnessMode == trying.brightnessMode) {
+      if (now.brightness == trying.brightness) done = done.copy(brightness = trying.brightness, brightnessMode = trying.brightnessMode)
+      // The mode is set first: it died between the two.
+      else if (done.brightness == null && now.brightness == lease.previous.brightness) done = done.copy(brightnessMode = trying.brightnessMode)
+    }
+    return lease.copy(applied = done, trying = SceneState())
+  }
 }
 
 /** What the restore puts back: only what still is what the scene set (a manual change in between is kept). Pure. */
 object SceneRestore {
   fun back(previous: Int?, applied: Int?, current: Int?): Int? =
     if (previous != null && applied != null && current == applied && previous != applied) previous else null
+
+  /**
+   * The brightness to put back (1.98.0: here, with the same rule): only when its value and its mode are still the ones the
+   * scene set. Null when nothing goes back; a null part stays as it is.
+   */
+  fun brightness(previous: SceneState, applied: SceneState, current: SceneState): SceneState? {
+    if (applied.brightnessMode != null && current.brightnessMode != null && current.brightnessMode != applied.brightnessMode) return null
+    // Only the mode was set: the value must still be the one from before.
+    if (applied.brightness == null && applied.brightnessMode == null || current.brightness != (applied.brightness ?: previous.brightness)) return null
+    return SceneState(brightness = back(previous.brightness, applied.brightness, current.brightness),
+      brightnessMode = back(previous.brightnessMode, applied.brightnessMode, current.brightnessMode)).takeIf { it != SceneState() }
+  }
 
   /**
    * Whether the music the scene paused plays again (1.95.0): only when the person ends the scene or taps «Deshacer»
@@ -137,7 +185,7 @@ object SceneRestore {
 }
 
 /**
- * Applies a scene on the phone and puts it back (1.45.0). Before the first step it takes the «foto» (Do not disturb,
+ * Applies a scene on the phone and puts it back (1.45.0; each step and its record in [SceneSteps], 1.98.0). Before the first step it takes the «foto» (Do not disturb,
  * ringer, brightness, what plays) and writes it ([SceneLease]); then every step runs on its own, so one refused by
  * Android (No molestar without its access, the brightness without «Modificar ajustes») does not stop the rest and the
  * card says which one and how to fix it. Calling the same scene again applies only what failed (the fix, then the
@@ -148,8 +196,7 @@ object SceneRestore {
 class SceneRunner(context: Context) {
   private val app = context.applicationContext
   private val file = AtomicFile(File(app.noBackupFilesDir, "scene-active.json"))
-  private val audio get() = app.getSystemService(AudioManager::class.java)
-  private val notifications get() = app.getSystemService(NotificationManager::class.java)
+  private val phone = AndroidScenePhone(app)
 
   fun active(): SceneLease? = runCatching { readStrict() }.getOrNull()
 
@@ -203,45 +250,33 @@ class SceneRunner(context: Context) {
     if (until != null) UntilWatch.startProblem(app, until, now)?.let {
       return@synchronized PhoneActionResult(it, outcome = PhoneActionOutcome.REJECTED)
     }
-    val current = active()
+    val current = active()?.let { SceneLeases.settle(it, phone.current()) }
     val again = current != null && SceneParser.key(current.name) == SceneParser.key(scene.name)
     // Another scene was on: its photo goes back first, so the new one takes a clean photo.
     if (current != null && !again) {
       if (current.until != null) UntilWatch.endedByHand()
       restore(current, byPerson = false)
     }
-    val base = SceneLeases.next(current?.takeIf { again }, scene.name, now, command.seconds, until, ::photo)
+    val base = SceneLeases.next(current?.takeIf { again }, scene.name, now, command.seconds, until, phone::current)
     // Write-ahead: the way back is on disk before anything changes.
     write(base)
-    val pending = SceneLeases.pending(base, scene.steps.size)
-    var applied = base.applied
-    val results = base.steps.filter { it.index !in pending }.toMutableList()
-    scene.steps.forEachIndexed { index, step ->
-      if (index !in pending) return@forEachIndexed
-      if (step.gated && (!confirmed || fromInstinct && step is SceneStep.WhatsApp)) {
-        results += SceneStepResult(index, SceneText.step(step), false, "Ese paso pide tu confirmación.")
-        return@forEachIndexed
-      }
-      val (result, state) = apply(index, step, applied)
-      applied = state
-      results += result
-      // Noted at once: if the process dies in a later step, calling the scene again neither starts a second timer nor
-      // sends the message twice.
-      if ((step is SceneStep.Timer || step.gated) && result.ok) write(base.copy(applied = applied, steps = results.sortedBy { it.index }))
-    }
-    val lease = base.copy(applied = applied, steps = results.sortedBy { it.index })
+    // 1.98.0: its end is watched from the start too, so a process that dies in a step does not leave it on for good.
+    if (base.endsAt > 0) schedule(alarmAt(base, now)) else cancel()
+    base.until?.let { UntilWatch.started(app, it) }
+    val lease = SceneSteps(phone, ::write).run(base, scene.steps) { it.gated && (!confirmed || fromInstinct && it is SceneStep.WhatsApp) }
     write(lease)
-    if (lease.endsAt > 0) schedule(alarmAt(lease, now)) else cancel()
-    lease.until?.let { UntilWatch.started(app, it) }
     val ok = lease.steps.count { it.ok }
     val line = SceneRestore.line(lease.steps)
-    if (ok == 0) {
+    // What a process that died had set still has to go back, and a step that may have been done must not be done again.
+    if (ok == 0 && lease.applied == SceneState() && lease.steps.none { it.uncertain }) {
       write(null)
       cancel()
+      if (lease.until != null) UntilWatch.refresh(app)
       return@synchronized PhoneActionResult("No pude aplicar $title: $line.", outcome = PhoneActionOutcome.REJECTED,
         executionData = SceneRestore.data(lease))
     }
-    PhoneActionResult("$title: $line" + (lease.until?.let { " " + UntilText.card(title, it, lease.endsAt) } ?: ""),
+    val halfway = lease.steps.filter { it.uncertain }.joinToString("") { ". ${it.label}: ${it.error}" }
+    PhoneActionResult("$title: $line$halfway" + (lease.until?.let { " " + UntilText.card(title, it, lease.endsAt) } ?: ""),
       verifiedLocally = true, executionData = SceneRestore.data(lease))
   }
 
@@ -278,124 +313,9 @@ class SceneRunner(context: Context) {
     }
   }
 
-  private fun photo(): SceneState {
-    val resolver = app.contentResolver
-    val playing = MediaNow.sessions(app)?.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }?.packageName
-    return SceneState(
-      runCatching { notifications.currentInterruptionFilter }.getOrNull(),
-      runCatching { audio.ringerMode }.getOrNull(),
-      runCatching { Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS) }.getOrNull(),
-      runCatching { Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE) }.getOrNull(),
-      playing)
-  }
-
-  private fun apply(index: Int, step: SceneStep, applied: SceneState): Pair<SceneStepResult, SceneState> {
-    val label = SceneText.step(step)
-    fun ok(state: SceneState = applied) = SceneStepResult(index, label, true) to state
-    fun failed(error: String) = SceneStepResult(index, label, false, error) to applied
-    return try {
-      when (step) {
-        is SceneStep.Dnd -> {
-          if (!notifications.isNotificationPolicyAccessGranted) return failed(DND_ACCESS)
-          val filter = if (!step.on) NotificationManager.INTERRUPTION_FILTER_ALL
-            else if (step.exceptions) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_NONE
-          notifications.setInterruptionFilter(filter)
-          ok(applied.copy(interruptionFilter = filter))
-        }
-        is SceneStep.Ringer -> {
-          val mode = when (step.mode) {
-            RingerChoice.SILENT -> AudioManager.RINGER_MODE_SILENT
-            RingerChoice.VIBRATE -> AudioManager.RINGER_MODE_VIBRATE
-            RingerChoice.NORMAL -> AudioManager.RINGER_MODE_NORMAL
-          }
-          if (mode == AudioManager.RINGER_MODE_SILENT && !notifications.isNotificationPolicyAccessGranted) return failed(DND_ACCESS)
-          audio.ringerMode = mode
-          ok(applied.copy(ringerMode = mode))
-        }
-        is SceneStep.Brightness -> {
-          if (!Settings.System.canWrite(app)) return failed(WRITE_SETTINGS)
-          val value = BrightnessCurve.setting(step.percent, perceptual = true)
-          val resolver = app.contentResolver
-          Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
-          Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, value)
-          ok(applied.copy(brightness = value, brightnessMode = Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL))
-        }
-        SceneStep.PauseMedia -> {
-          val sessions = MediaNow.sessions(app)
-          val playing = sessions?.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-          when {
-            playing != null -> { playing.transportControls.pause(); ok(applied.copy(playing = playing.packageName)) }
-            sessions != null -> ok() // Nothing was playing: nothing to pause.
-            else -> {
-              val result = MediaControllerAdapter(app).execute(PhoneCommand.Media(MediaOp.PAUSE))
-              if (result.outcome == PhoneActionOutcome.REJECTED) failed(result.message) else ok()
-            }
-          }
-        }
-        is SceneStep.Timer -> {
-          // 1.95.0: Insto's own timer, with its name; ending the scene leaves it running.
-          val result = com.example.clock.LocalClockController.startTimer(app, step.seconds, step.label)
-          if (result.outcome == PhoneActionOutcome.REJECTED) failed(result.message) else ok()
-        }
-        is SceneStep.OpenApp -> {
-          val launch = app.packageManager.getLaunchIntentForPackage(step.packageName)
-            ?: return failed("${step.label} ya no está instalada.")
-          com.example.banking.BankingModeAndroid.launchAfterPause(app, step.packageName) {
-            app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-          }
-          ok()
-        }
-        is SceneStep.WhatsApp -> {
-          val result = PlatformActionExecutor(app).execute(PhoneCommand.Platform(PlatformAction.MESSAGE_SEND,
-            argument = step.number, content = step.text), confirmed = true)
-          if (result.outcome == PhoneActionOutcome.REJECTED || result.outcome == PhoneActionOutcome.NEEDS_INPUT) failed(result.message) else ok()
-        }
-        is SceneStep.Instinct -> {
-          val error = SceneInstinct.send(app, step.order)
-          if (error != null) failed(error) else ok()
-        }
-      }
-    } catch (_: SecurityException) {
-      failed(if (step is SceneStep.Brightness) WRITE_SETTINGS else DND_ACCESS)
-    } catch (_: Exception) {
-      failed("Android no permitió ese paso.")
-    }
-  }
-
   /** Puts back what the scene changed and is still as it left it; the lease and its alarm go. What came back, in words. */
   private fun restore(lease: SceneLease, byPerson: Boolean): List<String> {
-    val back = ArrayList<String>()
-    val before = lease.previous
-    val set = lease.applied
-    runCatching {
-      SceneRestore.back(before.interruptionFilter, set.interruptionFilter, notifications.currentInterruptionFilter)?.let {
-        if (notifications.isNotificationPolicyAccessGranted) { notifications.setInterruptionFilter(it); back += "No molestar" }
-      }
-    }
-    runCatching {
-      SceneRestore.back(before.ringerMode, set.ringerMode, audio.ringerMode)?.let { audio.ringerMode = it; back += "el timbre" }
-    }
-    runCatching {
-      val resolver = app.contentResolver
-      if (Settings.System.canWrite(app)) {
-        val now = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS)
-        val previous = before.brightness
-        if (previous != null && set.brightness != null && now == set.brightness) {
-          Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, previous)
-          before.brightnessMode?.let { Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, it) }
-          back += "el brillo"
-        }
-      }
-    }
-    runCatching {
-      val paused = set.playing
-      if (SceneRestore.resumesMusic(before.playing, paused, byPerson)) {
-        val session = MediaNow.sessions(app)?.firstOrNull { it.packageName == paused }
-        if (session != null && session.playbackState?.state != PlaybackState.STATE_PLAYING) {
-          session.transportControls.play(); back += "la música"
-        }
-      }
-    }
+    val back = SceneSteps(phone, ::write).restore(lease, byPerson)
     write(null)
     cancel()
     if (lease.until != null) UntilWatch.refresh(app)

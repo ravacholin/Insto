@@ -84,6 +84,15 @@ class BackupInventoryTest {
       assertTrue("Falta <exclude $rule/> en $name", "<exclude $rule/>" in text)
   }
 
+  /** 1.98.0: the originals stay out of Android's backup; the mirror and its switch must go in. */
+  @Test fun `android backup carries the mirror of the notes and reminders`() {
+    val rules = listOf("backup_rules.xml", "data_extraction_rules.xml").map { File(main.parentFile, "res/xml/$it").readText() }
+    for (name in listOf(AndroidCopies.MIRROR_FILE, AndroidCopies.OFF_FILE)) {
+      assertTrue(name, rules.none { "path=\"$name\"" in it || "<include" in it })
+      assertEquals(BackupInventory.Class.ANDROID_BACKUP_ONLY, BackupInventory.named(name)!!.cls)
+    }
+  }
+
   @Test fun `what is exportable has a category, what is not has none`() {
     for (item in BackupInventory.items) when (item.cls) {
       BackupInventory.Class.CONFIG, BackupInventory.Class.SECRET -> assertNotNull(item.name, item.category)

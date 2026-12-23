@@ -2,6 +2,7 @@
    Android 12+ backup and device transfer. Keep in sync with backup_rules.xml; BackupInventoryTest checks both.
    vosk: the downloaded model (tens of MB) is fetched again on each phone. captures: photos, videos and audio are
    never exported. screen_context, insto_floating_pill, dot-tracking, banking_auto: settings chosen for this phone and its screen.
+   notes-reminders-copy.json is not listed on purpose: it is in filesDir so that both copies carry it (AndroidCopy, 1.98.0).
 -->
 <data-extraction-rules>
     <cloud-backup>

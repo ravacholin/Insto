@@ -81,11 +81,23 @@ internal object UserReminders {
   fun save(context: Context, draft: UserReminderDraft): String? {
     val app = context.applicationContext
     val spec = draft.spec() ?: return UserReminderParser.UNCLEAR
+    return InstinctContextScheduler.create(app, spec, origin = RuleOrigin.USER, once = !draft.repeat, matched = matchedNow(app, spec))
+  }
+
+  private fun matchedNow(app: Context, spec: ContextRuleSpec): Boolean {
     val signals = spec.conditions.mapTo(HashSet()) { it.signal }
     // «Cuando esté en casa» (1.39.0) fires already if the person is there; «cuando llegue» waits for the next arrival.
-    val matched = spec.conditions.none { it.signal == ContextSignal.UNLOCK || PlaceRules.isPresence(it) } &&
+    return spec.conditions.none { it.signal == ContextSignal.UNLOCK || PlaceRules.isPresence(it) } &&
       runCatching { spec.evaluate(InstinctContextScheduler.snapshotNow(app, signals)) == true }.getOrDefault(false)
-    return InstinctContextScheduler.create(app, spec, origin = RuleOrigin.USER, once = !draft.repeat, matched = matched)
+  }
+
+  /**
+   * One that Android's backup brought to a new installation (1.98.0). It stays on although its permission is not granted
+   * yet, which is so on every new phone: its state says what is missing, and it waits.
+   */
+  internal fun restored(app: Context, item: com.example.backup.UserReminderBackup): ContextRule? {
+    val spec = ContextRuleSpec.parse(item.line, allowPlace = true) ?: return null
+    return ContextRule(spec, item.expiresAt, enabled = item.enabled, origin = RuleOrigin.USER, once = item.once, matched = matchedNow(app, spec))
   }
 
   /** The draft with how each of its places will be known («wifi de casa»), for the confirmation (1.39.0). */
@@ -237,11 +249,7 @@ class UserReminderReceiver : BroadcastReceiver() {
 internal class AndroidUserReminderAccess(context: Context) : com.example.backup.UserReminderAccess {
   private val app = context.applicationContext
 
-  override fun current(): List<com.example.backup.UserReminderBackup> {
-    val now = InstinctExecutionJournal.clock()
-    return UserReminders.rules(app).filter { !it.completed && it.expiresAt > now }
-      .map { com.example.backup.UserReminderBackup(it.spec.line, it.expiresAt, it.enabled, it.once) }
-  }
+  override fun current(): List<com.example.backup.UserReminderBackup> = live(UserReminders.rules(app))
 
   override fun timed(): List<TimeReminder> = TimeReminders.all(app)
 
@@ -263,5 +271,14 @@ internal class AndroidUserReminderAccess(context: Context) : com.example.backup.
       attention += if (paused) "El recordatorio «$text» quedó en pausa: $failure" else "No se restauró «$text»: $failure"
     }
     return attention
+  }
+
+  companion object {
+    /** Those of [rules] neither fulfilled nor expired. */
+    fun live(rules: List<ContextRule>): List<com.example.backup.UserReminderBackup> {
+      val now = InstinctExecutionJournal.clock()
+      return rules.filter { !it.completed && it.expiresAt > now }
+        .map { com.example.backup.UserReminderBackup(it.spec.line, it.expiresAt, it.enabled, it.once) }
+    }
   }
 }

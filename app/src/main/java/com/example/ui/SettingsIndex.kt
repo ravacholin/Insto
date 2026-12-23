@@ -146,6 +146,7 @@ object SettingsIndex {
     Setting("health", "Exportar informe", "json tecnico sanitizado"),
     Setting("backup", "Exportar configuración", "respaldo"),
     Setting("backup", "Importar configuración", "restaurar"),
+    Setting("backup", "Incluir notas y recordatorios en la copia de Android", "google automatica espejo telefono nuevo"),
     Setting("activity", "Borrar historial", "registros"),
   )
 

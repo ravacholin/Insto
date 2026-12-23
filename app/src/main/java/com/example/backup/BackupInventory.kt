@@ -215,6 +215,13 @@ object BackupInventory {
     // 1.94.0
     f("time-reminders.json", Class.CONFIG, BackupCategory.REMINDERS,
       "recordatorios a una hora: texto, día y hora locales y repetición, en noBackupFilesDir; los de una sola vez ya vencidos no se restauran"),
+    // 1.98.0: what Android's own backup carries of the notes and reminders, and Insto's record of its own copies.
+    f("notes-reminders-copy.json", Class.ANDROID_BACKUP_ONLY, null,
+      "espejo de notas, listas y recordatorios de la persona en filesDir, para la copia de Android; se borra al apagar su interruptor"),
+    f("notes-reminders-copy-off", Class.ANDROID_BACKUP_ONLY, null, "existe mientras ese interruptor está apagado"),
+    f("notes-reminders-copy-ready", Class.DEVICE_BOUND, null,
+      "marca de que esta instalación ya recuperó el espejo, o no tenía nada que recuperar; en noBackupFilesDir"),
+    f("last-full-backup", Class.ANDROID_BACKUP_ONLY, null, "fecha de la última copia completa exportada"),
     // 1.40.0
     f("notes-lists.json", Class.CONFIG, BackupCategory.NOTES, "notas y listas: ítems, tachados de las últimas 24 h y notas sueltas"),
     f("contact-memory.json", Class.CONFIG, BackupCategory.CONTACTS,

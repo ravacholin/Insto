@@ -485,6 +485,16 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     true
   }
 
+  /**
+   * 1.98.0: the person's reminders that Android's backup brought to a new installation, all or none. False, and nothing
+   * changes, when this journal already had one of the person's, even fulfilled.
+   */
+  internal fun restoreUserRules(rules: List<ContextRule>): Boolean = transaction { db ->
+    if (contextRules(db).any { it.origin == RuleOrigin.USER }) return@transaction false
+    rules.filter { it.origin == RuleOrigin.USER && it.expiresAt > clock() }.take(RuleOrigin.MAX_USER_RULES).forEach { writeContextRule(db, it) }
+    true
+  }
+
   /** [origin]: only a rule of that origin (Instinct never changes the person's reminders, nor the panel Instinct's). */
   internal fun changeContextRule(id: String, enabled: Boolean?, origin: RuleOrigin = RuleOrigin.INSTINCT): Boolean = transaction { db ->
     val rule = contextRules(db).filter { it.origin == origin }.singleOrNull { it.shortId == id || it.id == id } ?: return@transaction false
@@ -522,13 +532,16 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
   }
 
   /** One transaction owns the edge, its persistent brake and the dispatch row. */
-  /** [instinct]: whether Instinct's rules are evaluated («Recibir órdenes» on); the person's reminders always are. */
-  internal fun evaluateContextRules(snapshot: ContextSnapshot, now: Long, instinct: Boolean = true): List<ExecutionRecord> = transaction { db ->
+  /**
+   * [instinct]: whether Instinct's rules are evaluated («Recibir órdenes» on). [person] (1.98.0): whether the person's
+   * reminders are; without notifications they wait, instead of being spent on a notice nobody sees.
+   */
+  internal fun evaluateContextRules(snapshot: ContextSnapshot, now: Long, instinct: Boolean = true, person: Boolean = true): List<ExecutionRecord> = transaction { db ->
     var recent = db.rawQuery("SELECT COUNT(*) FROM executions WHERE transport = 'CONTEXT' AND received_at > ?",
       arrayOf((now - ContextRuleSpec.WINDOW).toString())).use { it.moveToFirst(); it.getInt(0) }
     buildList {
       for (rule in contextRules(db)) {
-        if (!instinct && rule.origin == RuleOrigin.INSTINCT) continue
+        if (!instinct && rule.origin == RuleOrigin.INSTINCT || !person && rule.origin == RuleOrigin.USER) continue
         val evaluation = rule.evaluate(snapshot, now, recent < ContextRuleSpec.MAX_FIRINGS)
         if (evaluation.rule != rule) writeContextRule(db, evaluation.rule)
         if (!evaluation.fire) continue

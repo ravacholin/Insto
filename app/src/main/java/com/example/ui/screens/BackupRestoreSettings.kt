@@ -41,6 +41,7 @@ import com.example.backup.BackupCrypto
 import com.example.backup.BackupException
 import com.example.backup.BackupFormat
 import com.example.backup.CategoryPreview
+import com.example.backup.FullBackups
 import com.example.backup.OpenResult
 import com.example.backup.RestoreMode
 import com.example.backup.RestoreOptions
@@ -48,6 +49,7 @@ import com.example.backup.RestorePlan
 import com.example.backup.RestoreReport
 import com.example.data.LearnedPhraseStore
 import com.example.ui.components.SettingsDescription
+import com.example.ui.components.SettingsSwitch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,6 +70,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
   var message by remember { mutableStateOf<String?>(null) }
   var exportOpen by remember { mutableStateOf(false) }
   var pendingFile by remember { mutableStateOf<ByteArray?>(null) }
+  var pendingFull by remember { mutableStateOf(false) }
   var importBytes by remember { mutableStateOf<ByteArray?>(null) }
   var plan by remember { mutableStateOf<RestorePlan?>(null) }
   var report by remember { mutableStateOf<Pair<RestoreReport, List<String>>?>(null) }
@@ -76,6 +79,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
 
   val creator = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
     val bytes = pendingFile
+    val full = pendingFull
     pendingFile = null
     if (uri == null || bytes == null) { message = "Exportación cancelada. No se guardó ningún archivo."; return@rememberLauncherForActivityResult }
     scope.launch {
@@ -83,6 +87,9 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
         try {
           val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("sin flujo")
           stream.use { it.write(bytes); it.flush() }
+          // Only once the file is whole (1.98.0). Not being able to note its date does not undo the copy.
+          if (full) runCatching { FullBackups.of(context).note(System.currentTimeMillis()) }
+            .onFailure { com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.GUARDADO, it) }
           "Copia creada (${(bytes.size + 1023) / 1024} KB). Guardala junto con su contraseña en un lugar seguro."
         } catch (_: Exception) {
           val removed = runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }.getOrDefault(false)
@@ -90,6 +97,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
             if (removed) " Se borró el archivo incompleto." else " Si quedó un archivo, borralo: está incompleto."
         }
       }
+      revision++
     }
   }
   val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -135,11 +143,13 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
       TextButton(onClick = { manager.dismissInterruptedRestore(); interrupted = null }) { Text("Entendido") }
     }
+    LastFullBackup(revision)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       OutlinedButton(onClick = { exportOpen = true }, modifier = Modifier.testTag("backup_export")) { Text("Exportar configuración") }
       OutlinedButton(onClick = { opener.launch(arrayOf("*/*")) }, modifier = Modifier.testTag("backup_import")) { Text("Importar configuración") }
     }
     message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("backup_message")) }
+    AndroidCopySwitch()
   }
 
   if (exportOpen) ExportDialog(current,
@@ -156,6 +166,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
         result.onSuccess { bytes ->
           exportOpen = false
           pendingFile = bytes
+          pendingFull = FullBackups.isFull(selection, current.filterValues { it != null }.keys, secrets)
           creator.launch(AndroidBackup.fileName(System.currentTimeMillis()))
         }.onFailure { message = it.message; exportOpen = false }
       }
@@ -213,6 +224,39 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
       confirmButton = { TextButton(onClick = { report = null }) { Text("Listo") } },
     )
   }
+}
+
+/** «Última copia completa: 22/12/2026» (1.98.0), and one quiet line when it is old or there is none. */
+@Composable
+private fun LastFullBackup(revision: Int) {
+  val context = LocalContext.current
+  var last by remember { mutableStateOf<Result<Long?>?>(null) }
+  LaunchedEffect(revision) { last = withContext(Dispatchers.IO) { Result.success(FullBackups.of(context).last()) } }
+  val at = (last ?: return).getOrNull()
+  Text(FullBackups.line(at), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("backup_last"))
+  if (FullBackups.isDue(at, System.currentTimeMillis())) Text(FullBackups.NUDGE, style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Whether Android's own backup carries the notes and reminders (1.98.0, [com.example.backup.AndroidCopy]). */
+@Composable
+private fun AndroidCopySwitch() {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var on by remember { mutableStateOf<Boolean?>(null) }
+  var failed by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) { on = withContext(Dispatchers.IO) { com.example.backup.AndroidCopies.of(context).enabled } }
+  SettingsSwitch("Incluir notas y recordatorios en la copia de Android.", checked = on ?: true, enabled = on != null,
+    description = "Se guardan en tu cuenta de Google si la copia del teléfono está activada.", onCheckedChange = { wanted ->
+      on = null
+      scope.launch {
+        val copy = com.example.backup.AndroidCopies.of(context)
+        val (changed, now) = withContext(Dispatchers.IO) { runCatching { copy.enable(wanted) }.isSuccess to copy.enabled }
+        failed = !changed
+        on = now
+      }
+    })
+  if (failed) Text("No se pudo cambiar. Probá de nuevo.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
