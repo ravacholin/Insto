@@ -278,7 +278,7 @@ class MainViewModel @JvmOverloads constructor(
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, amplitude = 0f, followUp = false)
       }
       override fun asking() = continuation.clarification != null || continuation.draft != null ||
-        floatingState.value.contactOptions.isNotEmpty() || notesPanel.waiting
+        floatingState.value.contactOptions.isNotEmpty() || notesPanel.waiting || reminders.asking
       override fun excluded() = followUpExcluded
       override fun panelOpen() = !floatingPaused
     })
@@ -341,7 +341,10 @@ class MainViewModel @JvmOverloads constructor(
     override val notes get() = notesPanel
     override val chains get() = this@MainViewModel.chains
     override fun runPhoneCommand(command: PhoneCommand) = this@MainViewModel.runPhoneCommand(command)
-    override fun offerReminder(draft: com.example.phone.UserReminderDraft) = this@MainViewModel.offerReminder(draft)
+    override fun offerReminder(draft: com.example.phone.ReminderDraft) = this@MainViewModel.offerReminder(draft)
+    override fun timeReminder(request: com.example.phone.TimeReminderRequest) =
+      reminders.timeReminder(request, this@MainViewModel::retainDecisionRequest)
+    override fun eventInView() = contextPanel.eventInView()
     override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
     override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
     override fun releaseLocalAudio() { retainLocalAudio = false }
@@ -439,7 +442,7 @@ class MainViewModel @JvmOverloads constructor(
     if (state.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return false
     val waiting = confirmation != null || continuation.draft != null || continuation.clarification != null || activeWorkflow()?.confirmed == false ||
       state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty() || state.repeatOptions.isNotEmpty() ||
-      pendingReminder != null || destinationChoice.pending != null
+      pendingReminder != null || reminders.asking || destinationChoice.pending != null
     if (waiting) cancelWorkflowState()
     answerSpeech.stop()
     fixPanel.drop()
@@ -494,7 +497,7 @@ class MainViewModel @JvmOverloads constructor(
   /** «Recordame … cuando …» (1.38.0): the draft, its answer and the list ([ReminderPanel]). */
   private val reminders = ReminderPanel(application, viewModelScope, floatingSession, floatingState)
   /** «Recordame … cuando …» waiting for «Guardar» (1.38.0); in memory only, gone with the request. */
-  private val pendingReminder: com.example.phone.UserReminderDraft? get() = reminders.pendingReminder
+  private val pendingReminder: com.example.phone.ReminderDraft? get() = reminders.pendingReminder
   /** The voice correction being run (1.38.0): its result card shows the change instead of the plain result. */
   private var pendingCorrection: com.example.phone.ActionCorrection? = null
   /** Instinct's proposals in this session (queue, confirmation, claim); see [ProposalCoordinator]. */
@@ -1234,6 +1237,12 @@ class MainViewModel @JvmOverloads constructor(
       turn.reminderReply()?.let { accept -> resolveReminder(draft, accept); return Outcome.Handled }
       dropReminder()
     }
+    // «¿A qué hora te lo recuerdo?» → «a las 9 de la mañana» (1.94.0).
+    when (val answer = reminders.answer(text, normalized)) {
+      null -> Unit
+      is com.example.phone.TimeReminderRequest.Reroute -> return routeTurn(answer.text, onDispatched, voice, scope, chosen)
+      else -> { reminders.timeReminder(answer, ::retainDecisionRequest); return Outcome.Handled }
+    }
     if (chains.answer(normalized)) return Outcome.Handled
     if (notesPanel.answer(text, normalized)) return Outcome.Handled
     if (dictationDelivery.handle(text, turn.normalized)) return Outcome.Handled
@@ -1499,10 +1508,10 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** Shows the reminder to confirm ([ReminderPanel.offerReminder]). */
-  private fun offerReminder(asked: com.example.phone.UserReminderDraft) = reminders.offerReminder(asked)
+  private fun offerReminder(asked: com.example.phone.ReminderDraft) = reminders.offerReminder(asked)
 
   /** «Guardar» or «Cancelar» on a reminder. Saved off the main thread; nothing is saved without «Guardar». */
-  private fun resolveReminder(draft: com.example.phone.UserReminderDraft, accept: Boolean) = reminders.resolveReminder(draft, accept)
+  private fun resolveReminder(draft: com.example.phone.ReminderDraft, accept: Boolean) = reminders.resolveReminder(draft, accept)
 
   private fun dropReminder() = reminders.dropReminder()
 

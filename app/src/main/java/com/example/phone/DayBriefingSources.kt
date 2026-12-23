@@ -36,7 +36,7 @@ internal object DayBriefingSources {
     }.getOrDefault(emptyList())
     val reminders = runCatching {
       UserReminders.rules(app).filter { !it.completed && it.enabled && it.expiresAt > now }.map(UserReminders::title)
-    }.getOrDefault(emptyList())
+    }.getOrDefault(emptyList()) + runCatching { TimeReminders.today(app, now) }.getOrDefault(emptyList())
     return DayBriefing.Sources(agenda = agenda, nextAlarm = nextAlarm, running = DayBriefing.running(timers, mode, now),
       reminders = reminders)
   }

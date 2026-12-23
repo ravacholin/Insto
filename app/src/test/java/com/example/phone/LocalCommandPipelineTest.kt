@@ -252,4 +252,48 @@ class LocalCommandPipelineTest {
       "buscá en youtube receta de 10 minutos" to PhoneCommand.YouTubeSearch("receta de 10 minutos"),
     )
   }
+
+  // ---- 5. Reminders at a time (1.94.0) ----------------------------------------------------------------------
+
+  /**
+   * The panel's own path up to a reminder (MainViewModel.routeTurn, then PanelLocalExtras): the safety review and every
+   * earlier local reader let it go, and only then it is read. There is no provider on that path.
+   */
+  private fun reminder(text: String): TimeReminderRequest? {
+    val now = { clock.clone() as Calendar }
+    assertEquals(text, null, RequestSafetyPolicy.prohibitionRefusal(text))
+    assertEquals(text, null, CourtesyFormulas.strip(text))
+    assertEquals(text, null, MathQuery.parse(text))
+    assertEquals(text, null, com.example.phone.ActionRepeatParser.parse(text))
+    assertEquals(text, null, RoutineVoice.request(text))
+    assertEquals(text, null, DayBriefingParser.parse(text))
+    assertEquals(text, null, HolidayQuestion.parse(text))
+    assertEquals(text, null, ContactMemory.parseNickname(text))
+    assertEquals(text, null, NotesCommandParser.parse(text))
+    assertEquals(text, null, UserReminderParser.parse(text))
+    return TimeReminderParser(now).parse(text)
+  }
+
+  @Test fun aReminderAtATimeKeepsItsTextDayAndHour() {
+    fun draft(text: String, date: String, hour: Int, days: Set<Int> = emptySet()) =
+      TimeReminderRequest.Create(TimeReminderDraft(text, java.time.LocalDate.parse(date), ClockTime.Exact(hour, 0), days))
+    for ((text, expected) in listOf(
+      "Recordame a las 8 de la noche sacar la basura" to draft("sacar la basura", "2026-12-22", 20),
+      "recordame sacar la basura a las 20:00" to draft("sacar la basura", "2026-12-22", 20),
+      "Recordame sacar la basura mañana a las 20:00" to draft("sacar la basura", "2026-12-23", 20),
+      "recordame el lunes a las 9 de la mañana pagar el alquiler" to draft("pagar el alquiler", "2026-12-28", 9),
+      "recordame el 15 de enero a las 10 de la mañana renovar el carnet" to draft("renovar el carnet", "2027-01-15", 10),
+      "Avisame a las 8 de la noche que saque la basura" to draft("saque la basura", "2026-12-22", 20),
+      "haceme acordar mañana a las 9 de la mañana de llamar a Juan" to draft("llamar a Juan", "2026-12-23", 9),
+      "Recordame todos los días a las 9 de la mañana tomar agua" to draft("tomar agua", "2026-12-23", 9, (1..7).toSet()),
+      "Recordame de lunes a viernes a las 9 de la mañana tomar agua" to draft("tomar agua", "2026-12-23", 9, (2..6).toSet()),
+    )) assertEquals(text, expected, reminder(text))
+    assertTrue(reminder("Recordame comprar pan") is TimeReminderRequest.Ask)
+    assertEquals(null, reminder("Avisame a las 8 cómo salió Boca"))
+  }
+
+  @Test fun aTimerIsStillATimer() = runTest {
+    assertEquals(null, reminder("recordame en 10 minutos sacar la pizza"))
+    direct("recordame en 10 minutos sacar la pizza" to PhoneCommand.Timer(600, "sacar la pizza"))
+  }
 }

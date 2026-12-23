@@ -245,7 +245,7 @@ internal fun settingsEntries(
     SettingsEntry("contacts", "Apodos y contactos elegidos") { ContactMemorySettingsSection() },
     SettingsEntry("places", "Casa y trabajo, con su wifi") { PlacesSettingsSection() },
     SettingsEntry("notes", "Listas con casillas y notas sueltas") { NotesSettingsSection() },
-    SettingsEntry("reminders", "Avisos cuando pasa algo en el teléfono") { UserRemindersSettingsSection() },
+    SettingsEntry("reminders", "Avisos a una hora o cuando pasa algo en el teléfono") { UserRemindersSettingsSection() },
     SettingsEntry("context", state?.let { "Entender lo que compartís: ${if (it.context) "activado" else "desactivado"}" }) {
       ContextSettingsSection()
     },

@@ -22,21 +22,27 @@ import com.example.phone.ContextRule
 import com.example.phone.InstinctContextScheduler
 import com.example.phone.InstinctExecutionJournal
 import com.example.phone.RuleOrigin
+import com.example.phone.TimeReminder
+import com.example.phone.TimeReminders
 import com.example.phone.UserReminders
 import com.example.ui.components.SettingsDescription
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Ajustes → Recordatorios: the person's «recordame … cuando …», never Instinct's rules. */
+/** Ajustes → Recordatorios: the person's «recordame …», at a time and by state, never Instinct's rules. */
 @Composable
 internal fun UserRemindersSettingsSection() {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var revision by remember { mutableIntStateOf(0) }
   var rows by remember { mutableStateOf<List<Pair<ContextRule, String>>?>(null) }
+  var timed by remember { mutableStateOf<List<TimeReminder>>(emptyList()) }
+  var problem by remember { mutableStateOf<String?>(null) }
   var feedback by remember { mutableStateOf<String?>(null) }
   LaunchedEffect(revision) {
+    timed = withContext(Dispatchers.IO) { TimeReminders.all(context) }
+    problem = if (timed.isEmpty()) null else withContext(Dispatchers.IO) { TimeReminders.problem(context) }
     rows = withContext(Dispatchers.IO) {
       runCatching {
         val now = InstinctExecutionJournal.clock()
@@ -53,12 +59,23 @@ internal fun UserRemindersSettingsSection() {
     }
   }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("user_reminders")) {
-    SettingsDescription("Se crean desde el panel: «recordame sacar la ropa cuando desbloquee el teléfono». " +
+    SettingsDescription("Se crean desde el panel: «recordame a las 8 de la noche sacar la basura» o «recordame sacar la ropa cuando " +
+      "desbloquee el teléfono». " +
       "Funcionan aunque ${com.example.phone.AgentIdentity.current} esté apagado y no se le cuentan a ${com.example.phone.AgentIdentity.current}.")
+    timed.forEach { reminder ->
+      Text(TimeReminders.title(reminder), style = MaterialTheme.typography.bodyLarge)
+      problem?.let { SettingsDescription(it) }
+      TextButton(onClick = {
+        scope.launch {
+          feedback = if (withContext(Dispatchers.IO) { TimeReminders.delete(context, reminder.id) }) "Recordatorio eliminado." else TimeReminders.NOT_DELETED
+          revision++
+        }
+      }) { Text("Eliminar") }
+    }
     val list = rows
     when {
       list == null -> SettingsDescription("Cargando…")
-      list.isEmpty() -> SettingsDescription("No hay recordatorios guardados.")
+      list.isEmpty() -> if (timed.isEmpty()) SettingsDescription("No hay recordatorios guardados.")
       else -> list.forEach { (rule, state) ->
         Text(UserReminders.title(rule), style = MaterialTheme.typography.bodyLarge)
         SettingsDescription(state)

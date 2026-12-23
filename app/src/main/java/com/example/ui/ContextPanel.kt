@@ -215,6 +215,12 @@ internal class ContextPanel(
     return Request.ImageNeedsReference.takeIf { image != null && !local }
   }
 
+  /** An event shown a moment ago that has not begun: a bare «recordame …» is about it ([ReferenceResolver.mentions]). */
+  fun eventInView(): Boolean {
+    val now = System.currentTimeMillis()
+    return on && (job?.isActive == true || session.all().any { it.type == EntityType.EVENT && (it.begin ?: 0L) > now })
+  }
+
   /**
    * A reference in [text] resolved, or null to let the usual path decide. In memory only (no disk, no network); if
    * an image is still being read and the request refers to it, waits for that reading (at most 10 s).

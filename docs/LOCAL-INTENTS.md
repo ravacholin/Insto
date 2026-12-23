@@ -1060,7 +1060,8 @@ Ante la duda, Insto pregunta o consulta a la IA. Nunca ejecuta una lectura forza
   de la noche» = 23:45). Sin período, pregunta. «Despertame en 20 minutos» y «una alarma para dentro de 8 horas» se redondean
   al minuto siguiente, con un máximo de 24 horas.
 - **Avisos tras un tiempo:** «avisame / recordame / haceme acordar en 10 minutos (que saque la pizza)» es un `timer` con ese
-  nombre. «Recordame a las 18…», los avisos con fecha y los que exceden el máximo del temporizador siguen como antes.
+  nombre. Los que exceden el máximo del temporizador siguen como antes. «Recordame a las 18…» y los avisos con fecha son
+  recordatorios a una hora (1.94.0, al final de este documento).
 - **Otras formas:** «sacá el (modo) silencio» (`silent_off`), «poné el celu en vibrador» (`vibrate_on`), «cuánta batería me
   queda» y «cómo estoy de batería» (`battery`), «pasá de canción» y «cambiá de tema» (`media_next`).
 
@@ -1152,3 +1153,24 @@ El aviso de la víspera («Mañana es feriado (…) y tenés una alarma a las 7:
 El aviso inverso (1.61.0), **Ajustes → Sugerencias proactivas → Día laborable sin alarma**, apagado de fábrica y a la misma hora: «Mañana (martes 10 de noviembre) es día laborable y no tenés ninguna alarma puesta», con «Abrir Reloj» y «Ahora no» (`Holidays.missingAlarm`). Día laborable es de lunes a viernes y fuera de la lista (ni feriado, ni puente, ni día no laborable). Avisa si Android no conoce ninguna alarma o la próxima cae después de mañana; si la próxima es más tarde hoy no dice nada, porque no se sabe si hay otra mañana. Sin la lista del año de mañana tampoco avisa: mañana podría ser feriado. Nunca pone la alarma y avisa una sola vez por día.
 
 Los dos avisos siguen la alarma (1.62.0). Cuando cambia la próxima alarma (`AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED`, recibido por `ProactiveReceiver`), se vuelven a mirar con `Holidays.stillValid`, solo si están en pantalla: el de día laborable se retira si ahora hay una alarma para ese día; el de feriado se retira si ya no hay alarma ese día y, si la alarma cambió de hora, dice la nueva. Si la próxima alarma es antes de ese día no se toca nada: no se sabe qué hay después. Nunca se publica un aviso nuevo por este camino ni se vuelve a avisar ese día. «Abrir Reloj» (y tocar el aviso) abre las alarmas del Reloj y cierra el aviso. Contadores en el Centro de salud: avisos retirados y avisos corregidos.
+
+## Recordatorios a una hora (1.94.0)
+
+`TimeReminderParser` se consulta en el panel después de `UserReminderParser` (los que dependen de un estado) y antes de las
+cadenas. No suma entradas al catálogo ni llama a un modelo.
+
+- **Verbos:** «recordame», «acordame», «haceme acordar (de)» y «avisame … que/de …». «Avisame a las 8 cómo salió Boca» pide
+  información y sigue como antes.
+- **Cuándo:** las palabras del momento van junto al verbo o al final. Lo del medio es parte del texto. Las horas las lee
+  `ClockTime`, las fechas `CalendarSelectionParser` y las repeticiones `WeekdayRepetition`.
+- **Lo que falta se pregunta:** «recordame comprar pan» pregunta cuándo; con el día y sin la hora, pregunta la hora; «a las 8»
+  pregunta mañana o noche. La respuesta conserva el texto y el día. Con un evento a la vista, «recordame llevar los
+  documentos» sigue siendo sobre ese evento.
+- **Hora ya pasada:** sin día dicho, es mañana. Con «hoy», lo dice y no guarda nada.
+- **Siempre confirma** con texto, día y hora. El texto solo se muestra: nunca se ejecuta como una orden.
+- **Guardado y aviso:** `TimeReminderBook` guarda la fecha y la hora locales en `time-reminders.json` y arma una sola alarma,
+  para el próximo. Se rearma al reiniciar, actualizar, cambiar la hora, la zona o el permiso de alarmas y al abrir Insto. Sin
+  permiso de notificaciones no guarda. Sin alarmas exactas guarda y avisa que puede llegar con demora.
+- **El agente** ve cuántos hay, nunca el texto.
+
+Casos en `TimeReminderParserTest`, `TimeReminderBookTest` y `LocalCommandPipelineTest`.

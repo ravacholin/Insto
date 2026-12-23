@@ -1,0 +1,181 @@
+package com.example.phone
+
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import java.io.File
+import java.time.ZoneId
+import java.util.TimeZone
+import java.util.UUID
+import kotlinx.coroutines.launch
+
+/**
+ * The person's reminders at a time (1.94.0), the Android part of [TimeReminderBook]: one alarm for the next one, exact
+ * when Android allows it, and the notice they share with the reminders by state ([UserReminders.post]). Everything
+ * happens on the phone. The agent sees only how many there are ([UserReminders.count]).
+ */
+internal object TimeReminders {
+  const val ACTION_TICK = "com.example.phone.TIME_REMINDER_TICK"
+  const val ACTION_DONE = "com.example.phone.TIME_REMINDER_DONE"
+  const val ACTION_SNOOZE = "com.example.phone.TIME_REMINDER_SNOOZE"
+  const val NOT_DELETED = "No se pudo eliminar el recordatorio. Probá de nuevo."
+  private const val NOT_SAVED = "No se pudo guardar el recordatorio."
+  private const val EXTRA_ID = "reminder"
+  private const val EXTRA_DUE = "due"
+  private const val NOTIFICATION = 87_001
+  /** From here on the notice says the hour it was for. */
+  private const val LATE_MILLIS = 5 * 60_000L
+
+  /** The real time; tests replace it. */
+  internal var clock: () -> Long = System::currentTimeMillis
+
+  private fun book(app: Context) = TimeReminderBook(File(app.noBackupFilesDir, TimeReminderBook.FILE), Notices(app),
+    { at -> arm(app, at) }, clock, ZoneId::systemDefault)
+
+  /** Those still to be told, the next one first. Empty when they cannot be read. */
+  fun all(context: Context): List<TimeReminder> = runCatching { book(context.applicationContext).all() }
+    .onFailure(::storage).getOrDefault(emptyList()).sortedBy { it.instant(ZoneId.systemDefault()) }
+
+  /** For the day's briefing: those left for the day of [now]. */
+  fun today(context: Context, now: Long = clock()): List<String> {
+    val zone = ZoneId.systemDefault()
+    val day = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    return all(context).filter { it.instant(zone) >= now && it.local(zone).toLocalDate() == day }
+      .map { "${it.text} a las " + it.local(zone).let { local -> ClockTime.Exact(local.hour, local.minute).canonical() } }
+  }
+
+  /** «Sacar la basura · mañana, mié 23/12, a las 20:00». */
+  fun title(reminder: TimeReminder, now: Long = clock()): String {
+    val zone = TimeZone.getDefault()
+    val local = reminder.local(zone.toZoneId())
+    val time = "a las " + ClockTime.Exact(local.hour, local.minute).canonical()
+    return "${reminder.text} · " + if (reminder.repeats) "${TimeReminderText.repetition(reminder.days)} $time"
+      else "${TimeReminderText.day(local.toLocalDate(), now, zone)} $time"
+  }
+
+  /** What keeps every reminder from being shown, and how to fix it. */
+  fun blocker(app: Context): String? {
+    if (!UserReminders.canNotify(app)) return UserReminders.NO_NOTIFICATIONS
+    val channel = app.getSystemService(NotificationManager::class.java)?.getNotificationChannel(UserReminders.CHANNEL)
+    return if (channel?.importance == NotificationManager.IMPORTANCE_NONE) "Las notificaciones «Insto · recordatorios» están apagadas. " +
+      "Activalas en Ajustes de Android → Apps → Insto → Notificaciones." else null
+  }
+
+  /** Without exact alarms it still works, late. */
+  fun warning(app: Context): String? =
+    if (app.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true) null
+    else "Puede llegar con demora: falta el permiso de alarmas exactas. Activalo en Ajustes de Android → Apps → Insto → Alarmas y recordatorios."
+
+  fun problem(app: Context): String? = blocker(app) ?: warning(app)
+
+  /** Saves [draft] once the person confirmed it. Null when saved; else why not. */
+  fun save(context: Context, draft: TimeReminderDraft): String? {
+    val app = context.applicationContext
+    blocker(app)?.let { return it }
+    val reminder = TimeReminder(UUID.randomUUID().toString(), draft.text, draft.date, draft.time, draft.days)
+    if (!reminder.repeats && reminder.instant(ZoneId.systemDefault()) <= clock()) return "Esa hora ya pasó. No guardé el recordatorio."
+    val saved = runCatching { book(app).add(reminder) }.onFailure(::storage).getOrElse { return NOT_SAVED }
+    if (!saved) return "$NOT_SAVED El máximo es ${TimeReminderBook.MAX} recordatorios con hora."
+    counted(app)
+    return null
+  }
+
+  fun delete(context: Context, id: String): Boolean {
+    val app = context.applicationContext
+    return runCatching { book(app).remove(id) }.onFailure(::storage).getOrDefault(false).also { if (it) counted(app) }
+  }
+
+  /** From a backup. False when they do not fit; throws when they could not be written. */
+  fun put(context: Context, items: List<TimeReminder>, replace: Boolean): Boolean {
+    val app = context.applicationContext
+    return book(app).put(items, replace).also { if (it) counted(app) }
+  }
+
+  /** Tells what is due and arms the next one. Off the main thread. */
+  fun refresh(context: Context) {
+    val app = context.applicationContext
+    val told = runCatching { book(app).refresh() }.onFailure(::storage).getOrDefault(0)
+    if (told > 0) counted(app)
+  }
+
+  fun refreshSoon(context: Context) {
+    val app = context.applicationContext
+    com.example.BackgroundScope.scope.launch { refresh(app) }
+  }
+
+  /** [UserReminderReceiver]'s broadcasts about these reminders. Off the main thread. */
+  fun receive(app: Context, intent: Intent) {
+    val id = intent.getStringExtra(EXTRA_ID)
+    val due = intent.getLongExtra(EXTRA_DUE, 0L)
+    when (intent.action) {
+      ACTION_DONE -> if (id != null) {
+        cancel(app, id)
+        runCatching { book(app).told(id, due) }.onFailure(::storage)
+      }
+      ACTION_SNOOZE -> {
+        val text = intent.getStringExtra(UserReminders.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+        // Saved first: if it cannot be, the notice stays.
+        if (id != null && text != null) runCatching { book(app).snooze(id, text, due, UserReminders.SNOOZE_MINUTES) }
+          .onFailure(::storage).onSuccess { cancel(app, id); counted(app) }
+      }
+      else -> {
+        runCatching { Punctuality.observe(app, intent, Punctuality.Kind.REMINDER) }
+        refresh(app)
+      }
+    }
+  }
+
+  private fun tag(id: String) = "time-reminder:$id"
+
+  private fun cancel(app: Context, id: String) {
+    app.getSystemService(NotificationManager::class.java)?.cancel(tag(id), NOTIFICATION)
+  }
+
+  private fun arm(app: Context, at: Long?) {
+    val manager = app.getSystemService(AlarmManager::class.java) ?: return
+    val intent = Intent(app, UserReminderReceiver::class.java).setAction(ACTION_TICK)
+    if (at == null) {
+      PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)?.let(manager::cancel)
+      return
+    }
+    fun pending(exact: Boolean) = PendingIntent.getBroadcast(app, 0, Punctuality.tag(intent, at, exact),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val exact = manager.canScheduleExactAlarms() &&
+      runCatching { manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(true)) }.isSuccess
+    if (!exact) runCatching { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(false)) }
+      .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+  }
+
+  private class Notices(private val app: Context) : TimeReminderBook.Notices {
+    override fun showing(reminder: TimeReminder, due: Long): Boolean = runCatching {
+      app.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
+        .any { it.tag == tag(reminder.id) && it.notification.extras.getLong(EXTRA_DUE) == due }
+    }.getOrDefault(false)
+
+    override fun show(reminder: TimeReminder, due: Long): Boolean {
+      if (blocker(app) != null) return false
+      fun action(action: String, slot: String) = PendingIntent.getBroadcast(app, 0,
+        Intent(app, UserReminderReceiver::class.java).setAction(action).setData(Uri.fromParts("insto-reminder", "${reminder.id}/$due", slot))
+          .putExtra(EXTRA_ID, reminder.id).putExtra(EXTRA_DUE, due).putExtra(UserReminders.EXTRA_TEXT, reminder.text),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+      val now = clock()
+      val title = if (now - due < LATE_MILLIS) "Recordatorio" else reminder.local(ZoneId.systemDefault()).let {
+        "Era para ${TimeReminderText.day(it.toLocalDate(), now, TimeZone.getDefault())} a las ${ClockTime.Exact(it.hour, it.minute).canonical()}"
+      }
+      return UserReminders.post(app, tag(reminder.id), NOTIFICATION, reminder.text, title, action(ACTION_DONE, "done"), action(ACTION_SNOOZE, "snooze")) {
+        setWhen(due); setShowWhen(true)
+        addExtras(android.os.Bundle().apply { putLong(EXTRA_DUE, due) })
+        // Swiped away is seen, as «Hecho».
+        setDeleteIntent(action(ACTION_DONE, "dismissed"))
+      } == null
+    }
+  }
+
+  /** The agent's catalog says how many reminders there are, never their text. */
+  private fun counted(app: Context) { runCatching { InstinctCatalogPublisher.changed(app) } }
+
+  private fun storage(error: Throwable) = SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+}
