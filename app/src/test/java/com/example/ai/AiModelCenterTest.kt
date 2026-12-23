@@ -241,4 +241,11 @@ class AiModelCenterTest {
     assertEquals("No disponible: Gemini está en pausa", AiCenterText.availability(plan, AiCenterText.Readiness(true, false, false)))
     assertEquals("Todavía sin uso desde que se abrió Insto.", AiCenterText.diagnostics(null))
   }
+
+  /** «Interpretación: IA primero / Clásica»: IA primero unless chosen otherwise, also for what an older version stored. */
+  @Test fun theInterpretationPathIsModelFirstUnlessClassicWasChosen() {
+    assertTrue(AiModelConfig().modelFirst && AiModelConfig.decode(null).modelFirst)
+    assertTrue(AiModelConfig.decode("""{"v":1,"profile":"fast","functions":{}}""").modelFirst)
+    assertFalse(AiModelConfig.decode(AiModelConfig(modelFirst = false).encode()).modelFirst)
+  }
 }

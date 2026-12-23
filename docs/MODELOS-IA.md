@@ -100,6 +100,14 @@ en `AiModelCatalog.RETIRED`, que dice qué modelo lo reemplaza y con qué nombre
 - **Personalizado:** modelo principal, respaldo (activado o no) y razonamiento de cada función. Solo se ofrecen los
   modelos compatibles con esa función y los niveles que acepta el modelo elegido.
 
+## Interpretación: IA primero / Clásica
+
+Desde la 1.99.0 este ajuste elige cómo se lee un pedido que el teléfono no entiende completo. **IA primero** (por
+defecto) hace una sola llamada, con el modelo de «Extracción de parámetros» o el de «Pedidos complejos», y usa el otro
+proveedor solo si esa falla. **Clásica** conserva las etapas anteriores (clasificación, verificación, extracción y
+respaldo). Es temporal y se conserva al cambiar de perfil; «Restaurar» vuelve a IA primero. Ver
+[INTERPRETACION-HIBRIDA.md](INTERPRETACION-HIBRIDA.md).
+
 ## Garantías
 
 - **Solo local se cumple en el envío**, no en la pantalla. Todo pedido HTTP a un proveedor de IA pasa por
