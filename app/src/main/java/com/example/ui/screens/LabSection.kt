@@ -160,6 +160,8 @@ internal fun LabSection(onMessage: (String) -> Unit) {
     }
   }
 
+  LabCorpusSection(onMessage)
+
   // Recent history: a row as a case.
   TechnicalDetail("Guardar desde el historial") {
     var rows by remember { mutableStateOf<List<PanelHistory.Entry>>(emptyList()) }

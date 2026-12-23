@@ -79,11 +79,12 @@ class LabStore private constructor(private val path: File) {
  */
 object LabRealProviders {
   /** The names the authorization dialog shows, in the order they may answer. */
-  const val NAMES = "Gemini (Decisions y extracción) y Groq (verificación y respaldo)"
+  const val NAMES = "Gemini (interpretación) y Groq (respaldo y verificación)"
 
   fun available(context: Context): Boolean = runCatching { GeminiSettings(context).isEnabled() }.getOrDefault(false)
 
-  fun build(context: Context): LabSimulator.Providers {
+  /** [modelFirst]: the path of «IA primero» instead of the classic one. */
+  fun build(context: Context, modelFirst: Boolean = com.example.ai.AiModelCenter.config().modelFirst): LabSimulator.Providers {
     val app = context.applicationContext
     val geminiKey = { runCatching { GeminiSettings(app).readKey() }.getOrNull() }
     val groq = GroqIntentVerifier({ runCatching { GroqKeyStore(app).readValue() }.getOrNull() })
@@ -91,6 +92,7 @@ object LabRealProviders {
     // pre-center mode alone. Its circuits and model memory are the simulation's while the Lab runs (Simulation).
     val decisions = GeminiSettings(app).decisionsClient()
     return LabSimulator.Providers(NAMES, online = true, classifier = DecisionClassifier { decisions.classify(it) },
-      extractor = StructuredCommandClient(geminiKey), verifier = groq, fallback = groq)
+      extractor = StructuredCommandClient(geminiKey), verifier = groq, fallback = groq,
+      readers = if (modelFirst) listOf(StructuredCommandClient(geminiKey), groq).filter { it.ready() } else emptyList())
   }
 }

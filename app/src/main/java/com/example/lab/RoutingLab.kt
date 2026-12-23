@@ -215,7 +215,7 @@ class RoutingLab(
       correction = { request -> taught.correction(request)?.also { watch.learned = Origin.LEARNED_CORRECTION.label } },
     )
     return watched.coordinator(HybridPhoneRouter(readings.decisionsEnabled, classifier), providers.extractor,
-      providers.verifier, providers.fallback, online = { providers.online })
+      providers.verifier, providers.fallback, providers.readers, online = { providers.online })
   }
 
   private fun interpreted(text: String, chosen: ChosenDestination, local: PhoneRoute, result: InterpretationResult,
