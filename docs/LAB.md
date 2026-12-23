@@ -53,6 +53,9 @@ resultados correctos (`act` con sus comandos, `ask`, `reject` o `external`; vale
 mínimo por cada camino y pide confirmación. Después corre «IA primero» y «Clásica», una frase por vez. No ejecuta ni guarda
 nada y se cancela en cualquier momento. Muestra aciertos, fallas, fallas técnicas aparte y p50/p95 de cada camino.
 
+- Una llamada sin respuesta es una falla técnica, no un error de lectura; el informe lista «proveedor: motivo × veces» (1.99.1).
+- Deja 4 s entre frases que consultan a un modelo y, si el proveedor limita, espera 30 s y repite hasta dos veces. Corre como
+  simulación: no afecta los circuitos ni el Centro de salud.
 - Se comparan los comandos por valor: mayúsculas, acentos y un conector inicial («que llego tarde») no cuentan.
 - `LabPanelGrammars` agrega lo que el panel lee antes de interpretar (notas y recordatorios), con los mismos analizadores.
 - Los tiempos incluyen las frases que resuelve el teléfono: comparan caminos, no proveedores.

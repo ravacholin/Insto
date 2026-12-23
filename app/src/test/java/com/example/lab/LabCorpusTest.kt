@@ -119,4 +119,32 @@ class LabCorpusTest {
     val asked = LabCorpus.needingModel(cases.filter { it.id in answers }) { LabCorpus.probe(true, it) }
     assertTrue("$asked", asked in 15..21)
   }
+
+  /** 1.99.1: a refused call was counted as a wrong reading, and the free quota as a failure of the path. */
+  @Test fun aCallWithoutAnswerIsNotAWrongReadingAndALimitIsWaitedFor() = runBlocking {
+    fun failing(code: com.example.phone.HealthCode, until: Int) = providers {
+      if (calls <= until) throw com.example.phone.DecisionException("falla", com.example.phone.GeminiFailureKind.UNAVAILABLE, code)
+      answers.getValue("pedido-04")
+    }
+    val case = cases.single { it.id == "pedido-04" }
+    calls = 0
+    val refused = LabCorpus.run(case, failing(com.example.phone.HealthCode.HTTP_REQUEST_REJECTED, 99))
+    assertTrue("$refused", refused.technical && !refused.right)
+    val report = LabCorpus.Report("x", listOf(refused))
+    assertEquals(0, report.wrong.size)
+    assertEquals("Gemini: HTTP_REQUEST_REJECTED ×1", report.failures())
+    calls = 0
+    val waits = ArrayList<Long>()
+    assertTrue(LabCorpus.paced(case, failing(com.example.phone.HealthCode.RATE_LIMIT, 1)) { waits += it }.right)
+    assertEquals(2, calls)
+    assertTrue("$waits", waits.first() >= 30_000)
+  }
+
+  @Test fun theUsualWayToTravelIsNotAMistake() {
+    val case = cases.single { it.id == "local-21" }
+    val navigate = com.example.phone.PhoneCommand.Navigate("Retiro", com.example.phone.TravelMode.WALKING)
+    fun matches(id: String) = LabCorpus.matches(cases.single { it.id == id }.expected.single(), LabOutcome(LabDecision.LOCAL, listOf(navigate)))
+    assertTrue(matches(case.id))
+    assertTrue("said by bike", !matches("local-23"))
+  }
 }

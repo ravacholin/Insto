@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import com.example.lab.LabCorpus
 import com.example.lab.LabRealProviders
 import com.example.phone.PhoneCommandCodec
+import com.example.phone.Simulation
 import com.example.ui.components.SettingsDescription
 import com.example.ui.theme.CarbonDialog
 import com.example.ui.theme.OutlinedButton
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,6 +68,7 @@ internal fun LabCorpusSection(onMessage: (String) -> Unit) {
 
   reports.forEach { report ->
     Text(report.summary(), style = MaterialTheme.typography.bodyMedium)
+    report.failures()?.let { SettingsDescription("Llamadas sin respuesta: $it") }
     report.wrong.take(MAX_SHOWN).forEach { run ->
       SettingsDescription("✗ «${run.case.turns.last()}» → ${run.got.decision.label}" +
         run.got.commands.takeIf { it.isNotEmpty() }?.joinToString(prefix = ": ", separator = " · ") { PhoneCommandCodec.summary(it) }.orEmpty())
@@ -78,7 +81,7 @@ internal fun LabCorpusSection(onMessage: (String) -> Unit) {
       title = { Text("¿Evaluar ${estimate.cases.size} frases con IA real?") },
       text = { Text("Va a hacer al menos ${estimate.modelFirst + estimate.classic} llamadas a ${LabRealProviders.NAMES}: ${estimate.modelFirst} por «IA primero» " +
         "(hasta ${estimate.modelFirst * 2} si hay fallas) y ${estimate.classic} o más por «Clásica», que puede encadenar varias por frase. Consume cuota de tus claves. " +
-        "No se ejecuta nada y podés cancelar cuando quieras.") },
+        "Va despacio para respetar los límites gratuitos: puede tardar varios minutos. No se ejecuta nada y podés cancelar cuando quieras.") },
       confirmButton = { TextButton(onClick = {
         asking = null
         reports = emptyList()
@@ -91,7 +94,12 @@ internal fun LabCorpusSection(onMessage: (String) -> Unit) {
             for ((index, case) in estimate.cases.withIndex()) {
               currentCoroutineContext().ensureActive()
               progress = "$label: ${index + 1} de ${estimate.cases.size}"
-              runs += withContext(Dispatchers.Default) { LabCorpus.run(case, providers) }
+              val said = progress
+              // As a simulation: its failures and quotas are never the panel's.
+              runs += withContext(Dispatchers.Default) { Simulation.run { LabCorpus.paced(case, providers) { millis ->
+                if (millis > 10_000) progress = "$said · esperando el límite del proveedor"
+                delay(millis)
+              } } }
             }
             reports = reports + LabCorpus.Report(label, runs)
           }

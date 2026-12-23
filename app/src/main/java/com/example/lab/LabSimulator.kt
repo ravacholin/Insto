@@ -76,6 +76,8 @@ class LabSimulator(
     val error: String? = null,
     /** What stays pending when a datum is missing. */
     val draft: com.example.phone.DraftPlan? = null,
+    /** Why no reading was possible, by its health code. */
+    val failure: String? = null,
   )
 
   /** [draft]: the active draft [text] answers. */
@@ -109,7 +111,7 @@ class LabSimulator(
     }
     return Simulation(outcome, stages + "resultado: " + result::class.simpleName.orEmpty(), elapsed(began),
       outcome.commands.map(OutcomeSettling::policy), plan, messageOf(result),
-      draft = (result as? InterpretationResult.Incomplete)?.draft)
+      draft = (result as? InterpretationResult.Incomplete)?.draft, failure = (result as? InterpretationResult.Failure)?.healthCode()?.name)
   }
 
   private fun elapsed(began: Long) = (System.nanoTime() - began) / 1_000_000L

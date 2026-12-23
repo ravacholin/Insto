@@ -153,7 +153,7 @@ class StructuredCommandClient(
       .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", input)))))
       .put("generationConfig", JSONObject().put("maxOutputTokens", com.example.ai.AiReasoning.outputTokens(thinkingLevel, RequestContract.OUTPUT_TOKENS))
         .put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
-        .put("responseMimeType", "application/json").put("responseJsonSchema", RequestContract.schema))
+        .put("responseMimeType", "application/json"))
 
     /** Legacy decoder retained for existing callers and recorded fixtures. */
     fun parseResponse(body: String): List<PhoneCommand> = when (val result = parseInterpretation(body)) {

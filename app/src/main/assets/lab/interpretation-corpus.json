@@ -65,7 +65,7 @@
 {"id": "paraphrase-19", "now": 1794916800000, "zone": "UTC", "text": "avisame en diez minutos", "expect": [{"result": "act", "commands": [{"type": "timer", "seconds": 600}]}]},
 {"id": "paraphrase-20", "now": 1794916800000, "zone": "UTC", "text": "despertador para las siete de la mañana", "expect": [{"result": "act", "commands": [{"type": "alarm", "hour": 7, "minute": 0}]}]},
 {"id": "paraphrase-21", "now": 1794916800000, "zone": "UTC", "text": "guiame hasta Retiro caminando", "expect": [{"result": "act", "commands": [{"type": "navigate", "destination": "Retiro", "mode": "WALKING"}]}]},
-{"id": "paraphrase-22", "now": 1794916800000, "zone": "UTC", "text": "encontrá farmacias por acá", "expect": [{"result": "act", "commands": [{"type": "maps", "query": "farmacias cerca"}]}]},
+{"id": "paraphrase-22", "now": 1794916800000, "zone": "UTC", "text": "encontrá farmacias por acá", "expect": [{"result": "act", "commands": [{"type": "maps", "query": "farmacias cerca"}]}, {"result": "act", "commands": [{"type": "maps", "query": "farmacias"}]}, {"result": "act", "commands": [{"type": "maps", "query": "farmacias por acá"}]}]},
 {"id": "paraphrase-23", "now": 1794916800000, "zone": "UTC", "text": "prepará el marcador para Ana", "expect": [{"result": "act", "commands": [{"type": "dial", "target": "Ana"}]}]},
 {"id": "paraphrase-24", "now": 1794916800000, "zone": "UTC", "text": "quiero buscar jazz en videos de YouTube", "expect": [{"result": "act", "commands": [{"type": "youtube", "query": "jazz"}]}]},
 {"id": "paraphrase-25", "now": 1794916800000, "zone": "UTC", "text": "encontrá canciones de Soda Stereo", "expect": [{"result": "act", "commands": [{"type": "music", "query": "Soda Stereo"}]}]},

@@ -15,7 +15,7 @@ valida, confirma y ejecuta.
 | 2 | `PanelLocalExtras` | Notas, listas, recordatorios y cadenas, solo si la lectura es completa. Un `Unclear`, un `Ask` o un `Refused` deja seguir el pedido |
 | 3 | `GeminiCoordinator.modelFirstNow` | **El único punto que elige el camino**: ajuste encendido, conexión, permiso para usar IA y una clave |
 | 4 | `ModelFirstStage` | Prohibiciones reales, lectura completa, reglas y frases enseñadas, pedido externo inequívoco: terminan en el teléfono |
-| 5 | `RequestContract` | La llamada: qué se manda, el esquema y cómo se decodifica, igual para Gemini y Groq |
+| 5 | `RequestContract` | La llamada: qué se manda, la forma de la respuesta y cómo se decodifica, igual para Gemini y Groq |
 | 6 | `ModelProposalCheck` | Qué queda en pie de la propuesta |
 | 7 | `ModelActionPolicy` | Qué se ejecuta directo y qué pide confirmación |
 
@@ -37,6 +37,9 @@ pendiente, lo enseñado y el destino elegido a mano. «No me dejes olvidar de…
   lista de apps: devuelve los nombres como se dijeron y el teléfono los resuelve.
 - **Devuelve** `plan` (1 a 10 acciones), `draft` (falta un dato, con una pregunta), `general_query`, `delegated_task`,
   `ambiguous` o `unsupported` con el motivo, y siempre `unrepresented`: lo que no pudo representar.
+- **Sin esquema en la API (1.99.1):** en la 1.99.0 Gemini respondió HTTP 400 a las llamadas con el esquema propio, de decenas
+  de campos opcionales. La causa más probable es ese esquema; no se confirmó contra la API. Ahora se pide JSON, la forma va en
+  las instrucciones y `RequestContract.parse` y `CommandDraft` validan la respuesta.
 - **Catálogo:** `CapabilityCatalog.contractSpecs`, con los comandos, almacenes y ejecutores que ya existían. Clásica
   sigue con `CapabilityCatalog.specs`. Lo que puede ordenar el Dot (`InstinctProposals.allowed`) no cambió.
 - **Quién contesta:** el primer modelo de Gemini del plan de Modelos de IA (extracción, o pedidos complejos si hay
@@ -103,7 +106,8 @@ cantidad.
 
 `ModelFirstTest` (llamadas, validación, confirmaciones, respaldo, cancelación) y `LabCorpusTest` (las 157 frases del corpus
 versionado) usan respuestas simuladas: prueban lo que hace el código, **no** cuánto acierta un modelo. Eso se mide en
-**Laboratorio › Evaluar el corpus con IA real**. Al publicar la 1.99.0 esa evaluación estaba pendiente.
+**Laboratorio › Evaluar el corpus con IA real**. La primera corrida, con la 1.99.0, no midió la lectura del modelo
+porque las llamadas fallaban; hay que repetirla con la 1.99.1.
 
 # Interpretación híbrida AI-first (Clásica)
 
