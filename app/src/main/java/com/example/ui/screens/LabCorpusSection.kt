@@ -69,9 +69,11 @@ internal fun LabCorpusSection(onMessage: (String) -> Unit) {
   reports.forEach { report ->
     Text(report.summary(), style = MaterialTheme.typography.bodyMedium)
     report.failures()?.let { SettingsDescription("Llamadas sin respuesta: $it") }
+    report.unread.takeIf { it.isNotEmpty() }?.let { SettingsDescription("Las leyó el teléfono porque ningún modelo dio una lectura válida: " + it.joinToString { said -> "«$said»" }) }
     report.wrong.take(MAX_SHOWN).forEach { run ->
       SettingsDescription("✗ «${run.case.turns.last()}» → ${run.got.decision.label}" +
-        run.got.commands.takeIf { it.isNotEmpty() }?.joinToString(prefix = ": ", separator = " · ") { PhoneCommandCodec.summary(it) }.orEmpty())
+        run.got.commands.takeIf { it.isNotEmpty() }?.joinToString(prefix = ": ", separator = " · ") { PhoneCommandCodec.summary(it) }.orEmpty() +
+        run.message?.let { " («$it»)" }.orEmpty())
     }
     if (report.wrong.size > MAX_SHOWN) SettingsDescription("Y ${report.wrong.size - MAX_SHOWN} más.")
   }

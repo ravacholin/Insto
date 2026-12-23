@@ -40,7 +40,9 @@ internal object LabCorpus {
   private fun JSONArray.objects() = List(length(), ::getJSONObject)
 
   /** [failures]: why a provider did not answer («Gemini: RATE_LIMIT»). [technical]: no model read it and it is not right. */
-  data class Run(val case: Case, val right: Boolean, val technical: Boolean, val millis: Long, val got: LabOutcome, val failures: List<String> = emptyList())
+  data class Run(val case: Case, val right: Boolean, val technical: Boolean, val millis: Long, val got: LabOutcome, val failures: List<String> = emptyList(),
+    /** What Insto would have said, and whether some call was made and none gave a valid reading. */
+    val message: String? = null, val unread: Boolean = false)
 
   /** What the readers of one phrase did. */
   private class Watch { val failures = java.util.Collections.synchronizedList(ArrayList<String>()); @Volatile var answered = false }
@@ -91,6 +93,7 @@ internal object LabCorpus {
     var draft = case.draft.takeIf { it.isNotEmpty() }?.let { steps -> DraftPlan(steps.mapIndexed { i, step -> CommandDraft("s${i + 1}", step) }) }
     var got = LabOutcome(LabDecision.REJECTED)
     var millis = 0L
+    var message: String? = null
     for (turn in case.turns) {
       // An answer is read on the phone first, as the panel does ([DraftPlan.reply]).
       val reply = draft?.reply(turn, case.clock())
@@ -102,12 +105,13 @@ internal object LabCorpus {
       val simulation = simulator.simulate(turn, draft)
       got = simulation.outcome
       millis += simulation.latencyMillis
+      message = simulation.message
       simulation.failure?.let { if (it !in watch.failures.map { said -> said.substringAfter(": ") }) watch.failures += it }
       draft = simulation.draft ?: draft
     }
     val right = case.expected.any { matches(it, got) }
     val unread = watch.failures.isNotEmpty() && !watch.answered && providers.readers.isNotEmpty()
-    return Run(case, right, got.decision == LabDecision.FAILURE || unread && !right, millis, got, watch.failures.toList())
+    return Run(case, right, got.decision == LabDecision.FAILURE || unread && !right, millis, got, watch.failures.toList(), message, unread)
   }
 
   fun matches(expected: Expected, got: LabOutcome): Boolean = kindOf(got) == expected.kind &&
@@ -144,6 +148,8 @@ internal object LabCorpus {
     val wrong get() = runs.filter { !it.right && !it.technical }
     fun percentile(p: Int): Long? = runs.map { it.millis }.sorted().takeIf { it.isNotEmpty() }?.let { it[((it.size - 1) * p + 99) / 100] }
     fun summary(): String = "$label: $right de ${runs.size} bien · ${wrong.size} mal · $technical con falla técnica · p50 ${percentile(50)} ms · p95 ${percentile(95)} ms"
+    /** The phrases no model read, whoever ended up answering them. */
+    val unread get() = runs.filter { it.unread }.map { it.case.turns.last() }
     /** «Gemini: RATE_LIMIT ×3», most frequent first; null when every call was answered. */
     fun failures(): String? = runs.flatMap { it.failures }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
       .joinToString(" · ") { "${it.key} ×${it.value}" }.ifEmpty { null }
