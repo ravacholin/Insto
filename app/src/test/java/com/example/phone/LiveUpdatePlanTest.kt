@@ -139,28 +139,21 @@ class LiveUpdatePlanTest {
     assertTrue(LiveUpdatePlan.fix(Status.CHANNEL_BLOCKED)!!.endsWith("en Ajustes › Notificaciones en curso."))
   }
 
-  @Test fun aTimerWithItsWholeDurationGetsABar() {
-    val item = timer("pasta", 3 * min).copy(totalMs = 10 * min)
-    val shown = LiveUpdatePlan.plan(listOf(item), now, on, zone)!!
-    assertEquals(LiveUpdatePlan.Progress(10 * min, 7 * min), shown.progress)
-    // The chronometer stays as it was.
-    assertEquals(now + 3 * min, shown.countdownTo)
-    assertEquals(now + LiveUpdatePlan.PROGRESS_REFRESH_MS, LiveUpdatePlan.nextProgressRefresh(shown, now))
-    // «+1 min» lengthens the whole and what is left alike: what has run does not go back.
-    val longer = LiveUpdatePlan.plan(listOf(item.copy(until = item.until + min, totalMs = 11 * min)), now, on, zone)!!
-    assertEquals(7 * min, longer.progress!!.elapsedMs)
+  @Test fun theBigTimeIsTheChronometerOrTheFrozenTimeAndItsLineNeverRepeatsIt() {
+    val run = plan(timer("pasta", 5 * min), mode(20 * min))!!
+    assertTrue(run.bigTime)
+    assertNull(run.frozen)
+    assertEquals("Termina a las 15:05 · +1 en curso", run.note)
+    val still = plan(paused("pasta", 4 * min + 12_000), mode(20 * min))!!
+    assertEquals("04:12", still.frozen)
+    assertEquals("Pausado · +1 en curso", still.note)
+    assertEquals("En marcha", plan(running)!!.note)
+    val watch = plan(stopped)!!
+    assertEquals("12:03", watch.frozen)
+    assertEquals("Pausado", watch.note)
+    assertTrue(!plan(scene(30 * min))!!.bigTime)
   }
 
-  @Test fun aBarStaysStillWhilePausedAndIsAbsentWithoutATotal() {
-    val frozen = LiveUpdatePlan.plan(listOf(paused("pasta", 4 * min).copy(totalMs = 10 * min)), now, on, zone)!!
-    assertEquals(LiveUpdatePlan.Progress(10 * min, 6 * min), frozen.progress)
-    assertNull(LiveUpdatePlan.nextProgressRefresh(frozen, now))
-    assertNull(LiveUpdatePlan.plan(listOf(timer("pasta", 3 * min)), now, on, zone)!!.progress)
-    // Less than a minute left: the alarm's own event posts next.
-    val last = LiveUpdatePlan.plan(listOf(timer("pasta", 30_000L).copy(totalMs = 10 * min)), now, on, zone)!!
-    assertNull(LiveUpdatePlan.nextProgressRefresh(last, now))
-    assertNull(LiveUpdatePlan.plan(listOf(scene(30 * min)), now, on, zone)!!.progress)
-  }
   @Test fun aStartedStopwatchSaysWhyItWillNotShow() {
     assertNull(LiveUpdatePlan.stopwatchHidden(Status.OK, on))
     for (status in listOf(Status.OFF, Status.APP_BLOCKED, Status.CHANNEL_BLOCKED))

@@ -9,11 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.os.HandlerCompat
+import com.example.R
 import com.example.clock.LocalClockController
 import com.example.ui.NowStrip
 import com.example.ui.NowStripSources
@@ -51,30 +54,13 @@ object LiveUpdatePlan {
     val actions: List<Action>,
     val more: Int,
     val timeoutAt: Long?,
-    /** 1.55.0: a timer's bar on Android 16 (Notification.ProgressStyle); null for anything else or an unknown total. */
-    val progress: Progress? = null,
-  )
-
-  /** 1.55.0: how much of a timer has run, [elapsedMs] of [totalMs] («+1 min» lengthens both, so it never goes back). */
-  data class Progress(val totalMs: Long, val elapsedMs: Long)
-
-  /** While a running timer's bar is shown, it is posted again once a minute; never polled faster. */
-  const val PROGRESS_REFRESH_MS = 60_000L
-
-  /**
-   * 1.55.0: how much of a timer has run at [now]; frozen when paused. Null without a known total or past its end (the
-   * alarm's own event takes over).
-   */
-  fun progress(item: NowStrip.Item, now: Long): Progress? {
-    val total = item.totalMs?.takeIf { it > 0L && item.kind == NowStrip.Kind.TIMER } ?: return null
-    val remaining = item.paused ?: (item.until - now).takeIf { it > 0L } ?: return null
-    return Progress(total, (total - remaining).coerceIn(0L, total))
-  }
-
-  /** When to post again only for the bar: a minute from now while a running timer shows one; null otherwise. */
-  fun nextProgressRefresh(shown: Shown?, now: Long): Long? {
-    if (shown?.progress == null || shown.item.kind != NowStrip.Kind.TIMER || shown.item.paused != null) return null
-    return (now + PROGRESS_REFRESH_MS).takeIf { it < shown.item.until }
+    /** 1.96.0: a timer's or the stopwatch's paused time, drawn big in place of the chronometer; null while it runs. */
+    val frozen: String? = null,
+    /** 1.96.0: the line under the big time, which does not repeat it («Pausado», not «Pausado · 4:12 restantes»). */
+    val note: String? = null,
+  ) {
+    /** 1.96.0: the time is what matters and is drawn big ([LiveUpdatePublisher]); a scene keeps Android's layout. */
+    val bigTime: Boolean get() = item.kind == NowStrip.Kind.TIMER || item.kind == NowStrip.Kind.STOPWATCH
   }
 
   /**
@@ -115,13 +101,14 @@ object LiveUpdatePlan {
         body = line(if (paused) "Pausado · $frozen restantes" else "Termina a las ${clock(item.until, zone)}", summary),
         countdownTo = item.until.takeUnless { paused }, countupFrom = null,
         actions = if (paused) listOf(Action.RESUME, Action.CANCEL) else listOf(Action.PAUSE, Action.ADD_MINUTE, Action.CANCEL),
-        more = more, timeoutAt = item.until.takeUnless { paused }, progress = progress(item, now))
+        more = more, timeoutAt = item.until.takeUnless { paused }, frozen = frozen?.let(::padded),
+        note = line(if (paused) "Pausado" else "Termina a las ${clock(item.until, zone)}", summary))
       NowStrip.Kind.STOPWATCH -> Shown(item, "Cronómetro",
         // 1.59.1: always a line of text, also while it runs.
         body = line(frozen?.let { "Pausado · $it" } ?: "En marcha", summary),
         countdownTo = null, countupFrom = item.since.takeUnless { paused },
         actions = if (paused) listOf(Action.RESUME, Action.RESET) else listOf(Action.PAUSE),
-        more = more, timeoutAt = null)
+        more = more, timeoutAt = null, frozen = frozen?.let(::padded), note = line(if (paused) "Pausado" else "En marcha", summary))
       else -> Shown(item, item.label,
         body = line(item.blind ?: item.condition?.let { "Hasta que $it o hasta las ${clock(item.until, zone)}" }
           ?: "Hasta las ${clock(item.until, zone)}", summary),
@@ -178,6 +165,9 @@ object LiveUpdatePlan {
     return "No lo vas a ver en las notificaciones: $why"
   }
 
+  /** «05:37», as the system's chronometer writes it: pausing must not move the digits. */
+  private fun padded(time: String) = time.padStart(5, '0')
+
   private fun line(vararg parts: String?): String? = parts.filterNotNull().joinToString(" · ").ifEmpty { null }
 
   private fun clock(at: Long, zone: TimeZone) = Calendar.getInstance(zone).apply { timeInMillis = at }
@@ -220,18 +210,6 @@ object LiveUpdates {
     runCatching {
       handler.removeCallbacksAndMessages(token)
       HandlerCompat.postDelayed(handler, { publishNow(app) }, token, DELAY_MS)
-    }
-  }
-
-  /**
-   * 1.55.0: post again at [at] only to move a timer's bar, on the same handler and token as [refresh], so any event
-   * before then replaces it. Best effort: if the process goes, the next event posts the bar where it is.
-   */
-  internal fun refreshAt(context: Context, at: Long) {
-    val app = context.applicationContext
-    runCatching {
-      handler.removeCallbacksAndMessages(token)
-      HandlerCompat.postDelayed(handler, { publishNow(app) }, token, (at - System.currentTimeMillis()).coerceAtLeast(DELAY_MS))
     }
   }
 
@@ -329,8 +307,6 @@ internal object LiveUpdatePublisher {
 
     if (shown == null) manager.cancel(LiveUpdates.NOTIFICATION_ID)
     else manager.notify(LiveUpdates.NOTIFICATION_ID, build(context, shown, now))
-    // 1.55.0: the bar of a running timer moves once a minute; pause, «+1 min», cancel and the end post it themselves.
-    if (Build.VERSION.SDK_INT >= 36) LiveUpdatePlan.nextProgressRefresh(shown, now)?.let { LiveUpdates.refreshAt(context, it) }
   }
 
   private const val CHANNEL_NAME = "Insto · en curso"
@@ -364,7 +340,7 @@ internal object LiveUpdatePublisher {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val builder = Notification.Builder(context, LiveUpdates.CHANNEL)
-    builder.setSmallIcon(com.example.R.drawable.ic_insto_live)
+    builder.setSmallIcon(R.drawable.ic_insto_live)
       .setContentTitle(shown.title)
       .setContentIntent(open)
       .setOngoing(true)
@@ -382,33 +358,34 @@ internal object LiveUpdatePublisher {
     shown.actions.forEach { action ->
       builder.addAction(Notification.Action.Builder(null, action.label, LiveUpdateReceiver.intent(context, shown.item, action)).build())
     }
-    // 1.55.0: Android 16 draws a timer's bar from 0 to its whole duration; the chronometer stays as it is. If the bar
-    // fails, the notification goes without it, never not at all.
-    val bar: Notification.Style? = if (Build.VERSION.SDK_INT >= 36) shown.progress?.let { p ->
-      runCatching { progressStyle(p) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()
-    } else null
-    if (bar != null) {
-      val withBar = runCatching { builder.setStyle(bar).build() }
-        .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()
-      if (withBar != null) return withBar
-      builder.setStyle(null)
+    // 1.96.0: the time, big, in the body. If its layout fails, Android's own goes out, with its small chronometer.
+    if (shown.bigTime) runCatching {
+      timeViews(context, shown, now, R.layout.notification_time) to timeViews(context, shown, now, R.layout.notification_time_big)
+    }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.onSuccess { (collapsed, open) ->
+      builder.setUsesChronometer(false).setShowWhen(false)
+        .setStyle(Notification.DecoratedCustomViewStyle())
+        .setCustomContentView(collapsed)
+        .setCustomBigContentView(open)
     }
     return builder.build()
   }
-}
 
-/**
- * 1.55.0: one segment as long as the whole timer, in seconds, and the progress at what has run. The segments have no
- * color of their own: the notification's. One bar, not one segment per «+1 min»: the store keeps the whole duration with
- * the minutes already added in, not how many there were.
- */
-@androidx.annotation.RequiresApi(36)
-private fun progressStyle(progress: LiveUpdatePlan.Progress): Notification.ProgressStyle {
-  val total = (progress.totalMs / 1000L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-  val elapsed = (progress.elapsedMs / 1000L).toInt().coerceIn(0, total)
-  return Notification.ProgressStyle()
-    .setProgressSegments(listOf(Notification.ProgressStyle.Segment(total)))
-    .setProgress(elapsed)
+  /**
+   * The big time, its name and its line. Running, the system's Chronometer counts by itself, so what is seen never
+   * depends on Insto posting again. Paused it is plain text: a stopped Chronometer would be redrawn with another time.
+   */
+  private fun timeViews(context: Context, shown: LiveUpdatePlan.Shown, now: Long, layout: Int) =
+    RemoteViews(context.packageName, layout).apply {
+      val at = shown.countdownTo ?: shown.countupFrom
+      setViewVisibility(R.id.notification_time_running, if (at != null) View.VISIBLE else View.GONE)
+      setViewVisibility(R.id.notification_time_frozen, if (at != null) View.GONE else View.VISIBLE)
+      if (at != null) {
+        setChronometerCountDown(R.id.notification_time_running, shown.countdownTo != null)
+        setChronometer(R.id.notification_time_running, SystemClock.elapsedRealtime() + (at - now), null, true)
+      } else setTextViewText(R.id.notification_time_frozen, shown.frozen)
+      setTextViewText(R.id.notification_time_title, shown.title)
+      setTextViewText(R.id.notification_time_note, shown.note)
+    }
 }
 
 /**

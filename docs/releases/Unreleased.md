@@ -1,3 +1,12 @@
+# Insto 1.96.0
+
+Versión Android 127.
+
+- **Temporizador y cronómetro en las notificaciones.** El tiempo se ve grande, en el cuerpo, con el nombre y la hora de
+  fin debajo. Antes estaba en letra chica en el encabezado.
+- **Sin la barra de progreso.** Marcaba mal: dependía de que Insto la corrigiera cada minuto y Android demoraba esa
+  corrección en segundo plano. La cuenta la lleva el sistema y no depende de Insto.
+
 # Insto 1.95.0
 
 Versión Android 126.
