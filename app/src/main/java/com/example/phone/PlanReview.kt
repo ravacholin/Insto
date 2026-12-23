@@ -20,7 +20,8 @@ internal object PlanReview {
   /** The steps that schedule or carry their own time: with one of them, a time word is theirs. */
   private fun schedules(command: PhoneCommand): Boolean = command is PhoneCommand.Alarm ||
     command is PhoneCommand.Timer || command is PhoneCommand.TimerControl || command is PhoneCommand.CalendarEvent ||
-    command is PhoneCommand.TemporaryMode || command is PhoneCommand.Arrival || command is PhoneCommand.Scene
+    command is PhoneCommand.TemporaryMode || command is PhoneCommand.Arrival || command is PhoneCommand.Scene ||
+    command is PhoneCommand.Reminder || command is PhoneCommand.Notes
 
   /** What makes the plan contrary to the request, as a question for the person, or null. */
   fun problem(text: String, commands: List<PhoneCommand>): String? {

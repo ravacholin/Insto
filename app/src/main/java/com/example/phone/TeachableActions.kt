@@ -712,6 +712,8 @@ internal object TeachableActions {
     "type:Dial" to "Llamar siempre se pide completo: el destinatario se revisa cada vez.",
     "type:CalendarEvent" to "Un evento nuevo lleva fecha y hora fijas: se pide completo para no repetir el mismo día.",
     "type:SavePlace" to "Guardar la dirección de casa o del trabajo es un ajuste que se pide completo, una vez.",
+    "type:Notes" to "Lo que se anota o se tacha cambia cada vez: se pide completo.",
+    "type:Reminder" to "Un recordatorio lleva su texto y su momento: se pide completo.",
     // Platform actions
     "platform:CALL_DIRECT" to "Una llamada directa se pide completa y con confirmación.",
     "platform:MESSAGE_SEND" to "Un mensaje siempre se pide completo: destinatario y texto se revisan cada vez.",

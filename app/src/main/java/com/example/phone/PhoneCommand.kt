@@ -116,6 +116,10 @@ sealed interface PhoneCommand {
   data class Volume(val operation: VolumeOp, val percent: Int = 0, val points: Int = 0) : PhoneCommand
   data class Torch(val enabled: Boolean) : PhoneCommand
   data class Settings(val kind: String) : PhoneCommand
+  /** An order about the notes and lists ([StoreCommands]); alone it runs on the panel's own card. */
+  data class Notes(val command: NotesCommand) : PhoneCommand
+  /** An order about the reminders ([StoreCommands]); alone it waits for «Guardar» on the panel's own card. */
+  data class Reminder(val order: ReminderOrder) : PhoneCommand
 }
 sealed interface PhoneRoute {
   data class Local(val command: PhoneCommand) : PhoneRoute

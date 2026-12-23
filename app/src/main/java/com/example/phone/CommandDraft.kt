@@ -18,7 +18,7 @@ class CommandDraft internal constructor(
     require(Regex("s(?:[1-9]|10)").matches(id))
     require(fields.get("type") is String)
     type = fields.getString("type")
-    val spec = requireNotNull(CapabilityCatalog.specs[type])
+    val spec = requireNotNull(CapabilityCatalog.contractSpecs[type])
     fields.keys().forEach { name ->
       if (name != "type") {
         val field = requireNotNull(spec.fields[name]) { "Campo no admitido" }
@@ -28,6 +28,10 @@ class CommandDraft internal constructor(
           "boolean" -> require(value is Boolean)
           "integer" -> require(value is Number && value.toDouble().isFinite() && value.toDouble() == value.toLong().toDouble() &&
             value.toLong() >= (field.min ?: Long.MIN_VALUE) && value.toLong() <= (field.max ?: Long.MAX_VALUE))
+          "strings" -> {
+            require(value is JSONArray && value.length() in 1..20)
+            for (index in 0 until value.length()) require((value.get(index) as? String)?.isNotBlank() == true)
+          }
           "array" -> {
             require(value is JSONArray && value.length() <= 7)
             for (index in 0 until value.length()) {
@@ -45,12 +49,16 @@ class CommandDraft internal constructor(
   fun jsonWithId(): JSONObject = JSONObject().put("id", id).put("command", json())
   fun missing(): Set<String> {
     val o = json()
-    val required = CapabilityCatalog.specs.getValue(type).required.toMutableSet()
+    val required = CapabilityCatalog.contractSpecs.getValue(type).required.toMutableSet()
     if (type == "volume" && o.optString("operation") == "SET" || type == "temporary_mode" && o.optString("kind") == "MEDIA_VOLUME") required += "percent"
     if (type == "alarm" && o.has("hour") && o.getInt("hour") in 1..12) required += "period"
     // The days it repeats on say when it begins.
     if (type == "calendar" && (o.optJSONArray("days")?.length() ?: 0) > 0) required -= "date"
     if (type == "calendar" && o.has("time") && ClockTime.parse(ClockTime.reply(o.getString("time"))) == ClockTime.Ambiguous) required += "period"
+    if (type == "reminder" && o.has("time") && ClockTime.parse(ClockTime.reply(o.getString("time"))) == ClockTime.Ambiguous) required += "period"
+    if (type == "brightness" && o.optString("operation") == "SET") required += "percent"
+    if (type == "timer_control" && o.optString("operation") == "ADD") required += "seconds"
+    if (type == "media" && o.optString("operation").startsWith("SEEK_")) required += "seconds"
     if (type in CalendarSelection.types) {
       if (type != "calendar_query" && !o.has("title") && (!o.has("from") || !o.has("at") || o.has("until"))) required += "title"
       if (type == "calendar_query" && listOf("title", "from", "next").none(o::has)) required += "from"
@@ -68,6 +76,7 @@ class CommandDraft internal constructor(
       val selection = CalendarSelection.fromFields(o, title)
       return PhoneCommandCodec.decode(PhoneCommandCodec.encode(selection.command(action)))
     }
+    if (type in ContractCommands.types) return ContractCommands.build(type, o, now)?.let { PhoneCommandCodec.decode(PhoneCommandCodec.encode(it)) }
     if (type == "calendar") {
       val repeats = o.optJSONArray("days")?.let { days -> List(days.length()) { days.getInt(it) } }.orEmpty()
       val route = CalendarRequestParser { now }.create(o.getString("title"), o.optString("date"),
@@ -75,7 +84,7 @@ class CommandDraft internal constructor(
       return when (route) {
         is PhoneRoute.Local -> route.command
         is PhoneRoute.Clarify -> null
-        is PhoneRoute.Unsupported -> throw IllegalArgumentException(route.message)
+        is PhoneRoute.Unsupported -> throw UnusableDatum(route.message)
         else -> error("Ruta inesperada para un evento")
       }
     }
@@ -89,6 +98,11 @@ class CommandDraft internal constructor(
       o.put("deadlineMillis", it)
     }
     return PhoneCommandCodec.decode(o).also {
+      if (it is PhoneCommand.Alarm && it.date != null) {
+        val date = ContractDates.date(it.date)
+        val rings = ClockTime.Exact(it.hour, it.minute).onDate((now.clone() as Calendar).apply { set(date.year, date.monthValue - 1, date.dayOfMonth) })
+        if (rings == null || rings <= now.timeInMillis) throw UnusableDatum("Ese horario ya pasó. Indicá una fecha y hora futuras para la alarma.")
+      }
       require(it !is PhoneCommand.CalendarEvent || it.beginMillis > now.timeInMillis)
     }
   }
@@ -128,6 +142,12 @@ data class DraftPlan(
       "query" -> "¿Qué querés buscar?"
       "name" -> "¿Qué aplicación querés abrir?"
       "kind" -> "¿Qué modo o ajuste querés usar?"
+      "contact" -> "¿A quién?"
+      "content" -> "¿Qué querés que diga?"
+      "text" -> if (steps[index].type.startsWith("reminder")) "¿Qué querés que te recuerde?" else "¿Qué anoto?"
+      "items" -> "¿Qué ítems?"
+      "condition" -> "¿Cuándo querés que te lo recuerde?"
+      "address" -> "¿Cuál es la dirección?"
       else -> "Completá o corregí el dato pendiente."
     }
     return if (steps.size == 1) question else "Paso ${index + 1}: $question"
@@ -204,6 +224,16 @@ data class DraftPlan(
           else -> return null
         }
       }
+      "reminder" -> {
+        val answer = ClockTime.reply(text)
+        when {
+          ClockTime.isPeriod(answer) && o.has("time") -> patch.put("time", ClockTime.replacePeriod(ClockTime.reply(o.getString("time")), answer))
+          !o.has("text") -> patch.put("text", text.trim())
+          ClockTime.parse(answer) != ClockTime.Invalid -> patch.put("time", answer)
+          else -> return null
+        }
+      }
+      "message" -> patch.put(listOf("contact", "content").firstOrNull { !o.has(it) } ?: return null, text.trim())
       "calendar_query", "calendar_update", "calendar_delete" -> {
         val time = ClockTime.parse(ClockTime.reply(text)) as? ClockTime.Exact ?: return null
         val hasDay = o.has("from") && !o.has("until") && !o.optBoolean("afternoon")

@@ -26,7 +26,8 @@ object PanelHistoryPolicy {
     is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch, is PhoneCommand.Settings, is PhoneCommand.CalendarEvent,
     is PhoneCommand.Scene, is PhoneCommand.Route -> true
     // A place's address, a number to call: personal, and nothing a quick repeat needs.
-    is PhoneCommand.SavePlace, is PhoneCommand.Dial -> false
+    // A note or a reminder is the person's own text, kept only in its store.
+    is PhoneCommand.SavePlace, is PhoneCommand.Dial, is PhoneCommand.Notes, is PhoneCommand.Reminder -> false
     // 1.51.0: pausing or cancelling a timer acts on one that may no longer exist; nothing to repeat.
     is PhoneCommand.TimerControl -> false
     // «Avisale a X que llego» (1.46.0) is a draft: what is sent is the message, never repeated without its card.

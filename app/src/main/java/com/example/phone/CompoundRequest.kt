@@ -119,7 +119,9 @@ object CompoundChainPolicy {
       PlatformAction.DND_ON, PlatformAction.DND_OFF, PlatformAction.BRIGHTNESS)
     // A route answers on its own card (1.45.0); «llevame» is a Navigate.
     // 1.51.0: changing or asking about an existing timer answers on its own; it is no step of a chain.
-    is PhoneCommand.Dial, is PhoneCommand.SavePlace, is PhoneCommand.Stopwatch, is PhoneCommand.Route, is PhoneCommand.TimerControl -> false
+    is PhoneCommand.Dial, is PhoneCommand.SavePlace, is PhoneCommand.Stopwatch, is PhoneCommand.Route, is PhoneCommand.TimerControl,
+    // Notes and reminders join a sequence through [com.example.ui.NotesPanel] or a reviewed plan.
+    is PhoneCommand.Notes, is PhoneCommand.Reminder -> false
   }
 
   /**
