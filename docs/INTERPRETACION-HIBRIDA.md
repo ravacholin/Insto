@@ -67,6 +67,8 @@ abrir una app, buscar, agregar a una lista, nota, clima, agenda, batería. Un me
 llegada o vaciar una lista abren la tarjeta que ya tenían, que muestra los datos y espera. Todo lo demás (llamada, alarma,
 silencio, No molestar, borrar, tachar, cambiar algo, varios pasos o un borrador) es un plan a confirmar.
 
+El clima se consulta solo: un plan que lo incluye junto con otros pasos no se prepara, y se dice.
+
 ### Sin modelo
 
 Sin conexión, sin clave, en «Solo local» o si fallan los proveedores, lee la gramática de siempre con sus mensajes. Con

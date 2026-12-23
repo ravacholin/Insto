@@ -7,8 +7,9 @@ Versión Android 130.
   a mamá que llego tarde» terminaba como el nombre de una lista.
 - **Nada queda a medias en silencio.** Si una parte del pedido no se puede hacer, Insto dice qué entendió y qué falta, y no
   hace nada. Sin conexión, si leyó solo una parte, lo avisa antes de hacerlo.
-- **Más pedidos a la vez y más formas de decirlos.** Recordatorios, notas, listas, mensajes, temporizadores, brillo y clima se
-  pueden combinar en un plan, y las fechas como «el lunes 28», «en dos semanas» o «Nochebuena» se convierten y se verifican.
+- **Más pedidos a la vez y más formas de decirlos.** Recordatorios, notas, listas, mensajes, temporizadores y brillo se
+  pueden combinar en un plan. El clima se sigue pidiendo solo. Las fechas como «el lunes 28», «en dos semanas» o
+  «Nochebuena» se convierten y se verifican.
 - **«No me dejes olvidar de…»** pide un recordatorio; ya no se confunde con una prohibición.
 - **Bien al primer intento.** El Centro de salud muestra cuántos pedidos salieron bien de una en los últimos 7 días, por
   teléfono y por modelo, y cuánto tardaron. No guarda lo que dijiste.
