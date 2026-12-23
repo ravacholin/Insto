@@ -17,10 +17,12 @@ internal data class CalendarSelection(
   val newTime: String? = null,
   val durationSeconds: Int? = null,
   val legacyBegin: Long? = null,
+  /** The other hour [at] may be: «la reunión de las 10» is searched at 10:00 and at 22:00 (1.97.0). */
+  val orAt: String? = null,
 ) {
   fun command(action: PlatformAction): PhoneCommand.Platform {
     val fields = JSONObject()
-    mapOf("from" to from, "until" to until, "at" to at, "afternoon" to afternoon.takeIf { it },
+    mapOf("from" to from, "until" to until, "at" to at, "orAt" to orAt, "afternoon" to afternoon.takeIf { it },
       "next" to next.takeIf { it }, "newDate" to newDate, "newTime" to newTime,
       "durationSeconds" to durationSeconds).forEach { (key, value) -> if (value != null) fields.put(key, value) }
     return PhoneCommand.Platform(action, title ?: "*", content = fields.put("version", 1).toString())
@@ -54,7 +56,7 @@ internal data class CalendarSelection(
     const val MAX_DAYS = 91
     val actions = setOf(PlatformAction.CALENDAR_QUERY, PlatformAction.CALENDAR_UPDATE, PlatformAction.CALENDAR_DELETE)
     val types = actions.map { it.name.lowercase(Locale.ROOT) }.toSet()
-    val fields = setOf("from", "until", "at", "afternoon", "next", "newDate", "newTime", "durationSeconds")
+    val fields = setOf("from", "until", "at", "orAt", "afternoon", "next", "newDate", "newTime", "durationSeconds")
     fun day(value: String, now: Calendar): Calendar {
       val parts = value.split('-')
       require(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(value))
@@ -126,7 +128,9 @@ internal data class CalendarSelection(
       val at = time("at")
       val afternoon = flag("afternoon")
       require(at == null || !afternoon)
-      return CalendarSelection(title, from, until, at, afternoon, flag("next"), date("newDate"), time("newTime"), duration(data))
+      val orAt = time("orAt")
+      require(orAt == null || at != null && orAt != at)
+      return CalendarSelection(title, from, until, at, afternoon, flag("next"), date("newDate"), time("newTime"), duration(data), orAt = orAt)
     }
   }
 }

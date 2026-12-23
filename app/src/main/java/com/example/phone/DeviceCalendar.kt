@@ -41,9 +41,11 @@ internal class DeviceCalendar(private val resolver: ContentResolver, private val
       Events.RRULE, Events.RDATE, Events.ORIGINAL_ID, Events.ORIGINAL_SYNC_ID)
     val cursor = checkNotNull(resolver.query(uri, columns, "${Events.STATUS} IS NULL OR ${Events.STATUS} != ?",
       arrayOf(Events.STATUS_CANCELED.toString()), "${Instances.BEGIN} ASC, ${Instances.EVENT_ID} ASC"))
-    return cursor.use {
+    // By title, every occurrence is read: a literal match goes first wherever its date is.
+    val ranked = selection.title != null
+    val found = cursor.use {
       buildList {
-        while (size < limit && it.moveToNext()) {
+        while ((ranked || size < limit) && it.moveToNext()) {
           val event = Occurrence(it.getLong(0), it.getString(1).orEmpty(), it.getLong(2), it.getLong(3),
             it.getInt(4) != 0, it.getLong(5), it.getString(6).orEmpty(),
             it.getInt(7) >= Calendars.CAL_ACCESS_CONTRIBUTOR,
@@ -53,8 +55,8 @@ internal class DeviceCalendar(private val resolver: ContentResolver, private val
           val localEnd = if (event.allDay) allDayLocal(event.end) else event.end
           val clock = clock(event.begin)
           if (localBegin < end && (localEnd > begin || localEnd == localBegin && localBegin >= begin) &&
-            (selection.title == null || titleMatches(event.title, selection.title)) &&
-            (selection.at == null || !event.allDay && clock == selection.at) &&
+            (selection.title == null || CalendarTitles.matches(event.title, selection.title)) &&
+            (selection.at == null || !event.allDay && (clock == selection.at || clock == selection.orAt)) &&
             (!selection.afternoon || !event.allDay && clock < "20:00" &&
               (format(event.end, "yyyy-MM-dd") > format(event.begin, "yyyy-MM-dd") || format(event.end, "HH:mm") > "12:00"))) {
             add(event)
@@ -62,6 +64,8 @@ internal class DeviceCalendar(private val resolver: ContentResolver, private val
         }
       }
     }
+    if (selection.title == null) return found
+    return found.sortedBy { !CalendarTitles.literal(it.title, selection.title) }.take(limit)
   }
 
   fun change(event: Occurrence, selection: CalendarSelection): Change {
@@ -209,12 +213,6 @@ internal class DeviceCalendar(private val resolver: ContentResolver, private val
 
   private fun allDayLocal(time: Long): Long =
     CalendarSelection.day(format(time, "yyyy-MM-dd", TimeZone.getTimeZone("UTC")), now).timeInMillis
-
-  private fun titleMatches(title: String, requested: String): Boolean {
-    val folded = PhoneCommandParser.normalize(title)
-    val filter = PhoneCommandParser.normalize(requested)
-    return filter.isNotBlank() && Regex("(?:^|[^\\p{L}\\p{N}])${Regex.escape(filter)}(?:$|[^\\p{L}\\p{N}])").containsMatchIn(folded)
-  }
 
   companion object {
     private val exceptionLock = Any()

@@ -250,6 +250,10 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
 
   private fun event(body: String, marked: Boolean, last: PhoneCommand.CalendarEvent, zone: TimeZone): PhoneCommand? {
     val original = Calendar.getInstance(zone).apply { timeInMillis = last.beginMillis }
+    // «No, mejor los jueves»: other days for one that repeats. A single date is never taken for it ([CommandEditor]).
+    if (marked && last.days.isNotEmpty()) WeekdayRepetition.days(body.removePrefix("para "))?.let { days ->
+      return EventRepetition.next(last.copy(days = EventRepetition.sorted(days)), now().timeInMillis, zone)
+    }
     dateValue.matchEntire(body)?.let { match ->
       if (!marked) return null
       val day = calendarParser.date(match.groupValues[1], now().apply { timeZone = zone }) ?: return null
@@ -344,7 +348,10 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
         if (previous.seconds != command.seconds) "Modo temporal cambiado: ${duration(previous.seconds)} → ${duration(command.seconds)}"
         else "Modo temporal cambiado: ${previous.percent} % → ${command.percent} %"
       previous is PhoneCommand.CalendarEvent && command is PhoneCommand.CalendarEvent ->
-        "Evento cambiado: ${moment(previous.beginMillis, zone, now)} → ${moment(command.beginMillis, zone, now)}"
+        if (previous.days == command.days && previous.days.isEmpty())
+          "Evento cambiado: ${moment(previous.beginMillis, zone, now)} → ${moment(command.beginMillis, zone, now)}"
+        else "Evento cambiado: ${PhoneCommandCodec.eventRepetition(previous, zone)} → ${PhoneCommandCodec.eventRepetition(command, zone)} · " +
+          "empieza el ${UserReminderParser.day(command.beginMillis, zone)}"
       previous is PhoneCommand.MusicSearch && command is PhoneCommand.MusicSearch ->
         "Corregido: «${MusicNameResolver.heardName(previous)}» → «${MusicNameResolver.heardName(command)}»"
       else -> "Acción corregida"

@@ -82,10 +82,14 @@ internal class ChainCoordinator(
   /** «Otra vez» on a chain: every step read again, never run without «Confirmar». */
   fun offerRepeat(entries: List<PanelHistory.Entry>) {
     val now = System.currentTimeMillis()
-    entries.forEach { entry ->
-      (PanelHistoryPolicy.replay(entry.command, now) as? PanelHistoryPolicy.Replay.Stale)?.let { refuse(it.reason); return }
+    val commands = entries.map { entry ->
+      when (val replay = PanelHistoryPolicy.replay(entry.command, now)) {
+        is PanelHistoryPolicy.Replay.Stale -> { refuse(replay.reason); return }
+        is PanelHistoryPolicy.Replay.Review -> replay.command
+        is PanelHistoryPolicy.Replay.Run -> entry.command
+      }
     }
-    offer(entries.map { it.command }, repeatOf = entries.first().id, repeat = true)
+    offer(commands, repeatOf = entries.first().id, repeat = true)
   }
 
   private fun offer(commands: List<PhoneCommand>, repeatOf: String?, repeat: Boolean) {

@@ -19,12 +19,22 @@ internal object WeekdayRepetition {
   const val PATTERN = "(?:$RANGE|$WORKDAYS|$WEEKENDS|$DAILY|$NAMED)(?![a-z0-9])"
 
   private val whole = Regex(PATTERN)
+  /** «Lunes, miércoles y viernes», without «los»: a repetition only for an event ([inEvent]). */
+  private const val LISTED = "$WEEKDAY(?:(?:,? y (?:los )?|, ?)$WEEKDAY)+(?![a-z0-9])"
+  private val listed = Regex(LISTED)
+  private val event = Regex("(?<![a-z0-9])(?:$PATTERN|$LISTED)")
+  /** «El lunes y martes» are dates; «menos los domingos» is an exception. */
+  private val notRepeated = Regex("(?:^| )(?:el|este|proximo|menos|salvo|excepto) $")
   private val range = Regex("($WEEKDAY) a ($WEEKDAY)$")
   private val name = Regex("\\b$WEEKDAY\\b")
 
+  /** The first repetition of an event in [text]. */
+  fun inEvent(text: String): MatchResult? =
+    event.findAll(text).firstOrNull { !notRepeated.containsMatchIn(text.substring(0, it.range.first)) }
+
   /** The days of a whole repetition; null when [text] is not one. */
   fun days(text: String): Set<Int>? {
-    if (!whole.matches(text)) return null
+    if (!whole.matches(text) && !listed.matches(text)) return null
     range.find(text)?.let { match ->
       val first = numbers.getValue(match.groupValues[1])
       val last = numbers.getValue(match.groupValues[2])

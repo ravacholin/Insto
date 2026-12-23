@@ -110,6 +110,18 @@ internal class NotesPanel(
     return true
   }
 
+  /** Saves the note of a request that goes on with a reminder; its line, or null when it could not (already said) or the request changed. */
+  suspend fun addQuietly(command: NotesCommand): String? {
+    val generation = session.generation
+    return saved { apply(command, show = false) }?.takeIf { generation == session.generation }
+  }
+
+  /** «Anotá pan y recordame en 10 minutos sacarlo»: the note, and Insto's own timer with it on its card. */
+  suspend fun addThenRun(command: NotesCommand, next: PhoneCommand) {
+    chainNote = addQuietly(command) ?: return
+    runCommand(next)
+  }
+
   /** The chain's note on its result card («También: anoté pan en la lista del súper»). */
   fun decorate(card: com.example.phone.ActionResultCard?): com.example.phone.ActionResultCard? {
     val note = chainNote ?: return card

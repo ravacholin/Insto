@@ -132,7 +132,8 @@ internal class TimeReminderParser(private val now: () -> Calendar = { Calendar.g
   private fun resolve(text: String, moment: Moment): TimeReminderRequest {
     val current = now()
     fun ask(prompt: String, kept: Moment) = TimeReminderRequest.Ask(TimeReminderQuestion(text, kept, prompt))
-    val day = moment.date?.let { dates.date(it, current) ?: return TimeReminderRequest.Unclear("Esa fecha no existe. No guardé nada.") }
+    val day = moment.date?.let { dates.date(it, current) ?: return TimeReminderRequest.Unclear(
+      dates.mismatch(it, current)?.let { question -> "$question No guardé nada." } ?: "Esa fecha no existe. No guardé nada.") }
     val spoken = moment.time ?: return ask(if (moment.hasDay || moment.period != null) ASK_HOUR else ASK_WHEN, moment)
     val time = when (val read = ClockTime.parse(spoken).let {
       if (it == ClockTime.Ambiguous && moment.period != null) ClockTime.parse(ClockTime.replacePeriod(spoken, moment.period)) else it

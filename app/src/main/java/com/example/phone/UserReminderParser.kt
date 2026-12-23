@@ -58,6 +58,8 @@ internal object UserReminderParser {
   private const val WHEN = "(cuando|cada vez que|la proxima vez que)"
   private val textFirst = Regex("^(?:por favor )?$VERB,? (?:que |de |lo de )?(.+?),? $WHEN (.+)$")
   private val conditionFirst = Regex("^$WHEN (.+?),? (?:(?:vos |por favor )?$VERB),? (?:que |de |lo de )?(.+)$")
+  /** 1.97.0: «recordame cuando llegue a casa regar las plantas»; where the condition ends is found by [split]. */
+  private val conditionThenText = Regex("^(?:por favor )?($VERB),? (?:que )?(cuando|cada vez que|la proxima vez que|al(?= [a-z]+(?:ar|er|ir)(?:me)?(?: |$))) (.+)$")
   private val conditionOnly = Regex("^(?:por favor )?avisame,? $WHEN (.+)$")
   // «No me recuerdes…» asks for no reminder. «¿No me avisás…?» is a polite request: not here.
   private val notWanted = Regex("^no (?:me )?(?:recuerdes|avises|recordes)\\b")
@@ -74,7 +76,12 @@ internal object UserReminderParser {
     if (notWanted.containsMatchIn(normalized)) return UserReminderRequest.Refused(NOT_WANTED, RejectionReason.PROHIBITED)
     // Clock punctuation kept («las 9:30»), the rest of the punctuation as written (to capture the text as said).
     val source = folded.text.trimEnd('.', '!', ' ')
-    val (whenWord, conditionText, reminder) = textFirst.matchEntire(source)?.let { m ->
+    val front = conditionThenText.matchEntire(source)
+    val split = front?.let { split(folded, it) }
+    // «Recordame cuando…» is always a reminder: an unknown condition gets the examples, never another reading.
+    if (front != null && split == null && !front.groupValues[1].startsWith("avisame") && textFirst.matchEntire(source)?.let { m ->
+        m.groupValues[1] != "que" && knows(m.groupValues[3]) } != true) return UserReminderRequest.Unclear(UNCLEAR)
+    val (whenWord, conditionText, reminder) = split ?: textFirst.matchEntire(source)?.let { m ->
       Triple(m.groupValues[2], m.groupValues[3], folded.capture(m.groups[1]!!.range))
     } ?: conditionFirst.matchEntire(source)?.let { m ->
       Triple(m.groupValues[1], m.groupValues[2], folded.capture(m.groups[3]!!.range))
@@ -102,6 +109,49 @@ internal object UserReminderParser {
     val draft = UserReminderDraft(body, conditions, repeat = whenWord == "cada vez que", days = days)
     if (draft.spec() == null) return UserReminderRequest.Unclear(NO_TEXT)
     return UserReminderRequest.Create(draft)
+  }
+
+  /** «Al llegar a casa» as «cuando llegue a casa»: only the verbs of the conditions Insto knows. */
+  private val infinitives = mapOf("llegar" to "llegue", "volver" to "vuelva", "salir" to "salga", "desbloquear" to "desbloquee",
+    "enchufar" to "enchufe", "desenchufar" to "desenchufe", "conectar" to "conecte", "desconectar" to "desconecte",
+    "conectarme" to "me conecte", "desconectarme" to "me desconecte", "ponerme" to "me ponga", "sacarme" to "me saque",
+    "terminar" to "termine", "empezar" to "empiece")
+  /** After the condition, what still belongs to it («a casa de Juan», «a casa y…») or changes it, not what to do. */
+  private val notAText = Regex("^(?:y|o|u|e|si|pero|sino|del?|con|en|por|durante|desde|hasta|antes|despues|a las?|hoy|manana|cuando|mientras|que)(?: |$)")
+  private val lead = Regex("^,? ?(?:(?:que|de(?= [a-z]+(?:ar|er|ir)(?:me|te|se|nos)?(?:l[eoa]s?)?(?: |$))) )?")
+  private val action = Regex("^[a-z]*(?:ar|er|ir)(?:me|te|se|nos)?(?:l[eoa]s?)?(?: |$)")
+
+  private fun knows(expression: String): Boolean {
+    val said = PhoneCommandParser.normalizeForClock(expression).trimEnd('.')
+    val whole = duration.find(said)?.let { said.substring(0, it.range.first).trim() } ?: said
+    return whole.split(" y ").let { parts -> parts.size in 1..3 && parts.all { condition(it.trim()) != null } }
+  }
+
+  /**
+   * «Cuando <condición> <texto>»: the condition is the longest beginning Insto knows, whole, and the text is the rest as
+   * it was said. Null when no known condition begins it, or when what follows is still about the condition.
+   */
+  private fun split(folded: FoldedRequest, match: MatchResult): Triple<String, String, String>? {
+    val said = match.groupValues[3]
+    val offset = match.groups[3]!!.range.first
+    val ends = said.indices.filter { said[it] == ' ' || said[it] == ',' }.reversed()
+    for (end in ends) {
+      val begin = said.substring(0, end).trimEnd(' ', ',')
+      val expression = if (match.groupValues[2] != "al") begin
+        else (infinitives[begin.substringBefore(' ')] ?: return null) + begin.removePrefix(begin.substringBefore(' '))
+      if (!knows(expression)) continue
+      val connector = lead.find(said.substring(end))!!.value
+      val from = end + connector.length
+      val text = said.substring(from).trimStart(' ', ',')
+      if (text.isEmpty() || notAText.containsMatchIn(text)) return null
+      // «Avisame cuando llegue a casa Juan» is about Juan: there the text has to be marked.
+      if (match.groupValues[1] == "avisame" && ',' !in connector && "que" !in connector && !action.containsMatchIn(text)) return null
+      // «Cuando llegue a casa mamá» may be about her: one bare word is never taken for the text.
+      if (connector.isBlank() && ' ' !in text && !action.containsMatchIn(text)) return null
+      val start = offset + said.length - text.length
+      return Triple(if (match.groupValues[2] == "al") "cuando" else match.groupValues[2], expression, folded.capture(start until offset + said.length))
+    }
+    return null
   }
 
   internal fun clean(text: String): String =

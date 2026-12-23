@@ -48,6 +48,8 @@ class CommandDraft internal constructor(
     val required = CapabilityCatalog.specs.getValue(type).required.toMutableSet()
     if (type == "volume" && o.optString("operation") == "SET" || type == "temporary_mode" && o.optString("kind") == "MEDIA_VOLUME") required += "percent"
     if (type == "alarm" && o.has("hour") && o.getInt("hour") in 1..12) required += "period"
+    // The days it repeats on say when it begins.
+    if (type == "calendar" && (o.optJSONArray("days")?.length() ?: 0) > 0) required -= "date"
     if (type == "calendar" && o.has("time") && ClockTime.parse(ClockTime.reply(o.getString("time"))) == ClockTime.Ambiguous) required += "period"
     if (type in CalendarSelection.types) {
       if (type != "calendar_query" && !o.has("title") && (!o.has("from") || !o.has("at") || o.has("until"))) required += "title"
@@ -66,9 +68,10 @@ class CommandDraft internal constructor(
       val selection = CalendarSelection.fromFields(o, title)
       return PhoneCommandCodec.decode(PhoneCommandCodec.encode(selection.command(action)))
     }
-    if (type == "calendar" && o.has("date")) {
-      val route = CalendarRequestParser { now }.create(o.getString("title"), o.getString("date"),
-        o.getString("time"), o.optInt("durationSeconds", 3600), o.optString("description").takeIf(String::isNotEmpty))
+    if (type == "calendar") {
+      val repeats = o.optJSONArray("days")?.let { days -> List(days.length()) { days.getInt(it) } }.orEmpty()
+      val route = CalendarRequestParser { now }.create(o.getString("title"), o.optString("date"),
+        o.getString("time"), o.optInt("durationSeconds", 3600), o.optString("description").takeIf(String::isNotEmpty), repeats = repeats)
       return when (route) {
         is PhoneRoute.Local -> route.command
         is PhoneRoute.Clarify -> null
@@ -186,7 +189,15 @@ data class DraftPlan(
         val answer = ClockTime.reply(text)
         when {
           !o.has("title") -> patch.put("title", text.trim())
-          Regex("^" + CalendarSelectionParser { now }.datePattern + "$").matches(s) -> patch.put("date", s.removePrefix("el "))
+          EventRepetition.unsupported(s) -> return InterpretationResult.Rejected(EventRepetition.UNSUPPORTED, RejectionReason.UNAVAILABLE)
+          EventRepetition.find(s)?.value == s -> patch.put("date", s).put("days", JSONArray(WeekdayRepetition.days(s)!!))
+          Regex("^" + CalendarSelectionParser { now }.datePattern + "$").matches(s) -> {
+            // A single date would move or lose the repetition: it is said, never done quietly.
+            o.optJSONArray("days")?.takeIf { it.length() > 0 }?.let { days ->
+              return InterpretationResult.Rejected(EventRepetition.otherDay(List(days.length()) { days.getInt(it) }))
+            }
+            patch.put("date", s.removePrefix("el "))
+          }
           ClockTime.isPeriod(answer) && o.has("time") -> patch.put("time", ClockTime.replacePeriod(ClockTime.reply(o.getString("time")), answer))
           s.startsWith("durante ") || s.startsWith("que dure ") -> patch.put("durationSeconds", CommandDuration.seconds(s.removePrefix("durante ").removePrefix("que dure ")) ?: return null)
           ClockTime.parse(answer) != ClockTime.Invalid -> patch.put("time", answer)

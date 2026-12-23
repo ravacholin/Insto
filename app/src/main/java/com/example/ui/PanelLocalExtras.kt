@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import com.example.phone.FollowUp
 import com.example.phone.GeminiDiagnostics
+import com.example.phone.NoteWithReminder
 import com.example.phone.InterpretationResult
 import com.example.phone.PhoneCommand
 import com.example.phone.ReminderDraft
@@ -32,7 +33,8 @@ internal class PanelLocalExtras(private val host: Host) {
     val notes: NotesPanel
     val chains: ChainCoordinator
     fun runPhoneCommand(command: PhoneCommand)
-    fun offerReminder(draft: ReminderDraft)
+    /** [done]: what the same request already did, shown with the reminder to confirm. */
+    fun offerReminder(draft: ReminderDraft, done: String? = null)
     /** 1.94.0: what [TimeReminderParser] read, answered on the panel. */
     fun timeReminder(request: TimeReminderRequest)
     /** An event in view: «recordame llevar los documentos» is about it ([ContextPanel]), not a question of when. */
@@ -75,6 +77,17 @@ internal class PanelLocalExtras(private val host: Host) {
     // «Abrí los ajustes del clima», «configurá los lugares» (1.40.0): Insto's own Ajustes, on the phone.
     if (host.local.settings(text)) return Result.Handled
     if (host.contacts.handle(text)) return Result.Handled
+    // «Anotá pan y recordame mañana a las 9 de la mañana comprarlo» (1.97.0): both parts, or nothing is saved.
+    when (val both = NoteWithReminder.parse(text)) {
+      null -> Unit
+      is NoteWithReminder.Unclear -> { host.retainDecisionRequest(both.message); return Result.Handled }
+      is NoteWithReminder.Both -> {
+        val done = host.notes.addQuietly(both.note) ?: return Result.Handled
+        host.offerReminder(both.reminder, done)
+        return Result.Handled
+      }
+      is NoteWithReminder.WithTimer -> { host.notes.addThenRun(both.note, both.timer); return Result.Handled }
+    }
     // Notas y listas (1.40.0).
     if (host.notes.tryChain(text) || host.notes.handle(text)) return Result.Handled
     when (val reminder = UserReminderParser.parse(text)) {

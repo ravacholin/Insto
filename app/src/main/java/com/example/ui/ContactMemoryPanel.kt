@@ -41,9 +41,10 @@ internal class ContactMemoryPanel(
   /** The order «Otro Juan» runs again, without the remembered choice. */
   private var rechooseCommand: PhoneCommand? = null
 
-  /** A nickname order; false when [text] is not one. */
-  fun handle(text: String): Boolean {
+  /** A nickname order; false when [text] is not one, and the request goes on. */
+  suspend fun handle(text: String): Boolean {
     val order = ContactMemory.parseNickname(text) ?: return false
+    if (order.statement) return statement(order)
     if (app.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
       floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsContacts = true, error = null, text = "", transcript = null,
         status = "Permití el acceso a tus contactos para guardar el apodo.")
@@ -53,27 +54,45 @@ internal class ContactMemoryPanel(
     val generation = session.generation
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Buscando a ${order.contact}…", error = null)
     scope.launch {
-      val selection = withContext(Dispatchers.IO) {
-        runCatching { app.findPhoneContacts(order.contact).let { (c, t) -> c to ContactSelection.resolve(order.contact, c, t) } }.getOrNull()
-      }
+      val (candidates, truncated) = withContext(Dispatchers.IO) { runCatching { app.findPhoneContacts(order.contact) }.getOrNull() }
+        ?: (emptyList<ContactOption>() to false)
       if (generation != session.generation) return@launch
-      val (candidates, resolution) = selection ?: (emptyList<ContactOption>() to ContactResolution.Missing)
-      when (resolution) {
-        is ContactResolution.Number -> save(order.nickname, candidates.first { PhoneNumbers.canonical(it.number) == resolution.value })
-        is ContactResolution.Choose -> {
-          pendingNickname = order.nickname
-          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null,
-            status = "¿A cuál de tus contactos guardo como «${order.nickname}»?", contactOptions = resolution.options)
-          session.lifecycle.transition(session.generation, SessionState.AWAITING_CLARIFICATION)
-        }
-        ContactResolution.Refine, ContactResolution.Missing -> {
-          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null, text = "", transcript = null,
-            error = "No encontré a «${order.contact}» en tus contactos. No guardé ningún apodo.")
-          session.lifecycle.transition(session.generation, SessionState.FAILED)
-        }
-      }
+      offer(order, candidates, truncated)
     }
     return true
+  }
+
+  /**
+   * «La Colo es Carolina», «la reunión es larga» (1.97.0): a nickname only when a contact has that name. Otherwise, or
+   * without the contacts' permission, which is never asked for this, the request goes on as any other.
+   */
+  private suspend fun statement(order: ContactMemory.Nickname): Boolean {
+    if (app.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return false
+    val generation = session.generation
+    val (found, truncated) = withContext(Dispatchers.IO) { runCatching { app.findPhoneContacts(order.contact) }.getOrNull() } ?: return false
+    // A request that is no longer the current one has nothing more to do.
+    if (generation != session.generation) return true
+    val named = found.filter { ContactMemory.names(order.contact, it.name) && PhoneNumbers.canonical(it.number) != null }
+    if (named.isEmpty()) return false
+    offer(order, named, truncated)
+    return true
+  }
+
+  private fun offer(order: ContactMemory.Nickname, candidates: List<ContactOption>, truncated: Boolean) {
+    when (val resolution = ContactSelection.resolve(order.contact, candidates, truncated)) {
+      is ContactResolution.Number -> save(order.nickname, candidates.first { PhoneNumbers.canonical(it.number) == resolution.value })
+      is ContactResolution.Choose -> {
+        pendingNickname = order.nickname
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null,
+          status = "¿A cuál de tus contactos guardo como «${order.nickname}»?", contactOptions = resolution.options)
+        session.lifecycle.transition(session.generation, SessionState.AWAITING_CLARIFICATION)
+      }
+      ContactResolution.Refine, ContactResolution.Missing -> {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null, text = "", transcript = null,
+          error = "No encontré a «${order.contact}» en tus contactos. No guardé ningún apodo.")
+        session.lifecycle.transition(session.generation, SessionState.FAILED)
+      }
+    }
   }
 
   private fun save(nickname: String, option: ContactOption) {

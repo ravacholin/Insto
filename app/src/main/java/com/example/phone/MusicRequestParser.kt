@@ -41,11 +41,40 @@ internal object MusicRequestParser {
     val folded = r.text.substring(body.first, body.last + 1)
     if (app != null && r.text.startsWith("pone ") && setting.containsMatchIn(folded))
       return PhoneRoute.Unsupported("Ese ajuste no se puede aplicar a una sola aplicación.")
+    if (app == null) control(folded)?.let { return it }
     val command = command(r, body.first, folded, app) ?: return null
     if (command.query.length !in 1..2000 || PhoneCommandParser.normalize(command.query) in vague)
       return if (app != null) PhoneRoute.Unsupported("Indicá un título válido para reproducir en ${app.label}.") else null
     return PhoneRoute.Local(command)
   }
+
+  /**
+   * «Poné la música más bajo», «otra vez», «en 10 minutos» (1.97.0): how, or when, to play is never a title. Only
+   * without quotes and without an app; «música más tranquila» is still a search.
+   */
+  private fun control(body: String): PhoneRoute? {
+    val how = aboutMusic.matchEntire(body)?.groupValues?.get(1) ?: return null
+    if (how.any { it in "\"“«" }) return null
+    return when {
+      quieter.matches(how) -> PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.DOWN))
+      louder.matches(how) -> PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.UP))
+      again.matches(how) -> PhoneRoute.Local(PhoneCommand.Media(MediaOp.PLAY))
+      shuffled.containsMatchIn(how) -> PhoneRoute.Unsupported(NO_SHUFFLE)
+      later.containsMatchIn(how) -> PhoneRoute.Unsupported(NO_LATER)
+      else -> null
+    }
+  }
+
+  private val aboutMusic = Regex("^(?:la )?musica,? (.+)$")
+  private const val LITTLE = "(?:(?:un poco|un poquito|mucho) )?"
+  private val quieter = Regex("^(?:${LITTLE}mas (?:baj[oa]|bajit[oa]|despacio)|bajit[oa])$")
+  private val louder = Regex("^${LITTLE}mas (?:fuerte|alt[oa])$")
+  private val again = Regex("^(?:otra vez|de nuevo|nuevamente)$")
+  private val shuffled = Regex("(?:^| )(?:en (?:modo |orden )?aleatori[oa]|en shuffle|al azar)$")
+  private val later = Regex("(?:^| )(?:(?:en|dentro de) ${CommandDuration.PATTERN}|a las? ${ClockTime.EMBEDDED}|(?:al|a la) (?:mediodia|medianoche))" +
+    "(?: (?:hoy|manana|pasado manana|en punto))?$")
+  private const val NO_SHUFFLE = "Insto no puede poner la música en aleatorio. No cambié nada; podés activarlo en tu app de música."
+  private const val NO_LATER = "Insto no programa música para más tarde. No puse nada. Pedímela en el momento."
 
   private fun command(r: FoldedRequest, offset: Int, body: String, app: MediaApp?): PhoneCommand.MusicSearch? {
     fun said(m: MatchResult): String {

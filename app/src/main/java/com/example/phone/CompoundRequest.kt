@@ -180,6 +180,9 @@ object CompoundChainPolicy {
     is PhoneCommand.Scene -> (if (command.end) "Fin de " else "") + SceneText.title(command.name) +
       (command.until?.let { " hasta que " + UntilText.condition(it) } ?: if (command.seconds > 0) " ${duration(command.seconds)}" else "")
     is PhoneCommand.OpenApp -> command.name.replaceFirstChar { it.titlecase(Locale.ROOT) }
+    // The days it repeats on are never what a short name leaves out.
+    is PhoneCommand.CalendarEvent -> if (command.days.isEmpty()) summary(command)
+      else "${command.title.take(30)} · ${PhoneCommandCodec.eventRepetition(command)}"
     else -> summary(command)
   }
 

@@ -78,7 +78,9 @@ internal class EverydayActionExecutor(private val context: Context) {
     context.startActivity(intent)
     val message = when (resolved) {
       is PhoneCommand.Dial -> "Número preparado en Teléfono. Tocá Llamar para iniciar la llamada."
-      is PhoneCommand.CalendarEvent -> "Evento preparado. Revisá la fecha, duración y guardalo en Calendario."
+      is PhoneCommand.CalendarEvent -> if (resolved.days.isNotEmpty())
+        "Evento preparado: se repite ${TimeReminderText.repetition(resolved.days.toSet())}. Revisá la repetición, la fecha y la duración, y guardalo en Calendario."
+      else "Evento preparado. Revisá la fecha, duración y guardalo en Calendario."
       is PhoneCommand.Camera -> if (resolved.video) "Cámara abierta en modo video." else "Cámara abierta para sacar una foto."
       is PhoneCommand.YouTubeSearch -> "Búsqueda abierta en YouTube."
       is PhoneCommand.SpotifySearch -> "Búsqueda abierta en Spotify."
