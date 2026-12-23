@@ -17,6 +17,8 @@ internal class MissedRequestsRecorder(
   private val viewModelScope: CoroutineScope,
   private val floatingState: MutableStateFlow<FloatingAssistantState>,
   private val currentClarification: () -> String?,
+  /** The person moved the last request to another destination ([PanelRequestMetrics.corrected]). */
+  private val misrouted: () -> Unit = {},
 ) {
   private val clarification: String? get() = currentClarification()
 
@@ -46,6 +48,18 @@ internal class MissedRequestsRecorder(
             com.example.lab.LabStore.version(), now, com.example.lab.LabStore.newId()))
         }
       }
+    }
+  }
+
+  /**
+   * 1.54.0: un pedido de música que Spotify no encontró va a «Lo que no entendí» (si está activado), para enseñar el
+   * nombre correcto desde ahí ([com.example.phone.MusicAliasStore]).
+   */
+  fun music(command: com.example.phone.PhoneCommand, text: String?): ((com.example.phone.Observation) -> Unit)? {
+    if (command !is com.example.phone.PhoneCommand.MusicSearch || text.isNullOrBlank()) return null
+    return { observation ->
+      if (com.example.phone.SpotifyProblem.of(observation.detail) == com.example.phone.SpotifyProblem.NOT_FOUND)
+        noteMissed(text, com.example.phone.MissedRequests.Ending.UNSUPPORTED, RejectionReason.UNAVAILABLE)
     }
   }
 
@@ -83,6 +97,7 @@ internal class MissedRequestsRecorder(
    * with the same privacy filter, as a request with the wrong destination to teach later. Only when it had one.
    */
   fun noteMisrouted(text: String, from: com.example.phone.Destination?) {
+    misrouted()
     val target = from?.let(com.example.phone.LearningTarget::of) ?: return
     val agent = com.example.phone.AgentIdentity.name(application)
     noteMissed(text, com.example.phone.MissedRequests.Ending.MISROUTED, null,

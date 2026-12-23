@@ -95,7 +95,9 @@ sealed interface InterpretationResult {
   data class Plan(val commands: List<PhoneCommand>, val fallback: Boolean = false, val draft: DraftPlan? = null,
     val reviewed: Boolean = false) : InterpretationResult
   data class Incomplete(val draft: DraftPlan, val prompt: String = draft.prompt(), val fallback: Boolean = false,
-    val failure: Failure? = null) : InterpretationResult
+    val failure: Failure? = null,
+    /** The question is about something the person did not say; false when it is about a part Insto could not represent. */
+    val missingData: Boolean = true) : InterpretationResult
   /** [message] is what the user sees; [reason] lets callers and metrics tell the cases apart without parsing it. */
   data class Rejected(val message: String, val reason: RejectionReason = RejectionReason.NOT_UNDERSTOOD) : InterpretationResult
   data class Failure(val kind: GeminiFailureKind, val message: String, val operationalCode: String? = null) : InterpretationResult {

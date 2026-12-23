@@ -47,6 +47,8 @@ internal class PanelInterpreter(
   private val origin: () -> MissedRequests.Origin,
   private val keepOutcome: (AiOutcomeTracker.Resolved) -> Unit,
   io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
+  /** What the interpretation decided and whether a model was asked, for [PanelRequestMetrics]. */
+  private val decided: (InterpretationResult, Boolean) -> Unit = { _, _ -> },
 ) {
   private val destinations = com.example.data.AssistantRoutingSettings(app).destinationPreferences
   private val shortcutDecisions = GeminiSettings(app).decisionsClient()
@@ -118,6 +120,7 @@ internal class PanelInterpreter(
     LocalCounters.add(LocalCounters.Key.REQUESTS_INTERPRETED)
     if (aiStage != null) LocalCounters.add(LocalCounters.Key.REQUESTS_NEEDED_AI)
     outcomes.interpreted(request, result, aiStage, latency, origin())
+    decided(result, aiStage != null)
     return result
   }
 
