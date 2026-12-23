@@ -5,7 +5,10 @@ import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -68,6 +71,7 @@ class ProactiveSettings(context: Context) {
 object ProactiveScheduler {
   const val ACTION_TICK = "com.example.phone.PROACTIVE_TICK"
   const val ACTION_NETWORK = "com.example.phone.PROACTIVE_NETWORK"
+  const val ACTION_RAIN_NETWORK = "com.example.phone.PROACTIVE_RAIN_NETWORK"
   const val ACTION_DISMISS_SCENE = "com.example.phone.PROACTIVE_DISMISS_SCENE"
   const val ACTION_DISMISS_RAIN = "com.example.phone.PROACTIVE_DISMISS_RAIN"
   const val ACTION_DISMISS_HOLIDAY = "com.example.phone.PROACTIVE_DISMISS_HOLIDAY"
@@ -88,13 +92,30 @@ object ProactiveScheduler {
 
   private val worker by lazy { Executors.newSingleThreadExecutor { Thread(it, "insto-proactivas") } }
   private val lock = Any()
-  @Volatile private var networkWatched = false
+  /** Whether this process left the callback registered; null until it knows (another process may have left one). */
+  @Volatile private var networkWatched: Boolean? = null
 
   /** Something changed (a network, a proximity alert, the app opened, a setting): evaluate on the worker. */
   fun signal(context: Context) {
     val app = context.applicationContext
     if (!ProactiveSettings(app).anyOn()) { worker.execute { runCatching { disarm(app) } }; return }
     worker.execute { runCatching { evaluate(app) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) } }
+  }
+
+  /**
+   * The process's own monitor saw the network change (1.95.0, [NetworkMoves]): the scenes hear of a wifi reached or
+   * left, and a rain notice waiting for Internet of its return. What was already suggested is not suggested again.
+   */
+  internal fun networkChanged(context: Context, move: NetworkMoves.Move) {
+    val app = context.applicationContext
+    worker.execute {
+      runCatching {
+        val settings = ProactiveSettings(app)
+        val rainWaits = move.backOnline && settings.rainOn() &&
+          state(app).let { it.rainRetryOffline && it.rainRetryPending(ProactiveState.day(clock())) }
+        if (move.wifiChanged && settings.scenesOn() || rainWaits) evaluate(app)
+      }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+    }
   }
 
   // ---- State -----------------------------------------------------------------------------------------------------
@@ -174,10 +195,11 @@ object ProactiveScheduler {
   }
 
   private fun scenes(app: Context, now: Long): Long? {
-    val scenes = SceneStore(app).read().filter { !it.suggest.isEmpty }
+    val stored = runCatching { SceneStore(app).readStrict() }.getOrNull()
+    val scenes = stored.orEmpty().filter { !it.suggest.isEmpty }
       .map { SceneSuggestionRules.Scene(it.name, it.suggest.places, it.suggest.keywords, it.defaultMinutes) }
     val places = scenes.flatMap { it.places }.mapNotNull { Place.alias(it) }.toSet()
-    syncPlaces(app, places)
+    syncPlaces(app, places.takeIf { stored != null })
     watchNetwork(app, places.any { PlaceTriggers.source(app, it) == PlaceTriggers.WIFI && PlaceTriggers.wifi(app, it) != null })
     if (scenes.isEmpty()) return null
     val seen = if (places.isEmpty()) emptyMap() else runCatching { PlaceTriggers.presence(app, now) }.getOrDefault(emptyMap())
@@ -327,7 +349,7 @@ object ProactiveScheduler {
 
   /** One rain attempt at a time in this process: two evaluations never ask (or notify) twice. */
   private val rainInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
-  @Volatile private var rainNetworkWatched = false
+  @Volatile private var rainNetworkWatched: Boolean? = null
 
   /**
    * Today's rain notice. 1.58.0: the day is marked only once there is an answer (sent or dry), when the alert's window
@@ -374,7 +396,7 @@ object ProactiveScheduler {
         update(app) { it.copy(rainDay = day, rainRetryDay = "", rainRetryAt = 0L, rainRetryOffline = false) }
         watchRainNetwork(app, false)
       }
-      else -> if (rainNetworkWatched && !before.rainRetryPending(day)) watchRainNetwork(app, false)
+      else -> if (rainNetworkWatched != false && !before.rainRetryPending(day)) watchRainNetwork(app, false)
     }
     return next
   }
@@ -395,16 +417,22 @@ object ProactiveScheduler {
     manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
   }.getOrDefault(false)
 
+  /** Its own action: Android tells two callbacks apart by the intent, not the request code, and the wifi one replaced it. */
   private fun rainNetworkIntent(app: Context): PendingIntent = PendingIntent.getBroadcast(app, 4603,
-    Intent(app, ProactiveReceiver::class.java).setAction(ACTION_NETWORK),
+    Intent(app, ProactiveReceiver::class.java).setAction(ACTION_RAIN_NETWORK),
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
 
-  /** While a retry waits for the network (1.58.0): any network with Internet wakes the evaluation, even with Insto closed. */
+  /**
+   * While a retry waits for the network (1.58.0): a network wakes the evaluation, even with Insto closed. 1.95.0: one
+   * whose Internet Android already checked; the callback is spent by its first notice, and before the check the retry
+   * still found the phone offline.
+   */
   private fun watchRainNetwork(app: Context, wanted: Boolean) {
     val manager = app.getSystemService(ConnectivityManager::class.java) ?: return
     if (wanted == rainNetworkWatched) return
     runCatching {
-      if (wanted) manager.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+      if (wanted) manager.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED).build(),
         rainNetworkIntent(app))
       else manager.unregisterNetworkCallback(rainNetworkIntent(app))
       rainNetworkWatched = wanted
@@ -414,24 +442,48 @@ object ProactiveScheduler {
   // ---- Places ------------------------------------------------------------------------------------------------------
 
   /** The places the scenes wait for keep their proximity alerts even without a reminder ([PlaceTriggers.sync]). */
-  private fun syncPlaces(app: Context, places: Set<Place>) {
+  private fun syncPlaces(app: Context, places: Set<Place>?) {
     PlaceTriggers.extraPlaces = places
-    runCatching { PlaceTriggers.sync(app, InstinctContextScheduler.rules(app, RuleOrigin.USER).filter { it.enabled && !it.completed }) }
+    runCatching { PlaceTriggers.sync(app, InstinctContextScheduler.liveReminders(app)) }
   }
+
+  /** The places the suggested scenes wait for; none with the suggestion off, null when the scenes cannot be read. */
+  internal fun scenePlaces(app: Context): Set<Place>? =
+    if (!ProactiveSettings(app).scenesOn()) emptySet()
+    else runCatching { SceneStore(app).readStrict().flatMap { it.suggest.places }.mapNotNull { Place.alias(it) }.toSet() }.getOrNull()
 
   private fun networkIntent(app: Context): PendingIntent = PendingIntent.getBroadcast(app, 4602,
     Intent(app, ProactiveReceiver::class.java).setAction(ACTION_NETWORK),
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
 
-  /** A wifi place: connecting and disconnecting wake the evaluation, even with Insto closed. */
+  /**
+   * A wifi place: reaching and leaving a wifi wake the evaluation. With the process alive its own monitor tells
+   * ([networkChanged]); this is for when it is not ([NetworkWatch]).
+   */
   private fun watchNetwork(app: Context, wanted: Boolean) {
     val manager = app.getSystemService(ConnectivityManager::class.java) ?: return
-    if (wanted == networkWatched) return
+    val onMobile = runCatching {
+      manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+    }.getOrDefault(false)
+    val plan = NetworkWatch.plan(wanted, if (wanted) PlaceTriggers.onWifi(app) else null, onMobile)
     runCatching {
-      if (wanted) manager.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
-        networkIntent(app))
-      else manager.unregisterNetworkCallback(networkIntent(app))
-      networkWatched = wanted
+      // Registered again even when it was: its one notice may be spent, and an equal one replaces it.
+      if (plan.arrival) {
+        manager.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+          networkIntent(app))
+        networkWatched = true
+      } else if (networkWatched != false) {
+        manager.unregisterNetworkCallback(networkIntent(app))
+        networkWatched = false
+      }
+    }
+    runCatching {
+      val jobs = app.getSystemService(JobScheduler::class.java) ?: return
+      val pending = JobIds.pending(app, jobs, JobIds.PROACTIVE_NETWORK, ProactiveNetworkJobService::class.java)
+      if (plan.departure && !pending) jobs.schedule(
+        JobInfo.Builder(JobIds.PROACTIVE_NETWORK, ComponentName(app, ProactiveNetworkJobService::class.java))
+          .setRequiredNetworkType(JobInfo.NETWORK_TYPE_CELLULAR).build())
+      else if (!plan.departure && pending) jobs.cancel(JobIds.PROACTIVE_NETWORK)
     }
   }
 

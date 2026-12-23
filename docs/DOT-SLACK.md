@@ -243,6 +243,12 @@ Hasta 1.69.0 había casos en que una orden del Dot se perdía o un envío salía
   próxima lectura la vuelve a ver (el diario nunca ejecuta dos veces el mismo `slack:<canal>:<ts>`).
 - **Tope de Slack.** Con el tope (página corta con más, o un 429) cada lectura hace como mucho un pedido a la historia y
   uno a un hilo; un 429 corta la lectura, guarda lo leído y espera `Retry-After`.
+- **Un aviso durante la espera no se pierde (1.95.0, `DotReadGate`).** Entre lecturas pasan 10 segundos (60 con el tope).
+  Antes, un aviso que llegaba en ese rato se descartaba y su orden podía vencer. Ahora queda **una** lectura pendiente
+  para cuando termine la espera o el `Retry-After`, el que sea más largo; varios avisos juntos comparten esa lectura.
+  Tras un 429 se vuelve a pedir cuando Slack lo permite, hasta 15 minutos (lo que vive una orden). Sin avisos no hay
+  más lecturas: no es un sondeo. La lectura tardía de un envío respeta las mismas esperas. La pendiente vive en el
+  proceso: si Android lo cierra antes, lee el próximo aviso o el próximo inicio.
 - **Compatibilidad.** Sin `dot-slack-read.json`, se arranca del `dot-slack-cursor` de 1.67–1.69 (que se sigue
   escribiendo, por si se vuelve a una versión anterior). Los hilos recordados antes arrancan en ese cursor: se lee lo
   mismo que habría leído la versión anterior, ni más ni menos.

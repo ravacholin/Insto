@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.session.PlaybackState
-import android.provider.AlarmClock
 import android.provider.Settings
 import android.util.AtomicFile
 import java.io.File
@@ -105,12 +104,25 @@ object SceneLeases {
     }
     return if (again) current!!.copy(endsAt = endsAt, until = condition) else SceneLease(name, now, endsAt, photo(), until = condition)
   }
+
+  /**
+   * The steps to run now (1.95.0): all of a new scene; of the same one again, those that failed or that a dead process
+   * never got to. A step already done, a timer included, never runs twice.
+   */
+  fun pending(lease: SceneLease, steps: Int): Set<Int> = (0 until steps).toSet() - lease.steps.filter { it.ok }.map { it.index }.toSet()
 }
 
 /** What the restore puts back: only what still is what the scene set (a manual change in between is kept). Pure. */
 object SceneRestore {
   fun back(previous: Int?, applied: Int?, current: Int?): Int? =
     if (previous != null && applied != null && current == applied && previous != applied) previous else null
+
+  /**
+   * Whether the music the scene paused plays again (1.95.0): only when the person ends the scene or taps «Deshacer»
+   * ([byPerson]), never because its time or its condition ended it.
+   */
+  fun resumesMusic(previous: String?, paused: String?, byPerson: Boolean): Boolean =
+    byPerson && paused != null && paused == previous
 
   /** «No molestar ✓ · Brillo ✗». */
   fun line(steps: List<SceneStepResult>): String =
@@ -130,7 +142,8 @@ object SceneRestore {
  * Android (No molestar without its access, the brightness without «Modificar ajustes») does not stop the rest and the
  * card says which one and how to fix it. Calling the same scene again applies only what failed (the fix, then the
  * request again). «Terminá modo X», «Deshacer» and the end of its time put back what the scene changed and is still
- * as the scene left it. The end is an alarm that survives a reboot ([SceneReceiver]).
+ * as the scene left it; the music it paused plays again only when the person ends it (1.95.0).
+ * The end is an alarm that survives a reboot ([SceneReceiver]).
  */
 class SceneRunner(context: Context) {
   private val app = context.applicationContext
@@ -138,8 +151,12 @@ class SceneRunner(context: Context) {
   private val audio get() = app.getSystemService(AudioManager::class.java)
   private val notifications get() = app.getSystemService(NotificationManager::class.java)
 
-  fun active(): SceneLease? = synchronized(LOCK) {
-    runCatching { SceneLease.decode(file.readFully().toString(Charsets.UTF_8)) }.getOrNull()
+  fun active(): SceneLease? = runCatching { readStrict() }.getOrNull()
+
+  /** The scene that is on; null when none is. Throws when there is one but it cannot be read. */
+  internal fun readStrict(): SceneLease? = synchronized(LOCK) {
+    val text = try { file.readFully().toString(Charsets.UTF_8) } catch (_: java.io.FileNotFoundException) { return@synchronized null }
+    checkNotNull(SceneLease.decode(text)) { "No se pudo leer la escena activa" }
   }
 
   private fun write(lease: SceneLease?) {
@@ -161,7 +178,8 @@ class SceneRunner(context: Context) {
    * autonomy did); [fromInstinct]: an order of Instinct, which never sends a message on its own.
    */
   fun run(command: PhoneCommand.Scene, confirmed: Boolean, fromInstinct: Boolean = false): PhoneActionResult = synchronized(LOCK) {
-    if (command.end) return@synchronized end(command.name)
+    // An order of Instinct ends the scene too, but the music only comes back when the person ends it (1.95.0).
+    if (command.end) return@synchronized end(command.name, byPerson = !fromInstinct)
     val scene = SceneStore(app).find(command.name)
       ?: return@synchronized PhoneActionResult("No tengo una escena llamada ${command.name}. Creala en Ajustes › Escenas.",
         outcome = PhoneActionOutcome.REJECTED)
@@ -190,16 +208,16 @@ class SceneRunner(context: Context) {
     // Another scene was on: its photo goes back first, so the new one takes a clean photo.
     if (current != null && !again) {
       if (current.until != null) UntilWatch.endedByHand()
-      restore(current)
+      restore(current, byPerson = false)
     }
     val base = SceneLeases.next(current?.takeIf { again }, scene.name, now, command.seconds, until, ::photo)
     // Write-ahead: the way back is on disk before anything changes.
     write(base)
-    val only = if (again) base.failed.map { it.index }.toSet() else null
+    val pending = SceneLeases.pending(base, scene.steps.size)
     var applied = base.applied
-    val results = base.steps.filter { only == null || it.index !in only }.toMutableList()
+    val results = base.steps.filter { it.index !in pending }.toMutableList()
     scene.steps.forEachIndexed { index, step ->
-      if (only != null && index !in only) return@forEachIndexed
+      if (index !in pending) return@forEachIndexed
       if (step.gated && (!confirmed || fromInstinct && step is SceneStep.WhatsApp)) {
         results += SceneStepResult(index, SceneText.step(step), false, "Ese paso pide tu confirmación.")
         return@forEachIndexed
@@ -207,6 +225,9 @@ class SceneRunner(context: Context) {
       val (result, state) = apply(index, step, applied)
       applied = state
       results += result
+      // Noted at once: if the process dies in a later step, calling the scene again neither starts a second timer nor
+      // sends the message twice.
+      if ((step is SceneStep.Timer || step.gated) && result.ok) write(base.copy(applied = applied, steps = results.sortedBy { it.index }))
     }
     val lease = base.copy(applied = applied, steps = results.sortedBy { it.index })
     write(lease)
@@ -227,14 +248,14 @@ class SceneRunner(context: Context) {
   /** When the scene's alarm wakes next: its end, or before it the next moment its condition is worth reading. */
   private fun alarmAt(lease: SceneLease, now: Long): Long = lease.until?.let { UntilWatch.alarmAt(app, lease.endsAt, it, now) } ?: lease.endsAt
 
-  /** «Terminá modo clase», «Deshacer», its time. [name] null: whatever scene is on. */
-  fun end(name: String?): PhoneActionResult = synchronized(LOCK) {
+  /** «Terminá modo clase», «Terminar», «Deshacer». [name] null: whatever scene is on. Its timers go on. */
+  fun end(name: String?, byPerson: Boolean = true): PhoneActionResult = synchronized(LOCK) {
     val lease = active()
     if (lease == null || (name != null && SceneParser.key(name) != SceneParser.key(lease.name)))
       return@synchronized PhoneActionResult("${name?.let(SceneText::title) ?: "Ninguna escena"} no está activo.",
         outcome = PhoneActionOutcome.REJECTED)
     if (lease.until != null) UntilWatch.endedByHand()
-    val back = restore(lease)
+    val back = restore(lease, byPerson)
     // Ended by hand or undone (1.46.0): not suggested again for 3 hours.
     ProactiveScheduler.sceneEnded(app, lease.name)
     PhoneActionResult("Terminé ${SceneText.title(lease.name).replaceFirstChar { it.lowercase() }}" +
@@ -250,7 +271,7 @@ class SceneRunner(context: Context) {
       when (val ending = UntilWatch.ending(app, lease.until, lease.endsAt, now)) {
         UntilRules.Ending.WAIT -> schedule(alarmAt(lease, now))
         else -> {
-          restore(lease)
+          restore(lease, byPerson = false)
           lease.until?.let { UntilWatch.ended(app, it, ending, now) }
         }
       }
@@ -312,11 +333,9 @@ class SceneRunner(context: Context) {
           }
         }
         is SceneStep.Timer -> {
-          val intent = Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, step.seconds)
-            .putExtra(AlarmClock.EXTRA_MESSAGE, step.label).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          if (intent.resolveActivity(app.packageManager) == null) failed("No hay una aplicación Reloj compatible instalada.")
-          else { app.startActivity(intent); ok() }
+          // 1.95.0: Insto's own timer, with its name; ending the scene leaves it running.
+          val result = com.example.clock.LocalClockController.startTimer(app, step.seconds, step.label)
+          if (result.outcome == PhoneActionOutcome.REJECTED) failed(result.message) else ok()
         }
         is SceneStep.OpenApp -> {
           val launch = app.packageManager.getLaunchIntentForPackage(step.packageName)
@@ -344,7 +363,7 @@ class SceneRunner(context: Context) {
   }
 
   /** Puts back what the scene changed and is still as it left it; the lease and its alarm go. What came back, in words. */
-  private fun restore(lease: SceneLease): List<String> {
+  private fun restore(lease: SceneLease, byPerson: Boolean): List<String> {
     val back = ArrayList<String>()
     val before = lease.previous
     val set = lease.applied
@@ -370,7 +389,7 @@ class SceneRunner(context: Context) {
     }
     runCatching {
       val paused = set.playing
-      if (paused != null && paused == before.playing) {
+      if (SceneRestore.resumesMusic(before.playing, paused, byPerson)) {
         val session = MediaNow.sessions(app)?.firstOrNull { it.packageName == paused }
         if (session != null && session.playbackState?.state != PlaybackState.STATE_PLAYING) {
           session.transportControls.play(); back += "la música"

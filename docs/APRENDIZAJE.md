@@ -129,6 +129,7 @@ el comando sobreviva a `PhoneCommandCodec`, así que lo que se guarda es lo que 
 
 La copia de seguridad no cambia de formato: `correction` es un campo opcional en las dos fuentes. Una copia vieja se
 lee igual (sin correcciones) y una nueva en una versión vieja ignora el campo. Nunca se borra lo ya enseñado.
+Desde 1.95.0 la copia incluye también los destinos fijados y los reemplazos de texto.
 
 ## Precedencia
 

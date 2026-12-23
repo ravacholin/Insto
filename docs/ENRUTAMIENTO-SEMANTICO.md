@@ -224,7 +224,7 @@ a la tarjeta.
 
 Cuando la persona lleva dos veces el mismo pedido al mismo destino a mano, la tarjeta ofrece «Siempre a …». Solo
 con ese toque se guarda (`DestinationPreferences`, en las preferencias `assistant_routing`, incluidas en la copia de
-seguridad). Clave: la forma canónica del pedido. Son locales, editables y revocables en Ajustes; nunca le ganan a la
+Insto desde 1.95.0, sin las correcciones contadas). Clave: la forma canónica del pedido. Son locales, editables y revocables en Ajustes; nunca le ganan a la
 seguridad, a una orden del teléfono ni a una instrucción explícita. Sin embeddings ni RAG.
 
 Desde 1.85.0 una **corrección** guardada desde «Aprendizaje» o «Corregir interpretación» es distinta: es un destino

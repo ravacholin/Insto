@@ -23,7 +23,9 @@ Reglas comunes:
   fondo (un `Executor` propio del store o `Dispatchers.IO`); `StrictMode` lo marca en debug.
 - **`noBackupFilesDir` por defecto** para todo lo que no sea configuración exportable: el backup propio de Android
   copia `filesDir` y las SharedPreferences, nunca `noBackupFilesDir`. Lo que viaja en una copia de seguridad pasa
-  por las secciones de `backup/`, no por el backup de Android.
+  por las secciones de `backup/`, no por el backup de Android. Desde 1.95.0 esas secciones incluyen `scenes.json`,
+  `phrase_rewrites`, `assistant_routing` (sin las correcciones contadas) y `proactive`; cada dato se valida por separado
+  y uno inválido se omite y se avisa (`backup/PersonalSettingsSections.kt`).
 - **Un lock por archivo, no por instancia.** Los stores se crean en cada llamada; usá `DurableFiles.lockFor(file)` o
   un lock del `companion object`.
 - **Un archivo que no decodifica se aparta, no se pisa** (`DurableFiles.readOrSetAside`), para no borrar en silencio

@@ -23,9 +23,11 @@ internal object UntilWatch {
 
   fun refresh(context: Context): Boolean {
     val app = context.applicationContext
-    val waiting = runCatching { TemporaryModeManager(app).read()?.until != null }.getOrDefault(false) ||
-      runCatching { SceneRunner(app).active()?.until != null }.getOrDefault(false)
-    known = waiting
+    val mode = runCatching { TemporaryModeManager(app).read()?.until != null }
+    val scene = runCatching { SceneRunner(app).readStrict()?.until != null }
+    val waiting = mode.getOrDefault(false) || scene.getOrDefault(false)
+    // A lease that could not be read is not «nothing waits» (1.95.0): asked again next time.
+    known = waiting.takeIf { it || mode.isSuccess && scene.isSuccess }
     return waiting
   }
 
@@ -56,17 +58,17 @@ internal object UntilWatch {
     if (until.kind == UntilKind.ARRIVE || until.kind == UntilKind.LEAVE) syncPlaces(context)
   }
 
-  /** The places a lease waits for, for [PlaceTriggers.sync]. */
-  fun places(context: Context): Set<Place> {
+  /** The places a lease waits for, for [PlaceTriggers.sync]; null when a lease could not be read (1.95.0). */
+  fun places(context: Context): Set<Place>? {
     if (known == false) return emptySet()
     val app = context.applicationContext
-    return listOfNotNull(runCatching { TemporaryModeManager(app).read()?.until }.getOrNull(), runCatching { SceneRunner(app).active()?.until }.getOrNull())
-      .filter { it.kind == UntilKind.ARRIVE || it.kind == UntilKind.LEAVE }.map { it.placeOf() }.toSet()
+    return runCatching { listOfNotNull(TemporaryModeManager(app).read()?.until, SceneRunner(app).readStrict()?.until) }.getOrNull()
+      ?.filter { it.kind == UntilKind.ARRIVE || it.kind == UntilKind.LEAVE }?.map { it.placeOf() }?.toSet()
   }
 
   private fun syncPlaces(context: Context) {
     val app = context.applicationContext
-    runCatching { PlaceTriggers.sync(app, InstinctContextScheduler.rules(app, RuleOrigin.USER).filter { it.enabled && !it.completed }) }
+    runCatching { PlaceTriggers.sync(app, InstinctContextScheduler.liveReminders(app)) }
   }
 
   // Reading the phone, with the same readers the suggestions and the reminders use.

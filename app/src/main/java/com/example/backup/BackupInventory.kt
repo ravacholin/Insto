@@ -40,16 +40,16 @@ object BackupInventory {
     f("spotify-key.enc", Class.NOT_EXPORTABLE, null, "permiso de Spotify (refresh token), cifrado con el Keystore; se vuelve a conectar en Ajustes › Spotify"),
     Item("insto.spotify.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra el permiso de Spotify"),
     Item("spotify", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "Client ID de la app de Spotify de la persona (no es secreto)"),
-    f("scenes.json", Class.ANDROID_BACKUP_ONLY, null, "escenas de la persona: nombre, alias y pasos"),
+    f("scenes.json", Class.CONFIG, BackupCategory.SCENES, "escenas de la persona: nombre, alias y pasos"),
     f("scene-active.json", Class.DEVICE_BOUND, null, "escena activa y la foto del estado previo para restaurarlo"),
     // 1.46.0: sugerencias proactivas y «avisale a X que llego».
     // 1.52.0: «Notificaciones en curso» (before 1.60.0, «En la barra de estado»).
     Item("inicio_layout", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "qué pestañas, secciones y partes muestran Inicio y «Mi día»"),
-    Item("phrase_rewrites", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "reemplazos de texto enseñados desde «Aprendizaje»"),
+    Item("phrase_rewrites", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.REWRITES, "reemplazos de texto enseñados desde «Aprendizaje»"),
     Item("live_updates", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de las notificaciones en curso: general y cronómetro"),
     Item("live_updates_diag", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null,
       "diagnóstico de la notificación del cronómetro: última publicación y lectura de las activas (Centro de salud)"),
-    Item("proactive", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores y horarios de las sugerencias proactivas"),
+    Item("proactive", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.SUGGESTIONS, "interruptores y horarios de las sugerencias proactivas"),
     f("proactive-state.json", Class.DEVICE_BOUND, null, "qué se sugirió, descartó y contó hoy; dónde está el teléfono desde cuándo"),
     f("arrival-destinations.json", Class.DEVICE_BOUND, null, "último destino usado con cada contacto para avisar la llegada"),
     // 1.47.0: Insto Ambient y Context (docs/AMBIENT-CONTEXT.md). Nada de su contenido viaja en una copia.
@@ -72,8 +72,9 @@ object BackupInventory {
     // Assistant
     Item("insto_appearance", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "perfil de movimiento de Insto Carbon"),
     Item("ping_assist_prefs", Kind.DATASTORE, Class.CONFIG, BackupCategory.ASSISTANT, "preferencias del asistente (nombre histórico)"),
-    Item("assistant_routing", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null,
-      "palabras de envío directo al agente, alias de consultas del clima, enrutamiento automático y preferencias de destino"),
+    Item("assistant_routing", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.ROUTING,
+      "palabras de envío directo al agente, alias de consultas del clima, enrutamiento automático y preferencias de destino; " +
+        "las correcciones contadas no viajan en la copia"),
     Item("chatgpt_trace", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null,
       "últimos 30 intentos de envío en ChatGPT, sin textos, para «Compartir diagnóstico»"),
     k("contact_name", Class.CONFIG, BackupCategory.ASSISTANT, "contacto fijado de WhatsApp (Instinct, hasta la mudanza)"),

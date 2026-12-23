@@ -23,6 +23,7 @@ internal object JobIds {
   const val OUTBOX = 7_324
   const val OUTBOX_INBOX_CHECK = 7_325
   const val PENDING_EXPIRY = 7_326
+  const val PROACTIVE_NETWORK = 7_327
 
   /**
    * Whether [id] is pending for [service]. After an update a job of an older version may still hold the id for another

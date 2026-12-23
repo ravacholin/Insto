@@ -98,12 +98,13 @@ object InstinctState {
   fun scheduled(count: Int, next: String?): String = if (count == 0) "ninguna" else "$count, próxima $next"
 
   /**
-   * Whether to publish [current] now. A change only when something differs from the last published snapshot. A
+   * Whether to publish [current] now. A change only when something besides the lock differs from the last published snapshot. A
    * heartbeat also when unchanged, unless the last one is younger than [HEARTBEAT_MILLIS] minus
    * [HEARTBEAT_SLACK_MILLIS] (something else published it recently). After an order, a query or by hand, always.
    */
   fun shouldPublish(reason: Reason, last: InstinctStateSnapshot?, lastAt: Long?, current: InstinctStateSnapshot, now: Long): Boolean = when (reason) {
-    Reason.CHANGE -> current != last
+    // 1.95.0: locking or unlocking alone is no reason to send; it travels with the next report.
+    Reason.CHANGE -> last == null || current.copy(bloqueado = last.bloqueado) != last
     Reason.HEARTBEAT -> current != last || lastAt == null || now - lastAt !in 0 until HEARTBEAT_MILLIS - HEARTBEAT_SLACK_MILLIS
     Reason.AFTER_ORDER, Reason.QUERY, Reason.MANUAL -> true
   }
