@@ -35,14 +35,7 @@ internal class UserRemindersSection(
 ) : BackupSection {
   override val category = BackupCategory.REMINDERS
 
-  override suspend fun export(): JSONObject? {
-    val items = access.current()
-    val timed = access.timed()
-    if (items.isEmpty() && timed.isEmpty()) return null
-    return JSONObject().put("reminders", JSONArray(items.map {
-      JSONObject().put("line", it.line).put("expiresAt", it.expiresAt).put("enabled", it.enabled).put("once", it.once)
-    })).put("timed", JSONArray(timed.map(TimeReminder::encode)))
-  }
+  override suspend fun export(): JSONObject? = encode(access.current(), access.timed())
 
   override suspend fun describeCurrent(): String? =
     (access.current().size + access.timed().size).takeIf { it > 0 }?.let { "$it recordatorios" }
@@ -73,6 +66,14 @@ internal class UserRemindersSection(
   }
 
   companion object {
+    /** Null when there is nothing to save. Also for the copy Android's backup takes ([AndroidCopy], 1.98.0). */
+    fun encode(items: List<UserReminderBackup>, timed: List<TimeReminder>): JSONObject? {
+      if (items.isEmpty() && timed.isEmpty()) return null
+      return JSONObject().put("reminders", JSONArray(items.map {
+        JSONObject().put("line", it.line).put("expiresAt", it.expiresAt).put("enabled", it.enabled).put("once", it.once)
+      })).put("timed", JSONArray(timed.map(TimeReminder::encode)))
+    }
+
     /** Every reminder checked with the rules Insto applies when the person dictates it. Throws [IllegalArgumentException]. */
     fun decode(json: JSONObject): List<UserReminderBackup> {
       val array = json.optJSONArray("reminders") ?: JSONArray()

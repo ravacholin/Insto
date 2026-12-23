@@ -1,3 +1,19 @@
+# Insto 1.98.0
+
+Versión Android 129.
+
+- **Notas y recordatorios en la copia de Android.** Tus notas, listas y recordatorios (con hora y por estado) entran en la
+  copia de seguridad del teléfono. Al instalar Insto en un teléfono nuevo con esa copia, vuelven solos, una única vez, con
+  sus alarmas. Los que ya vencieron no vuelven. Se apaga en Ajustes › Copia de seguridad, y al apagarlo se borra esa copia.
+  No lleva claves, órdenes del Dot, historial ni otros ajustes.
+- **Última copia completa.** Ajustes › Copia de seguridad dice cuándo exportaste la última. Si pasaron más de 30 días, o
+  nunca hiciste una, lo recuerda una línea ahí y en el Centro de salud, sin notificaciones. Cuenta solo la copia con claves y
+  con todas las categorías que tienen datos.
+- **Escenas interrumpidas.** Si Android cierra Insto en medio de una escena, igual termina a su hora o con «terminá modo X» y
+  devuelve No molestar, el timbre y el brillo. Lo que cambiaste a mano se respeta: también el brillo automático que volviste
+  a activar, y otra app que esté sonando. Un temporizador o un mensaje que pudo haberse hecho no se repite, y la tarjeta lo dice.
+- **Recordatorios por estado sin permiso de notificaciones.** Esperan a que lo des. Antes se daban por cumplidos sin mostrarse.
+
 # Insto 1.97.0
 
 Versión Android 128.

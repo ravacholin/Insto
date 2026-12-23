@@ -41,6 +41,8 @@ internal object InstinctContextScheduler {
     origin: RuleOrigin = RuleOrigin.INSTINCT, once: Boolean = false, matched: Boolean = false): String? {
     if (origin == RuleOrigin.USER && InstinctNotice.text(spec.action) == null) return ContextRuleSpec.INVALID
     if (enabled) blocker(app, spec, origin)?.let { return it }
+    if (origin == RuleOrigin.USER && runCatching { com.example.backup.AndroidCopies.ready(app) }.isFailure)
+      return "No se pudo guardar el recordatorio. Probá de nuevo."
     val now = InstinctExecutionJournal.clock()
     val rule = ContextRule(spec, expiresAt ?: now + spec.days * DAY, enabled = enabled, origin = origin, once = once, matched = matched)
     if (rule.expiresAt <= now) return "La regla ya venció."
@@ -48,9 +50,15 @@ internal object InstinctContextScheduler {
     if (!runCatching { InstinctExecutions.journal(app).saveContextRule(rule) }.getOrDefault(false))
       return if (origin == RuleOrigin.USER) "No se pudo guardar el recordatorio. El máximo es ${RuleOrigin.MAX_USER_RULES} recordatorios vigentes."
         else "No se pudo guardar la regla. El máximo es ${ContextRuleSpec.MAX_RULES} reglas vigentes."
-    if (origin == RuleOrigin.USER) { UserReminders.noteActive(true); runCatching { InstinctCatalogPublisher.changed(app) } }
+    if (origin == RuleOrigin.USER) { UserReminders.noteActive(true); userChanged(app) }
     signal(app)
     return null
+  }
+
+  /** The person's reminders changed: the agent's count and the copy Android's backup takes (1.98.0). */
+  private fun userChanged(app: Context) {
+    runCatching { InstinctCatalogPublisher.changed(app) }
+    com.example.backup.AndroidCopies.changed(app)
   }
 
   fun blocker(app: Context, spec: ContextRuleSpec, origin: RuleOrigin = RuleOrigin.INSTINCT): String? {
@@ -84,7 +92,7 @@ internal object InstinctContextScheduler {
     if (!user) {
       if (enabled != true) InstinctProposalCenter.removeCancelledContextNotifications(app)
       InstinctLog.recoverQuestionReplies(app)
-    } else runCatching { InstinctCatalogPublisher.changed(app) }
+    } else userChanged(app)
     signal(app)
     if (user) return Change(true, when (enabled) { true -> "Recordatorio reanudado."; false -> "Recordatorio en pausa."; null -> "Recordatorio eliminado." })
     return Change(true, "Regla $id ${when (enabled) { true -> "activada"; false -> "desactivada"; null -> "eliminada" }}.")
@@ -167,7 +175,8 @@ internal object InstinctContextScheduler {
       }.getOrNull() else null
       val events = calendar?.filterNot { it.allDay }
       val snapshot = snapshot(app, now, signals, events, unlock)
-      val due = journal.evaluateContextRules(snapshot, now, instinct)
+      val due = journal.evaluateContextRules(snapshot, now, instinct, person = UserReminders.canNotify(app))
+      if (due.isNotEmpty()) com.example.backup.AndroidCopies.changed(app)
       val remaining = journal.contextRules().filter(::live)
       val clocks = remaining.flatMap { it.spec.conditions }.mapNotNull { it.hours }.distinct()
         .flatMap { listOf(ContextRuleSpec.nextTime(now, it.start), ContextRuleSpec.nextTime(now, it.end)) }

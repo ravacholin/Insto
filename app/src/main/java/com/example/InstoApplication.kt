@@ -53,6 +53,12 @@ open class InstoApplication:Application() {
    // 1.54.0: a timer that rang when the process died, or whose alarm a force stop dropped, is armed (or rings) again
    // now, and not only at the next boot or update. Nothing runs when no timer runs or rings.
    runCatching { com.example.clock.LocalClockController.rearmOnStart(app) }
+   // 1.98.0: a scene whose process died, maybe in the middle of a step, ends if its time is over or has its end armed again.
+   runCatching { com.example.phone.SceneRunner(app).reconcile() }
+    .onFailure { com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.PROGRAMACION, it) }
+   // 1.98.0: what Android's backup brought to a new installation comes back before anything else writes, once; then the
+   // copy it takes is brought up to date with what is here.
+   runCatching { com.example.backup.AndroidCopies.start(app) }
   }
   // Opening the panel asks whether Gemini has a usable key and is on; both are computed here once, off the main
   // thread, so the panel does not decrypt the key with the Keystore on every opening.

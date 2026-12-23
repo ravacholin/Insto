@@ -157,6 +157,24 @@ internal fun AiShareHealthRow() {
   )
 }
 
+/** Centro de salud (1.98.0): one quiet line when the last full copy is old or there is none; nothing otherwise. */
+@Composable
+internal fun FullBackupDueRow(onOpen: () -> Unit) {
+  val context = LocalContext.current
+  var line by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(Unit) {
+    line = withContext(Dispatchers.IO) {
+      val last = com.example.backup.FullBackups.of(context).last()
+      com.example.backup.FullBackups.line(last).takeIf { com.example.backup.FullBackups.isDue(last, System.currentTimeMillis()) }
+    }
+  }
+  val text = line ?: return
+  androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    TextButton(onClick = onOpen) { Text("Ver copia") }
+  }
+}
+
 /** Centro de salud (1.58.0): the holiday list's last update, its source and the last failure. */
 @Composable
 internal fun HolidaysHealthRow() {

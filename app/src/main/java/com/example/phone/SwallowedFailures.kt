@@ -212,6 +212,8 @@ object DataIntegrity {
   fun describe(fileName: String): String = when (fileName) {
     "contact-memory.json" -> "tus contactos recordados"
     NotesStore.NOTES_FILE -> "tus notas y listas"
+    TimeReminderBook.FILE -> "tus recordatorios con hora"
+    com.example.backup.AndroidCopies.MIRROR_FILE -> "la copia de Android de tus notas y recordatorios"
     AiLearnPolicy.DECLINED_FILE -> "las frases que no querés aprender"
     "place-presence.json", "place-geocode.json" -> "los avisos por lugar"
     PendingRequestStore.FILE -> "los pedidos en espera"

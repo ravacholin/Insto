@@ -93,6 +93,8 @@ internal class TimeReminderBook(
   private val arm: (Long?) -> Unit,
   private val clock: () -> Long,
   private val zone: () -> ZoneId,
+  /** 1.98.0: the reminders changed, for the copy Android's backup takes. */
+  private val changed: () -> Unit = {},
 ) {
   interface Notices {
     /** Whether the notice of [reminder]'s occurrence at [due] is still on screen. */
@@ -109,10 +111,10 @@ internal class TimeReminderBook(
   fun remove(id: String): Boolean = change { list -> list.filter { it.id != id }.takeIf { it.size < list.size } }
 
   /** [items] as they are; with [replace], instead of the current ones. What is already there is not repeated. */
-  fun put(items: List<TimeReminder>, replace: Boolean): Boolean = change { list ->
+  fun put(items: List<TimeReminder>, replace: Boolean, max: Int = MAX): Boolean = change { list ->
     val kept = if (replace) emptyList() else list
     val fresh = items.filter { item -> kept.none { it.id == item.id || it.sameAs(item) } }
-    (kept + fresh).takeIf { it.size <= MAX }
+    (kept + fresh).takeIf { it.size <= max }
   }
 
   /**
@@ -184,8 +186,13 @@ internal class TimeReminderBook(
     true
   }
 
-  private fun write(list: List<TimeReminder>) =
+  private fun write(list: List<TimeReminder>) {
     DurableFiles.writeAtomically(file, JSONArray(list.map(TimeReminder::encode)).toString())
+    changed()
+  }
+
+  /** 1.98.0: as they are on disk, for a copy: nothing is set aside or recovered. Null without a file; throws when it cannot be read. */
+  fun stored(): List<TimeReminder>? = if (file.exists()) decode(file.readText()).healthy else null
 
   private fun decode(text: String) = DurableRecords.of(JSONArray(text), record = TimeReminder::decode)
 
