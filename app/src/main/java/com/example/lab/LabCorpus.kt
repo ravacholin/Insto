@@ -115,7 +115,15 @@ internal object LabCorpus {
   }
 
   fun matches(expected: Expected, got: LabOutcome): Boolean = kindOf(got) == expected.kind &&
-    (expected.kind != Kind.ACT || expected.commands.size == got.commands.size && expected.commands.zip(got.commands).all { (want, said) -> key(want) == key(usualMode(want, said)) })
+    (expected.kind != Kind.ACT || expected.commands.size == got.commands.size && expected.commands.zip(got.commands).all { (want, said) -> key(want) == key(oneDay(usualMode(want, said))) })
+
+  /** A calendar filter «from the 22 until the 23, excluded» is the same day as «the 22». */
+  private fun oneDay(command: PhoneCommand): PhoneCommand {
+    if (command !is PhoneCommand.Platform || command.content?.startsWith("{") != true) return command
+    val content = runCatching { JSONObject(command.content) }.getOrNull() ?: return command
+    val next = runCatching { java.time.LocalDate.parse(content.getString("from")).plusDays(1).toString() }.getOrNull()
+    return if (next != null && content.optString("until") == next) command.copy(content = content.apply { remove("until") }.toString()) else command
+  }
 
   /** Nobody said how to travel: the person's usual way («Cómo llegar») is as right as the default the corpus was written with. */
   private fun usualMode(want: PhoneCommand, got: PhoneCommand): PhoneCommand =

@@ -40,7 +40,7 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     for (step in proposed.steps) invented(step)?.let {
       return Verdict.Refused("La propuesta cambió un dato del pedido: «$it» no figura en lo que pediste. No se ejecutó.")
     }
-    val settled = try { proposed.steps.map(::settle) } catch (unusable: UnusableDatum) { return Verdict.Refused(unusable.message!!) }
+    val settled = try { ownHours(proposed.steps.map(::settle)) } catch (unusable: UnusableDatum) { return Verdict.Refused(unusable.message!!) }
     val plan = proposed.copy(steps = settled)
     val texts = settled.flatMap { texts(it.json()) }
     val outside = without(spoken, texts)
@@ -126,6 +126,8 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
       if (wanted == null || wanted != given && o.optString("type") == "reminder")
         throw UnusableDatum("La interpretación cambió los días de repetición. No se ejecutó.")
     }
+    // «Próximos» narrows a query to one event: only when it was asked.
+    if (mine("next") && !Regex("\\b(?:proxim|sigu|primer|despues)").containsMatchIn(said)) o.remove("next")
     // An app nobody named is the phone's choice, as always.
     if (mine("app") && MediaApp.entries.none { it.name == o.getString("app") && named(it) }) o.remove("app")
     if (mine("packageName") && MediaApp.entries.none { it.packageName == o.getString("packageName") && named(it) }) o.remove("packageName")
@@ -133,6 +135,26 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     settleMove(o, ::mine)
     return CommandDraft(step.id, o)
   }
+
+  /**
+   * «Agendá dentista el jueves a las 15 y recordame llevar los estudios»: the hour is the event's. A reminder whose own
+   * order says none does not borrow it; it is asked.
+   */
+  private fun ownHours(steps: List<CommandDraft>): List<CommandDraft> {
+    if (request.draft != null || steps.size < 2) return steps
+    val events = steps.map { it.json() }.filter { it.optString("type") == "calendar" }.map { it.optString("time") }
+    val spokenWords = PhoneCommandParser.normalizeForClock(spoken)
+    return steps.map { step ->
+      val o = step.json()
+      if (o.optString("type") != "reminder" || !o.has("time") || o.getString("time") !in events) return@map step
+      val text = spokenWords.indexOf(PhoneCommandParser.normalizeForClock(o.optString("text"))).takeIf { it > 0 } ?: return@map step
+      // From the words that ask to be reminded: an hour before them was said for something else.
+      val order = reminding.findAll(spokenWords.substring(0, text)).lastOrNull()?.range?.first ?: return@map step
+      if (SemanticCommandGuard.times(spokenWords.substring(order)).isNotEmpty()) step else CommandDraft(step.id, o.apply { remove("time") })
+    }
+  }
+
+  private val reminding = Regex("\\b(?:record|acord|avis|olvid)[a-z]*")
 
   private fun named(app: MediaApp) = PhoneCommandParser.normalize(app.label) in words
 

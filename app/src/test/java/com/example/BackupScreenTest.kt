@@ -32,7 +32,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class BackupScreenTest {
-  @get:Rule val composeRule = createComposeRule()
+  /** What comes back from a background thread waits for the test's own: the default dispatcher drew the screen from there. */
+  @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+  @get:Rule val composeRule = createComposeRule(effectContext = kotlinx.coroutines.test.StandardTestDispatcher())
   private val app: Application get() = ApplicationProvider.getApplicationContext()
 
   @After fun clean() { File(app.noBackupFilesDir, AndroidBackup.MARKER).delete() }
