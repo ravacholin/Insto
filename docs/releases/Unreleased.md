@@ -1,6 +1,6 @@
-# Insto 1.99.3
+# Insto 1.99.4
 
-Versión Android 133.
+Versión Android 134.
 
 - **Menos espera cuando Gemini no contesta.** Con Groq configurado, Insto pasa a él a los 4 segundos, no a los 6,5.
 - **Un recordatorio no toma la hora de otro evento.** «Agendá dentista el jueves a las 15 y recordame llevar los estudios»
@@ -8,6 +8,13 @@ Versión Android 133.
 - **«Si llueve, pausá la música»** dice que no puede esperar una condición; ya no ofrece mandarlo a ChatGPT o al agente.
 - **Instrucciones más claras para el modelo:** mensajes a otras personas, música sin nombre y títulos de una sola palabra.
 - **Evaluación:** dos formas de escribir el mismo día en la agenda cuentan como iguales.
+
+# Insto 1.99.3
+
+Versión Android 133.
+
+- **El Centro de salud ya no pide «Superposición en pantalla».** Insto no usa ese permiso (la píldora flotante funciona con
+  el de accesibilidad) y por eso Android no lo mostraba en la lista. El aviso era un error y desaparece solo.
 
 # Insto 1.99.2
 
