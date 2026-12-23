@@ -72,12 +72,8 @@ internal class NotesPanel(
 
   val waiting: Boolean get() = pendingClear != null || pendingShare != null
 
-  /** Whether [text] is a request about notes; runs it and returns true. */
-  suspend fun handle(text: String): Boolean {
-    val command = NotesCommandParser.parse(text, listContext = clock() - listShownAt < CONTEXT_MILLIS) ?: return false
-    run(command)
-    return true
-  }
+  /** What [text] asks about the notes, or null: with a list on screen in the last minutes, «agregá también…» is about it. */
+  fun read(text: String): NotesCommand? = NotesCommandParser.parse(text, listContext = clock() - listShownAt < CONTEXT_MILLIS)
 
   /**
    * A chain with notes («anotá pan y poné un timer»): every note part must be an addition or a removal and every other
@@ -242,7 +238,8 @@ internal class NotesPanel(
     dropClear()
   }
 
-  private fun run(command: NotesCommand) {
+  /** Runs [command], read here or by the interpretation, with its card and its own question. */
+  fun run(command: NotesCommand) {
     val generation = session.generation
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Anotando…")
     scope.launch {

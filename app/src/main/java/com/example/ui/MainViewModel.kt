@@ -244,7 +244,8 @@ class MainViewModel @JvmOverloads constructor(
     floatingState, floatingLevel, transcription.files, monotonicClock, ::recordAssistantLatency)
   private val routingSettings = com.example.data.AssistantRoutingSettings(application)
   private val requestRouting = RequestRoutingCoordinator(phoneParser, preinterpretation, routingSettings::weather, correctable)
-  private val continuation = RequestContinuation(phoneParser, hybridRouter, { shortcutEngine.state.value.entries })
+  private val continuation: RequestContinuation = RequestContinuation(phoneParser, hybridRouter, { shortcutEngine.state.value.entries },
+    remote = { hybridRouter.isEnabled() || interpreter.modelFirstNow() })
   /** Replacements taught from «Lo que no entendí»: the whole phrase said becomes the person's own text. */
   private val phraseRewrites = com.example.data.PhraseRewriteStore(application)
   private fun rewritten(text: String): String = runCatching { phraseRewrites.rewrite(text) }.getOrNull() ?: text
@@ -344,9 +345,11 @@ class MainViewModel @JvmOverloads constructor(
     override fun offerReminder(draft: com.example.phone.ReminderDraft, done: String?) = reminders.offerReminder(draft, done)
     override fun timeReminder(request: com.example.phone.TimeReminderRequest) =
       reminders.timeReminder(request, this@MainViewModel::retainDecisionRequest)
+    override val interpreter get() = this@MainViewModel.interpreter
+    override fun review(plan: InterpretationResult.Plan) { showInterpretation(plan, "") }
     override fun eventInView() = contextPanel.eventInView()
     override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
-    override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
+    override fun answerReminders(read: (Application) -> String) = reminders.answerReminders(read)
     override fun releaseLocalAudio() { retainLocalAudio = false }
   })
   /** La franja «Ahora» (1.44.0): [NowPanel]. */
@@ -494,7 +497,7 @@ class MainViewModel @JvmOverloads constructor(
       com.example.phone.RequestOutcomeStore(application)::keep, { text, ending -> noteMissed(text, ending, null) })
   }
   private val missed = MissedRequestsRecorder(application, viewModelScope, floatingState, { continuation.clarification }) { metrics.corrected() }
-  private val interpreter = PanelInterpreter(application, hybridRouter, structuredExtractor, groqFallback,
+  private val interpreter: PanelInterpreter = PanelInterpreter(application, hybridRouter, structuredExtractor, groqFallback,
     learnedPhrases, operationalContext, phoneParser, shortcutEngine, { !offlinePipeline }, monotonicClock,
     { missed.missedOrigin() }, { missed.keepAiOutcome(it) }, io = audioDispatcher) { result, ai -> metrics.interpreted(result, ai) }
   /** The destination card of a request that is not a phone action (1.83.0, [PanelDestinationChoice]). */
@@ -674,7 +677,7 @@ class MainViewModel @JvmOverloads constructor(
       override fun needsInternet() = this@MainViewModel.needsInternet()
       override fun recordAnswered(command: PhoneCommand) = this@MainViewModel.recordAnswered(command)
       override fun runStructured(command: PhoneCommand, refreshWeather: Boolean) = this@MainViewModel.runStructured(command, refreshWeather)
-      override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
+      override fun answerReminders(read: (Application) -> String) = reminders.answerReminders(read)
       override fun recordLatency(stage: VoiceLatencyStage, millis: Long) = recordAssistantLatency(stage, millis)
       override fun prefill(text: String) = this@MainViewModel.prefillRejected(text)
     })
@@ -714,7 +717,7 @@ class MainViewModel @JvmOverloads constructor(
     when (action) {
       is com.example.phone.InfoAction.OpenEvent -> info.openCalendarEvent(action)
       is com.example.phone.InfoAction.Run -> runStructured(action.command, action.refreshWeather)
-      is com.example.phone.InfoAction.ShowReminders -> answerReminders { com.example.phone.UserReminders.list(it) }
+      is com.example.phone.InfoAction.ShowReminders -> reminders.answerReminders { com.example.phone.UserReminders.list(it) }
       is com.example.phone.InfoAction.SendDraft, is com.example.phone.InfoAction.Prefill -> Unit
     }
   }
@@ -1522,9 +1525,6 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun dropReminder() = reminders.dropReminder()
 
-  /** «¿Qué recordatorios tengo?», «borrá el recordatorio de la ropa»: answered on the panel, read off the main thread. */
-  private fun answerReminders(read: (Application) -> String) = reminders.answerReminders(read)
-
   /**
    * Another app took the request (ChatGPT, the learned phrases): it is finished here, as an Instinct send is. It used
    * to stay in SENDING, and the pill showed «Ejecutando» forever whenever the session outlived the panel.
@@ -1565,7 +1565,7 @@ class MainViewModel @JvmOverloads constructor(
     resolved: com.example.phone.ResolvedCorrection? = null): Outcome {
     traceRequest = traceRequest?.takeIf { it.session == floatingGeneration }?.resolvedBy(com.example.phone.ActionTrace.Resolver.AI)
     return when (val reading = interpreter.forSession(floatingSession, floatingState, text, local, draft, resolved)) {
-      is PanelInterpreter.Reading.Decision -> applyGeminiResult(reading.request, local, text, reading.result)
+      is PanelInterpreter.Reading.Decision -> if (resolved != null && localExtras.recovers(text)) Outcome.Handled else applyGeminiResult(reading.request, local, text, reading.result)
       PanelInterpreter.Reading.Interrupted -> {
         retainDecisionRequest("Interpretación cancelada. El pedido se conserva.")
         Outcome.Handled
@@ -1612,6 +1612,7 @@ class MainViewModel @JvmOverloads constructor(
         showDestination(null, local = true)
         continuation.clear()
         routedRequestText = text
+        if (localExtras.take(result.command)) return Outcome.Handled
         if (result.command is PhoneCommand.CalendarEvent) {
           continuation.seedCalendar(text)
           previewWorkflow(listOf(result.command))
@@ -1639,7 +1640,7 @@ class MainViewModel @JvmOverloads constructor(
         }
         sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
         previewWorkflow(result.commands) {
-          if (result.fallback) floatingState.value = floatingState.value.copy(status = "Revisá el pedido interpretado con Groq y confirmá.")
+          result.notice?.let { floatingState.value = floatingState.value.copy(status = it) }
         }
       }
       is InterpretationResult.Incomplete -> {

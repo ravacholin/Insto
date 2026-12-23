@@ -68,11 +68,20 @@ internal class PanelInterpreter(
     entityCandidates = {
       com.example.phone.AppCatalog.of(app).await(io).map { com.example.phone.SemanticEntityResolver.Candidate(it.packageName, it.label) }
     },
+    readers = listOfNotNull(extractor as? com.example.phone.RequestReader, verifier),
+    modelFirst = { com.example.ai.AiModelCenter.config().modelFirst }, onFellBack = { fellBack = true },
     directAlternative = {
       !GeminiSettings(app).isEnabled() &&
         com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.CLASSIFICATION).remote &&
         runCatching { GroqKeyStore(app).readValue() }.getOrNull() != null
     })
+  /** The setting, whatever can answer now: with it on, what a grammar reads in part is said to be a part. */
+  val prefersModel: Boolean get() = com.example.ai.AiModelCenter.config().modelFirst
+  /** Whether what the phone does not read whole goes to a model now: the coordinator's own decision. */
+  fun modelFirstNow(): Boolean = coordinator.modelFirstNow()
+  /** The last request had to be read by the grammar because no model answered. */
+  @Volatile var fellBack = false
+    private set
   private val outcomes = AiOutcomeTracker()
   private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
   var preview: InterpretationRequest? = null
@@ -111,6 +120,7 @@ internal class PanelInterpreter(
   suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
     val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
     val began = clock()
+    fellBack = false
     // One ledger per request: which AI calls it made and what became of each (com.example.ai.AiCallLedger).
     val result = com.example.ai.AiCallLedger.request {
       withContext(timings) { coordinator.interpret(request, local, stage) }

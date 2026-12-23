@@ -253,6 +253,11 @@ data class AiModelConfig(
   val profile: AiProfile = AiProfile.AUTO,
   val custom: Map<AiFunction, AiFunctionChoice> = emptyMap(),
   val explicit: Boolean = false,
+  /**
+   * «Interpretación: IA primero / Clásica» (docs/INTERPRETACION-HIBRIDA.md, «Vuelta atrás»). Temporary: it goes with
+   * the classic path. Kept across profile changes; an older stored form reads as «IA primero».
+   */
+  val modelFirst: Boolean = true,
 ) {
   fun choice(function: AiFunction): AiFunctionChoice = AiModelCatalog.sanitize(function, custom[function])
 
@@ -260,7 +265,7 @@ data class AiModelConfig(
     copy(profile = AiProfile.CUSTOM, custom = custom + (function to AiModelCatalog.sanitize(function, choice)), explicit = true)
 
   /** The stored form: profile and the sanitized manual choices, by stable ids. */
-  fun encode(): String = JSONObject().put("v", 1).put("profile", profile.id).put("functions", JSONObject().apply {
+  fun encode(): String = JSONObject().put("v", 1).put("profile", profile.id).apply { if (!modelFirst) put("classic", true) }.put("functions", JSONObject().apply {
     custom.keys.sortedBy { it.ordinal }.forEach { function ->
       val c = choice(function)
       put(function.id, JSONObject().put("primary", c.primary).put("fallbackEnabled", c.fallbackEnabled).apply {
@@ -294,7 +299,8 @@ data class AiModelConfig(
             AiReasoning.of(o.optString("reasoning").takeIf { it.isNotEmpty() }))))
         }
       }
-      return AiModelConfig(AiProfile.of(json.optString("profile")) ?: AiProfile.AUTO, custom, explicit = true)
+      return AiModelConfig(AiProfile.of(json.optString("profile")) ?: AiProfile.AUTO, custom, explicit = true,
+        modelFirst = !json.optBoolean("classic"))
     }
   }
 }
