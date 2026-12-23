@@ -177,6 +177,7 @@ class ConfigurationBackupManager(
     val summaries = linkedMapOf<BackupCategory, CategorySummary>()
     val unavailable = linkedMapOf<String, String>()
     payload.unknownCategories.forEach { unavailable[it] = "Categoría desconocida para esta versión de Insto. Se omite." }
+    payload.damagedCategories.forEach { unavailable[it.label] = "Contenido dañado." }
     for ((category, raw) in payload.categories) {
       val section = sections.firstOrNull { it.category == category } ?: continue
       try {

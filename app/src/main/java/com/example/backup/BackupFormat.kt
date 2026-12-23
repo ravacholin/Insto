@@ -21,6 +21,11 @@ enum class BackupCategory(val id: String, val label: String) {
   CONTACTS("contacts", "Apodos y contactos elegidos"),
   /** 1.44.0: the words taught with «Recordar cómo se escribe». Restoring only adds. */
   VOCABULARY("vocabulary", "Vocabulario propio"),
+  /** 1.95.0. Older copies do not have them. */
+  SCENES("scenes", "Escenas"),
+  REWRITES("phrase_rewrites", "Reemplazos de texto"),
+  ROUTING("assistant_routing", "Preferencias de destino"),
+  SUGGESTIONS("proactive", "Sugerencias proactivas"),
   /** 1.20.0: receiving orders, autonomy, log, mailbox, doorbell and recurring orders. Older copies do not have it. */
   INSTINCT("instinct", "Agente: Slack, órdenes, bitácora, buzón y timbre");
 
@@ -30,7 +35,8 @@ enum class BackupCategory(val id: String, val label: String) {
      * Restore order: least sensitive first, secrets last, so an earlier failure never touches the keys. Instinct goes
      * after the assistant (its contact) and before the API keys.
      */
-    val restoreOrder = listOf(PLACES, SHORTCUTS, ROUTINES, REMINDERS, NOTES, CONTACTS, VOCABULARY, PHRASES, ASSISTANT, INSTINCT, CREDENTIALS)
+    val restoreOrder = listOf(PLACES, SHORTCUTS, ROUTINES, REMINDERS, NOTES, CONTACTS, VOCABULARY, PHRASES, REWRITES, ROUTING,
+      SCENES, SUGGESTIONS, ASSISTANT, INSTINCT, CREDENTIALS)
   }
 }
 
@@ -53,6 +59,8 @@ class BackupPayload(
   val categories: Map<BackupCategory, JSONObject>,
   /** Category ids this version does not know; reported and skipped. */
   val unknownCategories: List<String> = emptyList(),
+  /** Known categories whose content is not readable at all (1.95.0): reported; the rest is still restored. */
+  val damagedCategories: List<BackupCategory> = emptyList(),
   /** A learned-phrases file from Insto 1.11, migrated to a partial backup. */
   val legacy: Boolean = false,
 ) {
@@ -108,11 +116,16 @@ object BackupFormat {
     val categoriesJson = root.optJSONObject("categories") ?: invalid("La copia no tiene categorías.")
     val categories = linkedMapOf<BackupCategory, JSONObject>()
     val unknown = mutableListOf<String>()
+    val damaged = mutableListOf<BackupCategory>()
     for (key in categoriesJson.keys()) {
       if (key in RETIRED_CATEGORIES) continue
       val category = BackupCategory.byId(key)
-      val value = categoriesJson.optJSONObject(key) ?: invalid("La categoría «$key» está dañada.")
-      if (category == null) unknown += key.take(40) else categories[category] = value
+      val value = categoriesJson.optJSONObject(key)
+      when {
+        category == null -> unknown += key.take(40)
+        value == null -> damaged += category
+        else -> categories[category] = value
+      }
     }
     val app = root.optJSONObject("app")
     return BackupPayload(
@@ -123,6 +136,7 @@ object BackupFormat {
         (BackupCategory.CREDENTIALS in categories || BackupCategory.INSTINCT in categories),
       categories = categories,
       unknownCategories = unknown,
+      damagedCategories = damaged,
     )
   }
 

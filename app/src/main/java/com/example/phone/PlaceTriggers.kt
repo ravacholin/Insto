@@ -140,15 +140,18 @@ internal object PlaceRules {
  */
 internal object PlaceTriggers {
   private val lock = Any()
-  /** The alerts added since the process started (the system drops them at a reboot): added once, not at every evaluation. */
-  private val registered = java.util.Collections.synchronizedSet(HashSet<Place>())
+  /** The alerts as this process knows them: added or removed once, not at every evaluation. */
+  private val alerts = PlaceAlerts()
+  private val alertsLock = Any()
   const val ACTION_PROXIMITY = "com.example.phone.PLACE_PROXIMITY"
   const val EXTRA_PLACE = "place"
   const val WIFI = "wifi"
   const val LOCATION = "ubicacion"
 
-  /** The places a suggested scene waits for (1.46.0, [ProactiveScheduler]): they keep their alerts without a reminder. */
-  @Volatile var extraPlaces: Set<Place> = emptySet()
+  /**
+   * The places a suggested scene waits for (1.46.0, [ProactiveScheduler]): they keep their alerts without a reminder. Null
+   * until the suggestions said it in this process, or when the scenes could not be read: [sync] reads them then. */
+  @Volatile var extraPlaces: Set<Place>? = null
 
   private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("saved_places", Context.MODE_PRIVATE)
 
@@ -175,8 +178,9 @@ internal object PlaceTriggers {
       if (ssid == null) remove("wifi:${place.alias}").putString("source:${place.alias}", LOCATION)
       else putString("wifi:${place.alias}", ssid).putString("source:${place.alias}", WIFI)
     }.commit()
-    registered.remove(place)
+    alerts.forget(place)
     InstinctContextScheduler.signal(context)
+    ProactiveScheduler.signal(context)
   }
 
   /** Restored from a backup: the network's name and the choice, nothing else. */
@@ -308,27 +312,40 @@ internal object PlaceTriggers {
   }
 
   /**
-   * The proximity alerts follow the live reminders: one per place that has a reminder and no wifi; all removed when no
-   * place reminder is left. Called by each evaluation.
+   * The proximity alerts follow who waits for a place: one per place with a live reminder, a suggested scene or a
+   * «hasta que…» and no wifi. Called by each evaluation. 1.95.0: one that nobody needs goes even when another process
+   * added it (Android keeps them after a restart), once per process ([PlaceAlerts]); and only when every reader could
+   * be read. [reminders]: null when they could not.
    */
-  fun sync(context: Context, rules: List<ContextRule>) {
-    val app = context.applicationContext
+  fun sync(context: Context, reminders: List<ContextRule>?) {
+    synchronized(alertsLock) { follow(context.applicationContext, reminders) }
+  }
+
+  private fun follow(app: Context, reminders: List<ContextRule>?) {
     val manager = app.getSystemService(LocationManager::class.java) ?: return
-    val wanted = (rules.flatMap { it.spec.conditions }.mapNotNull(PlaceRules::place).toSet() + extraPlaces + UntilWatch.places(app))
-      .filter { source(app, it) != WIFI || wifi(app, it) == null }.toSet()
+    val (waited, complete) = PlaceAlerts.wanted(
+      reminders?.flatMap { it.spec.conditions }?.mapNotNull(PlaceRules::place)?.toSet(),
+      extraPlaces ?: ProactiveScheduler.scenePlaces(app), UntilWatch.places(app))
+    val wanted = waited.filter { source(app, it) != WIFI || wifi(app, it) == null }.toSet()
+    val permitted = locationGranted(app) && backgroundGranted(app)
     for (place in Place.entries) {
-      val pending = proximityIntent(app, place)
-      if (place !in wanted || !locationGranted(app) || !backgroundGranted(app)) {
-        if (registered.remove(place)) runCatching { manager.removeProximityAlert(pending) }
+      if (place !in wanted || !permitted) {
+        // Still waited for but without the permission: only what this process added, as before.
+        val remove = if (place in wanted) alerts.isOn(place) else alerts.needsRemoving(place, complete)
+        if (remove && runCatching { manager.removeProximityAlert(proximityIntent(app, place)) }.isSuccess) alerts.removed(place)
         continue
       }
-      if (place in registered) continue
+      if (!alerts.needsAdding(place)) continue
       val point = geocode(app, place) ?: continue
-      try { manager.addProximityAlert(point.first, point.second, PlaceRules.RADIUS_METERS, -1, pending); registered += place }
-      catch (_: SecurityException) { /* The permission changed after the check. */ }
+      try {
+        manager.addProximityAlert(point.first, point.second, PlaceRules.RADIUS_METERS, -1, proximityIntent(app, place))
+        alerts.added(place)
+      } catch (_: SecurityException) { /* The permission changed after the check. */ }
       catch (_: IllegalArgumentException) { /* No provider for proximity alerts. */ }
     }
-    if (wanted.isEmpty()) synchronized(lock) { read(app).also { it.geo.clear(); write(app, it) } }
+    if (wanted.isEmpty() && complete) synchronized(lock) {
+      read(app).takeIf { it.geo.isNotEmpty() }?.let { it.geo.clear(); write(app, it) }
+    }
   }
 
   private fun proximityIntent(context: Context, place: Place): PendingIntent =

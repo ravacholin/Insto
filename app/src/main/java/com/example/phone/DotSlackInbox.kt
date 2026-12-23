@@ -1,6 +1,9 @@
 package com.example.phone
 
+import android.app.AlarmManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -112,7 +115,9 @@ object DotSlackInbox {
   internal var clock: () -> Long = System::currentTimeMillis
   internal var api: (Context) -> SlackPort = { context -> SlackApi({ DotSlackSettings(context).token() }) }
   private val lock = Any()
-  @Volatile private var lastReadAt = 0L
+  /** 1.95.0: one timer for the pending read; it wakes the phone, so the wait ends on time with the screen off. */
+  private val gate = DotReadGate(SystemClock::elapsedRealtime, { clock() }, { delay, work -> wakeAfter(delay, work) })
+  @Volatile private var appContext: Context? = null
   @Volatile private var follow: Job? = null
   internal var scheduleLate: (Context, Long) -> Unit = { context, delay -> DotOutbox.scheduleInboxCheck(context, delay) }
 
@@ -172,19 +177,40 @@ object DotSlackInbox {
     readSoon(app)
   }
 
-  /** Reads soon, off the main thread, unless a read ran a moment ago (once a minute when Slack caps the app). */
-  fun readSoon(context: Context) {
-    val app = context.applicationContext
+  /**
+   * Reads soon, off the main thread. 1.95.0: inside the wait since the last read (10 s; once a minute when Slack caps
+   * the app) or Slack's Retry-After, one read stays pending for its end ([DotReadGate]) instead of being dropped.
+   */
+  fun readSoon(context: Context) = request(context.applicationContext) { work ->
+    // A read already waiting covers this one.
+    com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC, "dot.slack.read") { work() }
+  }
+
+  /** The late check of a send ([scheduleLate]), already on a worker thread: with the same waits as any other read. */
+  internal fun readLate(context: Context) = request(context.applicationContext) { work -> work(); true }
+
+  private fun request(app: Context, run: (() -> Unit) -> Boolean) {
     if (!InstinctProposalSettings(app).isEnabled() || blocker(app) != null) return
-    val now = SystemClock.elapsedRealtime()
+    appContext = app
     val status = DotSlackSettings(app).status()
     val spacing = if (status.restricted) RESTRICTED_SPACING_MILLIS else MIN_SPACING_MILLIS
     // Slack's Retry-After is kept on the wall clock, so it holds after a restart too.
-    if (lastReadAt != 0L && now - lastReadAt < spacing || clock() < status.inboxBlockedUntil) return
-    lastReadAt = now
-    // A read already waiting covers this one; a full queue leaves it to the next trigger, as the spacing does.
-    if (!com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC, "dot.slack.read") { runCatching { read(app) } })
-      lastReadAt = 0L
+    gate.request(spacing, status.inboxBlockedUntil, again = { readSoon(app) }) {
+      run {
+        val result = runCatching { read(app) }.getOrNull()
+        if (gate.finished((result as? Result.Failed)?.error?.code == SlackError.RATE_LIMITED)) readSoon(app)
+      }
+    }
+  }
+
+  /** An alarm of this process (no permission, nothing stored); without it, a plain delay. */
+  private fun wakeAfter(delayMillis: Long, work: () -> Unit) {
+    val armed = runCatching {
+      appContext!!.getSystemService(AlarmManager::class.java)!!.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+        SystemClock.elapsedRealtime() + delayMillis, "insto:dot-read",
+        { InstinctStatePublisher.background(Runnable { runCatching(work) }) }, Handler(Looper.getMainLooper()))
+    }.isSuccess
+    if (!armed) com.example.BackgroundScope.scope.launch { delay(delayMillis); runCatching(work) }
   }
 
   /** After each send of the person to the agent: reads that space out ([FOLLOW_DELAYS]) and one late check. */

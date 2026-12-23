@@ -22,6 +22,13 @@ internal object InstinctContextScheduler {
   fun rules(app: Context): List<ContextRule> =
     runCatching { InstinctExecutions.existingJournal(app)?.contextRules().orEmpty() }.getOrDefault(emptyList())
 
+  /** The person's live reminders, for the places they wait for; null when they could not be read (1.95.0). */
+  fun liveReminders(app: Context): List<ContextRule>? = runCatching {
+    val now = InstinctExecutionJournal.clock()
+    InstinctExecutions.existingJournal(app)?.contextRules().orEmpty()
+      .filter { it.origin == RuleOrigin.USER && it.enabled && !it.completed && now < it.expiresAt }
+  }.getOrNull()
+
   /** Only the rules of [origin]: what Instinct sees and changes, or the person's reminders. */
   fun rules(app: Context, origin: RuleOrigin): List<ContextRule> = rules(app).filter { it.origin == origin }
 

@@ -97,6 +97,9 @@ class PhraseRewriteStore(context: Context) {
 
   fun remove(from: String): Boolean = write(PhraseRewrites.remove(read(), from))
 
+  /** Every rule at once, already checked: a restored copy (1.95.0). */
+  fun replaceAll(rules: List<PhraseRewrites.Rule>): Boolean = write(rules)
+
   private fun write(rules: List<PhraseRewrites.Rule>): Boolean =
     prefs.edit().putString(KEY, PhraseRewrites.encode(rules)).commit().also { if (it) revision.value = revision.value + 1 }
 

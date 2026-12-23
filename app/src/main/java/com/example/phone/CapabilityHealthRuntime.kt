@@ -347,14 +347,28 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       private var validated: Boolean? = null
       // 1.87.0: the pool's idle connections belong to the network that is gone.
       private val change = DefaultNetworkChange { scope.launch { runCatching { ProviderHttp.dropIdleConnections() } } }
+      // 1.95.0: the suggested scenes and the rain notice hear of the network from here too, while the process lives.
+      private val moves = network?.activeNetwork.let { now ->
+        val capabilities = now?.let { runCatching { network?.getNetworkCapabilities(it) }.getOrNull() }
+        NetworkMoves(wifi(now, capabilities), validated(capabilities))
+      }
+      private fun wifi(network: Network?, capabilities: NetworkCapabilities?): Long? =
+        network?.networkHandle?.takeIf { capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+      private fun validated(capabilities: NetworkCapabilities?): Boolean =
+        capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+      private fun tell(move: NetworkMoves.Move?) {
+        if (move != null) runCatching { ProactiveScheduler.networkChanged(app, move) }
+      }
       override fun onAvailable(network: Network) = change.seen(network.networkHandle)
       override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-        val current = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        tell(moves.seen(wifi(network, capabilities), validated(capabilities)))
+        val current = validated(capabilities)
         if (validated == current) return
         if (validated != null) invalidate(networkChecks)
         validated = current
       }
       override fun onLost(network: Network) {
+        tell(moves.lost())
         if (validated == true) invalidate(networkChecks)
         validated = false
       }

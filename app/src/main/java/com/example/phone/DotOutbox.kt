@@ -773,7 +773,7 @@ class DotOutboxJobService : JobService() {
     // finish this job. The doorbell's id is how an older version scheduled this read, if one outlived the update.
     if (params.jobId == JobIds.OUTBOX_INBOX_CHECK || params.jobId == JobIds.DOORBELL_RING) {
       val submitted = com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC) {
-        try { runCatching { DotSlackInbox.read(applicationContext) } } finally { jobFinished(params, false) }
+        try { runCatching { DotSlackInbox.readLate(applicationContext) } } finally { jobFinished(params, false) }
       }
       return submitted
     }

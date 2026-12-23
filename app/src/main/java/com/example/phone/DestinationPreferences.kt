@@ -7,7 +7,7 @@ import org.json.JSONObject
  * Destination preferences the person authorized (1.83.0, docs/ENRUTAMIENTO-SEMANTICO.md): «revisá Insto» → the Dot.
  * Separate from learned phrases ([com.example.data.LearnedPhraseStore]): a phrase teaches an executable phone command;
  * this only remembers where a request that is not a phone action goes. Local, editable, revocable and in the
- * assistant's routing preferences (Android backup). It never overrides a safety refusal, a phone action, a pending
+ * assistant's routing preferences (in Insto's copy since 1.95.0). It never overrides a safety refusal, a phone action, a pending
  * confirmation or an explicit address: the coordinator consults it after all of those.
  *
  * Learning is never silent: corrections are counted ([noteCorrection]) and, after [OFFER_AFTER] of the same request to
@@ -109,6 +109,9 @@ class DestinationPreferences(private val storage: Storage) {
     val state = load()
     save(State(state.entries.filterNot { it.phrase == phrase && it.pattern == pattern }, state.corrections - phrase))
   }
+
+  /** Every entry at once, already checked: a restored copy (1.95.0). What was counted here stays. */
+  @Synchronized internal fun replaceEntries(entries: List<Entry>) = save(State(entries.takeLast(MAX_ENTRIES), load().corrections))
 
   @Synchronized fun clear() = save(State(emptyList(), emptyMap()))
 

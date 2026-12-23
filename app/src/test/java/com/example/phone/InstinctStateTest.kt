@@ -101,6 +101,15 @@ class InstinctStateTest {
     assertTrue(InstinctState.shouldPublish(InstinctState.Reason.CHANGE, base, now - 1_000, base.copy(dnd = "sí"), now))
   }
 
+  @Test fun `locking or unlocking alone does not publish, and travels with the next report`() {
+    val now = 10 * InstinctState.HEARTBEAT_MILLIS
+    val other = base.copy(bloqueado = if (base.bloqueado == "sí") "no" else "sí")
+    assertFalse(InstinctState.shouldPublish(InstinctState.Reason.CHANGE, base, now - 60_000, other, now))
+    assertTrue("something else changed too", InstinctState.shouldPublish(InstinctState.Reason.CHANGE, base, now - 60_000, other.copy(dnd = "sí"), now))
+    assertTrue(InstinctState.shouldPublish(InstinctState.Reason.HEARTBEAT, base, now - InstinctState.HEARTBEAT_MILLIS, other, now))
+    assertTrue(InstinctState.shouldPublish(InstinctState.Reason.AFTER_ORDER, base, now - 1_000, other, now))
+  }
+
   @Test fun `the heartbeat publishes every thirty minutes even without changes`() {
     val now = 10 * InstinctState.HEARTBEAT_MILLIS
     assertTrue(InstinctState.shouldPublish(InstinctState.Reason.HEARTBEAT, base, now - InstinctState.HEARTBEAT_MILLIS, base, now))

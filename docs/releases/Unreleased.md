@@ -1,3 +1,21 @@
+# Insto 1.95.0
+
+Versión Android 126.
+
+- **Órdenes del Dot que se perdían.** Un aviso de Slack que llega durante la espera entre lecturas ya no se descarta: queda
+  una sola lectura para cuando termine la espera, y se respeta el límite que pide Slack.
+- **Escenas sugeridas por wifi.** Insto detecta la llegada y la salida aunque ya estuvieras conectado al abrirlo, sin
+  repetir la sugerencia. El aviso de lluvia que espera Internet ya no se pisa con esto.
+- **La música no vuelve sola.** Si una escena termina por su hora o su condición, la música queda en pausa. Vuelve solo si
+  terminás la escena vos o tocás «Deshacer».
+- **Temporizador de las escenas.** Es el de Insto, con su nombre. Reintentar la escena no lo duplica y terminarla no lo
+  cancela.
+- **Copia de Insto más completa.** Suma escenas, reemplazos de texto, preferencias de destino y ajustes de las sugerencias.
+  Las copias anteriores se siguen restaurando. Un dato inválido se omite y se avisa, y el resto se restaura.
+- **Menos envíos a la bitácora.** Bloquear o desbloquear el teléfono ya no genera un envío propio.
+- **Alertas de ubicación olvidadas.** Las que ya no usa ningún recordatorio, escena ni «hasta que…» se quitan también
+  después de que Insto se reinicia.
+
 # Insto 1.94.0
 
 Versión Android 125.
