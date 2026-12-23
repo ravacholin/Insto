@@ -1,3 +1,14 @@
+# Insto 1.99.1
+
+Versión Android 131.
+
+- **«IA primero» llega al modelo.** En la 1.99.0 Gemini rechazaba las llamadas nuevas (error HTTP) y casi todos los pedidos
+  terminaban en la gramática del teléfono. La llamada ya no lleva el esquema de respuesta: la forma va en las instrucciones, y
+  el teléfono revisa la respuesta igual que antes.
+- **La evaluación del Laboratorio separa las fallas.** Una llamada sin respuesta ya no cuenta como pedido mal interpretado, y
+  el informe dice qué proveedor falló y por qué. Va más despacio para respetar los límites gratuitos, reintenta cuando los
+  alcanza y ya no marca al proveedor como «No operativo» en el Centro de salud.
+
 # Insto 1.99.0
 
 Versión Android 130.

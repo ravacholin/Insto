@@ -186,12 +186,26 @@ class ModelFirstTest {
   }
 
   @Test fun theContractHoldsEveryLocalTypeAndNothingPrivate() {
-    val types = RequestContract.schema.getJSONObject("properties").getJSONObject("steps").getJSONObject("items").getJSONObject("properties")
-      .getJSONObject("command").getJSONObject("properties").getJSONObject("type").getJSONArray("enum")
-    assertEquals(CapabilityCatalog.contractSpecs.keys, List(types.length(), types::getString).toSet())
     val sent = JSONObject(RequestContract.Input(InterpretationRequest("abrí el banco", now = now()), PhoneRoute.Instinct).json())
     assertEquals(setOf("turn"), sent.keys().asSequence().toSet())
     val instructions = RequestContract.instructions(now())
     assertTrue("2026-12-16T10:00:00-03:00" in instructions && "miércoles" in instructions)
+    assertEquals(emptyList<String>(), CapabilityCatalog.contractSpecs.keys.filter { "\n$it(" !in instructions })
+  }
+
+  /** 1.99.1: Gemini refused the contract's own schema (HTTP 400). What is sent now is the request it already accepts, less its schema. */
+  @Test fun theCallCarriesOnlyWhatGeminiAlreadyAccepts() {
+    val sent = StructuredCommandClient.contractRequest("{}", now(), "minimal")
+    val classic = StructuredCommandClient.buildRequest("{}", now())
+    fun names(o: JSONObject) = o.keys().asSequence().toSet()
+    assertEquals(names(classic), names(sent))
+    assertEquals(names(classic.getJSONObject("generationConfig")) - "responseJsonSchema", names(sent.getJSONObject("generationConfig")))
+  }
+
+  @Test fun emptyListsMayBeLeftOutButAPlanAlwaysSaysWhatItLeavesOut() {
+    assertEquals(ModelReading.External("general_query"), RequestContract.parse(JSONObject("""{"kind":"general_query"}""")))
+    assertEquals(ModelReading.Unavailable("No puedo."), RequestContract.parse(JSONObject("""{"kind":"unsupported","reason":"No puedo."}""")))
+    assertTrue(runCatching { RequestContract.parse(JSONObject("""{"kind":"plan","steps":[{"id":"s1","command":{"type":"torch","enabled":true}}]}""")) }.isFailure)
+    assertTrue(runCatching { RequestContract.parse(JSONObject("""{"kind":"plan"}""")) }.isFailure)
   }
 }

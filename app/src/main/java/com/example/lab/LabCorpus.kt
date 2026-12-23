@@ -39,10 +39,55 @@ internal object LabCorpus {
 
   private fun JSONArray.objects() = List(length(), ::getJSONObject)
 
-  data class Run(val case: Case, val right: Boolean, val technical: Boolean, val millis: Long, val got: LabOutcome)
+  /** [failures]: why a provider did not answer («Gemini: RATE_LIMIT»). [technical]: no model read it and it is not right. */
+  data class Run(val case: Case, val right: Boolean, val technical: Boolean, val millis: Long, val got: LabOutcome, val failures: List<String> = emptyList())
+
+  /** What the readers of one phrase did. */
+  private class Watch { val failures = java.util.Collections.synchronizedList(ArrayList<String>()); @Volatile var answered = false }
+
+  private fun LabSimulator.Providers.watched(watch: Watch) = LabSimulator.Providers(label, online, classifier, extractor, verifier, fallback,
+    readers.map { reader -> object : com.example.phone.RequestReader {
+      override fun ready() = reader.ready()
+      override suspend fun attempts(request: com.example.phone.InterpretationRequest) = reader.attempts(request).map { attempt ->
+        com.example.phone.ReadAttempt(attempt.provider, attempt.model) { input ->
+          try {
+            attempt.read(input).also { watch.answered = true }
+          } catch (error: com.example.phone.DecisionException) {
+            watch.failures += "${attempt.provider.label}: ${error.operationalCode.name}"
+            throw error
+          } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+            watch.failures += "${attempt.provider.label}: TIMEOUT"
+            throw error
+          }
+        }
+      }
+    } })
+
+  /**
+   * [run] at the pace free quotas allow: a phrase a provider left unanswered for its limit is asked again after [wait].
+   * Without this the evaluation measures the quota, not the reading. The waits are not part of its time.
+   */
+  suspend fun paced(case: Case, providers: LabSimulator.Providers, wait: suspend (Long) -> Unit): Run {
+    var run = run(case, providers)
+    repeat(RETRIES) {
+      if (run.failures.none { failure -> LIMITS.any(failure::endsWith) }) return@repeat
+      wait(LIMIT_WAIT_MILLIS)
+      run = run(case, providers)
+    }
+    if (run.millis > ASKED_MILLIS) wait(GAP_MILLIS)
+    return run
+  }
+
+  private val LIMITS = listOf("RATE_LIMIT", "CIRCUIT_OPEN")
+  private const val RETRIES = 2
+  private const val LIMIT_WAIT_MILLIS = 30_000L
+  private const val GAP_MILLIS = 4_000L
+  /** No phrase read on the phone takes this long. */
+  private const val ASKED_MILLIS = 150L
 
   suspend fun run(case: Case, providers: LabSimulator.Providers): Run {
-    val simulator = LabSimulator(providers, case.clock)
+    val watch = Watch()
+    val simulator = LabSimulator(providers.watched(watch), case.clock)
     var draft = case.draft.takeIf { it.isNotEmpty() }?.let { steps -> DraftPlan(steps.mapIndexed { i, step -> CommandDraft("s${i + 1}", step) }) }
     var got = LabOutcome(LabDecision.REJECTED)
     var millis = 0L
@@ -57,13 +102,20 @@ internal object LabCorpus {
       val simulation = simulator.simulate(turn, draft)
       got = simulation.outcome
       millis += simulation.latencyMillis
+      simulation.failure?.let { if (it !in watch.failures.map { said -> said.substringAfter(": ") }) watch.failures += it }
       draft = simulation.draft ?: draft
     }
-    return Run(case, case.expected.any { matches(it, got) }, got.decision == LabDecision.FAILURE, millis, got)
+    val right = case.expected.any { matches(it, got) }
+    val unread = watch.failures.isNotEmpty() && !watch.answered && providers.readers.isNotEmpty()
+    return Run(case, right, got.decision == LabDecision.FAILURE || unread && !right, millis, got, watch.failures.toList())
   }
 
   fun matches(expected: Expected, got: LabOutcome): Boolean = kindOf(got) == expected.kind &&
-    (expected.kind != Kind.ACT || expected.commands.map(::key) == got.commands.map(::key))
+    (expected.kind != Kind.ACT || expected.commands.size == got.commands.size && expected.commands.zip(got.commands).all { (want, said) -> key(want) == key(usualMode(want, said)) })
+
+  /** Nobody said how to travel: the person's usual way («Cómo llegar») is as right as the default the corpus was written with. */
+  private fun usualMode(want: PhoneCommand, got: PhoneCommand): PhoneCommand =
+    if (want is PhoneCommand.Navigate && got is PhoneCommand.Navigate && want.mode == PhoneCommand.Navigate("x").mode) got.copy(mode = want.mode) else got
 
   private fun kindOf(outcome: LabOutcome): Kind? = when (outcome.decision) {
     LabDecision.LOCAL, LabDecision.CONFIRMATION, LabDecision.QUERY -> Kind.ACT
@@ -92,6 +144,9 @@ internal object LabCorpus {
     val wrong get() = runs.filter { !it.right && !it.technical }
     fun percentile(p: Int): Long? = runs.map { it.millis }.sorted().takeIf { it.isNotEmpty() }?.let { it[((it.size - 1) * p + 99) / 100] }
     fun summary(): String = "$label: $right de ${runs.size} bien · ${wrong.size} mal · $technical con falla técnica · p50 ${percentile(50)} ms · p95 ${percentile(95)} ms"
+    /** «Gemini: RATE_LIMIT ×3», most frequent first; null when every call was answered. */
+    fun failures(): String? = runs.flatMap { it.failures }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
+      .joinToString(" · ") { "${it.key} ×${it.value}" }.ifEmpty { null }
   }
 
   /** How many phrases of [cases] would ask a model by this path: found by replaying them with [probe], which calls nobody. */

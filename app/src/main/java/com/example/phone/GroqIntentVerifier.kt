@@ -26,7 +26,7 @@ class GroqIntentVerifier(
   override fun ready(): Boolean = com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.ALTERNATIVE).steps
     .any { it.model.provider == com.example.ai.AiProvider.GROQ } && !runCatching(key).getOrNull().isNullOrBlank()
 
-  /** «IA primero»: the same contract as Gemini's ([RequestContract]), with its schema in the instructions. */
+  /** «IA primero»: the same contract as Gemini's ([RequestContract]). */
   override suspend fun attempts(request: InterpretationRequest): List<ReadAttempt> {
     if (runCatching(key).getOrNull().isNullOrBlank()) return emptyList()
     val function = com.example.ai.AiFunction.ALTERNATIVE
@@ -37,7 +37,7 @@ class GroqIntentVerifier(
       GeminiDiagnostics.measure("ai.groq_extraction") {
         try {
           RequestContract.parse(strictObject(stats(function, step) {
-            complete(RequestContract.instructions(input.request.now) + CONTRACT_SHAPE, body,
+            complete(RequestContract.instructions(input.request.now), body,
               currentCoroutineContext()[ProviderStageLimit]?.millis ?: 6_000, completionTokens(request), jsonObjectFormat, step)
           }))
         } catch (error: CancellationException) {
@@ -193,9 +193,6 @@ class GroqIntentVerifier(
   }
 
   internal companion object {
-    private const val CONTRACT_SHAPE = "\nRespondé solo con un objeto JSON de esta forma, sin otros campos: {\"kind\":…,\"steps\":[{\"id\":\"s1\"," +
-      "\"command\":{\"type\":…}}],\"unrepresented\":[],\"question\":\"\",\"reason\":\"\"}. Fuera de plan y draft, steps es []."
-
     /**
      * The output budget of a proposal, reasoning included (gpt-oss counts it in `max_completion_tokens`): the 2560 of
      * before for up to two steps, more for a longer sequence or a draft, so a ten-step workflow is not cut
