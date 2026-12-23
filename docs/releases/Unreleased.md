@@ -1,3 +1,17 @@
+# Insto 1.94.0
+
+Versión Android 125.
+
+- **Recordatorios a una hora.** «Recordame a las 8 de la noche sacar la basura», «recordame el 15 de enero a las 10 de la
+  mañana renovar el carnet», «avisame a las 20:00 que saque la basura», «haceme acordar mañana a las 9 de la mañana de llamar
+  a Juan». También se repiten: «todos los días», «de lunes a viernes». Se resuelven en el teléfono, sin IA ni red.
+- **Pregunta solo lo que falta.** «Recordame comprar pan» pregunta cuándo. «Recordame mañana sacar la basura» pregunta la
+  hora. Antes de guardar muestra el texto, el día y la hora.
+- **El aviso** trae «Hecho» y «Recordarme en 10 min». Si el teléfono estaba apagado, avisa una sola vez al volver y dice la
+  hora original. Si cambia la zona horaria, se conserva la hora elegida.
+- **Los dos tipos juntos.** «¿Qué recordatorios tengo?», «borrá el recordatorio de la basura», Ajustes → Recordatorios, el
+  resumen del día y la copia de Insto incluyen los recordatorios a una hora.
+
 # Insto 1.93.0
 
 Versión Android 124.

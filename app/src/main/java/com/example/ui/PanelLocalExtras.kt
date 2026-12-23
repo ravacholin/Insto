@@ -5,7 +5,9 @@ import com.example.phone.FollowUp
 import com.example.phone.GeminiDiagnostics
 import com.example.phone.InterpretationResult
 import com.example.phone.PhoneCommand
-import com.example.phone.UserReminderDraft
+import com.example.phone.ReminderDraft
+import com.example.phone.TimeReminderParser
+import com.example.phone.TimeReminderRequest
 import com.example.phone.UserReminderParser
 import com.example.phone.UserReminderRequest
 import com.example.phone.UserReminders
@@ -30,7 +32,11 @@ internal class PanelLocalExtras(private val host: Host) {
     val notes: NotesPanel
     val chains: ChainCoordinator
     fun runPhoneCommand(command: PhoneCommand)
-    fun offerReminder(draft: UserReminderDraft)
+    fun offerReminder(draft: ReminderDraft)
+    /** 1.94.0: what [TimeReminderParser] read, answered on the panel. */
+    fun timeReminder(request: TimeReminderRequest)
+    /** An event in view: «recordame llevar los documentos» is about it ([ContextPanel]), not a question of when. */
+    fun eventInView(): Boolean
     fun retainDecisionRequest(message: String)
     fun answerReminders(read: (Application) -> String)
     /** A dictated reply started recording: the request's audio is not kept for «Enviar audio». */
@@ -81,6 +87,11 @@ internal class PanelLocalExtras(private val host: Host) {
       }
       UserReminderRequest.List -> { host.answerReminders { UserReminders.list(it) }; return Result.Handled }
       is UserReminderRequest.Delete -> { host.answerReminders { UserReminders.delete(it, reminder.query) }; return Result.Handled }
+    }
+    // «Recordame a las 8 de la noche sacar la basura» (1.94.0): after those by state, before any chain.
+    TimeReminderParser().parse(text)?.let { reminder ->
+      val aboutTheEvent = reminder is TimeReminderRequest.Ask && reminder.question.moment.isEmpty && host.eventInView()
+      if (!aboutTheEvent) { host.timeReminder(reminder); return Result.Handled }
     }
     // «Poné una alarma a las 7 y activá No molestar» (1.39.0): every part local, or today's path unchanged.
     if (host.chains.tryChain(text)) return Result.Handled

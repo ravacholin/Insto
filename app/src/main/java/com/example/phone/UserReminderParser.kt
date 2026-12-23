@@ -7,8 +7,8 @@ import java.util.TimeZone
 /**
  * «Recordame sacar la ropa cuando desbloquee el teléfono» (1.38.0): reminders the person dictates in the panel that
  * fire on a state of the phone, with the engine of Instinct's context rules ([ContextRuleSpec]). The pure part: local,
- * deterministic, no model. Reminders at a time («recordame mañana a las 9…», «en 20 minutos…») are not read here:
- * other actions already resolve them.
+ * deterministic, no model. What has a time is read elsewhere: «recordame mañana a las 9 de la mañana…» by
+ * [TimeReminderParser] (1.94.0) and «recordame en 20 minutos…», a timer, by [TimedNoticeParser].
  */
 internal sealed interface UserReminderRequest {
   /** A reminder to confirm before saving. */
@@ -25,20 +25,20 @@ internal sealed interface UserReminderRequest {
 
 /** A reminder before it is saved: its text, up to three conditions, once or every time, and how many days it lasts. */
 internal data class UserReminderDraft(
-  val text: String,
+  override val text: String,
   internal val conditions: List<ContextCondition>,
   val repeat: Boolean,
   val days: Int,
   /** How Insto will know each place (1.39.0): «wifi de casa», «ubicación del trabajo»; shown in the confirmation. */
   val placeSources: Map<Int, String> = emptyMap(),
-) {
+) : ReminderDraft {
   /** The rule's line, in the same grammar as Instinct's: «cuando <condiciones> por N días: avisarme <texto>». */
   internal fun spec(): ContextRuleSpec? =
     ContextRuleSpec.parse("cuando ${conditions.joinToString(" y ", transform = UserReminderParser::phrase)} por $days días: " +
       "${InstinctNotice.PHRASE} $text", allowPlace = true)
 
   /** «Te aviso "sacar la ropa" la próxima vez que desbloquees el teléfono. Vence el sáb 12/12.» */
-  fun confirmation(now: Long, zone: TimeZone = TimeZone.getDefault()): String =
+  override fun confirmation(now: Long, zone: TimeZone): String =
     "Te aviso «$text» ${if (repeat) "cada vez que" else "la próxima vez que"} ${UserReminderParser.describe(conditions)}" +
       (placeSources.takeIf { it.isNotEmpty() }?.values?.joinToString(", ", prefix = " (", postfix = ")") ?: "") + ". " +
       "Vence el ${UserReminderParser.day(now + days * 86_400_000L, zone)}."
@@ -104,7 +104,7 @@ internal object UserReminderParser {
     return UserReminderRequest.Create(draft)
   }
 
-  private fun clean(text: String): String =
+  internal fun clean(text: String): String =
     InstinctAck.flat(text).replace('|', '/').trim().trim('"', '«', '»', '“', '”', ',', '.', ' ')
 
   private fun on(signal: ContextSignal, expected: Boolean = true) = ContextCondition(signal, expected)
@@ -197,12 +197,16 @@ internal object UserReminderParser {
   internal fun text(rule: ContextRule): String = InstinctNotice.text(rule.spec.action).orEmpty()
 
   /** «Borrá el recordatorio de la ropa»: the reminders whose text holds every word of [query] (articles aside). */
-  internal fun matching(rules: kotlin.collections.List<ContextRule>, query: String): kotlin.collections.List<ContextRule> {
+  internal fun matching(rules: kotlin.collections.List<ContextRule>, query: String): kotlin.collections.List<ContextRule> =
+    matching(rules, query, ::text)
+
+  /** The same reading for any kind of reminder: [textOf] says its text. */
+  internal fun <T> matching(reminders: kotlin.collections.List<T>, query: String, textOf: (T) -> String): kotlin.collections.List<T> {
     val words = PhoneCommandParser.normalize(query).split(' ')
       .filter { it.length > 2 && it !in setOf("las", "los", "del", "que", "una", "uno") }
     if (words.isEmpty()) return emptyList()
-    return rules.filter { rule ->
-      val text = PhoneCommandParser.normalize(text(rule)).split(' ').toSet()
+    return reminders.filter { reminder ->
+      val text = PhoneCommandParser.normalize(textOf(reminder)).split(' ').toSet()
       words.all { word -> text.any { it == word || it.startsWith(word) } }
     }
   }

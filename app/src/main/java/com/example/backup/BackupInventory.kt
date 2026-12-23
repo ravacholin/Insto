@@ -211,6 +211,9 @@ object BackupInventory {
     f("capability-health-boot", Class.TRANSIENT, null, "generación local del arranque"),
     f("instinct-readiness-needed.json", Class.TRANSIENT, null, "permisos que una orden necesitó en este teléfono"),
     f("instinct-reactivation.json", Class.TRANSIENT, null, "pedido de reactivación después de restaurar"),
+    // 1.94.0
+    f("time-reminders.json", Class.CONFIG, BackupCategory.REMINDERS,
+      "recordatorios a una hora: texto, día y hora locales y repetición, en noBackupFilesDir; los de una sola vez ya vencidos no se restauran"),
     // 1.40.0
     f("notes-lists.json", Class.CONFIG, BackupCategory.NOTES, "notas y listas: ítems, tachados de las últimas 24 h y notas sueltas"),
     f("contact-memory.json", Class.CONFIG, BackupCategory.CONTACTS,

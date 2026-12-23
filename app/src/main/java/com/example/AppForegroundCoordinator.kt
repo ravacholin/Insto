@@ -31,6 +31,7 @@ object AppForegroundCoordinator {
     com.example.phone.InstinctQuestionNotifications.recoverSoon(activity)
     com.example.phone.NotificationAccessService.connected?.calendarPermissionChanged()
     com.example.phone.InstinctContextScheduler.signal(activity)
+    com.example.phone.TimeReminders.refreshSoon(activity)
     com.example.phone.InstinctCatalogPublisher.changed(activity)
     com.example.phone.InstinctPlanEngine.prerequisitesChanged(activity)
   }

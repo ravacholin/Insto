@@ -55,4 +55,25 @@ class PanelLocalExtrasFlowTest {
       assertEquals(0, classified)
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
+
+  /** 1.94.0: the missing hour is asked, the answer completes the reminder and «no» saves nothing. */
+  @Test fun aReminderWithoutAnHourIsAskedAndThenConfirmed() = runTest {
+    setMainForTest(StandardTestDispatcher(testScheduler))
+    var classified = 0
+    val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(),
+      hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier { classified++; awaitCancellation() }))
+    fun say(text: String) { vm.updateFloatingText(text); vm.sendFloatingText { fail("A reminder is not sent") }; runCurrent() }
+    try {
+      say("Recordame mañana sacar la basura")
+      assertEquals(com.example.phone.TimeReminderParser.ASK_HOUR, vm.floatingAssistant.value.status)
+      say("a las 20:00")
+      val deadline = System.nanoTime() + 5_000_000_000L
+      while (!vm.floatingAssistant.value.reminderPreview && System.nanoTime() < deadline) { Thread.sleep(10); runCurrent() }
+      assertEquals(true, vm.floatingAssistant.value.status?.startsWith("Te aviso «sacar la basura» mañana,"))
+      say("no")
+      assertEquals("No guardé el recordatorio.", vm.floatingAssistant.value.status)
+      assertEquals(emptyList<Any>(), com.example.phone.TimeReminders.all(app))
+      assertEquals(0, classified)
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
+  }
 }
