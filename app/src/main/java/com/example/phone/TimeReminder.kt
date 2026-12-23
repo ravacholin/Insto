@@ -44,8 +44,8 @@ internal data class TimeReminder(
   }
 
   /** The same reminder saved twice; for one that repeats, which occurrence is next does not matter. */
-  fun sameAs(other: TimeReminder): Boolean = copy(id = "", date = if (repeats) LocalDate.EPOCH else date) ==
-    other.copy(id = "", date = if (other.repeats) LocalDate.EPOCH else other.date)
+  fun sameAs(other: TimeReminder): Boolean = copy(id = "", date = if (repeats) LocalDate.MIN else date) ==
+    other.copy(id = "", date = if (other.repeats) LocalDate.MIN else other.date)
 
   /** This reminder once told: null when it was the only time. */
   fun afterTelling(now: Long, zone: ZoneId): TimeReminder? = if (repeats) copy(date = nextDate(now, zone)) else null
