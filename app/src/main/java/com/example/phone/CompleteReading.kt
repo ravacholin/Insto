@@ -22,7 +22,7 @@ internal object CompleteReading {
   }
 
   /** «Mové la clase del martes al miércoles», said on a Wednesday: a move to a day before the event's own is doubtful. */
-  private fun movesBack(command: PhoneCommand): Boolean = command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_UPDATE &&
+  internal fun movesBack(command: PhoneCommand): Boolean = command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_UPDATE &&
     runCatching { org.json.JSONObject(command.content!!).let { it.has("from") && it.has("newDate") && it.getString("newDate") < it.getString("from") } }.getOrDefault(false)
 
   /** Whether a text or a name of [command] swallowed another part of the request. */
