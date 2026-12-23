@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1.96.0: text of the timer's and the stopwatch's notification over Android's background, in light and dark mode. -->
+<resources>
+    <color name="notification_primary">#1F1F1F</color>
+    <color name="notification_secondary">#444746</color>
+</resources>

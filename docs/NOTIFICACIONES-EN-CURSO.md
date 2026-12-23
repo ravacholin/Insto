@@ -2,8 +2,7 @@
 
 Insto muestra los temporizadores, el cronómetro y las escenas con fin en el panel de notificaciones, con su cuenta y sus
 botones, igual en todas las versiones de Android que soporta (desde Android 13). Son notificaciones en curso comunes:
-no dependen de ningún permiso especial ni de la versión de Android, salvo la barra del temporizador (Android 16,
-opcional). La visibilidad en la pantalla de bloqueo depende de los ajustes del teléfono.
+no dependen de ningún permiso especial ni de la versión de Android. La visibilidad en la pantalla de bloqueo depende de los ajustes del teléfono.
 
 Hasta la 1.59.2, Insto además pedía a Android 16.1 que mostrara la notificación como chip en la barra de estado. Desde la
 1.60.0 eso no existe: exigía Android 16.1 y sus caminos alternativos solo sumaban fragilidad.
@@ -23,31 +22,22 @@ Hasta la 1.59.2, Insto además pedía a Android 16.1 que mostrara la notificaci�
   una fuente no leída no cuenta como falla. Prueba: `NowStripSourcesScopeTest`.
 - Notificación en curso y silenciosa, ID 52, categoría «Insto · en curso» (`insto_live`). Si la categoría ya existe,
   Insto solo actualiza su nombre y su descripción: Android conserva la importancia y lo que la persona cambió.
-- El tiempo lo cuenta el cronómetro del sistema (`setWhen` + `setUsesChronometer`, con `setChronometerCountDown`
-  para los temporizadores). `setTimeoutAfter` retira el aviso al vencer. El evento de vencimiento actualiza la
+- El tiempo lo cuenta el cronómetro del sistema: un `Chronometer` grande en el cuerpo para temporizadores y cronómetro;
+  el del encabezado (`setWhen` + `setUsesChronometer`) para las escenas. `setTimeoutAfter` retira el aviso al vencer. El evento de vencimiento actualiza la
   notificación.
-- En pausa no corre el cronómetro: el cuerpo dice el tiempo congelado («Pausado · 4:12 restantes», «Pausado · 12:03»).
+- En pausa no corre el cronómetro: el tiempo congelado se ve igual de grande, como texto, con «Pausado» debajo.
 
-## La barra del temporizador (1.55.0)
+## El tiempo en grande (1.96.0)
 
-- En Android 16 (`SDK_INT >= 36`), un temporizador en curso o pausado suma `Notification.ProgressStyle`: un solo
-  segmento tan largo como la duración total (en segundos) y el progreso en lo transcurrido. El cronómetro del sistema
-  sigue igual: la barra es un agregado. Antes de Android 16 no cambia nada.
-- Dato: `NowStrip.Item.totalMs`, opcional, que `DayBriefing.timers` completa desde `LocalTimer.durationMs`
-  (nunca menor que lo restante). `LiveUpdatePlan.progress` lo convierte en `Progress(totalMs, elapsedMs)`.
-- **«+1 min».** Con el temporizador corriendo o pausado, `LocalTimers.add` suma el minuto a `durationMs` y a lo
-  restante a la vez: lo transcurrido no cambia y la barra no salta hacia atrás. El «+1 min» de la pantalla que suena
-  (`snoozeRinging`) no toca `durationMs`: vuelve a correr con un minuto, así que la barra reaparece con la duración
-  original y le queda el último minuto.
-- **Un solo segmento.** El almacén guarda la duración con los minutos ya sumados, no cuántos «+1 min» hubo; un
-  segmento por minuto agregado necesitaría guardar ese dato nuevo, y esta versión no toca el almacenamiento.
-- **Nunca impide la notificación.** La barra se arma y se construye dentro de `runCatching`: si falla, la
-  notificación sale sin barra.
-- **Actualización.** Sin sondeo por segundo: la barra se mueve con los eventos de siempre (pausa, «+1 min»,
-  cancelación, fin) y, mientras el temporizador corre, se publica otra vez una vez por minuto
-  (`LiveUpdates.refreshAt`, en el mismo hilo y con el mismo token que `refresh`, así que cualquier evento la
-  reemplaza). En el último minuto no se reprograma: el vencimiento publica. Si el proceso muere, al reconstruirse
-  (1.60.0) se publica una vez y la barra queda al día.
+- Temporizadores y cronómetro usan `DecoratedCustomViewStyle`: Android pone el encabezado y los botones, e Insto el
+  cuerpo (`notification_time_big` abierta, `notification_time` plegada): el tiempo grande, el nombre y «Termina a las…».
+  El encabezado no repite el tiempo. Las escenas siguen con el diseño común.
+- En pausa se muestra un `TextView`: un `Chronometer` detenido cambia de valor cuando Android lo vuelve a dibujar.
+- Si el cuerpo propio falla al armarse, sale el diseño común con el cronómetro en el encabezado.
+- **No hay barra de progreso, a propósito.** Entre la 1.55.0 y la 1.95.0 hubo una (`Notification.ProgressStyle`).
+  Android no la mueve sola: Insto la publicaba otra vez cada minuto y, con el proceso demorado en segundo plano, quedaba
+  atrasada (22 % cuando iba 38 %). Todo lo que la notificación muestra tiene que ser cierto sin que Insto corra. La
+  proporción restante se ve en la hoja del reloj y en «Ahora», que se dibujan en vivo.
 
 ## Qué entra y qué no
 
@@ -67,7 +57,7 @@ en la otra no lo oculta. El interruptor «Cronómetro en las notificaciones» lo
 acto, desde `LiveUpdates.stopwatchProblem`, y otra vez 150 ms después por `refresh`. Ahora solo lo publica `refresh`,
 como al temporizador, y `stopwatchProblem` solo calcula el aviso (interruptor, bloqueo, y lo que diga el diagnóstico).
 `LiveUpdatePublisher.build` es el mismo para las dos: lo que cambia sale solo del plan (cuenta hacia arriba, sin
-vencimiento, sin barra, una acción). No se sabe todavía si esto lo arregla: ver «Diagnóstico del cronómetro».
+vencimiento, una acción). No se sabe todavía si esto lo arregla: ver «Diagnóstico del cronómetro».
 
 Se muestra primero el temporizador que vence antes. Si todos están en pausa, se muestra el que tiene menos tiempo
 restante. Cuando no hay temporizadores, se elige la escena con el fin más próximo. Los demás (modos incluidos) se
@@ -104,7 +94,7 @@ cuentan en el cuerpo («+2 en curso») y siguen disponibles en «Ahora».
 
 ## Cuándo se actualiza
 
-Sin sondeo (salvo la barra del temporizador, una vez por minuto en Android 16). Se llama a `LiveUpdates.refresh`
+Sin sondeo. Se llama a `LiveUpdates.refresh`
 cuando cambia una fuente: cada guardado de `LocalClockController` (fuera de su `lock`), `TimerRingingService.stop()`,
 cada escritura del modo temporal y de la escena (empezar, corregir, terminar, vencer, reiniciar), el arranque y la
 actualización de la app (`LocalClockReceiver`, que ya recibe `BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`), el regreso a

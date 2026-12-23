@@ -46,7 +46,6 @@ object StopwatchNotificationDiagnostics {
     shown.countdownTo?.let { "cuenta hasta ${clock(it, zone)}" },
     "${shown.actions.size} ${if (shown.actions.size == 1) "acción" else "acciones"}",
     shown.timeoutAt?.let { "vence ${clock(it, zone)}" } ?: "sin vencimiento",
-    shown.progress?.let { "con barra" },
   ).joinToString(" · ")
 
   fun passLine(pass: Pass, zone: TimeZone = TimeZone.getDefault()): String {

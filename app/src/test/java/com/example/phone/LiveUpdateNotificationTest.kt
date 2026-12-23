@@ -4,7 +4,11 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.view.View
+import android.widget.Chronometer
+import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
+import com.example.R
 import com.example.clock.LocalClockController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,22 +36,23 @@ class LiveUpdateNotificationTest {
     val running = checkNotNull(published())
     assertEquals(LiveUpdatePlan.Status.OK, LiveUpdates.status(app))
     assertTrue(running.flags and Notification.FLAG_ONGOING_EVENT != 0)
-    assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
-    assertTrue(running.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+    // 1.96.0: the time is in the body, not in the header too.
+    assertFalse(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    assertTrue(checkNotNull(chronometer(running)).isCountDown)
     assertEquals(3, running.actions.size)
 
     control(TimerOp.ADD, first, seconds = 60)
     val extended = checkNotNull(published())
-    assertTrue(extended.`when` > running.`when`)
+    assertTrue(checkNotNull(chronometer(extended)).base > checkNotNull(chronometer(running)).base)
 
     LocalClockController.control(app, PhoneCommand.TimerControl(TimerOp.CANCEL, label = "Arroz"))
     control(TimerOp.PAUSE, first)
     val paused = checkNotNull(published())
-    assertFalse(paused.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    assertNull(chronometer(paused))
     assertEquals(2, paused.actions.size)
 
     control(TimerOp.RESUME, first)
-    assertTrue(checkNotNull(published()).extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+    assertTrue(checkNotNull(chronometer(checkNotNull(published()))).isCountDown)
 
     control(TimerOp.CANCEL, first)
     assertNull(published())
@@ -74,8 +79,7 @@ class LiveUpdateNotificationTest {
     assertNotNull(published())
     val running = checkNotNull(stopwatch())
     assertEquals("En marcha", running.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-    assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
-    assertFalse(running.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+    assertFalse(checkNotNull(chronometer(running)).isCountDown)
     assertEquals(listOf("Pausar"), running.actions.map { it.title.toString() })
 
     LocalClockController.stopwatch(app, StopwatchOp.PAUSE, confirmed = false)
@@ -123,6 +127,16 @@ class LiveUpdateNotificationTest {
     listOf(pasta, arroz, watch).forEach { assertEquals(com.example.clock.ClockSheetActivity::class.java.name, it.component?.className) }
     assertEquals(3, setOf(pasta.data, arroz.data, watch.data).size)
     assertEquals(com.example.MainActivity::class.java.name, scene.component?.className)
+  }
+
+  /** The chronometer drawn in the notification, collapsed and open alike; null when it shows a frozen time. */
+  private fun chronometer(notification: Notification): Chronometer? {
+    val shown = listOf(notification.contentView, notification.bigContentView).map { views ->
+      views.apply(app, FrameLayout(app)).findViewById<Chronometer>(R.id.notification_time_running)
+        .takeIf { it.visibility == View.VISIBLE }
+    }
+    assertEquals(shown[0]?.base, shown[1]?.base)
+    return shown[1]
   }
 
   private fun control(operation: TimerOp, id: String, seconds: Int = 0) {
