@@ -79,6 +79,8 @@ class LocalReadingsCorpusTest {
     "agendá clase cada otro martes a las 18" to "no",
     "agendá clase los martes a las 18 por tres meses" to "no",
     "agendá cumpleaños de Ana todos los años el 5 de enero a las 18" to "no",
+    "agendá reunión mañana a las 17 todos los lunes" to "no",
+    "agendá clase los martes 5/1 a las 18" to "no",
     // What repeats is no event: it never becomes one.
     "programá apagar el wifi todos los días a las 23" to "no",
     "agregá pan todos los martes a las 18" to "other",
@@ -300,6 +302,7 @@ class LocalReadingsCorpusTest {
     listOf("agendá clase todos los martes a las 18 hasta marzo") to "ask",
     listOf("agendá clase cada dos semanas a las 18") to "ask",
     listOf("agendá reunión todos los meses") to "ask",
+    listOf("agendá reunión mañana a las 17 todos los lunes") to "ask",
     listOf("programá apagar el wifi todos los días a las 23") to "pass",
     listOf("agendá clase de los martes el 5/1 a las 18") to "event «clase de los martes» 2027-01-05 18:00 60",
     listOf("agendá reunión de los lunes a las 18") to "event «reunión» 2026-12-28 18:00 60 days [2]",

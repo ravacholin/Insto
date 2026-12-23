@@ -9,6 +9,9 @@ internal object EventRepetition {
   const val UNSUPPORTED = "Insto prepara eventos que se repiten ciertos días de la semana («todos los martes», «los lunes y miércoles», " +
     "«todos los días»), sin fecha de fin, sin excepciones y sin saltear semanas o meses. No preparé nada. Podés cargar esa repetición en tu Calendario."
 
+  const val WITH_DATE = "Dijiste una fecha y también días que se repiten. No preparé nada: pedilo solo con los días («todos los lunes a las 17») " +
+    "o solo con la fecha."
+
   private const val DAY = WeekdayRepetition.WEEKDAY
   private const val ORDINAL = "(?:primer|segund|tercer|cuart|ultim)[a-z]*"
   /** «Cada dos semanas», «todos los meses», «martes por medio», «el primer lunes de cada mes», «todos los 15». */

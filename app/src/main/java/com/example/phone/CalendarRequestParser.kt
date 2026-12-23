@@ -30,7 +30,14 @@ internal class CalendarRequestParser(private val now: () -> Calendar) {
 
   /** Why this event cannot be prepared: it repeats in a way Insto does not keep. A single event never takes its place. */
   fun unsupportedRepetition(request: FoldedRequest): String? =
-    EventRepetition.UNSUPPORTED.takeIf { orderHead.containsMatchIn(request.text) && unsupported(request.text) }
+    if (orderHead.containsMatchIn(request.text)) refusedRepetition(request.text) else null
+
+  /** What to say of a repetition that prepares nothing: one Insto does not keep, or one said together with a single date. */
+  fun refusedRepetition(text: String): String? = when {
+    unsupported(text) -> EventRepetition.UNSUPPORTED
+    repetition(text)?.let { dates(syntax(text).replaceRange(it.range, "$HIDDEN")).any() } == true -> EventRepetition.WITH_DATE
+    else -> null
+  }
 
   /** Outside quotes and the description, whether [text] repeats in a way Insto does not keep. */
   fun unsupported(text: String): Boolean = EventRepetition.unsupported(syntax(text))

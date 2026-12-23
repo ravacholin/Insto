@@ -152,9 +152,9 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     if (fresh) { clear(); calendarDraft = CalendarDraft() }
     val draft = calendarDraft ?: return ConversationResult.Pass
     val events = CalendarRequestParser(now)
-    if (events.unsupported(folded.text)) {
+    events.refusedRepetition(folded.text)?.let { refusal ->
       if (fresh) clear()
-      return ConversationResult.Prompt(EventRepetition.UNSUPPORTED, RejectionReason.UNAVAILABLE)
+      return ConversationResult.Prompt(refusal, RejectionReason.UNAVAILABLE)
     }
     if (fresh) events.takeUnless { it.readsInOrder(folded.withCommandHead()) }?.read(folded.withCommandHead())?.let { said ->
       draft.title = said.title; draft.date = said.date; draft.time = said.begin; draft.end = said.end
