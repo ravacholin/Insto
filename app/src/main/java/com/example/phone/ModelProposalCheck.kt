@@ -126,9 +126,15 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
       if (wanted == null || wanted != given && o.optString("type") == "reminder")
         throw UnusableDatum("La interpretación cambió los días de repetición. No se ejecutó.")
     }
+    // An app nobody named is the phone's choice, as always.
+    if (mine("app") && MediaApp.entries.none { it.name == o.getString("app") && named(it) }) o.remove("app")
+    if (mine("packageName") && MediaApp.entries.none { it.packageName == o.getString("packageName") && named(it) }) o.remove("packageName")
     settleDate(o, ::mine)
+    settleMove(o, ::mine)
     return CommandDraft(step.id, o)
   }
+
+  private fun named(app: MediaApp) = PhoneCommandParser.normalize(app.label) in words
 
   private fun repetitionSaid(): String = Regex("(?<![a-z0-9])${WeekdayRepetition.PATTERN}").find(PhoneCommandParser.normalize(source))?.value.orEmpty()
 
@@ -256,6 +262,21 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
         throw UnusableDatum("El día que pediste no coincide con el $shown, ${name(date)}. ¿Qué día es? No hice nada.")
       }
     }
+  }
+
+  /**
+   * «Del martes al miércoles», said on a Wednesday: the day named is the first one after the event's own, never one before
+   * it. A date that cannot be moved by weeks and still be the day named is not used.
+   */
+  private fun settleMove(o: JSONObject, mine: (String) -> Boolean) {
+    if (o.optString("type") != "calendar_update" || !o.has("from") || !o.has("newDate") || !mine("newDate")) return
+    val from = ContractDates.date(o.getString("from"))
+    val date = ContractDates.date(o.getString("newDate"))
+    if (!date.isBefore(from)) return
+    val after = generateSequence(date) { it.plusWeeks(1) }.first { !it.isBefore(from) }
+    if (dateEvidence.count { it(after) } < dateEvidence.count { it(date) })
+      throw UnusableDatum("La fecha nueva es anterior a la del evento. ¿A qué día lo paso? No hice nada.")
+    o.put("newDate", after.toString())
   }
 
   private val single: Boolean get() = request.steps.size == 1 && weekdays.count { Regex("\\b$it\\b").containsMatchIn(said) } < 2

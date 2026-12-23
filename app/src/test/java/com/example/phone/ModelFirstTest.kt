@@ -120,6 +120,23 @@ class ModelFirstTest {
     assertTrue("$tonight", tonight is InterpretationResult.Direct)
   }
 
+  @Test fun anAppNobodyNamedIsTakenOutAndANamedOneStays() {
+    fun media(text: String) = (read(text, """{"type":"media","operation":"PLAY","packageName":"${MediaApp.SPOTIFY.packageName}"}""",
+      """{"type":"list_add","list":"súper","items":["fideos"]}""") as InterpretationResult.Plan).commands.first() as PhoneCommand.Media
+    assertEquals(null, media("Poné música y agregá fideos a la lista del súper").packageName)
+    assertEquals(MediaApp.SPOTIFY.packageName, media("Dale play a Spotify y agregá fideos a la lista del súper").packageName)
+  }
+
+  /** The model answered today, before the event's own day; the phone's own misreading is not passed on as a hint either. */
+  @Test fun aMoveNeverGoesBeforeTheEventsOwnDay() {
+    var hinted = true
+    val reader = Reader(AiProvider.GEMINI) { input -> hinted = JSONObject(input.json()).has("localReading")
+      answer("""{"type":"calendar_update","title":"clase","from":"2026-12-22","newDate":"2026-12-16"}""")(input) }
+    val plan = coordinator(reader).read("Mové la clase del martes al miércoles") as InterpretationResult.Plan
+    assertEquals("2026-12-23", JSONObject((plan.commands.single() as PhoneCommand.Platform).content!!).getString("newDate"))
+    assertTrue(!hinted)
+  }
+
   @Test fun prohibitionsEndOnThePhoneAndQuotedOrdersStayText() {
     val reader = Reader(AiProvider.GEMINI, answer = answer("""{"type":"torch","enabled":true}"""))
     assertTrue(coordinator(reader).read("no prendas la linterna") is InterpretationResult.Rejected)

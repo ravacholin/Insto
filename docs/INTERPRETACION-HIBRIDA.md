@@ -38,7 +38,7 @@ pendiente, lo enseñado y el destino elegido a mano. «No me dejes olvidar de…
 - **Devuelve** `plan` (1 a 10 acciones), `draft` (falta un dato, con una pregunta), `general_query`, `delegated_task`,
   `ambiguous` o `unsupported` con el motivo, y siempre `unrepresented`: lo que no pudo representar.
 - **Sin esquema en la API (1.99.1):** en la 1.99.0 Gemini respondió HTTP 400 a las llamadas con el esquema propio, de decenas
-  de campos opcionales. La causa más probable es ese esquema; no se confirmó contra la API. Ahora se pide JSON, la forma va en
+  de campos opcionales. Sin ese esquema, en la 1.99.1, las llamadas pasan. Ahora se pide JSON, la forma va en
   las instrucciones y `RequestContract.parse` y `CommandDraft` validan la respuesta.
 - **Catálogo:** `CapabilityCatalog.contractSpecs`, con los comandos, almacenes y ejecutores que ya existían. Clásica
   sigue con `CapabilityCatalog.specs`. Lo que puede ordenar el Dot (`InstinctProposals.allowed`) no cambió.
@@ -57,6 +57,7 @@ y hora de 24 horas.
 - Cada nombre y cada texto tiene que estar en lo que se dijo. Si no, se rechaza.
 - Una duración, un porcentaje o una hora que nadie dijo se quita y se pregunta. Si la hora puede ser de la mañana o de la
   tarde, se pregunta cuál.
+- Una aplicación que nadie nombró se quita. Un evento no se mueve a un día anterior al suyo: vale el siguiente con ese nombre.
 - La fecha tiene que existir, ser futura y coincidir con el día nombrado. Una dicha de una forma que el teléfono no lee
   («Nochebuena») se acepta porque hay una palabra que la nombra, y la persona la ve en la confirmación.
 - Si algo quedó sin representar, porque el modelo lo declaró o porque el código encontró una hora, una duración, un
@@ -106,8 +107,9 @@ cantidad.
 
 `ModelFirstTest` (llamadas, validación, confirmaciones, respaldo, cancelación) y `LabCorpusTest` (las 157 frases del corpus
 versionado) usan respuestas simuladas: prueban lo que hace el código, **no** cuánto acierta un modelo. Eso se mide en
-**Laboratorio › Evaluar el corpus con IA real**. La primera corrida, con la 1.99.0, no midió la lectura del modelo
-porque las llamadas fallaban; hay que repetirla con la 1.99.1.
+**Laboratorio › Evaluar el corpus con IA real**. La corrida
+del 23/12/2026 en el teléfono del dueño, con la 1.99.1 y una sola pasada, dio 150 de 157 bien en «IA primero» (p50 22 ms, p95
+3036 ms) y 131 de 157 en «Clásica» (p50 15 ms, p95 542 ms). Los tiempos incluyen lo que cierra el teléfono. La de la 1.99.0 no midió al modelo: Gemini rechazaba las llamadas.
 
 # Interpretación híbrida AI-first (Clásica)
 

@@ -1,3 +1,13 @@
+# Insto 1.99.2
+
+Versión Android 132.
+
+- **Dos errores que encontró la evaluación con IA real.** «Poné música» dentro de un pedido doble ya no elige Spotify si no lo
+  nombraste. Y «mové la clase del martes al miércoles», dicho un miércoles, la pasa al miércoles siguiente al evento, no a hoy.
+- **Instrucciones más claras para el modelo:** pedidos indirectos («está muy fuerte»), acciones a las que les falta un dato y
+  prohibiciones que son parte de un mensaje.
+- **La evaluación explica más:** muestra qué hubiera dicho Insto en cada error y qué frases no pudo leer ningún modelo.
+
 # Insto 1.99.1
 
 Versión Android 131.
