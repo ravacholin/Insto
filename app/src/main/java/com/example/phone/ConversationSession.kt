@@ -50,8 +50,9 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     }
     val isCalendar = Regex("^(?:agenda|agendar|agendame|programa(?! (?:un |una |el |la )?(?:alarma|despertador|timer|temporizador)\\b)|crea (?:un |una )?(?:evento|clase|reunion|turno|cita)|agrega (?:un |una )?(?:evento|clase|reunion|turno|cita))\\b").containsMatchIn(normalized)
     val correcting = Regex("^(?:mejor|cambia|cambialo|que dure|durante|a las?|de la|en vez|para |el |hoy|manana|pasado manana)").containsMatchIn(normalized)
-    if (isCalendar || calendarDraft != null && (correcting || ClockTime.isClockReply(ClockTime.reply(text)) || ClockRange.find(normalized)?.range?.first == 0)) {
-      return calendar(text, isCalendar)
+    val calendarOrder = isCalendar && !CalendarRequestParser(now).repeatsSomethingElse(FoldedRequest.of(text).withCommandHead())
+    if (calendarOrder || calendarDraft != null && (correcting || ClockTime.isClockReply(ClockTime.reply(text)) || ClockRange.find(normalized)?.range?.first == 0)) {
+      return calendar(text, calendarOrder)
     }
     if (calendarDraft != null && allowSemantic && parser.parse(text) == PhoneRoute.Instinct) {
       val known = calendarDraft!!
@@ -129,8 +130,10 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
         clear()
         val event=route.command as? PhoneCommand.CalendarEvent
         if(event!=null) {
+          // The days it repeats on stay in the draft, so «mejor a las 19» keeps them.
+          val repeats=event.days.takeIf {it.isNotEmpty()}?.let {FoldedRequest.of(TimeReminderText.repetition(it.toSet())).text}
           val begin=(now().clone() as Calendar).apply {timeInMillis=event.beginMillis}
-          calendarDraft=CalendarDraft(event.title,"%02d/%02d/%04d".format(begin.get(Calendar.DAY_OF_MONTH),begin.get(Calendar.MONTH)+1,begin.get(Calendar.YEAR)),"%02d:%02d".format(begin.get(Calendar.HOUR_OF_DAY),begin.get(Calendar.MINUTE)),"${(event.endMillis-event.beginMillis)/1000} segundos", event.description)
+          calendarDraft=CalendarDraft(event.title,repeats ?: "%02d/%02d/%04d".format(begin.get(Calendar.DAY_OF_MONTH),begin.get(Calendar.MONTH)+1,begin.get(Calendar.YEAR)),"%02d:%02d".format(begin.get(Calendar.HOUR_OF_DAY),begin.get(Calendar.MINUTE)),"${(event.endMillis-event.beginMillis)/1000} segundos", event.description)
           return ConversationResult.Plan(listOf(event)).also {lastPlan=it.commands}
         }
         return ConversationResult.Pass
@@ -149,6 +152,10 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     if (fresh) { clear(); calendarDraft = CalendarDraft() }
     val draft = calendarDraft ?: return ConversationResult.Pass
     val events = CalendarRequestParser(now)
+    events.refusedRepetition(folded.text)?.let { refusal ->
+      if (fresh) clear()
+      return ConversationResult.Prompt(refusal, RejectionReason.UNAVAILABLE)
+    }
     if (fresh) events.takeUnless { it.readsInOrder(folded.withCommandHead()) }?.read(folded.withCommandHead())?.let { said ->
       draft.title = said.title; draft.date = said.date; draft.time = said.begin; draft.end = said.end
       draft.duration = "${said.durationSeconds} segundos"; draft.description = said.description
@@ -161,9 +168,14 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     val syntax = (description?.let { fullSyntax.substring(0, it.range.first) } ?: fullSyntax)
       .trimEnd(',', '.', '!', '?', ' ')
     val dates = CalendarSelectionParser(now)
-    val date = Regex("\\b${dates.datePattern}\\b").findAll(syntax)
+    val repeats = events.repetition(syntax)
+    val date = repeats ?: Regex("(?<!\\blos |\\bcada )\\b${dates.datePattern}\\b").findAll(syntax)
       .firstOrNull { !syntax.substring(0, it.range.first).endsWith("de la ") }
-    if (date != null) {
+    val repeated = WeekdayRepetition.days(draft.date)
+    if (repeats != null) draft.date = repeats.value
+    else if (date != null && repeated != null) return ConversationResult.Prompt(EventRepetition.otherDay(repeated.toList()))
+    else if (date != null) {
+      dates.mismatch(date.value)?.let { return ConversationResult.Prompt(it) }
       val resolved = dates.date(date.value)
         ?: return ConversationResult.Prompt("Indicá una fecha válida para el evento.")
       // «El martes» on a Tuesday stays as said: whether it is today depends on the time.
@@ -176,14 +188,16 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
         val timeStart=Regex("\\ba las?\\b").find(syntax)?.range?.first
         val end = listOfNotNull(date?.range?.first,timeStart).minOrNull() ?: syntax.length
         draft.title = folded.capture(head.range.last + 1 until end)
-          .replace(Regex("\\s+para$", RegexOption.IGNORE_CASE), "")
+          .replace(Regex("\\s+${if (repeats != null) "de" else "para"}$", RegexOption.IGNORE_CASE), "")
           .removeSurrounding("\"").removeSurrounding("“", "”").removeSurrounding("«", "»")
       }
     }
     val duration = Regex("(?:que dure |durante |y (?:que dure )?)(${CommandDuration.PATTERN})$").find(syntax)
     if (duration != null) { draft.duration = duration.groupValues[1]; draft.end = null }
     val timeSyntax = syntax.substring(0, duration?.range?.first ?: syntax.length).trimEnd()
-    val explicitTime = Regex("(?:\\ba las? |^mejor (?:a las? )?)(${ClockTime.PATTERN})(?=$|[ ,.!?])").find(timeSyntax)
+    val explicitTime = Regex("(?:\\ba las? |^mejor (?:a las? )?)(${ClockTime.PATTERN})(?=$|[ ,.!?])").findAll(timeSyntax)
+      // In «mejor los jueves» what follows «mejor» is the day, not an hour.
+      .firstOrNull { date == null || it.groups[1]!!.range.first < date.range.first || it.groups[1]!!.range.first > date.range.last }
     val time = explicitTime ?: if (!fresh) {
       Regex("^(?:(?:a |para )?las? )?(${ClockTime.PATTERN})$").matchEntire(timeSyntax)
         ?.takeUnless { ClockTime.isPeriod(it.groupValues[1]) || date != null }

@@ -273,6 +273,10 @@ object NotesLists {
   const val DEFAULT_NAME = "súper"
   private val supermarket = setOf("super", "supermercado", "compras", "mercado", "almacen", "la compra", "compra", "chino")
 
+  /** The supermarket's name that [text] starts with, when something follows it: «compras pan y leche» → «compras». */
+  internal fun namedFirst(text: String): String? =
+    supermarket.sortedByDescending { it.length }.firstOrNull { text.startsWith("$it ") }
+
   /** Normalized key of a spoken or written list name; «súper» for the supermarket's synonyms. */
   fun keyOf(name: String): String {
     val words = PhoneCommandParser.normalize(name).split(' ').filter { it.isNotEmpty() }.toMutableList()
@@ -329,6 +333,10 @@ object NotesCommandParser {
   private val leading = Regex("^(?:(?:che|dale|bueno|a ver|eh|por favor|porfa)\\s+)+")
 
   private val addToList = Regex("^$ADD (?:tambien )?(.+?) $LIST(?: tambien)?$")
+  /** «Anotá en la lista del súper tomate» (1.97.0): the list first; [namedFirst] says where its name ends. */
+  private val listFirst = Regex("^$ADD (?:tambien )?(?:a|en) (?:la |mi )?lista (?:de la|de los|de las|del?|para el|para la) (.+)$")
+  /** A list the person names with several words («regalos de navidad»), then its items. */
+  private val anyName = Regex("^[a-z0-9]+(?: del? (?:la |las |los )?[a-z0-9]+)*(?= )")
   private val addAlso = Regex("^$ADD (?:tambien )(.+)$")
   private val addBare = Regex("^(?:anota|anotame|anotar) (.+)$")
   private val noteQue = Regex("^(?:anota|anotame|anotar|toma nota|tomame nota|hace una nota|haceme una nota)(?: de)? que (.+)$")
@@ -372,6 +380,15 @@ object NotesCommandParser {
     lists.matchEntire(s)?.let { return NotesCommand.Lists }
     readList.matchEntire(s)?.let { return NotesCommand.Read(listName(it.groups[1]?.value)) }
     clear.matchEntire(s)?.let { return NotesCommand.Clear(listName(it.groups[1]?.value)) }
+    listFirst.matchEntire(s)?.let { m ->
+      val rest = m.groupValues[1].replaceFirst(": ", " ")
+      // «En la lista de regalos de Ana: un libro»: the colon says where the name ends.
+      val named = if (colon > 0) listFirst.matchEntire(normalized(trimmed.substring(0, colon)))?.groupValues?.get(1) else null
+      val name = named?.takeIf { rest.startsWith("$it ") } ?: NotesLists.namedFirst(rest) ?: anyName.find(rest)?.value
+      if (name != null && !foreignList.containsMatchIn(name))
+        return items(trimmed, folded, rest.removePrefix(name).trim())?.let { NotesCommand.Add(name, it) }
+      if (name != null) return null
+    }
     addToList.matchEntire(s)?.let { m ->
       if (m.groups[2]?.value?.let(foreignList::containsMatchIn) == true) return null
       return items(trimmed, folded, m.groupValues[1])?.let { NotesCommand.Add(listName(m.groups[2]?.value), it) }

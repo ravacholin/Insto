@@ -46,7 +46,8 @@ object CommandEditor {
         listOf(Field("percent", "Volumen (%)", command.percent.toString(), Kind.NUMBER, 0, 100)) else emptyList()
     }
     is PhoneCommand.CalendarEvent -> listOf(Field("title", "Título", command.title, Kind.TEXT)) +
-      dateTimeFields(command.beginMillis, zone, "Fecha", "Hora") +
+      dateTimeFields(command.beginMillis, zone,
+        if (command.days.isEmpty()) "Fecha" else "Empieza (se repite ${TimeReminderText.repetition(command.days.toSet())})", "Hora") +
       Field("minutes", "Duración (min)", ((command.endMillis - command.beginMillis) / 60_000).toString(), Kind.NUMBER, 1, 31L * 24 * 60)
     else -> emptyList()
   }
@@ -135,6 +136,9 @@ object CommandEditor {
       is PhoneCommand.CalendarEvent -> {
         val title = values["title"]?.trim()?.take(200)?.ifBlank { throw Rejected("El evento necesita un título.") } ?: command.title
         val start = changeDateTime(command.beginMillis, values, zone)
+        // The first day of one that repeats is one of its days: another date would move or lose the repetition.
+        if (command.days.isNotEmpty() && start != command.beginMillis && !EventRepetition.fallsOn(command.days, start, zone))
+          throw Rejected(EventRepetition.otherDay(command.days))
         val originalDuration = command.endMillis - command.beginMillis
         val duration = if ("minutes" in values)
           number("minutes", 0, 1..31L * 24 * 60, "Duración") * 60_000 else originalDuration

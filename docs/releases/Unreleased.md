@@ -1,3 +1,26 @@
+# Insto 1.97.0
+
+Versión Android 128.
+
+- **Eventos que se repiten.** «Agendá clase todos los martes a las 18», «los lunes y miércoles», «de lunes a viernes» o
+  «todos los días» preparan un evento que se repite, desde la próxima fecha que corresponde. La vista previa lo dice
+  («los martes a las 18:00 · empieza el mar 29/12») y el Calendario lo recibe antes de guardar. Editarlo, corregirlo o
+  pedirlo otra vez no pierde la repetición.
+- **Lo que no se puede repetir se dice.** Con «hasta marzo», «cada dos semanas» o «todos los meses» Insto no prepara
+  nada. Antes podía quedar un evento único.
+- **Títulos limpios.** «Agendá reunión este viernes a las 15» se llama «reunión», y «examen el martes 29 de diciembre»,
+  «examen». Si el día de la semana no coincide con la fecha, Insto pregunta.
+- **Encontrar el evento.** «La clase de Juliana» encuentra «Clase con Juliana», «el evento dentista» busca «dentista» y
+  «la reunión de las 10» busca a las 10 y a las 22. Cancelar y mover siguen pidiendo confirmación.
+- **Recordatorios en otro orden.** «Recordame cuando llegue a casa regar las plantas» ya funciona, también con comas,
+  con «que» y con «al llegar a casa».
+- **Música.** «Más bajo», «bajito», «más fuerte» y «más alta» cambian el volumen; «otra vez» y «de nuevo» siguen con lo que
+  sonaba. Aleatorio, o con una hora o una demora, se avisa que no está disponible. Antes todo eso se buscaba como canción.
+- **Notas.** «Anotá en la lista del súper tomate» agrega a esa lista. «Anotá pan y recordame mañana a las 9 de la mañana
+  comprarlo» anota «pan» y ofrece el recordatorio; si una parte no se entiende, no guarda nada.
+- **Apodos.** «La reunión es larga» ya no busca un contacto ni pide el permiso: «X es Y» es un apodo solo si Y es alguien
+  de tus contactos.
+
 # Insto 1.96.0
 
 Versión Android 127.

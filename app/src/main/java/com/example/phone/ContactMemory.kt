@@ -55,7 +55,17 @@ object ContactMemory {
 
   // ---- «guardá a Juan Pérez como el contador», «mamá es María López» ----
 
-  data class Nickname(val nickname: String, val contact: String)
+  /**
+   * [statement]: «X es Y» without a family word, which may just as well be a remark («la reunión es larga»). It is a
+   * nickname only when Y names a contact ([names], 1.97.0).
+   */
+  data class Nickname(val nickname: String, val contact: String, val statement: Boolean = false)
+
+  /** Whether every word of [said] is a whole word of the contact's [name]: «Colo» is no «Colombo», «larga» no «Largacha». */
+  fun names(said: String, name: String): Boolean {
+    fun words(text: String) = PhoneCommandParser.normalize(text).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
+    return words(said).let { it.isNotEmpty() && words(name).containsAll(it) }
+  }
 
   private val saveAs = Regex("^(?:guarda(?:me)?|agenda(?:me)?|anota(?:me)?|registra(?:me)?)\\s+a\\s+(.+?)\\s+como\\s+(.+)$")
   private val family = setOf("mama", "papa", "abuela", "abuelo", "abu", "nona", "nono", "tia", "tio", "hermana", "hermano",
@@ -85,7 +95,8 @@ object ContactMemory {
     if (keyOf(nickname).isEmpty() || contact.isBlank()) return null
     if (notAName.containsMatchIn(keyOf(nickname)) || notAName.containsMatchIn(contact)) return null
     if (keyOf(nickname).split(' ').size > MAX_NAME_WORDS - 1 || contact.split(' ').size > MAX_NAME_WORDS) return null
-    return Nickname(original(text, nickname), original(text, contact))
+    val statement = !saveAs.matches(normalized) && keyOf(nickname) !in family
+    return Nickname(original(text, nickname), original(text, contact), statement)
   }
 
   /** The words of [normalized] as the person wrote them in [text] (accents and capitals), when they can be found. */

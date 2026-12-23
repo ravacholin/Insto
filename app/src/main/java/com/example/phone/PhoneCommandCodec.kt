@@ -17,7 +17,9 @@ object PhoneCommandCodec {
    is PhoneCommand.Navigate -> obj("navigate", "destination" to c.destination, "mode" to c.mode.name)
    is PhoneCommand.MapSearch -> obj("maps", "query" to c.query)
    is PhoneCommand.Dial -> obj("dial", "target" to c.target)
-   is PhoneCommand.CalendarEvent -> obj("calendar", "title" to c.title, "beginMillis" to c.beginMillis, "endMillis" to c.endMillis, "description" to c.description)
+   is PhoneCommand.CalendarEvent -> obj("calendar", "title" to c.title, "beginMillis" to c.beginMillis, "endMillis" to c.endMillis, "description" to c.description,
+    // Only when it repeats: a single event keeps the shape stored before 1.97.0.
+    "days" to c.days.takeIf { it.isNotEmpty() }?.let { JSONArray(it) })
    is PhoneCommand.Camera -> obj("camera", "video" to c.video)
    is PhoneCommand.YouTubeSearch -> obj("youtube", "query" to c.query)
    is PhoneCommand.SpotifySearch -> obj("spotify", "query" to c.query)
@@ -53,6 +55,17 @@ object PhoneCommandCodec {
    val v = num(k, default?.toLong()); require(v in range.first.toLong()..range.last.toLong()); return v.toInt()
   }
   fun bool(k: String, default: Boolean? = null): Boolean { val v = if(o.has(k)) o.get(k) else default; require(v is Boolean); return v }
+  fun weekdays(): List<Int> {
+    require(!o.has("days") || o.get("days") is JSONArray)
+    val days = o.optJSONArray("days") ?: JSONArray()
+    require(days.length() <= 7)
+    return (0 until days.length()).map {
+      require(days.get(it) is Number)
+      val n = days.getInt(it)
+      require(n in 1..7 && days.getDouble(it) == n.toDouble())
+      n
+    }.distinct()
+  }
   return when(str("type")) {
    "platform" -> {
     fields("action","argument","percent","content")
@@ -132,16 +145,7 @@ object PhoneCommandCodec {
       require(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply { isLenient = false }.parse(value) != null)
     } else null
     require(date == null || !o.has("days") || o.getJSONArray("days").length() == 0)
-    require(!o.has("days") || o.get("days") is JSONArray)
-    val days = o.optJSONArray("days") ?: JSONArray()
-    require(days.length() <= 7)
-    val values = (0 until days.length()).map {
-      require(days.get(it) is Number)
-      val n = days.getInt(it)
-      require(n in 1..7 && days.getDouble(it) == n.toDouble())
-      n
-    }
-    PhoneCommand.Alarm(integer("hour", 0..23), integer("minute", 0..59), values.distinct(), str("label", ""), date)
+    PhoneCommand.Alarm(integer("hour", 0..23), integer("minute", 0..59), weekdays(), str("label", ""), date)
    }
    "volume" -> {
     fields("operation", "percent", "points")
@@ -160,11 +164,11 @@ object PhoneCommandCodec {
    "maps" -> { fields("query"); PhoneCommand.MapSearch(str("query")) }
    "dial" -> { fields("target"); PhoneCommand.Dial(str("target")) }
    "calendar" -> {
-    fields("title", "beginMillis", "endMillis", "description")
+    fields("title", "beginMillis", "endMillis", "description", "days")
     val begin = num("beginMillis")
     val end = num("endMillis")
     require(begin > 0 && end > begin && end - begin <= Int.MAX_VALUE.toLong() * 1000)
-    PhoneCommand.CalendarEvent(str("title"), begin, end, if (o.has("description")) str("description") else null)
+    PhoneCommand.CalendarEvent(str("title"), begin, end, if (o.has("description")) str("description") else null, EventRepetition.sorted(weekdays()))
    }
    "camera" -> { fields("video"); PhoneCommand.Camera(bool("video",false)) }
    "youtube" -> { fields("query"); PhoneCommand.YouTubeSearch(str("query")) }
@@ -246,6 +250,10 @@ object PhoneCommandCodec {
    else -> throw IllegalArgumentException("Capacidad no admitida")
   }
  }
+ /** «los martes a las 18:00». */
+ internal fun eventRepetition(event: PhoneCommand.CalendarEvent, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String =
+  TimeReminderText.repetition(event.days.toSet()) + " a las " +
+   java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).apply { timeZone = zone }.format(java.util.Date(event.beginMillis))
  fun summary(command: PhoneCommand): String = when(command) {
   is PhoneCommand.Platform -> {
     val brightness = RelativeBrightness.points(command)
@@ -258,7 +266,7 @@ object PhoneCommandCodec {
       val content = if (calendar == null) command.content else listOfNotNull(
         calendar.from,
         calendar.until?.let { "hasta $it (excluido)" },
-        calendar.at,
+        listOfNotNull(calendar.at, calendar.orAt).takeIf { it.isNotEmpty() }?.joinToString(" o "),
         "por la tarde".takeIf { calendar.afternoon },
         "próximos eventos".takeIf { calendar.next },
         calendar.newDate?.let { "nueva fecha $it" },
@@ -270,7 +278,9 @@ object PhoneCommandCodec {
         (listOfNotNull(if (calendar == null) command.argument else calendar.title,command.percent?.let {"$it%"},content).takeIf {it.isNotEmpty()}?.joinToString(prefix=" · ",separator=" · ") ?: "")
     }
   }
-  is PhoneCommand.CalendarEvent -> "Calendario: ${command.title} · ${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(java.util.Date(command.beginMillis))} · ${(command.endMillis-command.beginMillis)/60000} min" + (command.description?.let { " · $it" } ?: "")
+  is PhoneCommand.CalendarEvent -> if (command.days.isNotEmpty()) "Calendario: ${command.title} · ${eventRepetition(command)} · " +
+    "empieza el ${UserReminderParser.day(command.beginMillis)} · ${(command.endMillis-command.beginMillis)/60000} min" + (command.description?.let { " · $it" } ?: "")
+  else "Calendario: ${command.title} · ${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(java.util.Date(command.beginMillis))} · ${(command.endMillis-command.beginMillis)/60000} min" + (command.description?.let { " · $it" } ?: "")
   is PhoneCommand.Timer -> "Temporizador: ${command.seconds / 60} min ${command.seconds % 60} s ${command.label}"
   is PhoneCommand.Media -> {
     val operation = when (command.operation) {

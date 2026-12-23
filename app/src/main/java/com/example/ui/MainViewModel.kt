@@ -341,7 +341,7 @@ class MainViewModel @JvmOverloads constructor(
     override val notes get() = notesPanel
     override val chains get() = this@MainViewModel.chains
     override fun runPhoneCommand(command: PhoneCommand) = this@MainViewModel.runPhoneCommand(command)
-    override fun offerReminder(draft: com.example.phone.ReminderDraft) = this@MainViewModel.offerReminder(draft)
+    override fun offerReminder(draft: com.example.phone.ReminderDraft, done: String?) = reminders.offerReminder(draft, done)
     override fun timeReminder(request: com.example.phone.TimeReminderRequest) =
       reminders.timeReminder(request, this@MainViewModel::retainDecisionRequest)
     override fun eventInView() = contextPanel.eventInView()
@@ -1479,14 +1479,15 @@ class MainViewModel @JvmOverloads constructor(
   private fun endRepeat(message: String) = spokenRepeat.end(message)
 
   private fun confirmRepeat(entry: PanelHistory.Entry) {
-    val command = entry.command
-    val replay = PanelHistoryPolicy.replay(command, System.currentTimeMillis())
+    val replay = PanelHistoryPolicy.replay(entry.command, System.currentTimeMillis())
     if (replay is PanelHistoryPolicy.Replay.Stale) { endRepeat(replay.reason); return }
+    // An event that repeats comes back with its next date; anything else, as it was.
+    val command = (replay as? PanelHistoryPolicy.Replay.Review)?.command ?: entry.command
     sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
     confirmation = command
     confirmations.review(command, entry.id)
     val app = getApplication<Application>()
-    val stillCurrent: suspend () -> Boolean = { withContext(Dispatchers.IO) { runCatching { PanelHistory.entry(app, entry.id)?.command == command }.getOrDefault(false) } }
+    val stillCurrent: suspend () -> Boolean = { withContext(Dispatchers.IO) { runCatching { PanelHistory.entry(app, entry.id)?.command == entry.command }.getOrDefault(false) } }
     confirmations.source = floatingGeneration to stillCurrent
     floatingState.value = floatingState.value.copy(needsConfirmation = true, confirmHold = holdFor(listOf(command)),
       mode = FloatingMode.IDLE, text = "", error = null,
@@ -1506,9 +1507,6 @@ class MainViewModel @JvmOverloads constructor(
     if (untilPanel.choose(option)) return
     spokenRepeat.load(option, ::confirmRepeat)
   }
-
-  /** Shows the reminder to confirm ([ReminderPanel.offerReminder]). */
-  private fun offerReminder(asked: com.example.phone.ReminderDraft) = reminders.offerReminder(asked)
 
   /** «Guardar» or «Cancelar» on a reminder. Saved off the main thread; nothing is saved without «Guardar». */
   private fun resolveReminder(draft: com.example.phone.ReminderDraft, accept: Boolean) = reminders.resolveReminder(draft, accept)

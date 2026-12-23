@@ -6,7 +6,27 @@ import java.util.Locale
 internal class CalendarSelectionParser(private val now: () -> Calendar = { Calendar.getInstance() }) {
   private val weekdays = listOf("domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado")
   private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
-  val datePattern = "(?:pasado manana|manana|hoy|(?:el )?(?:(?:proximo )?(?:${weekdays.joinToString("|")})(?: que viene| proximo)?|[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{4})?|[0-9]{1,2} de (?:${months.joinToString("|")})(?: de [0-9]{4})?))"
+  private val weekday = "(?:${weekdays.joinToString("|")})"
+  private val numbered = "(?:[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{4})?|[0-9]{1,2} de (?:${months.joinToString("|")})(?: de [0-9]{4})?)"
+  /** «El martes 29 de diciembre» is one date, whole: its weekday is never left out as a word of the title (1.97.0). */
+  val datePattern = "(?:pasado manana|manana|hoy|(?:(?:el|este) )?(?:$weekday,? (?:el )?$numbered|(?:proximo )?$weekday(?: que viene| proximo)?|$numbered))"
+  private val calendarNoun = Regex("\\b(?:agenda|calendario|eventos?|reuniones?|reunion|clases?|turnos?|citas?|serie)\\b")
+  private val withWeekday = Regex("^($weekday),? (?:el )?($numbered)$")
+
+  /** A date without its «el» or «este» and, when it says its day and month, without the weekday before them. */
+  private fun bare(value: String): String =
+    value.removePrefix("el ").removePrefix("este ").let { said -> withWeekday.matchEntire(said)?.groupValues?.get(2) ?: said }
+
+  /** «El lunes 29 de diciembre» when the 29 is a Tuesday: what to ask. Null when the date does not contradict itself. */
+  fun mismatch(value: String, current: Calendar = now()): String? {
+    val said = withWeekday.matchEntire(value.removePrefix("el ").removePrefix("este ")) ?: return null
+    val day = resolve(said.groupValues[2], current) ?: return null
+    val wanted = weekdays.indexOf(said.groupValues[1]) + 1
+    if (day.get(Calendar.DAY_OF_WEEK) == wanted) return null
+    fun name(number: Int) = listOf("domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado")[number - 1]
+    return "El ${day.get(Calendar.DAY_OF_MONTH)}/${day.get(Calendar.MONTH) + 1}/${day.get(Calendar.YEAR)} es ${name(day.get(Calendar.DAY_OF_WEEK))}, " +
+      "no ${name(wanted)}. ¿Qué día es?"
+  }
 
   private val agendaName = "(?:(?:mi|la|el) )?(?:agenda|calendario)"
   private val agendaCommand = Regex("^(?:consulta|mostra|ver|lista|revisa|decime) $agendaName(?: (.+))?$")
@@ -16,10 +36,10 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
     "(?: que (?:tengo|hay|sigue|viene))? (?:en|de) (?:mi|la|el) (?:agenda|calendario)$")
   private val agendaReference = Regex("(?:^| )en $agendaName(?= |$)")
 
-  private val dayOfYear = Regex("^(?:el )?([0-9]{1,2})(?:/([0-9]{1,2})| de (${months.joinToString("|")}))$")
+  private val dayOfYear = Regex("^([0-9]{1,2})(?:/([0-9]{1,2})| de (${months.joinToString("|")}))$")
 
   /** Month and day of a date said without its year («15/1», «15 de enero»); null for any other date. */
-  private fun withoutYear(value: String): Pair<Int, Int>? = dayOfYear.matchEntire(value)?.destructured?.let { (day, number, name) ->
+  private fun withoutYear(value: String): Pair<Int, Int>? = dayOfYear.matchEntire(bare(value))?.destructured?.let { (day, number, name) ->
     (number.toIntOrNull() ?: (months.indexOf(name) + 1)) to day.toInt()
   }
 
@@ -56,17 +76,20 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
   }
 
   /** A date without its year is the next one: this year's or, once that day passed, next year's. Today is today. */
-  fun date(value: String, current: Calendar = now()): Calendar? {
+  fun date(value: String, current: Calendar = now()): Calendar? =
+    if (mismatch(value, current) != null) null else resolve(value, current)
+
+  private fun resolve(value: String, current: Calendar): Calendar? {
     val open = withoutYear(value)
     return if (open != null) onOrAfter(open, current, current) else completeDate(value, current)
   }
 
   /** «El martes» said on a Tuesday: today for a question, today or a week later for a new event. */
   fun isTodayByName(value: String, current: Calendar): Boolean =
-    weekdays.indexOf(value.removePrefix("el ")) + 1 == current.get(Calendar.DAY_OF_WEEK)
+    weekdays.indexOf(bare(value)) + 1 == current.get(Calendar.DAY_OF_WEEK)
 
   private fun completeDate(value: String, current: Calendar): Calendar? = runCatching {
-    val spoken = value.removePrefix("el ")
+    val spoken = bare(value)
     val text = spoken.removePrefix("proximo ").removeSuffix(" que viene").removeSuffix(" proximo")
     val result = current.clone() as Calendar
     when {
@@ -111,10 +134,14 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
     val current = now()
     val mutation = Regex("^(?:cancela|elimina|borra|quita|pasa|cambia|move|reprograma|edita|modifica|hace que) ")
     val syntax = RequestSafetyPolicy.withoutQuotedText(text)
-    if (mutation.containsMatchIn(syntax) && Regex("\\b(?:agenda|calendario|eventos?|reuniones?|clases?|turnos?|citas?|serie)\\b").containsMatchIn(syntax) &&
+    if (mutation.containsMatchIn(syntax) && calendarNoun.containsMatchIn(syntax) &&
       Regex("\\b(?:todos? (?:los|las|el)|todas? (?:las|la)|serie|ocurrencias|cada (?:evento|reunion|clase|turno|cita))\\b").containsMatchIn(syntax)) {
       return PhoneRoute.Unsupported("Indicá un solo evento o una ocurrencia concreta para modificar o eliminar.")
     }
+    // «Cancelá la reunión del lunes 29 de diciembre», which is a Tuesday: asked, never guessed.
+    if (mutation.containsMatchIn(syntax) && calendarNoun.containsMatchIn(syntax) || agendaCommand.matches(text) || agendaQuestion.matches(text))
+      Regex("(?<![a-z0-9])$datePattern(?![a-z0-9/])").findAll(syntax).firstNotNullOfOrNull { mismatch(it.value, current) }
+        ?.let { return PhoneRoute.Unsupported("$it Repetí el pedido con la fecha correcta.") }
     val commandPeriod = agendaCommand.matchEntire(text)?.groupValues?.get(1)
     val questionTail = agendaQuestion.matchEntire(text)?.groupValues?.get(1).orEmpty()
     val calendarReference = agendaReference.find(questionTail)
@@ -232,17 +259,38 @@ internal class CalendarSelectionParser(private val now: () -> Calendar = { Calen
     "intent:calendar_update")
 
   private fun selector(raw: String, current: Calendar, time: (String) -> String?): CalendarSelection? {
-    val match = Regex("^(.+?)(?:(?: d?el | de | )($datePattern))?(?: (a las?)(?: (.+))?)?$").matchEntire(raw) ?: return null
+    // «La reunión de las 10»: that hour says which event it is, never a word of its title (1.97.0).
+    val own = ownHour.findAll(raw).filter { found -> raw.take(found.range.first).count { it == '"' } % 2 == 0 }.toList()
+    if (own.size > 1) return null
+    val hours = own.singleOrNull()?.let { hours(it.groupValues[1]) ?: return null }
+    val rest = own.singleOrNull()?.let { raw.removeRange(it.range) } ?: raw
+    val match = Regex("^(.+?)(?:(?: d?el | de | )($datePattern))?(?: (a las?)(?: (.+))?)?$").matchEntire(rest) ?: return null
+    if (hours != null && match.groupValues[3].isNotEmpty()) return null
     val target = match.groupValues[1].replace(Regex("^(?:el|la|mi|un|una) "), "")
     val quoted = Regex("^(?:evento (?:llamado )?)?\"([^\"]+)\"$").matchEntire(target)
     val isEvent = Regex("^(?:reunion|clase|turno|cita|evento|cumpleanos)\\b(?: [a-z0-9]+)*$").matches(target)
     if (quoted == null && !isEvent) return null
-    val title = quoted?.groupValues?.get(1) ?: target.takeUnless { it == "evento" }
-    if (title == null && match.groupValues[2].isEmpty()) return null
+    // «El evento dentista»: «evento» says what kind of thing it is, not its title.
+    val title = quoted?.groupValues?.get(1) ?: target.replace(genericEvent, "").takeUnless { it.isEmpty() }
+    // «El evento de las 10», without a title or a day, is today's.
+    if (title == null && match.groupValues[2].isEmpty())
+      return hours?.let { CalendarSelection(from = CalendarSelection.iso(current), at = it.first, orAt = it.second) }
     val from = match.groupValues[2].takeIf { it.isNotEmpty() }?.let { date(it, current)?.let(CalendarSelection::iso) ?: return null }
-    val at = if (match.groupValues[3].isNotEmpty()) time(match.groupValues[4]) ?: return null else null
-    return CalendarSelection(title = title, from = from, at = at)
+    val at = if (match.groupValues[3].isNotEmpty()) time(match.groupValues[4]) ?: return null else hours?.first
+    return CalendarSelection(title = title, from = from, at = at, orAt = hours?.second)
   }
+
+  /** The hour that names an event: «las 10» may be 10 or 22, so both are searched; nothing is guessed. */
+  private fun hours(text: String): Pair<String, String?>? = when (val clock = ClockTime.parse(text)) {
+    is ClockTime.Exact -> clock.canonical() to null
+    ClockTime.Ambiguous -> ClockTime.shown(text)?.let { (hour, minute) ->
+      ClockTime.Exact(hour % 12, minute).canonical() to ClockTime.Exact(hour % 12 + 12, minute).canonical()
+    }
+    ClockTime.Invalid -> null
+  }
+
+  private val ownHour = Regex(" de las? (${ClockTime.EMBEDDED})(?=$| (?:del?|el|este|a las?) | $datePattern(?: |$))")
+  private val genericEvent = Regex("^evento(?:$| (?:(?:llamado|del?|con|la|el) )*)")
 
   private fun readClock(text: String): String? = (ClockTime.parse(text) as? ClockTime.Exact)?.canonical()
 }

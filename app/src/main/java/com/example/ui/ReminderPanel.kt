@@ -35,8 +35,11 @@ internal class ReminderPanel(
   private var question: TimeReminderQuestion? = null
   val asking: Boolean get() = question != null
 
-  /** Shows the reminder to confirm: what it will say, when, until when; and what blocks it, with how to fix it. */
-  fun offerReminder(asked: ReminderDraft) {
+  /**
+   * Shows the reminder to confirm: what it will say, when, until when; and what blocks it, with how to fix it. [done]:
+   * what the same request already did («Anoté pan…»), said first.
+   */
+  fun offerReminder(asked: ReminderDraft, done: String? = null) {
     val generation = floatingGeneration
     val app = application
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
@@ -52,8 +55,8 @@ internal class ReminderPanel(
       pendingReminder = draft
       sessions.transition(generation, com.example.session.SessionState.AWAITING_CONFIRMATION)
       floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null,
-        status = listOfNotNull(draft.confirmation(System.currentTimeMillis()), warning).joinToString(" "),
-        error = blocker?.let { "${draft.confirmation(System.currentTimeMillis())} $it" }, needsConfirmation = true, confirmHold = false,
+        status = listOfNotNull(done, draft.confirmation(System.currentTimeMillis()), warning).joinToString(" "),
+        error = blocker?.let { listOfNotNull(done, draft.confirmation(System.currentTimeMillis()), it).joinToString(" ") }, needsConfirmation = true, confirmHold = false,
         reminderPreview = true, reminderBlocked = blocker != null)
     }
   }

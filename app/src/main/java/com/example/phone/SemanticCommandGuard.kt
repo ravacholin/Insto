@@ -140,8 +140,29 @@ object SemanticCommandGuard {
     // A repetition inside the alarm's own name («llamada gimnasio los lunes») is not its schedule.
     repetition(syntax)?.takeUnless { literal(checkNotNull(repetitionPhrase.find(syntax)).value) }?.let { wanted ->
       val alarms = commands.filterIsInstance<PhoneCommand.Alarm>()
-      if (alarms.isNotEmpty() && alarms.none { it.days.toSet() == wanted })
+      if (alarms.isNotEmpty() && alarms.none { it.days.toSet() == wanted } &&
+        commands.none { it is PhoneCommand.CalendarEvent && it.days.toSet() == wanted })
         return Verdict.Rejected("La interpretación cambió los días de repetición. No se ejecutó.")
+    }
+
+    // An event never loses, gains or changes its repetition (1.97.0), and one Insto cannot keep is never a single event.
+    val events = commands.filterIsInstance<PhoneCommand.CalendarEvent>()
+    val eventSteps = when {
+      events.size == commands.size -> listOf(text to events)
+      else -> pairs.mapNotNull { (step, command) -> (command as? PhoneCommand.CalendarEvent)?.let { step to listOf(it) } }
+    }
+    for ((step, own) in eventSteps) {
+      // With its commas: «lunes, miércoles y viernes» are three days.
+      val said = FoldedRequest.of(RequestSafetyPolicy.withoutQuotedText(step)).text
+      if (own.isEmpty()) continue
+      val grammar = CalendarRequestParser { now }
+      if (grammar.unsupported(said)) return Verdict.Rejected(EventRepetition.UNSUPPORTED, RejectionReason.UNAVAILABLE)
+      // «Reunión de los lunes, mañana a las 18»: the days name the event, as the local grammar reads them.
+      val wanted = grammar.repetition(said)?.let { WeekdayRepetition.days(it.value) }
+      if (wanted != null && own.none { it.days.toSet() == wanted })
+        return Verdict.Rejected("La interpretación perdió o cambió los días en que se repite el evento. No se ejecutó.")
+      if (grounded && wanted == null && own.any { it.days.isNotEmpty() })
+        return Verdict.Rejected("Pediste un solo evento y la interpretación lo repetía. No se ejecutó.")
     }
 
     // «El sábado a las 9» is one day, never every Saturday.
@@ -150,7 +171,7 @@ object SemanticCommandGuard {
       return Verdict.Rejected("Pediste la alarma para un solo día y la interpretación la repetía. No se ejecutó.")
 
     if (grounded) {
-      val words = PhoneCommandParser.normalize(text).split(' ').filter(String::isNotEmpty)
+      val words = PhoneCommandParser.normalize(text.replace(guillemets, " ")).split(' ').filter(String::isNotEmpty)
       for (command in commands) for (value in groundedPayloads(command)) {
         val missing = significant(value).firstOrNull { token -> token !in fillers && words.none { sameWord(it, token) } }
         if (missing != null)
@@ -405,6 +426,9 @@ object SemanticCommandGuard {
 
   private val stopwords = setOf("para", "como", "sobre", "desde", "hasta", "este", "esta", "esto", "algo", "unos", "unas",
     "with", "that", "this", "the")
+
+  /** «Otra vez» between guillemets is the same words as without them. */
+  private val guillemets = Regex("[«»“”]")
 
   private fun significant(value: String) = PhoneCommandParser.normalize(value).split(' ')
     .filter { it.length >= 4 && it !in stopwords }
