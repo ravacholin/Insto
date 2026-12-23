@@ -6,7 +6,9 @@ import org.json.JSONObject
 /** Semantic catalogue only. Android executors remain the authority for permissions and effects. */
 object CapabilityCatalog {
   data class Field(val kind: String, val values: List<String> = emptyList(), val min: Long? = null, val max: Long? = null, val maxLength: Int = 2000) {
-    fun schema(): JSONObject = JSONObject().put("type", kind).apply {
+    fun schema(): JSONObject = if (kind == "strings") JSONObject().put("type", "array").put("maxItems", 20)
+      .put("items", JSONObject().put("type", "string").put("maxLength", maxLength))
+    else JSONObject().put("type", kind).apply {
       if (values.isNotEmpty()) put("enum", JSONArray(values))
       if (min != null) put("minimum", min)
       if (max != null) put("maximum", max)
@@ -56,6 +58,56 @@ object CapabilityCatalog {
     spec("temporary_mode", "kind seconds", "kind" to text("MEDIA_VOLUME", "SILENT", "DND"), "seconds" to integer(1, 86400), "percent" to integer(0, 100)),
     spec("platform", "action", "action" to text("SILENT_ON", "SILENT_OFF", "VIBRATE_ON", "DND_ON", "DND_OFF")),
     spec("end_mode", ""),
+  ).associateBy { it.type }
+
+  private val texts = Field("strings", maxLength = NotesBook.MAX_ITEM_CHARS)
+  private val travel = "mode" to text("DRIVING", "WALKING", "BICYCLING", "TRANSIT")
+
+  /**
+   * The catalogue of the single interpretation call ([RequestContract]): [specs] plus every other local action Insto
+   * already runs. Apart from [specs] so the Clásica path keeps the schema it was measured with; when Clásica goes, both
+   * become one. [ContractCommands] turns these types into the existing commands: nothing here is a new capability.
+   */
+  val contractSpecs: Map<String, Spec> = specs + listOf(
+    spec("volume", "operation", "operation" to text("UP", "DOWN", "SET"), "percent" to integer(0, 100), "points" to integer(1, 100)),
+    spec("media", "operation", "operation" to text(*MediaOp.entries.map { it.name }.toTypedArray()),
+      "packageName" to text(*MediaApp.entries.map { it.packageName }.toTypedArray()), "seconds" to integer(1, 3600)),
+    spec("platform", "action", "action" to text(*ContractCommands.plainActions.map { it.name }.toTypedArray())),
+    spec("timer_control", "operation", "operation" to text(*TimerOp.entries.map { it.name }.toTypedArray()), "label" to text(),
+      "seconds" to integer(1, com.example.clock.LocalTimers.MAX_SECONDS.toLong())),
+    spec("brightness", "operation", "operation" to text("UP", "DOWN", "SET"), "percent" to integer(0, 100)),
+    spec("message", "contact content", "contact" to text(), "content" to text()),
+    spec("message_reply", "contact content", "contact" to text(), "content" to text()),
+    spec("call_direct", "number", "number" to text()),
+    spec("reminder", "text time", "text" to text(), "date" to text(), "time" to text(), "days" to Field("array")),
+    spec("reminder_when", "text condition", "text" to text(), "condition" to text(), "repeat" to Field("boolean"),
+      "forDays" to integer(1, ContextRuleSpec.MAX_DAYS.toLong())),
+    spec("reminder_list", ""),
+    spec("reminder_delete", "query", "query" to text()),
+    spec("note", "text", "text" to text()),
+    spec("notes_read", ""),
+    spec("list_add", "items", "list" to text(), "items" to texts),
+    spec("list_check", "items", "list" to text(), "items" to texts),
+    spec("list_remove", "items", "list" to text(), "items" to texts),
+    spec("list_read", "", "list" to text()),
+    spec("list_clear", "", "list" to text()),
+    spec("lists_show", ""),
+    spec("weather", "query", "query" to text("NOW", "FEELS_LIKE", "RAIN", "TODAY", "TOMORROW"), "place" to text()),
+    spec("weather_location", "operation", "operation" to text("refresh", "adaptive", "habitual", "end", "travel", "status")),
+    spec("route_time", "destination", "destination" to text(), travel),
+    spec("arrival", "contact", "contact" to text(), "destination" to text(), travel),
+    spec("scene", "name", "name" to text(), "seconds" to integer(1, 86400), "end" to Field("boolean")),
+    spec("routine_run", "name", "name" to text()),
+    spec("save_place", "alias address", "alias" to text("casa", "trabajo"), "address" to text()),
+    spec("contact_search", "name", "name" to text()),
+    spec("contact_phones", "name", "name" to text()),
+    spec("app_settings", "name", "name" to text()),
+    spec("alarm_dismiss", "label", "label" to text()),
+    spec("notification_open", "name", "name" to text()),
+    spec("notification_dismiss", "name", "name" to text()),
+    spec("text_share", "text", "text" to text()),
+    spec("file", "operation", "operation" to text("OPEN", "SEARCH", "SHARE", "COPY", "MOVE", "DELETE"), "name" to text()),
+    spec("file_rename", "name newName", "name" to text(), "newName" to text()),
   ).associateBy { it.type }
 
   val fixed: Map<String, PhoneCommand> = linkedMapOf(
@@ -138,8 +190,8 @@ object CapabilityCatalog {
   }
 
   /** [types]: only those command types (a narrowed proposal for a choice already known); null: the whole catalogue. */
-  fun commandSchema(partial: Boolean = false, types: Set<String>? = null): JSONObject {
-    val variants = specs.values.filter { types == null || it.type in types }.flatMap { spec -> when (spec.type) {
+  fun commandSchema(partial: Boolean = false, types: Set<String>? = null, catalog: Map<String, Spec> = specs): JSONObject {
+    val variants = catalog.values.filter { types == null || it.type in types }.flatMap { spec -> when (spec.type) {
       "volume" -> listOf(
         spec.copy(fields = spec.fields + ("operation" to text("UP", "DOWN"))),
         spec.copy(fields = spec.fields + ("operation" to text("SET")), required = spec.required + "percent"))

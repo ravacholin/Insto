@@ -84,7 +84,7 @@ object AnswerSpeechContent {
   /** A result card of [command] may be read: a short action result, never one that carries someone's words. */
   fun speakable(command: PhoneCommand): Boolean = when (command) {
     is PhoneCommand.Platform -> command.action !in silent
-    is PhoneCommand.Dial, is PhoneCommand.SavePlace -> false
+    is PhoneCommand.Dial, is PhoneCommand.SavePlace, is PhoneCommand.Notes, is PhoneCommand.Reminder -> false
     else -> true
   }
 

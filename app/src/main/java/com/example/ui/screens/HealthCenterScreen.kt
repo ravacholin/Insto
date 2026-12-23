@@ -192,6 +192,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           .scrollFade(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        FirstTryHealthRow()
         // 1. Summary and the general actions. 1.81.0 (Carbon 3.0): an instrument, not a coloured card: the count of
         // what needs a look as the page's figure, the state as Carbon Alive draws it, and four readouts below.
         HealthSummary(overview, lastCheck, working = job != null)

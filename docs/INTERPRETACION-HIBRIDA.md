@@ -1,4 +1,111 @@
-# Interpretación híbrida AI-first
+# Interpretación de pedidos
+
+Desde la 1.99.0 hay dos caminos y un ajuste que elige: **Modelos de IA › Interpretación: IA primero / Clásica**. «IA
+primero» viene por defecto. Este apartado describe el camino nuevo; lo que sigue, desde «Interpretación híbrida
+AI-first», describe **Clásica** y las piezas que los dos comparten.
+
+## IA primero
+
+El teléfono resuelve solo lo que entiende **completo**. Todo lo demás lo lee un modelo en **una** llamada, y el código
+valida, confirma y ejecuta.
+
+| Paso | Dónde | Qué hace |
+| --- | --- | --- |
+| 1 | `MainViewModel.routeTurn` | Lo pendiente, lo enseñado con las mismas palabras, el destino elegido a mano, cancelar y retractarse. Igual que antes |
+| 2 | `PanelLocalExtras` | Notas, listas, recordatorios y cadenas, solo si la lectura es completa. Un `Unclear`, un `Ask` o un `Refused` deja seguir el pedido |
+| 3 | `GeminiCoordinator.modelFirstNow` | **El único punto que elige el camino**: ajuste encendido, conexión, permiso para usar IA y una clave |
+| 4 | `ModelFirstStage` | Prohibiciones reales, lectura completa, reglas y frases enseñadas, pedido externo inequívoco: terminan en el teléfono |
+| 5 | `RequestContract` | La llamada: qué se manda, el esquema y cómo se decodifica, igual para Gemini y Groq |
+| 6 | `ModelProposalCheck` | Qué queda en pie de la propuesta |
+| 7 | `ModelActionPolicy` | Qué se ejecuta directo y qué pide confirmación |
+
+### Lectura completa
+
+`CompleteReading` es la única definición: una sola orden o consulta, con todos sus datos y sin palabras con significado
+sin usar. Un texto libre (nombre de lista, nota, título, etiqueta, mensaje, recordatorio) que contiene otra orden, la
+segunda mitad de una lista de pedidos o el nombre de otra cosa de Insto («un recordatorio para…») no es completo. Tampoco
+un nombre que se tragó una hora. Una cadena vale solo si cada parte es completa. No lee nada por sí misma ni arregla
+frases: ante la duda, no es completa.
+
+Siguen siendo finales y locales: cancelar, retractarse, las prohibiciones («no pongas la alarma»), las respuestas a algo
+pendiente, lo enseñado y el destino elegido a mano. «No me dejes olvidar de…» y «que no me olvide de…» piden recordar.
+
+### La llamada
+
+- **Recibe:** el pedido literal, la fecha, la hora y la zona, el borrador activo, el texto compartido si lo hay y la
+  lectura local incompleta como pista no confiable. **No recibe** contactos, agenda, notas guardadas, ubicación ni la
+  lista de apps: devuelve los nombres como se dijeron y el teléfono los resuelve.
+- **Devuelve** `plan` (1 a 10 acciones), `draft` (falta un dato, con una pregunta), `general_query`, `delegated_task`,
+  `ambiguous` o `unsupported` con el motivo, y siempre `unrepresented`: lo que no pudo representar.
+- **Catálogo:** `CapabilityCatalog.contractSpecs`, con los comandos, almacenes y ejecutores que ya existían. Clásica
+  sigue con `CapabilityCatalog.specs`. Lo que puede ordenar el Dot (`InstinctProposals.allowed`) no cambió.
+- **Quién contesta:** el primer modelo de Gemini del plan de Modelos de IA (extracción, o pedidos complejos si hay
+  borrador o varios pasos). Solo ante una falla técnica o una respuesta inválida se pregunta una vez más, primero al otro
+  proveedor. Nunca hay una tercera llamada, y todo entra en `AiBudgets.COMMAND_MILLIS` (12 s). Si el circuito del primero
+  está abierto, contesta directamente el otro. Una lectura válida que el código rechaza no se vuelve a preguntar.
+- **Dos excepciones con su propia pregunta:** un acceso directo pedido por su nombre que el teléfono no encuentra (una
+  sola llamada, en lugar de esta) y una app con un nombre aproximado, que usa la segunda llamada si quedó libre.
+
+### Validación
+
+El código compara **valores**, no ortografía: «el 28», «en dos semanas» o «esta noche a las 9» pueden volver como fecha
+y hora de 24 horas.
+
+- Cada nombre y cada texto tiene que estar en lo que se dijo. Si no, se rechaza.
+- Una duración, un porcentaje o una hora que nadie dijo se quita y se pregunta. Si la hora puede ser de la mañana o de la
+  tarde, se pregunta cuál.
+- La fecha tiene que existir, ser futura y coincidir con el día nombrado. Una dicha de una forma que el teléfono no lee
+  («Nochebuena») se acepta porque hay una palabra que la nombra, y la persona la ve en la confirmación.
+- Si algo quedó sin representar, porque el modelo lo declaró o porque el código encontró una hora, una duración, un
+  porcentaje, una repetición o una orden que ningún paso lleva, **no se hace nada**: se dice qué se entendió y qué falta.
+- Una condición, una cita o una restricción fuera de los textos retiene la acción aunque el modelo la haya ignorado.
+
+### Confirmaciones
+
+Directo, solo una acción única, completa y reversible o de consulta: temporizador, volumen, brillo, linterna, música,
+abrir una app, buscar, agregar a una lista, nota, clima, agenda, batería. Un mensaje, un evento, un recordatorio, una
+llegada o vaciar una lista abren la tarjeta que ya tenían, que muestra los datos y espera. Todo lo demás (llamada, alarma,
+silencio, No molestar, borrar, tachar, cambiar algo, varios pasos o un borrador) es un plan a confirmar.
+
+El clima se consulta solo: un plan que lo incluye junto con otros pasos no se prepara, y se dice.
+
+### Sin modelo
+
+Sin conexión, sin clave, en «Solo local» o si fallan los proveedores, lee la gramática de siempre con sus mensajes. Con
+«IA primero» elegido, lo que esa gramática leyó sin ser una lectura completa se muestra antes de hacerlo, con el aviso de
+que puede faltar una parte. El pedido y el audio se conservan como antes.
+
+### Vuelta atrás
+
+«Clásica» devuelve el recorrido de la 1.98: `PanelLocalExtras` termina lo suyo y `GeminiCoordinator.interpretUnchecked`
+encadena Decisions, verificación, extracción, reconsideración y respaldo. Es temporal. **Cuando se retire, se borra:**
+
+- `AiModelConfig.modelFirst` (la marca `classic` guardada), su control en `AiModelCenterSettings` y el parámetro `modelFirst`
+  del coordinador;
+- `GeminiCoordinator.interpretUnchecked`, `ProposalValidator` salvo `unavailableRoute`, la verificación y la extracción de
+  `GroqIntentVerifier`, `StructuredCommandClient.extract`, `SemanticRefusalReview`, la reconsideración
+  y el uso de Decisions para clasificar (queda para accesos directos, apps y enrutamiento);
+- el parámetro `reviews` de `LocalInterpretationStage.read`, las condiciones `waits` y `prefersModel` de `PanelLocalExtras`, y
+  `CapabilityCatalog.specs` como catálogo aparte;
+- la columna «Clásica» de la evaluación del Laboratorio y las pruebas de esas piezas.
+
+No hay modo sombra, doble ejecución ni comparadores en producción.
+
+### «Bien al primer intento»
+
+`RequestOutcomes` guarda, por pedido y sin texto: el resultado, quién lo resolvió (teléfono, modelo, enseñado, destino
+externo) y el tiempo desde el fin del habla (o el envío, si se escribió) hasta el resultado. Una falla técnica (red,
+permiso, proveedor, o una acción entendida que el teléfono no pudo hacer) queda fuera del porcentaje. Preguntar un dato que
+la persona no dijo se cuenta aparte. El Centro de salud muestra los últimos 7 días; con menos de 20 pedidos, solo la
+cantidad.
+
+### Pruebas
+
+`ModelFirstTest` (llamadas, validación, confirmaciones, respaldo, cancelación) y `LabCorpusTest` (las 157 frases del corpus
+versionado) usan respuestas simuladas: prueban lo que hace el código, **no** cuánto acierta un modelo. Eso se mide en
+**Laboratorio › Evaluar el corpus con IA real**. Al publicar la 1.99.0 esa evaluación estaba pendiente.
+
+# Interpretación híbrida AI-first (Clásica)
 
 Insto interpreta con dos fuentes: la lectura del teléfono (gramática, registro, reglas, lo enseñado) y la de Gemini
 Decisions. Esta arquitectura cambia **quién decide qué**: la IA comprende, desambigua, reconsidera y verifica; el

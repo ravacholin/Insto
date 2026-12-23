@@ -64,6 +64,13 @@ class GeminiCoordinator(
   private val entityCandidates: (suspend () -> List<SemanticEntityResolver.Candidate>)? = null,
   /** Specialized questions a request may add when it doubts ([RecoveryBudget]); by profile ([com.example.ai.AiProfile]). */
   private val recoveryLimit: suspend () -> Int = { com.example.ai.AiModelCenter.requestConfig().profile.semanticBudget },
+  /** Who answers the single call of «IA primero», in order ([ModelFirstStage]). */
+  private val readers: List<RequestReader> = emptyList(),
+  /** The setting «Interpretación: IA primero / Clásica». False keeps every stage below as it was. */
+  private val modelFirst: () -> Boolean = { false },
+  /** No model answered and the grammar read the request instead: the panel's own grammars may still know it. */
+  private val onFellBack: (InterpretationRequest) -> Unit = {},
+  readerBreaker: DecisionsCircuitBreaker = DecisionsCircuitBreaker(),
 ) {
   private val externalPolicy: ExternalRoutingPolicy = externalPolicy ?: ExternalRoutingPolicy(router.policy)
 
@@ -75,13 +82,19 @@ class GeminiCoordinator(
   private val refusalReview = SemanticRefusalReview(providers, breaker)
   private val recovery = SemanticRecoveryCoordinator(router, providers, breaker, operationalContext)
 
+  private val modelStage = ModelFirstStage(localStage, readers, readerBreaker)
+
+  /** The one place that chooses between the two paths. Whatever a model cannot be asked for goes by the grammar, as always. */
+  fun modelFirstNow(): Boolean = modelFirst() && online() && com.example.ai.AiModelCenter.remoteAllowedNow() && readers.any { it.ready() }
+
   /**
    * Whether [refusal], a reading of the wording only, is reviewed by Decisions before it is final
    * ([SemanticRefusalReview]): Decisions on and the request may leave the phone. The panel asks the same before its own
    * early refusal, so both gates agree.
    */
   fun reviewsRefusal(refusal: RequestSafetyPolicy.Refusal): Boolean =
-    refusal.reviewable && router.isEnabled() && online() && com.example.ai.AiModelCenter.remoteAllowedNow()
+    if (modelFirst() && !ModelFirstStage.final(refusal) && modelFirstNow()) true
+    else refusal.reviewable && router.isEnabled() && online() && com.example.ai.AiModelCenter.remoteAllowedNow()
 
   /**
    * The extraction a verification will need, started alongside it: the same call that would run afterwards, used when
@@ -144,9 +157,14 @@ class GeminiCoordinator(
       // what the earlier ones left; when nothing is left, the reading they produced stands.
       val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
       val result = withContext(deadline) {
-        taught ?: heldByCondition(request, SemanticCommandGuard.review(request,
+        val first = if (taught == null && modelFirstNow())
+          withContext(fallbackTiming + config + budget) { readWithModelFirst(request, local, stage, deadline) } else null
+        // What a model read was already checked by value ([ModelProposalCheck]).
+        taught ?: first?.takeIf { it.checked }?.result ?: heldByCondition(request, SemanticCommandGuard.review(request, first?.result ?:
           withContext(fallbackTiming + config + budget) { interpretUnchecked(request, local, stage) }))
-          .let { reading -> withinDeadline(deadline) { resolveEntities(request, reading) } ?: reading }
+          .let { reading -> if ((first?.calls ?: 0) >= ModelFirstStage.MAX_CALLS) reading
+            else withinDeadline(deadline) { resolveEntities(request, reading) } ?: reading }
+          .let { reading -> partly(request, reading) }
           .let { reading ->
             val problem = (reading as? InterpretationResult.Plan)?.takeIf { it.draft == null }
               ?.let { PlanReview.problem(request.text, it.commands) }
@@ -169,6 +187,61 @@ class GeminiCoordinator(
   private suspend fun <T> withinDeadline(deadline: com.example.ai.AiDeadline, step: suspend () -> T): T? {
     val left = deadline.remaining()
     return if (left < com.example.ai.AiBudgets.MIN_ATTEMPT_MILLIS) null else withTimeoutOrNull(left) { step() }
+  }
+
+  private class FirstReading(val result: InterpretationResult, val checked: Boolean, val calls: Int)
+
+  /** «IA primero»: the phone's complete reading, one model call, or the grammar of always when no model answers. */
+  private suspend fun readWithModelFirst(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit,
+    deadline: com.example.ai.AiDeadline): FirstReading {
+    if (request.draft == null && request.steps.size == 1 && local == PhoneRoute.Instinct && RequestSafetyPolicy.refusal(request.text) == null)
+      explicitShortcut(request)?.let { return FirstReading(it, false, 1) }
+    val outcome = withTimeoutOrNull(deadline.remaining()) { modelStage.interpret(request, local, stage) } ?: ModelFirstStage.Outcome(null,
+      InterpretationResult.Failure(GeminiFailureKind.TIMEOUT, "Se agotó el tiempo para interpretar. El pedido se conserva.", HealthCode.BUDGET_EXHAUSTED.name),
+      ModelFirstStage.MAX_CALLS)
+    currentCoroutineContext().ensureActive()
+    outcome.result?.let { return FirstReading(it, checked = outcome.calls > 0, outcome.calls) }
+    val failure = checkNotNull(outcome.failure)
+    onFellBack(request)
+    return FirstReading(grammarOnly(request, local, failure), checked = false, ModelFirstStage.MAX_CALLS)
+  }
+
+  /** No model answered: today's grammar with its own messages, and the technical failure when it has nothing to say. */
+  private suspend fun grammarOnly(request: InterpretationRequest, local: PhoneRoute, failure: InterpretationResult.Failure): InterpretationResult {
+    if (request.draft != null || failure.healthCode() == HealthCode.SAFETY_BLOCK) return validator.unavailableRoute(request, local, failure)
+    val reading = localStage.read(request, local, reviews = false)
+    reading.result?.let { return it }
+    return when (local) {
+      is PhoneRoute.Local -> if (reading.isSingleNewTurn) InterpretationResult.Direct(local.command)
+        else InterpretationResult.Rejected("No pude interpretar todos los pasos del pedido")
+      is PhoneRoute.Clarify -> InterpretationResult.Clarification(local.prompt, local.context)
+      is PhoneRoute.Unsupported -> if (local.recoverable) validator.unavailableRoute(request, local, failure)
+        else InterpretationResult.Rejected(local.message, local.reason)
+      PhoneRoute.Cancel -> InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.CANCELLED)
+      PhoneRoute.Instinct -> validator.unavailableRoute(request, local, failure)
+    }
+  }
+
+  /**
+   * The grammar read an order whose free text may hold another part of the request, and no model could be asked: it is
+   * shown with that warning and confirmed, never done in part without saying it.
+   */
+  private fun partly(request: InterpretationRequest, result: InterpretationResult): InterpretationResult =
+    if (modelFirst() && result is InterpretationResult.Direct && !result.learned && !result.contextual && request.draft == null &&
+      request.sourceContext == null && !ModelActionPolicy.asksByItself(result.command) && CompleteReading.hides(result.command))
+      InterpretationResult.Plan(listOf(result.command), partial = true) else result
+
+  /** «Ejecutá el acceso directo…» not found by name: its own single question, over the phone's catalogue. Null: not one. */
+  private suspend fun explicitShortcut(request: InterpretationRequest): InterpretationResult? {
+    if (resolveShortcutWithDecisions == null || ShortcutResolver.explicitTarget(request.text) == null) return null
+    val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
+    return when (val route = withinDeadline(deadline) { timedStage(InterpretationStage.DECISIONS) { resolveShortcutWithDecisions.invoke(request.text) } }) {
+      is PhoneRoute.Local -> InterpretationResult.Direct(route.command)
+      is PhoneRoute.Clarify -> InterpretationResult.Clarification(route.prompt, route.context)
+      is PhoneRoute.Unsupported -> InterpretationResult.Rejected(route.message, route.reason)
+      else -> InterpretationResult.Clarification("Indicá el nombre del acceso directo y su aplicación, o revisá Configuración → Accesos directos.",
+        ShortcutResolver.CONTEXT)
+    }
   }
 
   private suspend fun interpretUnchecked(
@@ -195,16 +268,7 @@ class GeminiCoordinator(
         if (local.recoverable) RejectionReason.UNAVAILABLE else local.reason)
       PhoneRoute.Cancel -> InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.CANCELLED)
     }
-    if (isSingleNewTurn && local == PhoneRoute.Instinct && resolveShortcutWithDecisions != null && ShortcutResolver.explicitTarget(request.text) != null) {
-      val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
-      return when (val route = withinDeadline(deadline) { timedStage(InterpretationStage.DECISIONS) { resolveShortcutWithDecisions.invoke(request.text) } }) {
-        is PhoneRoute.Local -> InterpretationResult.Direct(route.command)
-        is PhoneRoute.Clarify -> InterpretationResult.Clarification(route.prompt, route.context)
-        is PhoneRoute.Unsupported -> InterpretationResult.Rejected(route.message, route.reason)
-        else -> InterpretationResult.Clarification("Indicá el nombre del acceso directo y su aplicación, o revisá Configuración → Accesos directos.",
-          ShortcutResolver.CONTEXT)
-      }
-    }
+    if (isSingleNewTurn && local == PhoneRoute.Instinct) explicitShortcut(request)?.let { return it }
     // Precedence 3 without Gemini: the alternative interpretation answers directly, never after a foreseeable failure.
     val alternativeOnly = !router.isEnabled() && fallback != null && local != PhoneRoute.Cancel &&
       (local == PhoneRoute.Instinct || local is PhoneRoute.Unsupported && local.recoverable ||

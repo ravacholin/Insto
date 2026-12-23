@@ -55,7 +55,7 @@ internal object AiResolved {
 
   /** Calls, messages, files, contacts, saved places and calendar changes are never kept, whatever the text says. */
   fun keeps(command: PhoneCommand): Boolean = when (command) {
-    is PhoneCommand.Dial, is PhoneCommand.SavePlace, is PhoneCommand.CalendarEvent -> false
+    is PhoneCommand.Dial, is PhoneCommand.SavePlace, is PhoneCommand.CalendarEvent, is PhoneCommand.Notes, is PhoneCommand.Reminder -> false
     is PhoneCommand.Platform -> command.action !in neverKept && command.content == null
     else -> true
   }

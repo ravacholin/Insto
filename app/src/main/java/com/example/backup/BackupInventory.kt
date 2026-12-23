@@ -245,6 +245,7 @@ object BackupInventory {
     f("autosend-metrics.json", Class.HISTORY, null, "métricas del envío automático"),
     f("local-counters.json", Class.HISTORY, null, "contadores locales por día: eventos de accesibilidad y sondeos del buzón"),
     f("voice-latency.json", Class.HISTORY, null, "latencia de voz por día y etapa: solo duraciones"),
+    f("request-outcomes.json", Class.HISTORY, null, "«Bien al primer intento»: resultado, quién lo resolvió y duración de cada pedido, sin su texto"),
     Item("voice_notes", Kind.DIRECTORY, Class.TRANSIENT, null, "caché: notas de voz grabadas mientras se envían"),
     f("restore-in-progress.json", Class.TRANSIENT, null, "marca de restauración interrumpida"),
     Item("captures", Kind.DIRECTORY, Class.NOT_EXPORTABLE, null, "fotos, videos y audios capturados"),

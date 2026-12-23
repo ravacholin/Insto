@@ -20,6 +20,8 @@ internal class RequestContinuation(
   private val hybrid: HybridPhoneRouter,
   private val shortcuts: () -> List<AppShortcut>,
   private val now: () -> Calendar = Calendar::getInstance,
+  /** Whether a model can read what an answer leaves open. */
+  private val remote: () -> Boolean = hybrid::isEnabled,
 ) {
   var draft: DraftPlan? = null
   var clarification: String? = null
@@ -87,12 +89,12 @@ internal class RequestContinuation(
     } catch (_: Exception) {
       return Reply.Retain("Ese dato no es válido. Conservé el pedido; corregilo antes de confirmar.")
     }
-    if (result is InterpretationResult.Incomplete && result.draft.selectedStepId != null && hybrid.isEnabled()) {
+    if (result is InterpretationResult.Incomplete && result.draft.selectedStepId != null && remote()) {
       draft = result.draft
       return Reply.Model(text, PhoneRoute.Instinct, result.draft)
     }
     if (result != null) return Reply.Interpret(result)
-    return if (hybrid.isEnabled()) Reply.Model(text, PhoneRoute.Instinct, current) else Reply.Retain(current.prompt())
+    return if (remote()) Reply.Model(text, PhoneRoute.Instinct, current) else Reply.Retain(current.prompt())
   }
 
   fun reply(candidate: RequestRoutingCoordinator.Candidate): Reply? {
@@ -114,7 +116,7 @@ internal class RequestContinuation(
     if (candidate.fresh && !(context == "intent:calendar" && candidate.turn.isCorrection())) return null
     if (context.startsWith("intent:") && context != "intent:calendar")
       return hybrid.reply(context, text, request)?.let { Reply.Resolve(it) }
-    return when (val result = conversation.accept(text, allowSemantic = hybrid.isEnabled())) {
+    return when (val result = conversation.accept(text, allowSemantic = remote())) {
       is ConversationResult.Plan -> Reply.Plan(result.commands)
       is ConversationResult.Prompt -> Reply.Prompt(result.message)
       is ConversationResult.Semantic -> {

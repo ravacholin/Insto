@@ -1,3 +1,21 @@
+# Insto 1.99.0
+
+Versión Android 130.
+
+- **IA primero.** El teléfono resuelve solo lo que entiende completo. Lo demás lo interpreta un modelo en una sola llamada,
+  y Insto revisa los datos, pide confirmación cuando corresponde y ejecuta. Antes, «agregá pan a la lista del súper y mandale
+  a mamá que llego tarde» terminaba como el nombre de una lista.
+- **Nada queda a medias en silencio.** Si una parte del pedido no se puede hacer, Insto dice qué entendió y qué falta, y no
+  hace nada. Sin conexión, si leyó solo una parte, lo avisa antes de hacerlo.
+- **Más pedidos a la vez y más formas de decirlos.** Recordatorios, notas, listas, mensajes, temporizadores y brillo se
+  pueden combinar en un plan. El clima se sigue pidiendo solo. Las fechas como «el lunes 28», «en dos semanas» o
+  «Nochebuena» se convierten y se verifican.
+- **«No me dejes olvidar de…»** pide un recordatorio; ya no se confunde con una prohibición.
+- **Bien al primer intento.** El Centro de salud muestra cuántos pedidos salieron bien de una en los últimos 7 días, por
+  teléfono y por modelo, y cuánto tardaron. No guarda lo que dijiste.
+- **Laboratorio.** «Evaluar el corpus con IA real» compara los dos caminos sobre 157 frases, sin ejecutar nada.
+- **Para volver atrás:** Ajustes › Modelos de IA › Interpretación › Clásica. Es una opción temporal.
+
 # Insto 1.98.0
 
 Versión Android 129.

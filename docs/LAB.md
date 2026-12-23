@@ -30,8 +30,8 @@ aprendidos, hábitos ni memorias. `LabIsolationTest` falla si el paquete o la pa
 
 - **Determinista** (por defecto): sin red. Si el caso trae respuestas simuladas (`providers`), se usan; si no, ninguna
   IA: lo que necesitaría un modelo termina sin él.
-- **Interpretación real**: «Usar IA real» abre un diálogo que nombra Gemini (Decisions y extracción) y Groq
-  (verificación y respaldo) y avisa que consume cuota. Vale mientras la pantalla está abierta. Solo interpreta: una
+- **Interpretación real**: usa el camino elegido en Modelos de IA («IA primero» o «Clásica»). «Usar IA real» abre un
+  diálogo que nombra Gemini (interpretación) y Groq (respaldo y verificación) y avisa que consume cuota. Vale mientras la pantalla está abierta. Solo interpreta: una
   interpretación correcta no prueba que el teléfono lo ejecute bien.
 
 **Circuitos propios.** Dentro de `Simulation`, `GeminiTransport` usa sus propios circuitos de cuota y
@@ -42,6 +42,23 @@ Decisions como el panel (`GeminiSettings.decisionsClient()`, con el plan de Mode
 
 Las comparaciones de modelos y arquitecturas de Decisions, la de extracción (Helium y 3.5 Flash-Lite) y el modo sombra
 se retiraron en 1.91.0: ya habían dado su respuesta. Quedan los casos guardados y el Laboratorio de enrutamiento.
+
+### Evaluar el corpus con IA real (1.99.0)
+
+El corpus versionado está en `app/src/main/assets/lab/interpretation-corpus.json`: las 130 frases de
+`gemini-es-corpus.json`, los 6 casos de `lab-cases.json` y 21 frases que fallaban. Cada una trae su reloj, su zona y los
+resultados correctos (`act` con sus comandos, `ask`, `reject` o `external`; vale cualquiera de los listados).
+
+**«Evaluar el corpus con IA real»** cuenta primero cuántas frases no cierra el teléfono, muestra cuántas llamadas hará como
+mínimo por cada camino y pide confirmación. Después corre «IA primero» y «Clásica», una frase por vez. No ejecuta ni guarda
+nada y se cancela en cualquier momento. Muestra aciertos, fallas, fallas técnicas aparte y p50/p95 de cada camino.
+
+- Se comparan los comandos por valor: mayúsculas, acentos y un conector inicial («que llego tarde») no cuentan.
+- `LabPanelGrammars` agrega lo que el panel lee antes de interpretar (notas y recordatorios), con los mismos analizadores.
+- Los tiempos incluyen las frases que resuelve el teléfono: comparan caminos, no proveedores.
+- `LabCorpusTest` corre el mismo corpus con respuestas simuladas. No mide la precisión de ningún modelo.
+
+Para sumar una frase, agregá una entrada al JSON con un `id` nuevo.
 
 ### Casos de enrutamiento (1.85.0)
 

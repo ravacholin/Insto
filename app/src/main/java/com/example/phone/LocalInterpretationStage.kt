@@ -34,12 +34,13 @@ internal class LocalInterpretationStage(
     val provisionalRefusal: RequestSafetyPolicy.Refusal? = null,
   )
 
-  suspend fun read(request: InterpretationRequest, local: PhoneRoute): Reading {
+  /** [reviews] false: this reading is the last one (no provider answered), so a refusal of the wording ends it. */
+  suspend fun read(request: InterpretationRequest, local: PhoneRoute, reviews: Boolean = true): Reading {
     val steps = request.steps
       .let { if (operationalContext != null) OperationalContext.withoutDiscourseLead(it) else it }
     val isSingleNewTurn = request.draft == null && steps.size == 1
     RequestSafetyPolicy.refusal(request.text)?.let { refusal ->
-      if (request.draft == null && reviewsRefusal(refusal))
+      if (reviews && request.draft == null && reviewsRefusal(refusal))
         return Reading(null, steps, directSequence = false, isSingleNewTurn, provisionalRefusal = refusal)
       return Reading(refusal.asResult(), steps, directSequence = false, isSingleNewTurn)
     }
@@ -47,6 +48,61 @@ internal class LocalInterpretationStage(
     val directSequence = request.draft == null && steps.size in 2..10 && !explicitQuestion(request) &&
       steps.all { step -> directStep(request, step) }
     return Reading(null, steps, directSequence, isSingleNewTurn)
+  }
+
+  /**
+   * «IA primero»: only what the phone may end by itself. A complete order or sequence ([CompleteReading]), what the
+   * person taught, the operational context and an unequivocal external request. Null: a model reads it.
+   */
+  suspend fun complete(request: InterpretationRequest, local: PhoneRoute): InterpretationResult? {
+    if (request.draft != null) return null
+    val steps = request.steps.let { if (operationalContext != null) OperationalContext.withoutDiscourseLead(it) else it }
+    val single = steps.size == 1
+    if (request.sourceContext == null) when {
+      single && local is PhoneRoute.Local -> if (CompleteReading.of(request.text, local.command, request.now)) {
+        val command = operationalContext?.enrich(local.command) ?: local.command
+        return InterpretationResult.Direct(command, contextual = command != local.command)
+      }
+      !single && !explicitQuestion(request) && CompleteReading.chain(request.text, request.now) -> {
+        val plan = ConversationSession { request.now }.accept(request.text, allowSemantic = false) as? ConversationResult.Plan
+        if (plan != null && plan.commands.size == steps.size && plan.commands.none { it is PhoneCommand.OpenApp }) return InterpretationResult.Plan(plan.commands)
+      }
+    }
+    // The catalogue of shortcuts lives on the phone: an explicit one is asked and resolved there.
+    if (single && local is PhoneRoute.Clarify && local.context.startsWith(ShortcutResolver.CONTEXT))
+      return InterpretationResult.Clarification(local.prompt, local.context)
+    if (InterpretationRules.mixedRequest(request) != null || RequestSafetyPolicy.refusal(request.text) != null) return null
+    if (single && local == PhoneRoute.Instinct) recognizedOutside(request, local)?.let { return it }
+    if (single && (local == PhoneRoute.Instinct || local is PhoneRoute.Unsupported && local.recoverable))
+      LocalRules.propose(request)?.let { return InterpretationResult.Direct(it.command) }
+    when (val learned = learnedOrContextual(request, local, single)) {
+      null, is InterpretationResult.Clarification -> Unit
+      else -> return learned
+    }
+    return taughtOrClearDestination(request, local, steps, single)
+  }
+
+  private fun recognizedOutside(request: InterpretationRequest, local: PhoneRoute): InterpretationResult? =
+    // «Instinct, …»: the agent's legacy address, sent whole as it always was.
+    if (legacyAgentAddress.containsMatchIn(request.normalized))
+      InterpretationResult.External.recognized(Destination.DOT, DestinationBasis.EXPLICIT)
+    // An unequivocal general request («¿cómo se prende la linterna?», «escribime un cuento…») needs no model. What
+    // the phone holds of the person never leaves by this rule («qué es lo próximo que tengo en la agenda»).
+    else if (PhoneCommandParser.isExplicitGeneralRequest(request.text) ||
+      canDeferToInstinct(request, local) && RequestSafetyPolicy.isExplicitQuery(request.text) &&
+      !RequestSafetyPolicy.asksOwnPhoneData(request.text))
+      InterpretationResult.External.recognized(
+        DestinationCues.recognized(request.text) ?: Destination.CHATGPT, DestinationBasis.LOCAL_RULE)
+    else null
+
+  /** A destination the person taught (precedence 6), then unequivocal local readings (precedence 7). */
+  private suspend fun taughtOrClearDestination(request: InterpretationRequest, local: PhoneRoute, steps: List<String>, single: Boolean): InterpretationResult? {
+    if (!single || request.sourceContext != null || !canGoExternal(request, local, steps)) return null
+    lookupDestination(request)?.let {
+      currentCoroutineContext().ensureActive()
+      return InterpretationResult.External.recognized(it, DestinationBasis.LEARNED)
+    }
+    return DestinationCues.recognized(request.text)?.let { InterpretationResult.External.recognized(it, DestinationBasis.LOCAL_RULE) }
   }
 
   private fun explicitQuestion(request: InterpretationRequest) =
@@ -64,7 +120,6 @@ internal class LocalInterpretationStage(
 
   private suspend fun answer(request: InterpretationRequest, local: PhoneRoute, steps: List<String>): InterpretationResult? {
     mixedRequest(request)?.let { return it }
-    val canDeferToInstinct = canDeferToInstinct(request, local)
     val explicitQuestion = explicitQuestion(request)
     if (request.draft == null && steps.size > 1 && !explicitQuestion) {
       steps.firstNotNullOfOrNull(RequestSafetyPolicy::refusal)?.let { return it.asResult() }
@@ -111,16 +166,7 @@ internal class LocalInterpretationStage(
             return InterpretationResult.Clarification(local.prompt, if (datedAlarm) "intent:alarm" else local.context)
           }
         }
-        // «Instinct, …»: the agent's legacy address, sent whole as it always was.
-        PhoneRoute.Instinct -> if (legacyAgentAddress.containsMatchIn(request.normalized))
-          return InterpretationResult.External.recognized(Destination.DOT, DestinationBasis.EXPLICIT)
-          // An unequivocal general request («¿cómo se prende la linterna?», «escribime un cuento…») needs no model. What
-          // the phone holds of the person never leaves by this rule («qué es lo próximo que tengo en la agenda»).
-          else if (PhoneCommandParser.isExplicitGeneralRequest(request.text) ||
-            canDeferToInstinct && RequestSafetyPolicy.isExplicitQuery(request.text) &&
-            !RequestSafetyPolicy.asksOwnPhoneData(request.text))
-            return InterpretationResult.External.recognized(
-              DestinationCues.recognized(request.text) ?: Destination.CHATGPT, DestinationBasis.LOCAL_RULE)
+        PhoneRoute.Instinct -> recognizedOutside(request, local)?.let { return it }
         else -> Unit
       }
     }
@@ -128,17 +174,7 @@ internal class LocalInterpretationStage(
     if (isSingleNewTurn && (local == PhoneRoute.Instinct || local is PhoneRoute.Unsupported && local.recoverable))
       LocalRules.propose(request)?.let { return InterpretationResult.Direct(it.command) }
     learnedOrContextual(request, local, isSingleNewTurn)?.let { return it }
-    if (isSingleNewTurn && request.sourceContext == null && canGoExternal(request, local, steps)) {
-      // A destination the person taught (precedence 6), then unequivocal local readings (precedence 7).
-      lookupDestination(request)?.let {
-        currentCoroutineContext().ensureActive()
-        return InterpretationResult.External.recognized(it, DestinationBasis.LEARNED)
-      }
-      DestinationCues.recognized(request.text)?.let {
-        return InterpretationResult.External.recognized(it, DestinationBasis.LOCAL_RULE)
-      }
-    }
-    return null
+    return taughtOrClearDestination(request, local, steps, isSingleNewTurn)
   }
 
   /** Learned phrases and structures, then the operational context: local readings, before any provider. */

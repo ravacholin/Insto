@@ -24,11 +24,17 @@ internal object LabCapture {
     observed = LabOutcome(when (entry.ending) {
       MissedRequests.Ending.CLARIFICATION_CANCELLED -> LabDecision.CLARIFICATION
       MissedRequests.Ending.PROPOSAL_DISCARDED -> LabDecision.CONFIRMATION
+      MissedRequests.Ending.WRONG_ACTION -> LabDecision.LOCAL
+      MissedRequests.Ending.MISROUTED -> LabDecision.DESTINATION
       else -> LabDecision.REJECTED
     }),
     reasons = listOfNotNull(entry.reason?.name, entry.proposal?.let { "propuesta descartada: $it" },
       entry.interpretation?.let { "interpretación: $it" }),
   )
+
+  /** «Exportar» in Aprendizaje: its entries as test cases ([LabExport]), with contacts, numbers and places replaced. */
+  fun export(entries: List<MissedRequests.Entry>, version: String): String = LabExport.export(
+    entries.mapIndexed { i, entry -> fromMissed(entry, version, entry.at, "aprendizaje-${i + 1}") }, anonymize = true)
 
   /**
    * A row of the panel's history. Its text is not kept there (only the command): the person types the phrase, or the

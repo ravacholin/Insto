@@ -57,6 +57,21 @@ class WorkflowRunnerTest {
     assertTrue(r.retry { true })
     assertTrue(r.next() is PhoneCommand.Timer)
   }
+  /** 1.99.0: notes and reminders are steps too. Each is handed over once, also after the process dies with the plan saved. */
+  @Test fun aListAndAReminderRunOnceAndSurviveTheProcess() {
+    val list = PhoneCommand.Notes(NotesCommandParser.parse("Agregá pan a la lista del súper")!!)
+    var saved: WorkflowSnapshot? = null
+    val r = WorkflowRunner(save = { saved = it?.copy(steps = it.steps.map { step -> step.copy(command = PhoneCommandCodec.decode(PhoneCommandCodec.encode(step.command))!!) }) })
+    r.prepare(listOf(list, PhoneCommand.Torch(true)))
+    assertNull("nothing before «Confirmar»", r.next())
+    r.confirm()
+    assertEquals(list, r.next())
+    assertNull("a second tap", r.next())
+    r.accept(PhoneActionResult("ok"))
+    val back = WorkflowRunner(saved)
+    assertTrue(back.next() is PhoneCommand.Torch)
+    assertNull(back.next())
+  }
   @Test fun finishedPlanOnDiskIsNotRestored() {
     var saved: WorkflowSnapshot? = null
     val r = WorkflowRunner(save = { saved = it })

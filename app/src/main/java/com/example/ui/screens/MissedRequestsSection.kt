@@ -135,7 +135,7 @@ internal fun MissedRequestsSection(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       OutlinedButton(onClick = {
-        val json = MissedRequests.export(current)
+        val json = com.example.lab.LabCapture.export(current.entries, com.example.lab.LabStore.version())
         val send = Intent(Intent.ACTION_SEND).setType("application/json")
           .putExtra(Intent.EXTRA_SUBJECT, "insto-no-entendidos.json").putExtra(Intent.EXTRA_TEXT, json)
         runCatching { context.startActivity(Intent.createChooser(send, "Exportar Aprendizaje").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

@@ -22,7 +22,35 @@ class GroqIntentVerifier(
   private val key: () -> String?,
   /** Test seam replacing the network; production uses the shared transport. */
   private val transport: Interceptor? = null,
-) : IntentVerifier, StructuredCommandExtractor {
+) : IntentVerifier, StructuredCommandExtractor, RequestReader {
+  override fun ready(): Boolean = com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.ALTERNATIVE).steps
+    .any { it.model.provider == com.example.ai.AiProvider.GROQ } && !runCatching(key).getOrNull().isNullOrBlank()
+
+  /** «IA primero»: the same contract as Gemini's ([RequestContract]), with its schema in the instructions. */
+  override suspend fun attempts(request: InterpretationRequest): List<ReadAttempt> {
+    if (runCatching(key).getOrNull().isNullOrBlank()) return emptyList()
+    val function = com.example.ai.AiFunction.ALTERNATIVE
+    val step = com.example.ai.AiModelCenter.requestPlan(function).steps.firstOrNull { it.model.provider == com.example.ai.AiProvider.GROQ } ?: return emptyList()
+    return listOf(ReadAttempt(com.example.ai.AiProvider.GROQ, step.model.id) { input ->
+      val body = input.json()
+      if (body.length > 16000) throw DecisionException("El pedido o su contexto es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
+      GeminiDiagnostics.measure("ai.groq_extraction") {
+        try {
+          RequestContract.parse(strictObject(stats(function, step) {
+            complete(RequestContract.instructions(input.request.now) + CONTRACT_SHAPE, body,
+              currentCoroutineContext()[ProviderStageLimit]?.millis ?: 6_000, completionTokens(request), jsonObjectFormat, step)
+          }))
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: DecisionException) {
+          throw error
+        } catch (_: Exception) {
+          throw DecisionException("Groq devolvió una interpretación inválida. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
+        }
+      }
+    })
+  }
+
   /** The Groq model and reasoning of [function] in the center (docs/MODELOS-IA.md), read per call. */
   private suspend fun step(function: com.example.ai.AiFunction): com.example.ai.AiStep {
     val plan = com.example.ai.AiModelCenter.requestPlan(function)
@@ -165,6 +193,9 @@ class GroqIntentVerifier(
   }
 
   internal companion object {
+    private const val CONTRACT_SHAPE = "\nRespondé solo con un objeto JSON de esta forma, sin otros campos: {\"kind\":…,\"steps\":[{\"id\":\"s1\"," +
+      "\"command\":{\"type\":…}}],\"unrepresented\":[],\"question\":\"\",\"reason\":\"\"}. Fuera de plan y draft, steps es []."
+
     /**
      * The output budget of a proposal, reasoning included (gpt-oss counts it in `max_completion_tokens`): the 2560 of
      * before for up to two steps, more for a longer sequence or a draft, so a ten-step workflow is not cut

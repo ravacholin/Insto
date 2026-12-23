@@ -97,6 +97,17 @@ internal fun AiModelCenterSection(prefs: AssistantPreferences, message: ((String
     SettingsDescription("Ningún pedido, audio ni imagen sale hacia Gemini o Groq. Solo cambia los modelos que usa Insto: " +
       "lo que mandás a ChatGPT o a tu agente sigue llegando a ellos.")
 
+  SettingsGroupHeader("Interpretación")
+  SettingsChoices(
+    options = listOf(true, false),
+    selected = config.modelFirst,
+    onSelect = { first -> save(config.copy(modelFirst = first, explicit = true)) },
+    label = { if (it) "IA primero" else "Clásica" },
+    description = { if (it) "El teléfono resuelve solo lo que entiende completo; el resto lo interpreta un modelo en una llamada y vos confirmás lo que corresponda."
+      else "Como hasta la versión 1.98: las reglas del teléfono leen primero y el modelo completa. Opción temporal." },
+    itemModifier = { Modifier.testTag(if (it) "interpretation_model_first" else "interpretation_classic") },
+  )
+
   SettingsGroupHeader("Qué usa cada función")
   AiFunction.entries.forEach { function ->
     val plan = plan(function, prefs)

@@ -512,6 +512,8 @@ object RequestSafetyPolicy {
 
   private val timedDisturbance = Regex("^(?:(?:durante|por) .+ (?:segundos?|minutos?|horas?)\\b|hasta )")
 
+  private val keepInMind = Regex("\\bno me (?:dej(?:es|e) olvidar|olvide|(?:vaya|voy) a olvidar)\\b")
+
   private fun prohibitedVerb(word: String): String? = PhoneCommandParser.canonicalVerb(word) ?: prohibitionOnlyVerbs[word]
 
   /** «No abras WhatsApp», «Ni se te ocurra prender la linterna»: an explicit prohibition of a command verb. */
@@ -527,6 +529,8 @@ object RequestSafetyPolicy {
     }
     // «No dejes de avisarme» asks to do it.
     if (verb.startsWith("dej") && s.substring(match.range.last + 1).trimStart().startsWith("de ")) return false
+    // «No me dejes olvidar de X», «que no me olvide de X» ask to be reminded.
+    if (keepInMind.containsMatchIn(s)) return false
     return prohibitedVerb(verb) != null
   }
 

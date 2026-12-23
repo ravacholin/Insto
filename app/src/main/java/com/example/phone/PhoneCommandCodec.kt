@@ -39,6 +39,8 @@ object PhoneCommandCodec {
    is PhoneCommand.Arrival -> obj("arrival", "contact" to c.contact, "destination" to c.destination, "mode" to c.mode?.name)
    is PhoneCommand.TemporaryMode -> obj("temporary_mode", "kind" to c.kind.name, "seconds" to c.seconds, "percent" to c.percent, "approximate" to c.approximate, "deadlineMillis" to c.deadlineMillis, "until" to c.until?.json())
    PhoneCommand.EndMode -> obj("end_mode")
+   is PhoneCommand.Notes -> StoreCommands.encode(c)
+   is PhoneCommand.Reminder -> StoreCommands.encode(c)
   }
  }
  fun decode(o: JSONObject): PhoneCommand {
@@ -247,6 +249,8 @@ object PhoneCommandCodec {
       if (o.has("until")) UntilCondition.of(o.getJSONObject("until")) else null)
    }
    "end_mode" -> { fields(); PhoneCommand.EndMode }
+   "notes" -> StoreCommands.decodeNotes(o)
+   "reminder" -> StoreCommands.decodeReminder(o)
    else -> throw IllegalArgumentException("Capacidad no admitida")
   }
  }
@@ -321,6 +325,8 @@ object PhoneCommandCodec {
   is PhoneCommand.MusicSearch -> "Reproducir ${MusicRequestText.what(command)}" + (command.app?.let { " en ${it.label}" } ?: "")
   is PhoneCommand.Settings -> "Abrir ajustes de ${command.kind}"
   PhoneCommand.EndMode -> "Terminar modo temporal y restaurar ahora"
+  is PhoneCommand.Notes -> StoreCommands.summary(command)
+  is PhoneCommand.Reminder -> StoreCommands.summary(command)
   is PhoneCommand.Scene -> if (command.end) "Terminar ${SceneText.title(command.name)} y restaurar"
     else SceneText.title(command.name) + (command.until?.let { " hasta que ${UntilText.condition(it)}" }
       ?: if (command.seconds > 0) " por ${CompoundChainPolicy.duration(command.seconds)}" else "")

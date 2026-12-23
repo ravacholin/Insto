@@ -244,7 +244,8 @@ class MainViewModel @JvmOverloads constructor(
     floatingState, floatingLevel, transcription.files, monotonicClock, ::recordAssistantLatency)
   private val routingSettings = com.example.data.AssistantRoutingSettings(application)
   private val requestRouting = RequestRoutingCoordinator(phoneParser, preinterpretation, routingSettings::weather, correctable)
-  private val continuation = RequestContinuation(phoneParser, hybridRouter, { shortcutEngine.state.value.entries })
+  private val continuation: RequestContinuation = RequestContinuation(phoneParser, hybridRouter, { shortcutEngine.state.value.entries },
+    remote = { hybridRouter.isEnabled() || interpreter.modelFirstNow() })
   /** Replacements taught from «Lo que no entendí»: the whole phrase said becomes the person's own text. */
   private val phraseRewrites = com.example.data.PhraseRewriteStore(application)
   private fun rewritten(text: String): String = runCatching { phraseRewrites.rewrite(text) }.getOrNull() ?: text
@@ -327,7 +328,7 @@ class MainViewModel @JvmOverloads constructor(
   fun rechooseContact() { followUps.touched(); contactMemory.rechoose() }
   fun toggleNote(card: NotesCard, item: com.example.phone.NoteItem) { followUps.touched(); notesPanel.toggle(card, item) }
   fun shareNotes(card: NotesCard) { followUps.touched(); notesPanel.askShare(card) }
-  fun undoNotes(card: NotesCard) { followUps.touched(); notesPanel.undo(card) }
+  fun undoNotes(card: NotesCard) { metrics.corrected(); followUps.touched(); notesPanel.undo(card) }
   /** Fase 3: which local extra answers a new request ([PanelLocalExtras]); the panels stay here. */
   private val localExtras = PanelLocalExtras(object : PanelLocalExtras.Host {
     override val followUps get() = this@MainViewModel.followUps
@@ -344,9 +345,11 @@ class MainViewModel @JvmOverloads constructor(
     override fun offerReminder(draft: com.example.phone.ReminderDraft, done: String?) = reminders.offerReminder(draft, done)
     override fun timeReminder(request: com.example.phone.TimeReminderRequest) =
       reminders.timeReminder(request, this@MainViewModel::retainDecisionRequest)
+    override val interpreter get() = this@MainViewModel.interpreter
+    override fun review(plan: InterpretationResult.Plan) { showInterpretation(plan, "") }
     override fun eventInView() = contextPanel.eventInView()
     override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
-    override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
+    override fun answerReminders(read: (Application) -> String) = reminders.answerReminders(read)
     override fun releaseLocalAudio() { retainLocalAudio = false }
   })
   /** La franja «Ahora» (1.44.0): [NowPanel]. */
@@ -487,10 +490,16 @@ class MainViewModel @JvmOverloads constructor(
     onSpoken = { followUps.afterSpoken() },
     onInfoAnswer = { lastInfo.value = LastInfoAnswer(it, System.currentTimeMillis()) })
   private val phoneExecutor = PhoneActionExecutor(application, preferredMediaPackage = operationalContext::preferredMediaPackage)
-  private val missed = MissedRequestsRecorder(application, viewModelScope, floatingState) { continuation.clarification }
-  private val interpreter = PanelInterpreter(application, hybridRouter, structuredExtractor, groqFallback,
+  /** «Bien al primer intento» ([PanelRequestMetrics]): it only observes. */
+  private val metrics: PanelRequestMetrics by lazy {
+    PanelRequestMetrics(viewModelScope, floatingSession, floatingState, { routingPending().hasAction || destinationChoice.pending != null ||
+      pendingReminder != null || reminders.asking || notesPanel.waiting || chains.waiting }, monotonicClock,
+      com.example.phone.RequestOutcomeStore(application)::keep, { text, ending -> noteMissed(text, ending, null) })
+  }
+  private val missed = MissedRequestsRecorder(application, viewModelScope, floatingState, { continuation.clarification }) { metrics.corrected() }
+  private val interpreter: PanelInterpreter = PanelInterpreter(application, hybridRouter, structuredExtractor, groqFallback,
     learnedPhrases, operationalContext, phoneParser, shortcutEngine, { !offlinePipeline }, monotonicClock,
-    { missed.missedOrigin() }, { missed.keepAiOutcome(it) }, io = audioDispatcher)
+    { missed.missedOrigin() }, { missed.keepAiOutcome(it) }, io = audioDispatcher) { result, ai -> metrics.interpreted(result, ai) }
   /** The destination card of a request that is not a phone action (1.83.0, [PanelDestinationChoice]). */
   private val destinationChoice by lazy { PanelDestinationChoice(application, floatingSession, floatingState) }
 
@@ -668,7 +677,7 @@ class MainViewModel @JvmOverloads constructor(
       override fun needsInternet() = this@MainViewModel.needsInternet()
       override fun recordAnswered(command: PhoneCommand) = this@MainViewModel.recordAnswered(command)
       override fun runStructured(command: PhoneCommand, refreshWeather: Boolean) = this@MainViewModel.runStructured(command, refreshWeather)
-      override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
+      override fun answerReminders(read: (Application) -> String) = reminders.answerReminders(read)
       override fun recordLatency(stage: VoiceLatencyStage, millis: Long) = recordAssistantLatency(stage, millis)
       override fun prefill(text: String) = this@MainViewModel.prefillRejected(text)
     })
@@ -708,7 +717,7 @@ class MainViewModel @JvmOverloads constructor(
     when (action) {
       is com.example.phone.InfoAction.OpenEvent -> info.openCalendarEvent(action)
       is com.example.phone.InfoAction.Run -> runStructured(action.command, action.refreshWeather)
-      is com.example.phone.InfoAction.ShowReminders -> answerReminders { com.example.phone.UserReminders.list(it) }
+      is com.example.phone.InfoAction.ShowReminders -> reminders.answerReminders { com.example.phone.UserReminders.list(it) }
       is com.example.phone.InfoAction.SendDraft, is com.example.phone.InfoAction.Prefill -> Unit
     }
   }
@@ -899,6 +908,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
+    metrics.answered(accept)
     pendingReminder?.let { draft -> resolveReminder(draft, accept); return }
     if (dictationDelivery.rejectsConfirmation(accept, confirmation)) {
       confirmation = null
@@ -1088,7 +1098,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** «Deshacer» on the result card: once, within its window, through the journal and the same verifier. */
-  fun undoFloatingResult() { if (!chains.undo()) actionResults.undo() }
+  fun undoFloatingResult() { metrics.corrected(); if (!chains.undo()) actionResults.undo() }
 
   fun chooseHabit(suggestion: HabitSuggestions.Suggestion) =
     habits.choose(suggestion, floatingState, { structuredBusy() == null }, { runStructured(it) },
@@ -1119,6 +1129,7 @@ class MainViewModel @JvmOverloads constructor(
     completion: ActionExecutionCoordinator.Update.Completed) {
     val result = completion.result
     val inWorkflow = completion.inWorkflow
+    metrics.executed(completion.sessionState)
     if (learning != null && result.confirmation == command) interpreter.preview = learning
     resultFlow.arrivalResult(command, result)
     resultFlow.learn(command, result, learning)
@@ -1146,7 +1157,7 @@ class MainViewModel @JvmOverloads constructor(
     val card = if (inWorkflow) null else actionResults.present(command, result,
       record = completion.history == null && !attribution.fromAgent,
       reservation = completion.reservation,
-      afterVerification = attribution.reportVerified ?: missedMusic(command, routedRequestText),
+      afterVerification = attribution.reportVerified ?: missed.music(command, routedRequestText),
       correction = correction)
     prompts.showResult(result, inWorkflow, notesPanel.decorate(card?.card), holdFor(listOfNotNull(result.confirmation)))
     if (!inWorkflow) contactMemory.offered(result.rechoose, if (result.rechoose != null) result.pendingCommand ?: command else null)
@@ -1191,7 +1202,7 @@ class MainViewModel @JvmOverloads constructor(
     // 1.85.0: the quick selector's destination is read once, here, and travels with this turn: changing it while the
     // request is interpreted or delivered never moves this one.
     val chosen = floatingState.value.chosenDestination
-    val outcome = requestRouting.closingTurn { scope -> routeTurn(text, onDispatched, voice, scope, chosen) }
+    val outcome = metrics.turn(text, voice) { requestRouting.closingTurn { scope -> routeTurn(text, onDispatched, voice, scope, chosen) } }
     // Chosen for Insto: what is not a phone action never leaves for ChatGPT or the agent by itself.
     if (chosen == com.example.phone.ChosenDestination.INSTO && outcome is Outcome.External) {
       com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_MANUAL_INSTO_REFUSED)
@@ -1287,7 +1298,7 @@ class MainViewModel @JvmOverloads constructor(
     // The panel's own capabilities below (math, catalogue, notes, reminders, briefings, weather, searches) step aside
     // for a taught association; the coordinator applies it.
     if (!taught && !pending.hasAction && panelLocal.math(text)) return Outcome.Handled
-    if (!taught) requestRouting.correction(turn, pending)?.let { scope.corrected = true; return runCorrection(it.edit, it.historyId, text) }
+    if (!taught) requestRouting.correction(turn, pending)?.let { scope.corrected = true; metrics.corrected(); return runCorrection(it.edit, it.historyId, text) }
     if (!taught) requestRouting.repeat(turn, pending, sharedContext)?.let {
       spokenRepeat.offer(it, ::confirmRepeat) { entries -> chains.offerRepeat(entries) }
       return Outcome.Handled
@@ -1375,6 +1386,7 @@ class MainViewModel @JvmOverloads constructor(
       return renderContinuation(continuation.replyToDraft(text), text)
     }
     continuation.reply(candidate)?.let { return renderContinuation(it, text) }
+    metrics.fresh()
     interpreter.clearLearning()
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona hizo otro pedido; no se ejecutó."); proposals.proposalCommand = null
     // A new request has one classification gateway. Continuations above retain their selected intent.
@@ -1513,9 +1525,6 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun dropReminder() = reminders.dropReminder()
 
-  /** «¿Qué recordatorios tengo?», «borrá el recordatorio de la ropa»: answered on the panel, read off the main thread. */
-  private fun answerReminders(read: (Application) -> String) = reminders.answerReminders(read)
-
   /**
    * Another app took the request (ChatGPT, the learned phrases): it is finished here, as an Instinct send is. It used
    * to stay in SENDING, and the pill showed «Ejecutando» forever whenever the session outlived the panel.
@@ -1556,7 +1565,7 @@ class MainViewModel @JvmOverloads constructor(
     resolved: com.example.phone.ResolvedCorrection? = null): Outcome {
     traceRequest = traceRequest?.takeIf { it.session == floatingGeneration }?.resolvedBy(com.example.phone.ActionTrace.Resolver.AI)
     return when (val reading = interpreter.forSession(floatingSession, floatingState, text, local, draft, resolved)) {
-      is PanelInterpreter.Reading.Decision -> applyGeminiResult(reading.request, local, text, reading.result)
+      is PanelInterpreter.Reading.Decision -> if (resolved != null && localExtras.recovers(text)) Outcome.Handled else applyGeminiResult(reading.request, local, text, reading.result)
       PanelInterpreter.Reading.Interrupted -> {
         retainDecisionRequest("Interpretación cancelada. El pedido se conserva.")
         Outcome.Handled
@@ -1603,6 +1612,7 @@ class MainViewModel @JvmOverloads constructor(
         showDestination(null, local = true)
         continuation.clear()
         routedRequestText = text
+        if (localExtras.take(result.command)) return Outcome.Handled
         if (result.command is PhoneCommand.CalendarEvent) {
           continuation.seedCalendar(text)
           previewWorkflow(listOf(result.command))
@@ -1630,7 +1640,7 @@ class MainViewModel @JvmOverloads constructor(
         }
         sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
         previewWorkflow(result.commands) {
-          if (result.fallback) floatingState.value = floatingState.value.copy(status = "Revisá el pedido interpretado con Groq y confirmá.")
+          result.notice?.let { floatingState.value = floatingState.value.copy(status = it) }
         }
       }
       is InterpretationResult.Incomplete -> {
@@ -1692,18 +1702,6 @@ class MainViewModel @JvmOverloads constructor(
 
   fun confirmInstinctProposalFromNotification(id: Long, token: String?) =
     proposals.reviewNotification(id, token, unlock)
-
-  /**
-   * 1.54.0: un pedido de música que Spotify no encontró va a «Lo que no entendí» (si está activado), para enseñar el
-   * nombre correcto desde ahí ([com.example.phone.MusicAliasStore]).
-   */
-  private fun missedMusic(command: PhoneCommand, text: String?): ((Observation) -> Unit)? {
-    if (command !is PhoneCommand.MusicSearch || text.isNullOrBlank()) return null
-    return { observation ->
-      if (com.example.phone.SpotifyProblem.of(observation.detail) == com.example.phone.SpotifyProblem.NOT_FOUND)
-        noteMissed(text, com.example.phone.MissedRequests.Ending.UNSUPPORTED, RejectionReason.UNAVAILABLE)
-    }
-  }
 
   private fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) =
     missed.noteMissed(text, ending, reason, proposal)
@@ -1906,6 +1904,7 @@ class MainViewModel @JvmOverloads constructor(
     val state = floatingState.value
     if (state.mode != FloatingMode.SENDING) return
     val dispatched = audioAwaitsAction
+    metrics.cancelled()
     // An order already sent is never offered again from its audio: «Reintentar» could send it twice.
     if (dispatched) floatingSession.discardPending()
     audioAwaitsAction = false
@@ -1930,6 +1929,7 @@ class MainViewModel @JvmOverloads constructor(
    */
   fun dismissFloatingAssistant(endOperationalContext: Boolean = true) {
     val previousMode = floatingState.value.mode
+    metrics.closed()
     // 1.86.0: the dictation is Insto Main's: closing the assistant ends one still listening (never a microphone left
     // open), and a finished text waits there to be read.
     if (dictationController.active) closeDictation() else dictationDelivery.clear()

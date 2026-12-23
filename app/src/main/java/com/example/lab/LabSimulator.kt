@@ -44,6 +44,8 @@ class LabSimulator(
     val extractor: StructuredCommandExtractor,
     val verifier: IntentVerifier? = null,
     val fallback: StructuredCommandExtractor? = null,
+    /** Who answers the single call of «IA primero»; empty replays the classic path, as every stored case was recorded. */
+    val readers: List<com.example.phone.RequestReader> = emptyList(),
   ) {
     companion object {
       val OFFLINE = Providers("determinista, sin IA", false,
@@ -72,20 +74,25 @@ class LabSimulator(
     val planSteps: Int?,
     val message: String?,
     val error: String? = null,
+    /** What stays pending when a datum is missing. */
+    val draft: com.example.phone.DraftPlan? = null,
   )
 
-  suspend fun simulate(text: String): Simulation {
+  /** [draft]: the active draft [text] answers. */
+  suspend fun simulate(text: String, draft: com.example.phone.DraftPlan? = null): Simulation {
     val stages = ArrayList<String>()
     val began = System.nanoTime()
     val parser = PhoneCommandParser(now)
     val router = HybridPhoneRouter({ providers.online }, providers.classifier)
     // No learned phrases, patterns, operational context or shortcuts: the replay reads nothing the person taught.
     val coordinator = GeminiCoordinator(router, providers.extractor, verifier = providers.verifier, fallback = providers.fallback,
-      breaker = DecisionsCircuitBreaker(), extractionHealth = DecisionsCircuitBreaker())
+      breaker = DecisionsCircuitBreaker(), extractionHealth = DecisionsCircuitBreaker(),
+      readers = providers.readers, modelFirst = { providers.readers.isNotEmpty() })
     val result = try {
       val local = parser.parse(text)
       stages += "local: " + local::class.simpleName.orEmpty()
-      coordinator.interpret(InterpretationRequest(text, now = now()), local) { stages += it }
+      (if (draft == null) LabPanelGrammars.read(text, now(), waits = providers.readers.isNotEmpty()) else null)
+        ?: coordinator.interpret(InterpretationRequest(text, draft, now = now()), local) { stages += it }
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: NoProvider) {
@@ -101,7 +108,8 @@ class LabSimulator(
       runCatching { WorkflowRunner().prepare(commands); commands.size }.getOrNull()
     }
     return Simulation(outcome, stages + "resultado: " + result::class.simpleName.orEmpty(), elapsed(began),
-      outcome.commands.map(OutcomeSettling::policy), plan, messageOf(result))
+      outcome.commands.map(OutcomeSettling::policy), plan, messageOf(result),
+      draft = (result as? InterpretationResult.Incomplete)?.draft)
   }
 
   private fun elapsed(began: Long) = (System.nanoTime() - began) / 1_000_000L
@@ -148,7 +156,7 @@ class LabSimulator(
       else -> LabDecision.LOCAL
     }
 
-    private fun needsUser(command: PhoneCommand): Boolean =
+    private fun needsUser(command: PhoneCommand): Boolean = command is PhoneCommand.Reminder ||
       command is PhoneCommand.Platform && command.action in setOf(PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.CALL_DIRECT, PlatformAction.FILE_DELETE,
         PlatformAction.FILE_MOVE, PlatformAction.FILE_RENAME, PlatformAction.CALENDAR_DELETE, PlatformAction.CALENDAR_UPDATE)
 

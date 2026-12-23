@@ -110,6 +110,8 @@ class PhoneActionExecutor(
         }
         is PhoneCommand.Stopwatch -> com.example.clock.LocalClockController.stopwatch(context, command.operation, confirmed)
         is PhoneCommand.OpenApp -> openApp(command)
+        is PhoneCommand.Notes -> StoreCommands.execute(context, command)
+        is PhoneCommand.Reminder -> StoreCommands.execute(context, command)
         is PhoneCommand.Volume -> {
           val audio = context.getSystemService(AudioManager::class.java)
           if (audio.isVolumeFixed) PhoneActionResult("Este dispositivo no permite cambiar el volumen.", outcome = PhoneActionOutcome.REJECTED)

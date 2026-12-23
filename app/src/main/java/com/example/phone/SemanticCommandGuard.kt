@@ -52,7 +52,15 @@ object SemanticCommandGuard {
   fun check(text: String, commands: List<PhoneCommand>, now: Calendar, grounded: Boolean = true): Verdict =
     checkOrder(CourtesyFormulas.strip(text) ?: text, commands, now, grounded)
 
-  private fun checkOrder(text: String, commands: List<PhoneCommand>, now: Calendar, grounded: Boolean): Verdict {
+  /**
+   * The part of the check that does not compare data word by word, for a reading of the whole request by a model:
+   * [ModelProposalCheck] already compared its data by value (a date or an hour may be written another way) and knows which
+   * steps are inside a free text. Quotes, prohibitions, direction, device and repetition are judged here as always.
+   */
+  internal fun checkReading(text: String, commands: List<PhoneCommand>, now: Calendar): Verdict =
+    checkOrder(CourtesyFormulas.strip(text) ?: text, commands, now, grounded = true, byValue = true)
+
+  private fun checkOrder(text: String, commands: List<PhoneCommand>, now: Calendar, grounded: Boolean, byValue: Boolean = false): Verdict {
     if (commands.isEmpty()) return Verdict.Accepted
     val payloads = commands.flatMap(::payloads).map(PhoneCommandParser::normalize)
     fun literal(fact: String) = payloads.any { fact in it }
@@ -81,9 +89,10 @@ object SemanticCommandGuard {
 
     // A prohibited clause («No abras Spotify, abrí YouTube») is not a step: nothing has to represent it.
     val orderedSteps = steps.filterNot(RequestSafetyPolicy::isProhibition)
-    if (commands.size < orderedSteps.size)
+    if (!byValue && commands.size < orderedSteps.size)
       return Verdict.Rejected("La interpretación omitió pasos del pedido. No se ejecutó ninguno; indicá cada acción.")
-    val pairs = if (commands.size == orderedSteps.size) orderedSteps.zip(commands) else orderedSteps.map { step -> step to null }
+    val pairs = if (commands.size == orderedSteps.size) orderedSteps.zip(commands) else if (byValue && orderedSteps.size > 1) emptyList()
+      else orderedSteps.map { step -> step to null }
     for ((step, paired) in pairs) {
       val stepSyntax = PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(RequestSafetyPolicy.withoutQuotedText(step)))
       val candidates = paired?.let(::listOf) ?: commands
@@ -94,18 +103,18 @@ object SemanticCommandGuard {
       foreignTarget(stepSyntax, candidates)?.let { return Verdict.Rejected(it) }
     }
 
-    for (duration in durations(syntax)) {
+    if (!byValue) for (duration in durations(syntax)) {
       if (literal(duration.phrase) || commands.any { duration.seconds in durationsOf(it) || opaqueTemporal(it) || startsAfter(it, duration.seconds, now) }) continue
       return Verdict.Rejected("La interpretación no conserva la duración o el plazo «${duration.phrase}». " +
         "No se ejecutó; indicá la acción con su duración.")
     }
 
-    for (percent in percents(syntax)) {
+    if (!byValue) for (percent in percents(syntax)) {
       if (literal(percent.phrase) || commands.any { percentOf(it) == percent.value }) continue
       return Verdict.Rejected("La interpretación cambió o perdió el porcentaje «${percent.phrase}». No se ejecutó.")
     }
 
-    times(syntax).forEachIndexed { index, time ->
+    if (!byValue) times(syntax).forEachIndexed { index, time ->
       if (literal(time.phrase) || commands.any(::opaqueTemporal)) return@forEachIndexed
       // The end of an event counts only for a second time or one said as the end («hasta las 17»).
       val fixed = commands.mapNotNull { clockOf(it, now) } +
@@ -128,7 +137,7 @@ object SemanticCommandGuard {
       }
     }
 
-    for (day in days(syntax)) {
+    if (!byValue) for (day in days(syntax)) {
       val date = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, day.offset) }
       val iso = CalendarSelection.iso(date)
       if (literal(day.phrase) || commands.any(::opaqueTemporal)) continue
@@ -170,7 +179,7 @@ object SemanticCommandGuard {
       commands.any { it is PhoneCommand.Alarm && it.days.isNotEmpty() })
       return Verdict.Rejected("Pediste la alarma para un solo día y la interpretación la repetía. No se ejecutó.")
 
-    if (grounded) {
+    if (grounded && !byValue) {
       val words = PhoneCommandParser.normalize(text.replace(guillemets, " ")).split(' ').filter(String::isNotEmpty)
       for (command in commands) for (value in groundedPayloads(command)) {
         val missing = significant(value).firstOrNull { token -> token !in fillers && words.none { sameWord(it, token) } }
@@ -270,6 +279,7 @@ object SemanticCommandGuard {
     is PhoneCommand.Dial -> listOf(command.target)
     is PhoneCommand.OpenApp -> listOf(command.name)
     is PhoneCommand.SavePlace -> listOf(command.address)
+    is PhoneCommand.Notes, is PhoneCommand.Reminder -> StoreCommands.texts(command)
     else -> emptyList()
   }.filter(String::isNotBlank)
 
@@ -420,7 +430,7 @@ object SemanticCommandGuard {
    * Generic words a provider may add to a query without changing its object: «farmacias por acá» → «farmacias
    * cerca». A new name, place or topic is not in this list and is rejected.
    */
-  private val fillers = setOf("cerca", "cercana", "cercanas", "cercano", "cercanos", "abierta", "abiertas", "abierto",
+  internal val fillers = setOf("cerca", "cercana", "cercanas", "cercano", "cercanos", "abierta", "abiertas", "abierto",
     "abiertos", "zona", "ahora", "musica", "cancion", "canciones", "temas", "album", "videos", "video", "playlist",
     "aplicacion", "app")
 
@@ -430,7 +440,7 @@ object SemanticCommandGuard {
   /** «Otra vez» between guillemets is the same words as without them. */
   private val guillemets = Regex("[«»“”]")
 
-  private fun significant(value: String) = PhoneCommandParser.normalize(value).split(' ')
+  internal fun significant(value: String) = PhoneCommandParser.normalize(value).split(' ')
     .filter { it.length >= 4 && it !in stopwords }
 
   /** Tolerates inflection and transcription variants (gender, number, a dropped accent) but not another word. */

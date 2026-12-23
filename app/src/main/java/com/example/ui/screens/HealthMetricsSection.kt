@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.audio.VoiceLatencyDays
 import com.example.audio.VoiceLatencyStore
@@ -22,6 +23,23 @@ import com.example.phone.LocalCounters
 import com.example.phone.LocalCountersStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** Centro de salud: «Bien al primer intento», by who resolved it ([com.example.phone.RequestOutcomes]). No text. */
+@Composable
+internal fun FirstTryHealthRow() {
+  val context = LocalContext.current
+  var lines by remember { mutableStateOf<List<String>>(emptyList()) }
+  LaunchedEffect(Unit) {
+    lines = withContext(Dispatchers.IO) {
+      com.example.phone.RequestOutcomes.lines(com.example.phone.RequestOutcomeStore(context).read())
+    }
+  }
+  if (lines.isEmpty()) return
+  Column(Modifier.fillMaxWidth().testTag("health_first_try"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(lines.first(), style = MaterialTheme.typography.titleSmall)
+    lines.drop(1).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+  }
+}
 
 /** Centro de salud: p50 and p95 of the voice latency, per day and stage. Read off the main thread. */
 @Composable
