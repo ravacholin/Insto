@@ -176,6 +176,9 @@ destino (`ambiguous`, `unsupported`) pide elegir (`CHOOSE`). El panel sigue apli
 el reconocimiento local, el dictado y la disponibilidad del destino (`ExternalDelivery`). Respaldo, cortes de
 circuito y presupuestos son los de siempre; no hay segunda llamada sistemática a Decisions.
 
+Con «IA primero» no hay probabilidad: el destino que leyó el proveedor principal es `AUTO` con las condiciones de
+[`INTERPRETACION-HIBRIDA.md`](INTERPRETACION-HIBRIDA.md) («Destino externo»), y el que leyó el respaldo siempre se confirma.
+
 ## Fallos
 
 Un timeout, un error de red o de cuota, una respuesta inválida o un id desconocido nunca entregan: si el pedido es
@@ -206,6 +209,26 @@ Slack, con el nombre configurado del agente; los estados guardado, en cola, entr
 son los del seguimiento existente.
 
 No se adjunta automáticamente audio, captura ni contexto privado que la persona no haya compartido.
+
+## Teléfono bloqueado (1.102.0)
+
+El panel se muestra sobre la pantalla bloqueada. Con `KeyguardManager.isKeyguardLocked`, nada que nazca en él sale al Dot ni
+a ChatGPT: `OutboundGate` es el único control y retiene el pedido, ya resuelto, con `UnlockController.holdForUnlock`. El panel
+dice «Desbloqueá el teléfono para mandárselo a …» y pide el desbloqueo. La comprobación va antes de encolar, de abrir ChatGPT y
+de anotar el pedido en la actividad.
+
+- **Al desbloquear** sale exactamente ese pedido, una vez, sin transcribir ni consultar a la IA de nuevo.
+- **Si se cancela, pasan 60 segundos, se cambia el texto o empieza otro pedido**, no sale nada. El texto o el audio se
+  conserva; en la tarjeta de destino, vuelve la misma tarjeta.
+- **Salidas que pasan por ahí:** `PanelExternalRouting` (entrega automática, tarjeta con texto o audio, seguimientos y
+  continuación en el hilo), palabra clave por texto o voz, audio sin transcripción, búsqueda web en ChatGPT, los botones del agente
+  (`open`, `openManually`), el dictado al Dot, los adjuntos y capturas, y volver a mandar un pedido en espera.
+- **Pedidos anteriores:** «¿ya respondió?» contesta el estado de un pedido al Dot. Todo lo que muestra o lee el texto del
+  pedido («¿por qué fue ahí?», la última consulta a ChatGPT, repetirlo, enseñarlo) espera el desbloqueo.
+- **No pasa por ahí** lo que no nace en el panel: ver [`DOT-SLACK.md`](DOT-SLACK.md), «Teléfono bloqueado».
+
+Las acciones del teléfono siguen con `LockScreenPolicy`, sin cambios. Pruebas: `OutboundGateTest` (JVM, tiempo virtual) y
+`LockedPanelFlowTest` (el panel real).
 
 ## Tarjeta de destino
 

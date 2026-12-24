@@ -25,12 +25,13 @@ internal class UnlockController(
    * [message] as before; only the panel's words change to «Desbloqueá para seguir…», with «Cancelar» visible.
    */
   private val unlock = com.example.phone.UnlockThenResume<UnlockResume>(monotonicClock)
-  private class UnlockResume(val resume: () -> Unit, val cancelled: () -> Unit = {})
+  private class UnlockResume(val resume: () -> Unit, val cancelled: () -> Unit, val prompt: String)
 
-  fun holdForUnlock(message: String, cancelled: () -> Unit = {}, resume: () -> Unit) {
-    val operation = unlock.hold(floatingGeneration, message, UnlockResume(resume, cancelled))
-    floatingState.value = floatingState.value.copy(unlockRequest = operation, status = com.example.phone.UnlockThenResume.PROMPT,
-      error = null)
+  /** [prompt]: what the panel says while it waits; [message], if the unlock does not happen. */
+  fun holdForUnlock(message: String, cancelled: () -> Unit = {}, prompt: String = com.example.phone.UnlockThenResume.PROMPT,
+    resume: () -> Unit) {
+    val operation = unlock.hold(floatingGeneration, message, UnlockResume(resume, cancelled, prompt))
+    floatingState.value = floatingState.value.copy(unlockRequest = operation, status = prompt, error = null)
     viewModelScope.launch {
       kotlinx.coroutines.delay(unlock.ttlMillis + 1)
       if (unlock.current() == null) endUnlock(operation, cancelledByPerson = false)
@@ -62,7 +63,12 @@ internal class UnlockController(
 
   private fun endUnlock(operation: Long, cancelledByPerson: Boolean) {
     val held = unlock.cancel(operation)
-    if (floatingState.value.unlockRequest == operation) floatingState.value = floatingState.value.copy(unlockRequest = null,
+    // Another request took the panel meanwhile: only the prompt goes, its own words stay.
+    val state = floatingState.value
+    if (held != null && held.generation != floatingGeneration) {
+      if (state.unlockRequest == operation) floatingState.value = state.copy(unlockRequest = null,
+        status = state.status.takeIf { it != held.request.prompt })
+    } else if (state.unlockRequest == operation) floatingState.value = floatingState.value.copy(unlockRequest = null,
       status = null, error = held?.message ?: floatingState.value.error)
     if (held == null) return
     if (cancelledByPerson) com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.UNLOCK_CANCELLED)
@@ -71,7 +77,10 @@ internal class UnlockController(
 
   /** Another request or a closed panel: nothing held runs later. */
   fun dropUnlock() {
+    val prompt = unlock.current()?.request?.prompt
     unlock.drop()
-    if (floatingState.value.unlockRequest != null) floatingState.value = floatingState.value.copy(unlockRequest = null)
+    val state = floatingState.value
+    if (state.unlockRequest != null) floatingState.value = state.copy(unlockRequest = null,
+      status = state.status.takeIf { it != prompt })
   }
 }

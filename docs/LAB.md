@@ -46,7 +46,8 @@ se retiraron en 1.91.0: ya habían dado su respuesta. Quedan los casos guardados
 ### Evaluar el corpus con IA real (1.99.0)
 
 El corpus versionado está en `app/src/main/assets/lab/interpretation-corpus.json`: las 130 frases de
-`gemini-es-corpus.json`, los 6 casos de `lab-cases.json` y 21 frases que fallaban. Cada una trae su reloj, su zona y los
+`gemini-es-corpus.json`, los 6 casos de `lab-cases.json`, 21 frases que fallaban y, desde la 1.102.0, 30 de destino (13
+tareas para el Dot, 13 consultas para ChatGPT y 4 que deben preguntar): 187 en total. Cada una trae su reloj, su zona y los
 resultados correctos (`act` con sus comandos, `ask`, `reject` o `external`; vale cualquiera de los listados).
 
 **«Evaluar el corpus con IA real»** cuenta primero cuántas frases no cierra el teléfono, muestra cuántas llamadas hará como
@@ -60,6 +61,15 @@ nada y se cancela en cualquier momento. Muestra aciertos, fallas, fallas técnic
 - `LabPanelGrammars` agrega lo que el panel lee antes de interpretar (notas y recordatorios), con los mismos analizadores.
 - Los tiempos incluyen las frases que resuelve el teléfono: comparan caminos, no proveedores.
 - `LabCorpusTest` corre el mismo corpus con respuestas simuladas. No mide la precisión de ningún modelo.
+
+**Destino y pregunta (1.102.0).** Un resultado `external` puede indicar `destination` (`dot` o `chatgpt`) y `delivery` (`auto`,
+sale solo; `ask`, espera en la tarjeta). Se compara solo lo que el caso indica: los que no traen esos datos se leen como antes.
+
+- Un destino correcto que pregunta sin deber es un error. El informe lo cuenta entre los que están mal y aparte: «preguntó de más: N».
+- Lo que sale solo pasa además por el control real del teléfono bloqueado (`OutboundGate`) en una sesión inventada, sin mandar
+  nada. Si saliera, es un error: «salió con el teléfono bloqueado: N». Que cada salida del panel use ese control lo prueba
+  `LockedPanelFlowTest`, no el Laboratorio.
+- Las dos mezclas («Bajá el volumen y revisá mis correos») aceptan preguntar o rechazar, que es lo que hace «Clásica».
 
 Para sumar una frase, agregá una entrada al JSON con un `id` nuevo.
 

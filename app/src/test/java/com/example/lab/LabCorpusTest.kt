@@ -71,7 +71,7 @@ class LabCorpusTest {
   }
 
   @Test fun theCorpusIsWholeAndItsIdsAreUnique() {
-    assertEquals(157, cases.size)
+    assertEquals(187, cases.size)
     assertEquals(cases.size, cases.map { it.id }.toSet().size)
     assertEquals(cases.filter { it.id.startsWith("pedido") }.map { it.id }.toSet(), answers.keys)
   }
@@ -79,6 +79,58 @@ class LabCorpusTest {
   @Test fun aRightReadingIsAcceptedForEveryPhraseOfTheRequest() {
     val wrong = failures(cases.filter { it.id in answers }) { answers.getValue(it.id) }
     assertEquals(wrong.joinToString("\n"), emptyList<String>(), wrong)
+  }
+
+  /** 1.102.0: which destination each phrase has, and whether it leaves by itself, with a model that reads it right. */
+  private fun kindOf(case: LabCorpus.Case) = when {
+    case.id.startsWith("dot") -> "delegated_task"
+    case.id.startsWith("chatgpt") -> "general_query"
+    case.id in setOf("preguntar-02", "preguntar-04") -> "delegated_task"
+    else -> "ambiguous"
+  }
+
+  private val destinations = cases.filter { case -> case.expected.any { it.asks != null } }
+
+  @Test fun aClearDestinationLeavesByItselfAndOnlyWhatMustAskAsks() {
+    assertEquals(listOf(13, 13, 4), listOf("dot", "chatgpt", "preguntar").map { id -> destinations.count { it.id.startsWith(id) } })
+    val wrong = failures(destinations) { answer(kindOf(it)) }
+    assertEquals(wrong.joinToString("\n"), emptyList<String>(), wrong)
+    // What must ask is not saved by the reading: a model sure of a destination does not make a mixed request leave.
+    val sure = failures(cases.filter { it.id in setOf("preguntar-02", "preguntar-04") }) { answer("general_query") }
+    assertEquals(sure.joinToString("\n"), emptyList<String>(), sure)
+  }
+
+  @Test fun askingForARightDestinationIsAMistakeSaidApart() = runBlocking {
+    val case = cases.single { it.id == "dot-01" }
+    // Only the backup answers: it always asks.
+    val backup = LabSimulator.Providers("simulado", online = true, DecisionClassifier { error("no") }, StructuredCommandExtractor { error("no") },
+      readers = listOf(AiProvider.GEMINI, AiProvider.GROQ).map { provider -> object : RequestReader {
+        override fun ready() = true
+        override suspend fun attempts(request: InterpretationRequest) = listOf(ReadAttempt(provider, "simulado") {
+          if (provider == AiProvider.GEMINI) throw com.example.phone.DecisionException("falla", com.example.phone.GeminiFailureKind.SERVER)
+          RequestContract.parse(answer("delegated_task"))
+        })
+      } })
+    val asked = LabCorpus.run(case, backup)
+    assertEquals(LabOutcome(LabDecision.INSTINCT, asks = true), asked.got)
+    assertTrue("$asked", !asked.right && asked.askedTooMuch)
+    val elsewhere = LabCorpus.run(case, providers { answer("general_query") })
+    assertTrue("another destination is wrong, not asked too much", !elsewhere.right && !elsewhere.askedTooMuch)
+    val report = LabCorpus.Report("x", listOf(asked, elsewhere, LabCorpus.run(case, providers { answer("delegated_task") })))
+    assertEquals(listOf(1, 2, 1, 0), listOf(report.right, report.wrong.size, report.askedTooMuch, report.leftLocked))
+    assertTrue(report.summary(), report.summary().endsWith(" · preguntó de más: 1"))
+    assertTrue("a leak is a mistake said apart", LabCorpus.Report("x", listOf(asked.copy(leftLocked = true))).summary().endsWith("salió con el teléfono bloqueado: 1"))
+  }
+
+  @Test fun aLockedPhoneHoldsBothDestinations() = runBlocking {
+    for (destination in com.example.phone.Destination.entries) assertTrue("$destination", !LabLockedPhone.leaves(destination))
+  }
+
+  @Test fun aCaseWithoutDestinationIsReadAsBefore() {
+    val old = cases.first { case -> case.expected.any { it.kind == LabCorpus.Kind.EXTERNAL && it.asks == null } }
+    val expected = old.expected.first { it.kind == LabCorpus.Kind.EXTERNAL }
+    for (got in listOf(LabOutcome(LabDecision.INSTINCT, asks = true), LabOutcome(LabDecision.CHATGPT, asks = false), LabOutcome(LabDecision.DESTINATION, asks = true)))
+      assertTrue("$got", LabCorpus.matches(expected, got))
   }
 
   @Test fun whatThePhoneReadsWholeAsksNobody() {

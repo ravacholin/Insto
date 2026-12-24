@@ -134,7 +134,7 @@ class MainViewModel @JvmOverloads constructor(
   fun undoDictation() = dictationController.undo()
 
   private val dictationDelivery = PanelDictationDelivery(application, viewModelScope, floatingSession, floatingState,
-    dictationController, { phoneParser.parse(it) }, { notesPanel.saveNote(it) }, { instinctChat.deliverText(FloatingMode.IDLE, it) },
+    dictationController, { phoneParser.parse(it) }, { notesPanel.saveNote(it) }, { instinctChat.deliverText(FloatingMode.IDLE, it) }, { outbound },
     { runPhoneCommand(it) }, homeRecording = { home.recordingUi.value.let { it !is RecordingUiState.Idle && it !is RecordingUiState.Sending } })
 
   fun chooseDictationDestination(destination: com.example.speech.DictationController.Destination) {
@@ -542,7 +542,7 @@ class MainViewModel @JvmOverloads constructor(
     return confirmations.begin(initial).also { prompts.carryChoices(previous); destinationChoice.carry(previous, it) }
   }
   /** The screenshot and the file attachment before they are sent ([ScreenshotAttachments]). */
-  private val screenshots = ScreenshotAttachments(application, floatingSession, floatingState) { enterFloatingTextMode() }
+  private val screenshots = ScreenshotAttachments(application, floatingSession, floatingState, { outbound }) { enterFloatingTextMode() }
   private val plans by lazy {
     PanelWorkflows(application, floatingState, shortcutEngine::summary, { phoneExecutor.matchingApps(it).isNotEmpty() })
   }
@@ -1179,7 +1179,14 @@ class MainViewModel @JvmOverloads constructor(
   private val unlock = UnlockController(viewModelScope, monotonicClock, floatingSession, floatingState)
 
   private fun holdForUnlock(message: String, cancelled: () -> Unit = {}, resume: () -> Unit) =
-    unlock.holdForUnlock(message, cancelled, resume)
+    unlock.holdForUnlock(message, cancelled, resume = resume)
+
+  /** Whatever the panel sends to the agent or ChatGPT waits here while the phone is locked ([OutboundGate]). */
+  private val outbound: OutboundGate by lazy {
+    OutboundGate(viewModelScope, floatingSession, floatingState, unlock,
+      { getApplication<Application>().getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true },
+      { com.example.phone.AgentIdentity.name(getApplication()) }, { retainLocalAudio = true })
+  }
 
   /** Called by the panel before it asks the system: true once per attempt, even across a recreation. */
   fun claimUnlockRequest(operation: Long): Boolean = unlock.claimUnlockRequest(operation)
@@ -1537,6 +1544,10 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun openChatGptSearch(query: String, onDispatched: () -> Unit) {
     if (offlinePipeline) { needsInternet(); return }
+    if (!outbound.held(Destination.CHATGPT) { openChatGptSearchNow(query, onDispatched) }) openChatGptSearchNow(query, onDispatched)
+  }
+
+  private fun openChatGptSearchNow(query: String, onDispatched: () -> Unit) {
     val intent = com.example.assist.ChatGptDelivery.searchIntent(query)
     try {
       getApplication<Application>().startActivity(intent)
@@ -1746,7 +1757,7 @@ class MainViewModel @JvmOverloads constructor(
 
   fun refreshScreenshot() = screenshots.refreshScreenshot()
 
-  fun toggleScreenshot() = screenshots.toggleScreenshot()
+  fun toggleScreenshot() { dropUnlock(); screenshots.toggleScreenshot() }
 
   fun clearScreenshot() = screenshots.clearScreenshot()
 
@@ -1845,7 +1856,11 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun updateFloatingText(text: String) {
-    if (text != floatingState.value.text) invalidatePreviewForEditing()
+    if (text != floatingState.value.text) {
+      invalidatePreviewForEditing()
+      // What waits for the unlock is the text as it was sent, not what it is becoming.
+      dropUnlock()
+    }
     if (floatingState.value.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return
     if (floatingState.value.mode != FloatingMode.TYPING) enterFloatingTextMode()
     floatingState.value = floatingState.value.copy(text = text)
@@ -1864,9 +1879,9 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
   }
 
-  fun selectFloatingAttachment(uri: android.net.Uri) = screenshots.selectFloatingAttachment(uri)
+  fun selectFloatingAttachment(uri: android.net.Uri) { dropUnlock(); screenshots.selectFloatingAttachment(uri) }
 
-  fun removeFloatingAttachment() = screenshots.removeFloatingAttachment()
+  fun removeFloatingAttachment() { dropUnlock(); screenshots.removeFloatingAttachment() }
 
   fun sendFloatingAttachment(onDispatched: () -> Unit) =
     screenshots.send(viewModelScope, audioDispatcher, ::prepareFloatingAssistantWithPrefs, instinctChat) {
@@ -1921,7 +1936,10 @@ class MainViewModel @JvmOverloads constructor(
       })
   }
 
-  fun discardFloatingAudio() = capturePanel.discardRetained(::dropDestinationCard)
+  fun discardFloatingAudio() {
+    if (floatingState.value.mode == FloatingMode.AUDIO_READY) dropUnlock()
+    capturePanel.discardRetained(::dropDestinationCard)
+  }
 
   /**
    * [endOperationalContext] is true when the user closes the assistant. The panel also closes itself after a
@@ -2061,7 +2079,7 @@ class MainViewModel @JvmOverloads constructor(
 
   private suspend fun finishRouting(delivery: PanelDeliveryInput.Next, onDispatched: () -> Unit) {
     when (delivery) {
-      is PanelDeliveryInput.Next.Send -> dispatchToAgent(delivery.request, onDispatched)
+      is PanelDeliveryInput.Next.Send -> sendToAgent(delivery.request, onDispatched)
       is PanelDeliveryInput.Next.External -> externalRouting.route(delivery.text, delivery.result, onDispatched)
       PanelDeliveryInput.Next.Prohibited -> retainDecisionRequest(RequestSafetyPolicy.PROHIBITED)
       PanelDeliveryInput.Next.Handled, PanelDeliveryInput.Next.Stale -> Unit
@@ -2071,7 +2089,7 @@ class MainViewModel @JvmOverloads constructor(
   /** Where a request that is not a phone action goes, its record and its follow-ups ([PanelExternalRouting]). */
   private val externalRouting: PanelExternalRouting by lazy {
     PanelExternalRouting(getApplication(), viewModelScope, floatingSession, floatingState, { destinationChoice }, routingSettings,
-      missed, panelLocal, learnedPhrases, object : PanelExternalRouting.Host {
+      missed, panelLocal, learnedPhrases, outbound, object : PanelExternalRouting.Host {
         override fun offline() = offlinePipeline
         override fun needsInternet() = this@MainViewModel.needsInternet()
         override fun localTranscription() = localRequest != null
@@ -2114,7 +2132,7 @@ class MainViewModel @JvmOverloads constructor(
     PendingRequestsPanel(application, viewModelScope, audioDispatcher, floatingSession, floatingState,
       { pendingRequestStore(application) }, { networkAvailable() },
       { transcribingAudio || decidingRequest || confirmation != null || activeWorkflow() != null },
-      { nowPanel.refresh() }, ::sendFloatingAudio, ::sendFloatingText)
+      { nowPanel.refresh() }, ::sendFloatingAudio, ::sendFloatingText, outbound)
   }
 
   fun runPendingRequest(id: String, onDispatched: () -> Unit) = pendingRequests.run(id, onDispatched)
@@ -2140,7 +2158,13 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private suspend fun dispatchFloatingAudio(audio: RecordedAudio, onDispatched: () -> Unit) =
-    dispatchToAgent(InstinctChatPanel.Request.Audio(audio), onDispatched)
+    sendToAgent(InstinctChatPanel.Request.Audio(audio), onDispatched)
+
+  /** The keyword's request, or a recording that could not be transcribed: they reach the agent without a route. */
+  private suspend fun sendToAgent(request: InstinctChatPanel.Request, onDispatched: () -> Unit) {
+    if (offlinePipeline) { needsInternet(); return }
+    outbound.send(Destination.DOT) { dispatchToAgent(request, onDispatched) }
+  }
 
   /** One send to the agent; returns how it ended (null: nothing was attempted), for that request's own record. */
   private suspend fun dispatchToAgent(request: InstinctChatPanel.Request, onDispatched: () -> Unit): com.example.phone.AgentDelivery? {
@@ -2165,7 +2189,7 @@ class MainViewModel @JvmOverloads constructor(
         finishInstinctDispatch(onDispatched)
       }
       override fun refreshNow() = nowPanel.refresh()
-    })
+    }, outbound)
   }
 
   fun openFloatingInstinct(onDispatched: () -> Unit) = instinctChat.open(onDispatched)

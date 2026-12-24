@@ -73,6 +73,7 @@ internal fun LabCorpusSection(onMessage: (String) -> Unit) {
     report.wrong.take(MAX_SHOWN).forEach { run ->
       SettingsDescription("✗ «${run.case.turns.last()}» → ${run.got.decision.label}" +
         run.got.commands.takeIf { it.isNotEmpty() }?.joinToString(prefix = ": ", separator = " · ") { PhoneCommandCodec.summary(it) }.orEmpty() +
+        (if (run.askedTooMuch) " · preguntó de más" else "") + (if (run.leftLocked) " · salió con el teléfono bloqueado" else "") +
         run.message?.let { " («$it»)" }.orEmpty())
     }
     if (report.wrong.size > MAX_SHOWN) SettingsDescription("Y ${report.wrong.size - MAX_SHOWN} más.")

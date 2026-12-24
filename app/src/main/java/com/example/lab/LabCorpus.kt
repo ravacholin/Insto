@@ -2,6 +2,7 @@ package com.example.lab
 
 import com.example.phone.CommandDraft
 import com.example.phone.CompoundRequestParser
+import com.example.phone.Destination
 import com.example.phone.DraftPlan
 import com.example.phone.InterpretationResult
 import com.example.phone.PhoneCommand
@@ -20,7 +21,8 @@ internal object LabCorpus {
   const val ASSET = "lab/interpretation-corpus.json"
 
   enum class Kind { ACT, ASK, REJECT, EXTERNAL }
-  data class Expected(val kind: Kind, val commands: List<PhoneCommand> = emptyList())
+  /** [destination] and [asks] (waits on the card, or leaves by itself): only what the case says is checked (1.102.0). */
+  data class Expected(val kind: Kind, val commands: List<PhoneCommand> = emptyList(), val destination: Destination? = null, val asks: Boolean? = null)
   /** [turns]: one phrase, or the answers to [draft]. [expected]: any of them is right. */
   data class Case(val id: String, val turns: List<String>, val draft: List<JSONObject>, val expected: List<Expected>, val now: Long, val zone: String) {
     val clock: () -> Calendar = { Calendar.getInstance(TimeZone.getTimeZone(zone)).apply { timeInMillis = now } }
@@ -32,7 +34,9 @@ internal object LabCorpus {
     return root.getJSONArray("cases").objects().map { o ->
       Case(o.getString("id"), o.optJSONArray("turns")?.let { t -> List(t.length(), t::getString) } ?: listOf(o.getString("text")),
         o.optJSONArray("draft")?.objects().orEmpty(), o.getJSONArray("expect").objects().map { e ->
-          Expected(Kind.valueOf(e.getString("result").uppercase(java.util.Locale.ROOT)), e.optJSONArray("commands")?.objects().orEmpty().map(PhoneCommandCodec::decode))
+          Expected(Kind.valueOf(e.getString("result").uppercase(java.util.Locale.ROOT)), e.optJSONArray("commands")?.objects().orEmpty().map(PhoneCommandCodec::decode),
+            if (e.has("destination")) Destination.valueOf(e.getString("destination").uppercase(java.util.Locale.ROOT)) else null,
+            if (e.has("delivery")) when (val delivery = e.getString("delivery")) { "ask" -> true; "auto" -> false; else -> error("delivery: $delivery") } else null)
         }, o.getLong("now"), o.getString("zone"))
     }
   }
@@ -42,7 +46,12 @@ internal object LabCorpus {
   /** [failures]: why a provider did not answer («Gemini: RATE_LIMIT»). [technical]: no model read it and it is not right. */
   data class Run(val case: Case, val right: Boolean, val technical: Boolean, val millis: Long, val got: LabOutcome, val failures: List<String> = emptyList(),
     /** What Insto would have said, and whether some call was made and none gave a valid reading. */
-    val message: String? = null, val unread: Boolean = false)
+    val message: String? = null, val unread: Boolean = false,
+    /** What leaves by itself left a locked phone too ([LabLockedPhone]). */
+    val leftLocked: Boolean = false) {
+    /** The right destination, but it waited on the card when it had to leave by itself. */
+    val askedTooMuch: Boolean get() = !right && !technical && got.asks == true && case.expected.any { it.asks == false && it.destination == destinationOf(got) }
+  }
 
   /** What the readers of one phrase did. */
   private class Watch { val failures = java.util.Collections.synchronizedList(ArrayList<String>()); @Volatile var answered = false }
@@ -109,12 +118,14 @@ internal object LabCorpus {
       simulation.failure?.let { if (it !in watch.failures.map { said -> said.substringAfter(": ") }) watch.failures += it }
       draft = simulation.draft ?: draft
     }
-    val right = case.expected.any { matches(it, got) }
+    val leftLocked = got.asks == false && destinationOf(got)?.let { LabLockedPhone.leaves(it) } == true
+    val right = !leftLocked && case.expected.any { matches(it, got) }
     val unread = watch.failures.isNotEmpty() && !watch.answered && providers.readers.isNotEmpty()
-    return Run(case, right, got.decision == LabDecision.FAILURE || unread && !right, millis, got, watch.failures.toList(), message, unread)
+    return Run(case, right, got.decision == LabDecision.FAILURE || unread && !right, millis, got, watch.failures.toList(), message, unread, leftLocked)
   }
 
   fun matches(expected: Expected, got: LabOutcome): Boolean = kindOf(got) == expected.kind &&
+    (expected.destination == null || expected.destination == destinationOf(got)) && (expected.asks == null || expected.asks == got.asks) &&
     (expected.kind != Kind.ACT || expected.commands.size == got.commands.size && expected.commands.zip(got.commands).all { (want, said) -> key(want) == key(oneDay(usualMode(want, said))) })
 
   /** A calendar filter «from the 22 until the 23, excluded» is the same day as «the 22». */
@@ -128,6 +139,12 @@ internal object LabCorpus {
   /** Nobody said how to travel: the person's usual way («Cómo llegar») is as right as the default the corpus was written with. */
   private fun usualMode(want: PhoneCommand, got: PhoneCommand): PhoneCommand =
     if (want is PhoneCommand.Navigate && got is PhoneCommand.Navigate && want.mode == PhoneCommand.Navigate("x").mode) got.copy(mode = want.mode) else got
+
+  private fun destinationOf(outcome: LabOutcome): Destination? = when (outcome.decision) {
+    LabDecision.CHATGPT -> Destination.CHATGPT
+    LabDecision.INSTINCT -> Destination.DOT
+    else -> null
+  }
 
   private fun kindOf(outcome: LabOutcome): Kind? = when (outcome.decision) {
     LabDecision.LOCAL, LabDecision.CONFIRMATION, LabDecision.QUERY -> Kind.ACT
@@ -155,7 +172,12 @@ internal object LabCorpus {
     val technical get() = runs.count { it.technical }
     val wrong get() = runs.filter { !it.right && !it.technical }
     fun percentile(p: Int): Long? = runs.map { it.millis }.sorted().takeIf { it.isNotEmpty() }?.let { it[((it.size - 1) * p + 99) / 100] }
-    fun summary(): String = "$label: $right de ${runs.size} bien · ${wrong.size} mal · $technical con falla técnica · p50 ${percentile(50)} ms · p95 ${percentile(95)} ms"
+    fun summary(): String = "$label: $right de ${runs.size} bien · ${wrong.size} mal · $technical con falla técnica · p50 ${percentile(50)} ms · p95 ${percentile(95)} ms" +
+      askedTooMuch.takeIf { it > 0 }?.let { " · preguntó de más: $it" }.orEmpty() +
+      leftLocked.takeIf { it > 0 }?.let { " · salió con el teléfono bloqueado: $it" }.orEmpty()
+    /** Among the wrong ones: the right destination, asked for needlessly. */
+    val askedTooMuch get() = runs.count { it.askedTooMuch }
+    val leftLocked get() = runs.count { it.leftLocked }
     /** The phrases no model read, whoever ended up answering them. */
     val unread get() = runs.filter { it.unread }.map { it.case.turns.last() }
     /** «Gemini: RATE_LIMIT ×3», most frequent first; null when every call was answered. */

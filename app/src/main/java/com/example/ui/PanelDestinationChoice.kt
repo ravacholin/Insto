@@ -58,13 +58,18 @@ internal class PanelDestinationChoice(
    * in its own capture, which carried the card's request to its generation ([carry]).
    */
   fun take(spoken: Boolean = false): Pending? {
-    val shown = pending ?: return null
-    val state = floatingState.value
-    if (shown.generation != generation) return null
-    if (!spoken && (state.mode == FloatingMode.SENDING || state.instinctChoice != shown.text)) return null
+    val shown = current(spoken) ?: return null
     pending = null
     clearCard()
     return shown
+  }
+
+  /** The card [take] would take now; it stays on screen. */
+  fun current(spoken: Boolean): Pending? {
+    val shown = pending ?: return null
+    val state = floatingState.value
+    if (shown.generation != generation) return null
+    return shown.takeIf { spoken || state.mode != FloatingMode.SENDING && state.instinctChoice == shown.text }
   }
 
   /** A new capture began while the card waited: a spoken answer may still choose for the same request. */

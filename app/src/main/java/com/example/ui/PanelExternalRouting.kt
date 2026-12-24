@@ -56,6 +56,8 @@ internal class PanelExternalRouting(
   private val missed: MissedRequestsRecorder,
   private val panelLocal: PanelLocalAnswers,
   private val learnedPhrases: LearnedPhraseStore,
+  /** The lock check, before anything is recorded, queued or opened. */
+  private val gate: OutboundGate,
   private val host: Host,
 ) {
   /** What the routing needs from the panel's request in progress; the view model answers. */
@@ -114,10 +116,16 @@ internal class PanelExternalRouting(
     when (decision) {
       is ExternalDelivery.Decision.Deliver -> {
         LocalCounters.add(LocalCounters.Key.ROUTE_AUTO)
-        val route = noteRoute(text, decision.destination, result.basis, RouteState.QUEUED) ?: return
-        deliver(text, decision.destination, onDispatched, route, retain = { error ->
-          offer(text, result, error = error, route = route)
-        })
+        val edited = editedRoute?.takeIf { it.first == generation }?.second
+        gate.send(decision.destination) {
+          // Resumed after an unlock it is a new generation: the record still continues the request it edits.
+          editedRoute = edited?.let { generation to it }
+          noteRoute(text, decision.destination, result.basis, RouteState.QUEUED)?.let { route ->
+            deliver(text, decision.destination, onDispatched, route, retain = { error ->
+              offer(text, result, error = error, route = route)
+            })
+          }
+        }
       }
       is ExternalDelivery.Decision.Ask -> offer(text, result, reason = decision.reason)
     }
@@ -291,6 +299,29 @@ internal class PanelExternalRouting(
       host.retainDecisionRequest(ChosenDestination.INSTO_ONLY)
       return Outcome.Handled
     }
+    val held = when (action) {
+      is RouteFollowUpPolicy.Action.Deliver -> gate.held(action.destination) { perform(action, followUp, context, onDispatched) }
+      is RouteFollowUpPolicy.Action.ContinueInThread -> gate.held(Destination.DOT) { perform(action, followUp, context, onDispatched) }
+      RouteFollowUpPolicy.Action.Pass, RouteFollowUpPolicy.Action.Reinterpret -> false
+      // Locked, the state of the latest request is still answered; what it said is not.
+      is RouteFollowUpPolicy.Action.Answer -> action.quotes && heldAnswer(action, followUp, context, onDispatched)
+      is RouteFollowUpPolicy.Action.Learn -> heldAnswer(action, followUp, context, onDispatched)
+      is RouteFollowUpPolicy.Action.Rewrite, is RouteFollowUpPolicy.Action.Confirm ->
+        gate.heldPrivate { perform(action, followUp, context, onDispatched) }
+    }
+    return if (held) Outcome.Handled else perform(action, followUp, context, onDispatched)
+  }
+
+  /** An answer that ends the turn, after the unlock: the question's own recording goes, as when it is answered at once. */
+  private fun heldAnswer(action: RouteFollowUpPolicy.Action, followUp: RouteFollowUp, context: RouteActivity.Effective?,
+    onDispatched: () -> Unit): Boolean = gate.heldPrivate {
+    session.discardPending()
+    perform(action, followUp, context, onDispatched)
+  }
+
+  /** Does what the policy decided about the latest routed request; null: the turn goes on as a new request. */
+  private suspend fun perform(action: RouteFollowUpPolicy.Action, followUp: RouteFollowUp, context: RouteActivity.Effective?,
+    onDispatched: () -> Unit): Outcome? {
     when (action) {
       RouteFollowUpPolicy.Action.Pass -> return null
       is RouteFollowUpPolicy.Action.Answer -> {
@@ -386,7 +417,9 @@ internal class PanelExternalRouting(
       if (!ongoing(generation) || floatingState.value.destinationLabel != label) return@launch
       // Explain reads the latest entry alone: no thread is offered.
       val action = decide(RouteFollowUp.Explain, latest, latest, null, AgentIdentity.name(app))
-      (action as? RouteFollowUpPolicy.Action.Answer)?.let { panelLocal.routed(it.message, it.display) }
+      val answer = action as? RouteFollowUpPolicy.Action.Answer ?: return@launch
+      if (!answer.quotes || !gate.heldPrivate { panelLocal.routed(answer.message, answer.display) })
+        panelLocal.routed(answer.message, answer.display)
     }
   }
 
@@ -456,6 +489,24 @@ internal class PanelExternalRouting(
 
   private fun choose(choice: InstinctChoice, onDispatched: () -> Unit, spoken: Boolean, prompt: String?) {
     val destinations = this.choice()
+    val shown = destinations.current(spoken) ?: return
+    val destination = when (choice) {
+      InstinctChoice.EDIT, InstinctChoice.CANCEL, InstinctChoice.PHONE -> null
+      InstinctChoice.CHATGPT -> Destination.CHATGPT
+      InstinctChoice.REMEMBER -> shown.remember ?: return
+      InstinctChoice.TEXT, InstinctChoice.AUDIO -> Destination.DOT
+    }
+    // Editing or cancelling sends nothing: it works on a locked phone and ends a choice that waited for the unlock.
+    if (destination == null) gate.drop()
+    else if (gate.held(destination, cancelled = { message -> destinations.current(spoken = true)?.let { destinations.retain(it, message) } }) {
+        destinations.carry(shown.generation, generation)
+        chooseNow(choice, destination, onDispatched, spoken = true, prompt)
+      }) return
+    chooseNow(choice, destination, onDispatched, spoken, prompt)
+  }
+
+  private fun chooseNow(choice: InstinctChoice, destination: Destination?, onDispatched: () -> Unit, spoken: Boolean, prompt: String?) {
+    val destinations = this.choice()
     val card = destinations.take(spoken) ?: return
     val text = card.text
     when (choice) {
@@ -477,13 +528,9 @@ internal class PanelExternalRouting(
           status = "Pedido cancelado. No se envió nada.")
         return
       }
-      else -> Unit
+      else -> destination ?: return
     }
-    val destination = when (choice) {
-      InstinctChoice.CHATGPT -> Destination.CHATGPT
-      InstinctChoice.REMEMBER -> card.remember ?: return
-      else -> Destination.DOT
-    }
+    destination ?: return
     ExternalDelivery.chosen(card, destination)
     if (choice == InstinctChoice.REMEMBER) {
       if (routingSettings.destinationPreferences.remember(text, destination, System.currentTimeMillis()))

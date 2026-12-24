@@ -58,8 +58,11 @@ enum class LabDecision(val label: String) {
   FAILURE("falla de proveedor"),
 }
 
-/** The comparable part of an interpretation: the decision and its commands. */
-data class LabOutcome(val decision: LabDecision, val commands: List<PhoneCommand> = emptyList())
+/**
+ * The comparable part of an interpretation: the decision and its commands. [asks]: whether an external request waits on the
+ * destination card (true) or leaves by itself (false); null when it is not one, or in a stored case, which never says it.
+ */
+data class LabOutcome(val decision: LabDecision, val commands: List<PhoneCommand> = emptyList(), val asks: Boolean? = null)
 
 enum class LabStatus(val label: String) {
   PENDING("pendiente"),

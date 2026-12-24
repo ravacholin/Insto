@@ -116,8 +116,11 @@ sealed interface RouteFollowUp {
  */
 object RouteFollowUpPolicy {
   sealed interface Action {
-    /** Answer on the panel; nothing leaves the phone. */
-    data class Answer(val message: String, val display: InfoAnswer? = null) : Action
+    /**
+     * Answer on the panel; nothing leaves the phone. [quotes]: it says what the earlier request was, so a locked phone
+     * does not show nor read it (1.102.0).
+     */
+    data class Answer(val message: String, val display: InfoAnswer? = null, val quotes: Boolean = false) : Action
     /** Send [text] to the agent in [threadTs] (its request's own thread), as a continuation of [parentId]. */
     data class ContinueInThread(val parentId: String, val text: String, val threadTs: String) : Action
     /** Deliver [text] to [destination] as a new request that names the previous one ([parentId]). [note]: what to say. */
@@ -162,15 +165,15 @@ object RouteFollowUpPolicy {
       val message = "ChatGPT · $caption\n$query"
       val display = InfoAnswer(InfoAnswer.Kind.TEXT, "ChatGPT", caption = caption,
         rows = listOf(InfoAnswer.Row(null, query)), spoken = message)
-      return Action.Answer(message, display)
+      return Action.Answer(message, display, quotes = true)
     }
     return when (followUp) {
       is RouteFollowUp.ShowLast -> if (latest?.destination == Destination.CHATGPT) chatGptSummary(latest)
       else latest?.let { Action.Answer("Último pedido (${time(it.createdAt)}): «${it.shown}» → " +
-        "${name(it.destination)}. Estado: ${it.state.label}.") } ?: Action.Answer(NOTHING)
+        "${name(it.destination)}. Estado: ${it.state.label}.", quotes = true) } ?: Action.Answer(NOTHING)
       is RouteFollowUp.Explain -> if (latest?.destination == Destination.CHATGPT) chatGptSummary(latest)
       else latest?.let { Action.Answer("«${it.shown}» fue a ${name(it.destination)}. ${it.why ?: ""}".trim() +
-        " Si no era ahí, decí «eso era para ChatGPT» o «eso era para $agent».") } ?: Action.Answer(NOTHING)
+        " Si no era ahí, decí «eso era para ChatGPT» o «eso era para $agent».", quotes = true) } ?: Action.Answer(NOTHING)
       is RouteFollowUp.Status, is RouteFollowUp.ShowReply -> {
         val entry = context ?: latest ?: return Action.Answer(NOTHING)
         if (entry.destination == Destination.CHATGPT) chatGptSummary(entry)
