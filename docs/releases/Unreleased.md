@@ -10,6 +10,8 @@ Versión Android 137.
   sin volver a escucharlo ni a interpretarlo. Si cancelás, pasa un minuto o hacés otro pedido, no sale nada y no perdés lo que
   escribiste o grabaste. Linterna, volumen, música, temporizadores y escenas siguen igual.
 - **Bloqueado, tampoco se muestra ni se lee lo que pediste antes.** «¿Ya respondió?» te dice solo el estado.
+- **Laboratorio.** La evaluación suma 30 frases de destino (187 en total), cuenta como error preguntar por un destino claro
+  («preguntó de más») y avisa si algo saldría con el teléfono bloqueado.
 
 # Insto 1.101.0
 

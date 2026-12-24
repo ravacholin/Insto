@@ -132,7 +132,7 @@ class LabSimulator(
         result.mode == com.example.phone.DeliveryMode.CHOOSE -> LabDecision.DESTINATION
         result.destination == com.example.phone.Destination.CHATGPT -> LabDecision.CHATGPT
         else -> LabDecision.INSTINCT
-      })
+      }, asks = result.needsConfirmation)
       is InterpretationResult.Rejected -> LabOutcome(LabDecision.REJECTED)
       is InterpretationResult.Clarification, is InterpretationResult.Incomplete -> LabOutcome(LabDecision.CLARIFICATION)
       is InterpretationResult.Failure -> LabOutcome(LabDecision.FAILURE)
