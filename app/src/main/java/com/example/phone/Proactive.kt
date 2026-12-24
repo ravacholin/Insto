@@ -30,6 +30,10 @@ object SceneSuggestionRules {
   /** No suggestions from 23:00 to 7:00. */
   const val NIGHT_FROM = 23 * 60
   const val NIGHT_UNTIL = 7 * 60
+  /** How far ahead the scenes read the calendar, and so how far their next check may be (1.101.0; it was 6 hours). */
+  const val HORIZON_MILLIS = 24 * 60 * 60_000L
+  /** Without a matching event in [HORIZON_MILLIS], the calendar is read again this much later. */
+  const val REREAD_MILLIS = 12 * 60 * 60_000L
   /** How long a suggestion stays valid for the panel's chip after its notification. */
   const val VALID_MILLIS = 30 * 60_000L
 
@@ -119,18 +123,22 @@ object SceneSuggestionRules {
     return null
   }
 
+  /** Whether the scenes need the calendar: the suggestions on, a scene with words, and the permission. */
+  fun readsCalendar(on: Boolean, scenes: List<Scene>, allowed: Boolean): Boolean =
+    on && allowed && scenes.any { it.keywords.isNotEmpty() }
+
   /**
    * When to look again for the scenes: the end of the current stay's [DWELL_MILLIS] and the next start of a matching
-   * event's window, within [horizonMillis]. Null when nothing is pending.
+   * event's window, within [HORIZON_MILLIS]; without one, [REREAD_MILLIS] from now, so that later events are seen too.
+   * [events]: null when the calendar is not read ([readsCalendar]). Null when nothing is pending.
    */
-  fun nextCheck(now: Long, scenes: List<Scene>, presence: Map<String, Long>, events: List<CalendarRow>,
-    horizonMillis: Long = 6 * 60 * 60_000L): Long? {
+  fun nextCheck(now: Long, scenes: List<Scene>, presence: Map<String, Long>, events: List<CalendarRow>?): Long? {
     val places = scenes.flatMap { it.places }.toSet()
     val stays = presence.filterKeys { it in places }.values.map { it + DWELL_MILLIS }.filter { it > now }
     val keywords = scenes.flatMap { it.keywords }
-    val starts = events.filter { titleMatches(it.title, keywords) }.flatMap { listOf(it.begin - BEFORE_MILLIS, it.begin) }
-      .filter { it > now && it - now <= horizonMillis }
-    return (stays + starts).minOrNull()
+    val calendar = events?.filter { titleMatches(it.title, keywords) }?.flatMap { listOf(it.begin - BEFORE_MILLIS, it.begin) }
+      ?.filter { it > now && it - now <= HORIZON_MILLIS }?.let { starts -> starts.minOrNull() ?: (now + REREAD_MILLIS) }
+    return (stays + listOfNotNull(calendar)).minOrNull()
   }
 
   /** The length «Activar» gives the scene now: until the event's end, else its default, else none (0). */

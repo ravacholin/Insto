@@ -10,6 +10,9 @@ Versión Android 136.
 - **La copia de Insto admite hasta 8 MB** (antes 1 MB), para que entren mil notas largas. Las copias anteriores se leen igual.
 - **«¿Cómo viene mañana?» muestra los recordatorios de mañana**, no los de hoy. Los que se repiten salen en cada día que
   les toca, y los que esperan un lugar o un estado, solo si no vencen antes. Inicio sigue mostrando los de hoy.
+- **Las escenas se sugieren también para eventos lejanos.** Insto mira las próximas 24 horas (antes 6): a las 21:00 ya deja
+  programada la sugerencia para la clase de las 9:00. Sin eventos que coincidan, vuelve a mirar en 12 horas, y también cuando
+  cambia el calendario. Las reglas no cambian: 5 minutos antes, silencio de 23 a 7 y nada se activa solo.
 
 # Insto 1.100.0
 
