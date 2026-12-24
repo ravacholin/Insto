@@ -1,3 +1,14 @@
+# Insto 1.101.0
+
+Versión Android 136.
+
+- **Las notas nunca se borran solas.** El máximo de notas sueltas pasa de 100 a 1000 y, si se llena, Insto no guarda la
+  nueva, no toca las que tenés y te lo dice. Lo que escribiste o dictaste no se pierde. Al sumar una copia, avisa cuántas
+  notas quedaron afuera. «Deshacer» devuelve siempre la nota borrada.
+- **«Anotá que viene el plomero y recordame…» guarda la nota.** Antes decía «Esa nota ya estaba» y no la guardaba. Si no
+  hay lugar para la nota, tampoco guarda el recordatorio y lo avisa.
+- **La copia de Insto admite hasta 8 MB** (antes 1 MB), para que entren mil notas largas. Las copias anteriores se leen igual.
+
 # Insto 1.100.0
 
 Versión Android 135.

@@ -192,18 +192,15 @@ internal object StoreCommands {
     val (_, change) = store.update { book ->
       val (key, shown) = place(book, said)
       name = shown
-      val change = when (c) {
-        is NotesCommand.Add -> book.add(key, shown, c.items, now)
-        is NotesCommand.Check -> book.check(key, c.items, now)
-        is NotesCommand.Remove -> book.remove(key, c.items, now)
-        is NotesCommand.Clear -> book.clear(key, now)
-        is NotesCommand.AddNote -> book.addNote(c.text, now)
-        else -> error("Una lectura no cambia nada")
-      }
-      change.book to change
+      book.apply(c, key, shown, now).let { it.book to it }
     }
-    LocalCounters.add(LocalCounters.Key.NOTES_CHANGED)
-    val nothing = change.done.isEmpty() && (c is NotesCommand.Check || c is NotesCommand.Remove || c is NotesCommand.Add && change.skipped.isEmpty())
+    if (!change.full) LocalCounters.add(LocalCounters.Key.NOTES_CHANGED)
+    return result(c, change, name)
+  }
+
+  /** What a step says it did: refused when nothing was done. */
+  internal fun result(c: NotesCommand, change: NotesBook.Change, name: String): PhoneActionResult {
+    val nothing = change.full || change.done.isEmpty() && (c is NotesCommand.Check || c is NotesCommand.Remove || c is NotesCommand.Add && change.skipped.isEmpty())
     return PhoneActionResult(NotesSpeech.change(c, change, change.list?.let { change.book.list(it)?.name } ?: name),
       outcome = if (nothing) PhoneActionOutcome.REJECTED else PhoneActionOutcome.COMPLETED)
   }

@@ -36,6 +36,7 @@ import com.example.phone.NoteItem
 import com.example.phone.NoteList
 import com.example.phone.NotePosition
 import com.example.phone.NotesBook
+import com.example.phone.NotesSpeech
 import com.example.phone.NotesStore
 import com.example.ui.components.StrikeText
 import com.example.ui.components.TracedTextField
@@ -66,16 +67,15 @@ internal class InicioNotes(private val store: NotesStore, private val scope: Cor
   /** 1.63.0: an inverse is captured under the same lock as the edit. */
   data class Undo(val label: String, val apply: (NotesBook) -> NotesBook)
 
-  fun addNote(text: String) = change { book ->
-    val added = book.addNote(text, System.currentTimeMillis()).book
-    val note = added.notes.firstOrNull { it.id == book.nextId } ?: return@change book to null
-    val evicted = book.notes.lastOrNull()?.takeIf { old -> added.notes.none { it.id == old.id } }
-    added to Undo("Guardé la nota.") { current ->
-      if (current.notes.firstOrNull { it.id == note.id } != note) current
-      else {
-        val removed = current.deleteNote(note.id)
-        if (evicted == null) removed
-        else removed.restoreNote(evicted, NotePosition.of(book.notes, book.notes.lastIndex, NoteItem::id))
+  /** [onKept]: the note is in the book, now or from before. Without room, or if it could not be written, [error] says so. */
+  fun addNote(text: String, onKept: () -> Unit = {}) {
+    var full = false
+    change({ if (full) NotesSpeech.NOTES_FULL else { onKept(); null } }) { book ->
+      val change = book.addNote(text, System.currentTimeMillis())
+      full = change.full
+      val note = change.book.notes.firstOrNull { it.id == book.nextId } ?: return@change book to null
+      change.book to Undo("Guardé la nota.") { current ->
+        if (current.notes.firstOrNull { it.id == note.id } != note) current else current.deleteNote(note.id)
       }
     }
   }
@@ -116,12 +116,13 @@ internal class InicioNotes(private val store: NotesStore, private val scope: Cor
     }
   }
 
-  private fun change(transform: (NotesBook) -> Pair<NotesBook, Undo?>) {
+  /** [saved]: once written, what there is to say about it. */
+  private fun change(saved: () -> String? = { null }, transform: (NotesBook) -> Pair<NotesBook, Undo?>) {
     scope.launch {
       writes.withLock {
-        val saved = withContext(Dispatchers.IO) { runCatching { store.update(transform) }.getOrNull() }
-        error = if (saved == null) "No se pudo guardar el cambio." else null
-        saved?.second?.let { undo = it }
+        val written = withContext(Dispatchers.IO) { runCatching { store.update(transform) }.getOrNull() }
+        error = if (written == null) "No se pudo guardar el cambio." else saved()
+        written?.second?.let { undo = it }
       }
     }
   }
@@ -293,8 +294,8 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
         placeholder = { Text("Nota nueva") })
       TextButton(onClick = {
         val text = draft.trim()
-        draft = ""
-        if (text.isNotEmpty()) notes.addNote(text)
+        // What was written goes only once it is kept, and only if it is still what the field shows.
+        if (text.isEmpty()) draft = "" else notes.addNote(text) { if (draft.trim() == text) draft = "" }
       }) { Text("Guardar") }
     }
   }
