@@ -43,7 +43,8 @@ class PanelDictationDeliveryTest {
     val state = MutableStateFlow(FloatingAssistantState())
     val commands = mutableListOf<PhoneCommand>()
     val presenter = PanelDictationDelivery(app, backgroundScope, session, state, dictation, PhoneCommandParser()::parse,
-      { error("The dictation is not a note") }, { error("A personal message must not go to the agent") }, { commands += it })
+      { error("The dictation is not a note") }, { error("A personal message must not go to the agent") },
+      { error("Nothing goes to the agent") }, { commands += it })
 
     assertTrue(dictation.start())
     runCurrent()

@@ -6,6 +6,10 @@ Versión Android 137.
   Dot y «Dame cinco ejercicios de subjuntivo» a ChatGPT, como en «Clásica». Siguen preguntando los pedidos ambiguos, los que
   traen texto compartido, los que mezclan una acción del teléfono con una tarea y los que interpretó el respaldo.
 - **«Lo sugirió el intérprete de respaldo» aparece solo cuando es cierto.**
+- **Con el teléfono bloqueado, nada sale al Dot ni a ChatGPT.** Insto te pide desbloquearlo y manda ese pedido una sola vez,
+  sin volver a escucharlo ni a interpretarlo. Si cancelás, pasa un minuto o hacés otro pedido, no sale nada y no perdés lo que
+  escribiste o grabaste. Linterna, volumen, música, temporizadores y escenas siguen igual.
+- **Bloqueado, tampoco se muestra ni se lee lo que pediste antes.** «¿Ya respondió?» te dice solo el estado.
 
 # Insto 1.101.0
 

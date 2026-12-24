@@ -319,6 +319,15 @@ Antes, un pedido vencido con un archivo (captura, documento, audio) se borraba y
   `app.slack.com`.
 - La bitácora anota «pedido no entregado» con el motivo y un id derivado (nunca el texto ni el archivo).
 
+## Teléfono bloqueado (1.102.0)
+
+Un pedido nuevo del panel espera el desbloqueo antes de entrar en `DotOutbox` (`OutboundGate`, ver
+[`ENRUTAMIENTO-SEMANTICO.md`](ENRUTAMIENTO-SEMANTICO.md)). También volver a mandar desde el panel uno que había quedado en
+«Pedidos en espera», y «Mandar todos».
+
+Con la pantalla bloqueada siguen funcionando los reintentos de envíos ya aceptados (también «Reintentar» en «Ahora»), los
+acuses, la bitácora, el estado y las respuestas a preguntas del Dot.
+
 ## Trabajos del sistema (1.87.0)
 
 Android identifica los trabajos de `JobScheduler` por número y por app, no por servicio. La cola y el latido del estado

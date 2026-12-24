@@ -17,6 +17,7 @@ internal class ScreenshotAttachments(
   private val application: Application,
   private val floatingSession: FloatingSessionController,
   private val floatingState: MutableStateFlow<FloatingAssistantState>,
+  private val gate: () -> OutboundGate,
   private val enterFloatingTextMode: () -> Unit,
 ) {
   private var screenshotInvocation: String? = null
@@ -89,11 +90,23 @@ internal class ScreenshotAttachments(
     if (state.screenshotSelected) {
       if (state.text.isBlank() || state.mode != FloatingMode.TYPING) return
       val screenshot = ScreenCapture.image(screenshotInvocation) ?: return clearScreenshot()
-      sendScreenshot(scope, io, state.text, screenshot, finish)
+      val held = gate().held(com.example.phone.Destination.CHATGPT) {
+        // The capture may have expired or been replaced while the phone was locked.
+        if (ScreenCapture.image(screenshotInvocation) === screenshot) sendScreenshot(scope, io, state.text, screenshot, finish)
+        else clearScreenshot()
+      }
+      if (!held) sendScreenshot(scope, io, state.text, screenshot, finish)
       return
     }
     val attachment = state.attachment ?: return
     clearScreenshot()
+    val comment = state.text.takeIf { it.isNotBlank() }
+    if (!gate().held(com.example.phone.Destination.DOT) { sendAttachment(scope, io, attachment, comment, ready, chat, finish) })
+      sendAttachment(scope, io, attachment, comment, ready, chat, finish)
+  }
+
+  private fun sendAttachment(scope: CoroutineScope, io: CoroutineDispatcher, attachment: FloatingAttachment, comment: String?,
+    ready: suspend () -> Boolean, chat: InstinctChatPanel, finish: () -> Unit) {
     // Lock before any suspension, so a second tap cannot start another share.
     val generation = floatingSession.generation
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
@@ -111,7 +124,6 @@ internal class ScreenshotAttachments(
             error = application.getString(com.example.R.string.screenshot_prepare_failed))
           return@launch
         }
-        val comment = state.text.takeIf { it.isNotBlank() }
         if (chat.deliverFile(FloatingMode.TYPING, local, attachment.name, attachment.mimeType, comment)) finish()
       } finally {
         staging?.delete()

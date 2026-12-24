@@ -26,6 +26,7 @@ internal class PendingRequestsPanel(
   private val refreshNow: () -> Unit,
   private val sendAudio: (() -> Unit) -> Unit,
   private val sendText: (() -> Unit) -> Unit,
+  private val gate: OutboundGate,
 ) {
   /** The stored copy of the request on screen, once kept; [PERSISTING] while its copy is being written. */
   var persistedId: String? = null
@@ -89,6 +90,25 @@ internal class PendingRequestsPanel(
       stateFlow.value = state.copy(error = "Terminá el pedido en curso antes de hacer el que quedó en espera.")
       return
     }
+    preparingRun = true
+    val generation = session.generation
+    scope.launch {
+      // A send to the agent kept after it failed goes out from here (1.102.0); any other request is routed again below.
+      val leaves = try {
+        withContext(io) { runCatching { store().list().any { it.id == id && it.send != null } }.getOrDefault(false) }
+      } catch (error: Throwable) { preparingRun = false; throw error }
+      if (leaves && session.lifecycle.isCurrent(generation) &&
+        gate.held(com.example.phone.Destination.DOT) { runNow(id, onDispatched) }) {
+        preparingRun = false
+        return@launch
+      }
+      preparingRun = false
+      runNow(id, onDispatched)
+    }
+  }
+
+  private fun runNow(id: String, onDispatched: () -> Unit) {
+    if (preparingRun) return
     preparingRun = true
     val generation = session.generation
     scope.launch {
@@ -162,6 +182,18 @@ internal class PendingRequestsPanel(
    * while this runs does nothing.
    */
   fun sendAll() {
+    if (preparingRun) return
+    val mode = stateFlow.value.mode
+    val inProgress = mode == FloatingMode.SENDING || mode == FloatingMode.RECORDING || mode == FloatingMode.LISTENING
+    // Locked with a request in progress: nothing is held over it.
+    if (inProgress && gate.locked()) {
+      stateFlow.value = stateFlow.value.copy(error = "Terminá el pedido en curso antes de mandar los que quedaron en espera.")
+      return
+    }
+    if (!gate.held(com.example.phone.Destination.DOT) { sendAllNow() }) sendAllNow()
+  }
+
+  private fun sendAllNow() {
     if (preparingRun) return
     preparingRun = true
     val generation = session.generation

@@ -7,6 +7,7 @@ import com.example.session.SessionState
 import com.example.phone.AgentDelivery
 import com.example.phone.AgentIdentity
 import com.example.phone.AgentTransport
+import com.example.phone.Destination
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -25,6 +26,9 @@ internal class InstinctChatPanel(
   private val scope: CoroutineScope,
   private val session: FloatingSessionController,
   private val host: Host,
+  /** The lock check of the panel's agent buttons; a request the router sends passed it before. */
+  private val gate: OutboundGate,
+  private val notice: (String) -> Unit = { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() },
 ) {
   interface Host {
     var state: FloatingAssistantState
@@ -42,8 +46,12 @@ internal class InstinctChatPanel(
     val state = host.state
     // After a voice request the text is its transcript: the button sends it instead of only opening the chat.
     val text = text(state)
+    if (!gate.held(Destination.DOT) { openNow(text, onDispatched) }) openNow(text, onDispatched)
+  }
+
+  private fun openNow(text: String, onDispatched: () -> Unit) {
     if (text.isBlank()) {
-      if (!transport.openChat(app)) { host.state = state.copy(error = notConfigured()); return }
+      if (!transport.openChat(app)) { host.state = host.state.copy(error = notConfigured()); return }
       com.example.phone.ActionRepeatMemory.markOther()
       host.finishDispatch(onDispatched)
       return
@@ -65,10 +73,13 @@ internal class InstinctChatPanel(
   fun openManually(onDispatched: () -> Unit) {
     if (host.state.mode == FloatingMode.SENDING || host.state.screenshotSelected) return
     host.clearScreenshot()
-    val state = host.state
-    val text = text(state)
-    if (!transport.openChat(app, text.takeIf { it.isNotBlank() })) { host.state = state.copy(error = notConfigured()); return }
-    if (text.isNotBlank()) Toast.makeText(app, com.example.phone.SlackAgentTransport.copiedNotice(app), Toast.LENGTH_SHORT).show()
+    val text = text(host.state)
+    if (!gate.held(Destination.DOT) { openManuallyNow(text, onDispatched) }) openManuallyNow(text, onDispatched)
+  }
+
+  private fun openManuallyNow(text: String, onDispatched: () -> Unit) {
+    if (!transport.openChat(app, text.takeIf { it.isNotBlank() })) { host.state = host.state.copy(error = notConfigured()); return }
+    if (text.isNotBlank()) notice(com.example.phone.SlackAgentTransport.copiedNotice(app))
     onDispatched()
   }
 
@@ -96,7 +107,7 @@ internal class InstinctChatPanel(
       return Handoff(delivery, current = true)
     }
     host.state = host.state.copy(status = delivery.message())
-    Toast.makeText(app, delivery.message(), Toast.LENGTH_SHORT).show()
+    notice(delivery.message())
     if (delivery is AgentDelivery.Queued) host.refreshNow()
     return Handoff(delivery, current = true)
   }

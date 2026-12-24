@@ -21,6 +21,7 @@ internal class PanelDictationDelivery(
   private val parseLocal: (String) -> PhoneRoute,
   private val saveNote: (String) -> Unit,
   private val sendToAgent: suspend (String) -> Boolean,
+  private val gate: () -> OutboundGate,
   private val runPhoneCommand: (PhoneCommand) -> Unit,
   /** Inicio's orb is recording a voice note (2026-12 audit): the microphone has one owner at a time. */
   private val homeRecording: () -> Boolean = { false },
@@ -106,9 +107,12 @@ internal class PanelDictationDelivery(
       DictationController.Destination.NOTE -> saveNote(delivery.text)
       DictationController.Destination.AGENT -> viewModelScope.launch {
         // Like an explicit request to the agent: the same transport and outbox. Its answers stay in Slack.
-        val generation = floatingGeneration
-        com.example.phone.ActionRepeatMemory.markOther()
-        if (sendToAgent(delivery.text)) sessions.transition(generation, com.example.session.SessionState.COMPLETED)
+        val locked = gate().held(com.example.phone.Destination.DOT) {
+          // Edited while the phone was locked: what was chosen is no longer what the card shows.
+          if (dictationController.isCurrent(delivery)) deliverToAgent(delivery)
+          else floatingState.value = floatingState.value.copy(status = null, error = DICTATION_CHANGED)
+        }
+        if (!locked) deliverToAgent(delivery)
       }
       DictationController.Destination.SEND -> if (name == null) {
         dictationRecipient = delivery
@@ -129,6 +133,12 @@ internal class PanelDictationDelivery(
         runDictationCommand(delivery, command)
       }
     }
+  }
+
+  private suspend fun deliverToAgent(delivery: DictationController.Delivery) {
+    val generation = floatingGeneration
+    com.example.phone.ActionRepeatMemory.markOther()
+    if (sendToAgent(delivery.text)) sessions.transition(generation, com.example.session.SessionState.COMPLETED)
   }
 
   private fun runDictationCommand(delivery: DictationController.Delivery, command: PhoneCommand.Platform) {

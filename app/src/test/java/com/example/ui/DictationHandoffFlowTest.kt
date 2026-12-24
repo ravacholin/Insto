@@ -49,7 +49,7 @@ class DictationHandoffFlowTest {
     val dictation = DictationController(scope.backgroundScope, capture, { "Texto largo del desgrabador" }, io)
     val state = MutableStateFlow(FloatingAssistantState())
     val delivery = PanelDictationDelivery(app, scope.backgroundScope, FloatingSessionController(capture, io), state,
-      dictation, PhoneCommandParser()::parse, { error("Nothing is saved") }, { error("Nothing is sent") }, { error("Nothing runs") })
+      dictation, PhoneCommandParser()::parse, { error("Nothing is saved") }, { error("Nothing is sent") }, { error("Nothing is sent") }, { error("Nothing runs") })
     var discarded = 0
     fun consume(allowed: Boolean = true) = delivery.consumeHandoff(allowed, { discarded++ }, {})
   }
