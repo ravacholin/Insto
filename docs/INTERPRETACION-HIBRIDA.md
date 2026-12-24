@@ -50,6 +50,17 @@ pendiente, lo enseñado y el destino elegido a mano. «No me dejes olvidar de…
 - **Dos excepciones con su propia pregunta:** un acceso directo pedido por su nombre que el teléfono no encuentra (una
   sola llamada, en lugar de esta) y una app con un nombre aproximado, que usa la segunda llamada si quedó libre.
 
+### Destino externo (1.102.0)
+
+`ModelFirstStage.outside` entrega sin preguntar, como «Clásica»: `delegated_task` sale al Dot y `general_query` a ChatGPT
+(`AUTO`, base `DECISIONS`) cuando contestó el proveedor principal, no hay texto compartido ni borrador, el pedido no une
+una acción del teléfono con otra cosa y no pregunta por datos de este teléfono (`asksOwnPhoneData`). No hace falta que esté
+escrito como pregunta ni que tenga un solo paso: «Fijate qué festivales cierran en enero y pasame la lista» es una tarea.
+
+Siguen preguntando lo ambiguo, el texto compartido, las mezclas («Bajá el volumen y revisá mis correos») y lo que contestó
+el respaldo. «Lo sugirió el intérprete de respaldo» aparece solo en ese último caso; los demás no muestran un motivo.
+Después decide `ExternalDelivery`, sin cambios: ajustes de envío automático, dictado, transcripción local y ChatGPT sin instalar.
+
 ### Validación
 
 El código compara **valores**, no ortografía: «el 28», «en dos semanas» o «esta noche a las 9» pueden volver como fecha
@@ -107,7 +118,8 @@ cantidad.
 
 ### Pruebas
 
-`ModelFirstTest` (llamadas, validación, confirmaciones, respaldo, cancelación) y `LabCorpusTest` (las 157 frases del corpus
+`ModelFirstTest` (llamadas, validación, confirmaciones, respaldo, cancelación), `ModelFirstDestinationTest` (qué destino
+sale solo y cuál pregunta) y `LabCorpusTest` (las 157 frases del corpus
 versionado) usan respuestas simuladas: prueban lo que hace el código, **no** cuánto acierta un modelo. Eso se mide en
 **Laboratorio › Evaluar el corpus con IA real**. La corrida
 del 23/12/2026 en el teléfono del dueño, con la 1.99.1 y una sola pasada, dio 150 de 157 bien en «IA primero» (p50 22 ms, p95

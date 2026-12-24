@@ -1,3 +1,12 @@
+# Insto 1.102.0
+
+Versión Android 137.
+
+- **Con «IA primero», un destino claro sale sin tarjeta.** «Averiguá cuánto sale inscribir una película en Berlinale» va al
+  Dot y «Dame cinco ejercicios de subjuntivo» a ChatGPT, como en «Clásica». Siguen preguntando los pedidos ambiguos, los que
+  traen texto compartido, los que mezclan una acción del teléfono con una tarea y los que interpretó el respaldo.
+- **«Lo sugirió el intérprete de respaldo» aparece solo cuando es cierto.**
+
 # Insto 1.101.0
 
 Versión Android 136.

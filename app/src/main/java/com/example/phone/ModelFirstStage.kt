@@ -121,12 +121,20 @@ internal class ModelFirstStage(
     kind == ExternalChoices.AMBIGUOUS && RequestSafetyPolicy.refusal(request.text)?.nature == RefusalNature.CONDITION ->
       RequestSafetyPolicy.refusal(request.text)!!.asResult()
     kind == ExternalChoices.AMBIGUOUS -> InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS)
-    // Unasked only when the phone's own reading also says it is a question for anyone, never about the person's data.
-    kind == ExternalChoices.GENERAL_QUERY && !backup && request.sourceContext == null && request.generalRequest && !request.joinedActions &&
-      request.steps.size == 1 && !RequestSafetyPolicy.asksOwnPhoneData(request.text) ->
-      InterpretationResult.External(Destination.CHATGPT, DeliveryMode.AUTO, DestinationBasis.DECISIONS)
-    else -> InterpretationResult.External(ExternalChoices.destination(kind), DeliveryMode.CONFIRM, DestinationBasis.FALLBACK, reason = ExternalReason.FALLBACK)
+    // The only ones the backup suggested, and the only ones that say so.
+    backup -> InterpretationResult.External(ExternalChoices.destination(kind), DeliveryMode.CONFIRM, DestinationBasis.FALLBACK, reason = ExternalReason.FALLBACK)
+    else -> InterpretationResult.External(ExternalChoices.destination(kind),
+      if (clearDestination(request)) DeliveryMode.AUTO else DeliveryMode.CONFIRM, DestinationBasis.DECISIONS)
   }
+
+  /**
+   * 1.102.0: a destination the main provider read leaves unasked, as in «Clásica», unless the request carries shared
+   * text, joins a phone action to something else, or asks about what this phone holds of the person. Whether it is
+   * worded as a question or has several steps does not matter: «fijate qué festivales cierran en enero y pasame la
+   * lista» is one task.
+   */
+  private fun clearDestination(request: InterpretationRequest): Boolean = request.sourceContext == null && !request.joinedActions &&
+    !InterpretationRules.joinsPhoneOrder(request) && !RequestSafetyPolicy.asksOwnPhoneData(request.text)
 
   companion object {
     const val MAX_CALLS = 2

@@ -176,6 +176,9 @@ destino (`ambiguous`, `unsupported`) pide elegir (`CHOOSE`). El panel sigue apli
 el reconocimiento local, el dictado y la disponibilidad del destino (`ExternalDelivery`). Respaldo, cortes de
 circuito y presupuestos son los de siempre; no hay segunda llamada sistemática a Decisions.
 
+Con «IA primero» no hay probabilidad: el destino que leyó el proveedor principal es `AUTO` con las condiciones de
+[`INTERPRETACION-HIBRIDA.md`](INTERPRETACION-HIBRIDA.md) («Destino externo»), y el que leyó el respaldo siempre se confirma.
+
 ## Fallos
 
 Un timeout, un error de red o de cuota, una respuesta inválida o un id desconocido nunca entregan: si el pedido es

@@ -14,21 +14,35 @@ internal object InterpretationRules {
 
   fun mixedRequest(request: InterpretationRequest): InterpretationResult? {
     if (request.draft != null) return null
-    // The step splitter only cuts before verbs the phone knows; «bajá el volumen y revisá mis correos» also splits
-    // before a ChatGPT or Dot request.
-    val steps = request.steps.flatMap { step ->
-      step.split(mixedBreak).map(String::trim).filter(String::isNotEmpty)
-    }
+    val steps = parts(request)
     if (steps.size < 2) return null
+    val phone = hasPhoneOrder(request, steps)
+    val external = steps.any { DestinationCues.recognized(it) != null || DestinationCues.explicit(it) != null }
+    return if (phone && external) InterpretationResult.Rejected(GeminiCoordinator.MIXED_MESSAGE, RejectionReason.MIXED) else null
+  }
+
+  /**
+   * The step splitter only cuts before verbs the phone knows; «bajá el volumen y revisá mis correos» also splits
+   * before a ChatGPT or Dot request.
+   */
+  private fun parts(request: InterpretationRequest): List<String> = request.steps.flatMap { step ->
+    step.split(mixedBreak).map(String::trim).filter(String::isNotEmpty)
+  }
+
+  private fun hasPhoneOrder(request: InterpretationRequest, steps: List<String>): Boolean {
     val parser = PhoneCommandParser { request.now }
-    val phone = steps.any { step ->
+    return steps.any { step ->
       val route = parser.parse(step)
       (route is PhoneRoute.Local || route is PhoneRoute.Clarify) && !DestinationCues.futureTask(step) &&
         RequestSafetyPolicy.startsAction(PhoneCommandParser.normalize(step))
     }
-    val external = steps.any { DestinationCues.recognized(it) != null || DestinationCues.explicit(it) != null }
-    return if (phone && external) InterpretationResult.Rejected(GeminiCoordinator.MIXED_MESSAGE, RejectionReason.MIXED) else null
   }
+
+  /**
+   * A phone order joined to anything else, whether or not the phone recognizes the other part («Pausá la música y
+   * averiguá a qué hora abre el banco»): what a model reads as one task is not delivered unasked.
+   */
+  fun joinsPhoneOrder(request: InterpretationRequest): Boolean = parts(request).let { it.size > 1 && hasPhoneOrder(request, it) }
 
   /**
    * Whether a request may leave for ChatGPT or the Dot: new, not a phone order (no step the local grammar reads as
