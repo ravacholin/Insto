@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.emptyLearnedPhrasesForTest
-import com.example.phone.AgentIdentity
 import com.example.phone.DecisionClassifier
 import com.example.phone.HybridPhoneRouter
 import com.example.phone.RouteState
@@ -54,7 +53,6 @@ class LockedPanelFlowTest {
 
   @Before fun configure() {
     restoreTransport = transport.install()
-    AgentIdentity.set("Dot")
     val component = ComponentName("com.openai.chatgpt", "com.openai.chatgpt.MainActivity")
     shadowOf(app.packageManager).apply {
       addActivityIfNotPresent(component)
@@ -62,7 +60,7 @@ class LockedPanelFlowTest {
     }
   }
 
-  @After fun clear() { restoreTransport(); AgentIdentity.set(null); lock(false) }
+  @After fun clear() { restoreTransport(); lock(false) }
 
   private fun lock(locked: Boolean) = shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(locked)
 
@@ -95,7 +93,9 @@ class LockedPanelFlowTest {
       say(vm, "Mandáselo al Dot: revisá los pendientes del taller")
       assertEquals(0, transport.requests)
       assertTrue(log.list().isEmpty())
-      assertEquals("Desbloqueá el teléfono para mandárselo a Dot.", vm.floatingAssistant.value.status)
+      // The agent's name is read again in the background when the app starts: its exact words are in OutboundGateTest.
+      val held = vm.floatingAssistant.value.status.orEmpty()
+      assertTrue(held, held.startsWith("Desbloqueá el teléfono para mandárselo a ") && !held.contains("ChatGPT"))
       unlock(vm)
       assertEquals(listOf("revisá los pendientes del taller"), transport.texts)
       assertEquals(1, log.list().size)
