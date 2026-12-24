@@ -43,14 +43,6 @@ internal object TimeReminders {
   fun all(context: Context): List<TimeReminder> = runCatching { book(context.applicationContext).all() }
     .onFailure(::storage).getOrDefault(emptyList()).sortedBy { it.instant(ZoneId.systemDefault()) }
 
-  /** For the day's briefing: those left for the day of [now]. */
-  fun today(context: Context, now: Long = clock()): List<String> {
-    val zone = ZoneId.systemDefault()
-    val day = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    return all(context).filter { it.instant(zone) >= now && it.local(zone).toLocalDate() == day }
-      .map { "${it.text} a las " + it.local(zone).let { local -> ClockTime.Exact(local.hour, local.minute).canonical() } }
-  }
-
   /** «Sacar la basura · mañana, mié 23/12, a las 20:00». */
   fun title(reminder: TimeReminder, now: Long = clock()): String {
     val zone = TimeZone.getDefault()

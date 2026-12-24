@@ -30,17 +30,28 @@ internal data class TimeReminder(
   fun local(zone: ZoneId): LocalDateTime =
     at?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), zone) } ?: date.atTime(time.hour, time.minute)
 
+  private fun repeatsOn(day: LocalDate): Boolean = calendarDay(day) in days
+
+  /**
+   * When it is told on [day], or null. One that repeats has an occurrence on each of its days from [date] on: [date] is
+   * only the next one.
+   */
+  fun occurrence(day: LocalDate, zone: ZoneId): Long? = when {
+    repeats -> if (day >= date && repeatsOn(day)) instant(zone, day) else null
+    else -> instant(zone).takeIf { local(zone).toLocalDate() == day }
+  }
+
   /** The first occurrence after [now] of one that repeats. */
   fun nextDate(now: Long, zone: ZoneId): LocalDate {
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    return (0L..7L).map(today::plusDays).first { calendarDay(it) in days && instant(zone, it) > now }
+    return (0L..7L).map(today::plusDays).first { repeatsOn(it) && instant(zone, it) > now }
   }
 
   /** The latest occurrence not after [now], from [date] on: a phone off for three days tells one, not three. */
   fun lastDue(now: Long, zone: ZoneId): LocalDate {
     if (!repeats) return date
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    return (0L..7L).map(today::minusDays).firstOrNull { it > date && calendarDay(it) in days && instant(zone, it) <= now } ?: date
+    return (0L..7L).map(today::minusDays).firstOrNull { it > date && repeatsOn(it) && instant(zone, it) <= now } ?: date
   }
 
   /** The same reminder saved twice; for one that repeats, which occurrence is next does not matter. */

@@ -8,6 +8,8 @@ Versión Android 136.
 - **«Anotá que viene el plomero y recordame…» guarda la nota.** Antes decía «Esa nota ya estaba» y no la guardaba. Si no
   hay lugar para la nota, tampoco guarda el recordatorio y lo avisa.
 - **La copia de Insto admite hasta 8 MB** (antes 1 MB), para que entren mil notas largas. Las copias anteriores se leen igual.
+- **«¿Cómo viene mañana?» muestra los recordatorios de mañana**, no los de hoy. Los que se repiten salen en cada día que
+  les toca, y los que esperan un lugar o un estado, solo si no vencen antes. Inicio sigue mostrando los de hoy.
 
 # Insto 1.100.0
 
