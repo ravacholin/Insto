@@ -78,9 +78,23 @@ object DayBriefing {
     val agenda: Agenda = Agenda.Events(emptyList()),
     val nextAlarm: Long? = null,
     val running: List<Running> = emptyList(),
-    /** Live reminders of the person ([UserReminders.title]). */
+    /** The person's reminders for today and for tomorrow ([reminders]). */
     val reminders: List<String> = emptyList(),
+    val remindersTomorrow: List<String> = emptyList(),
   )
+
+  /**
+   * The reminders [day]'s briefing names (1.101.0: each day its own): [byState] (title and expiry), unless they expire
+   * before it, and those of [timed] still to be told that day, in the order of their hour.
+   */
+  internal fun reminders(day: BriefingDay, now: Long, zone: TimeZone, byState: List<Pair<String, Long>>, timed: List<TimeReminder>): List<String> {
+    val here = zone.toZoneId()
+    val date = dateOf(day, now, zone)
+    val from = maxOf(now, bounds(date, here).first)
+    return byState.filter { it.second > from }.map { it.first } +
+      timed.mapNotNull { reminder -> reminder.occurrence(date, here)?.takeIf { it >= now }?.let { reminder to it } }.sortedBy { it.second }
+        .map { (reminder, _) -> "${reminder.text} a las " + reminder.local(here).let { ClockTime.Exact(it.hour, it.minute).canonical() } }
+  }
 
   private val openCalendar = InfoAction.Run("Abrir calendario", PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA))
 
@@ -151,10 +165,11 @@ object DayBriefing {
       spoken += "$text."
     }
 
-    if (Part.REMINDERS in parts && sources.reminders.isNotEmpty()) {
-      val text = if (sources.reminders.size == 1) sources.reminders.single() else "${sources.reminders.size} recordatorios activos"
+    val reminders = if (day == BriefingDay.TODAY) sources.reminders else sources.remindersTomorrow
+    if (Part.REMINDERS in parts && reminders.isNotEmpty()) {
+      val text = if (reminders.size == 1) reminders.single() else "${reminders.size} recordatorios activos"
       rows += InfoAnswer.Row("Recordatorios", text, action = InfoAction.ShowReminders("Ver recordatorios"))
-      spoken += if (sources.reminders.size == 1) "Recordatorio: $text." else "Tenés $text."
+      spoken += if (reminders.size == 1) "Recordatorio: $text." else "Tenés $text."
     }
 
     if (evening && Part.TOMORROW in parts) firstTomorrow(date.plusDays(1), zone, sources)?.let {

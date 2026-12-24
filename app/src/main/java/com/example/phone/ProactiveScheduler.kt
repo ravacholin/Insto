@@ -87,6 +87,7 @@ object ProactiveScheduler {
   const val RAIN_NOTIFICATION = 46_002
   const val HOLIDAY_NOTIFICATION = 46_003
   const val WORKDAY_NOTIFICATION = 46_004
+  private const val CALENDAR_GROUP_MILLIS = 10_000L
   /** The real time; tests replace it. */
   internal var clock: () -> Long = System::currentTimeMillis
 
@@ -196,21 +197,20 @@ object ProactiveScheduler {
 
   private fun scenes(app: Context, now: Long): Long? {
     val stored = runCatching { SceneStore(app).readStrict() }.getOrNull()
-    val scenes = stored.orEmpty().filter { !it.suggest.isEmpty }
-      .map { SceneSuggestionRules.Scene(it.name, it.suggest.places, it.suggest.keywords, it.defaultMinutes) }
+    val scenes = suggested(stored.orEmpty())
     val places = scenes.flatMap { it.places }.mapNotNull { Place.alias(it) }.toSet()
     syncPlaces(app, places.takeIf { stored != null })
     watchNetwork(app, places.any { PlaceTriggers.source(app, it) == PlaceTriggers.WIFI && PlaceTriggers.wifi(app, it) != null })
     if (scenes.isEmpty()) return null
     val seen = if (places.isEmpty()) emptyMap() else runCatching { PlaceTriggers.presence(app, now) }.getOrDefault(emptyMap())
     val here = places.associate { place -> place.alias to (seen[place.code] == true) }
-    val keywords = scenes.any { it.keywords.isNotEmpty() }
-    val events = if (keywords) events(app, now) else emptyList()
+    val events = if (SceneSuggestionRules.readsCalendar(true, scenes, calendarAllowed(app)))
+      events(app, now, SceneSuggestionRules.HORIZON_MILLIS) else null
     val day = ProactiveState.day(now)
     var suggestion: SceneSuggestionRules.Suggestion? = null
     val state = update(app) { previous ->
       val located = previous.forDay(day).located(here, now)
-      suggestion = SceneSuggestionRules.decide(now, ProactiveState.minuteOfDay(now), day, scenes, located.presence, events,
+      suggestion = SceneSuggestionRules.decide(now, ProactiveState.minuteOfDay(now), day, scenes, located.presence, events.orEmpty(),
         SceneRunner(app).active()?.name, located)
       suggestion?.let { located.suggestedNow(it, day, now) } ?: located
     }
@@ -219,12 +219,44 @@ object ProactiveScheduler {
     return listOfNotNull(SceneSuggestionRules.nextCheck(now, scenes, state.presence, events), wifiCheck).minOrNull()
   }
 
-  /** The person's own timed events around now (1 h back, 6 h ahead); never subscriptions, all-day or declined. */
-  internal fun events(app: Context, now: Long): List<SceneSuggestionRules.CalendarRow> {
-    if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return emptyList()
+  private fun suggested(scenes: List<SceneDefinition>): List<SceneSuggestionRules.Scene> = scenes.filter { !it.suggest.isEmpty }
+    .map { SceneSuggestionRules.Scene(it.name, it.suggest.places, it.suggest.keywords, it.defaultMinutes) }
+
+  private fun calendarAllowed(app: Context): Boolean =
+    app.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+
+  /** Since when a change of the calendar waits for [CALENDAR_GROUP_MILLIS]: a sync tells dozens at once. */
+  private val calendarQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+
+  /**
+   * The calendar changed, or can be read now (1.101.0, [InstinctStateWatcher]): the scenes' next check follows the event
+   * added, moved or cancelled. One evaluation per burst, and none unless a scene waits for an event.
+   */
+  fun calendarChanged(context: Context) {
+    val app = context.applicationContext
+    if (!ProactiveSettings(app).scenesOn() || !calendarQueued.compareAndSet(false, true)) return
+    com.example.BackgroundScope.scope.launch {
+      kotlinx.coroutines.delay(CALENDAR_GROUP_MILLIS)
+      // Before reading: a change that arrives from here on asks again.
+      calendarQueued.set(false)
+      worker.execute {
+        runCatching {
+          val scenes = suggested(SceneStore(app).readStrict())
+          if (SceneSuggestionRules.readsCalendar(ProactiveSettings(app).scenesOn(), scenes, calendarAllowed(app))) evaluate(app)
+        }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+      }
+    }
+  }
+
+  /**
+   * The person's own timed events around now (1 h back, [aheadMillis] ahead: 6 h for «hasta que termine…», [UntilWatch]);
+   * never subscriptions, all-day or declined.
+   */
+  internal fun events(app: Context, now: Long, aheadMillis: Long = 6 * 60 * 60_000L): List<SceneSuggestionRules.CalendarRow> {
+    if (!calendarAllowed(app)) return emptyList()
     val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
       android.content.ContentUris.appendId(it, now - 60 * 60_000L)
-      android.content.ContentUris.appendId(it, now + 6 * 60 * 60_000L)
+      android.content.ContentUris.appendId(it, now + aheadMillis)
     }.build()
     val projection = arrayOf(CalendarContract.Instances._ID, CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN,
       CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.CALENDAR_ACCESS_LEVEL,

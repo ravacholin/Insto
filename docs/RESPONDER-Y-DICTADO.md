@@ -11,7 +11,7 @@ Con el dictado en DONE, debajo del texto, una fila de chips:
 | Chip | Qué hace |
 | --- | --- |
 | Mandar a… | Pregunta a quién («Decí o escribí el nombre»). El nombre sigue el flujo de WhatsApp de siempre (`PlatformAction.MESSAGE_SEND`): apodos, elección de contacto recordada, opciones si hay varios, y la confirmación. El cuerpo es el texto de la tarjeta. |
-| Nota | Guarda el texto como nota suelta en `NotesStore` (la tarjeta de notas, con «Deshacer»). El largo máximo de una nota pasa de 280 a 2.000 caracteres para que un dictado entre entero. |
+| Nota | Guarda el texto como nota suelta en `NotesStore` (la tarjeta de notas, con «Deshacer»). El largo máximo de una nota pasa de 280 a 2.000 caracteres para que un dictado entre entero. Si no hay lugar para otra nota (1000), lo avisa y el dictado queda en la tarjeta. |
 | Al Dot (o el nombre configurado) | Manda el texto con `AgentTransport.current`, igual que un pedido explícito al agente (misma bandeja de salida y mismo aviso «Enviado/En cola»). Las respuestas del Dot no se muestran en Insto. |
 | Copiar | Deja el texto en el portapapeles. Es el único chip que usa el portapapeles. |
 

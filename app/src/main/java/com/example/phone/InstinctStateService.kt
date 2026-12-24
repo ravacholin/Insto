@@ -312,8 +312,11 @@ internal class InstinctStateWatcher(private val context: Context) {
     override fun onChange(selfChange: Boolean) {
       InstinctStatePublisher.changed(context)
       InstinctContextScheduler.signal(context)
+      ProactiveScheduler.calendarChanged(context)
     }
   }
+  /** Whether the calendar could be read the last time it was looked at. */
+  private var calendarWatched = false
   private val deviceSettings = object : ContentObserver(handler) {
     override fun onChange(selfChange: Boolean) { InstinctPlanEngine.settingChanged(context, setOf(PlanSetting.VOLUME)) }
   }
@@ -379,13 +382,17 @@ internal class InstinctStateWatcher(private val context: Context) {
     if (!started) return
     runCatching { context.contentResolver.unregisterContentObserver(calendar) }
     // The calendar provider, Instances included; only with the permission, otherwise the field is «sin permiso».
-    if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED)
-      runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, calendar) }
+    val allowed = context.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+    if (allowed) runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, calendar) }
+    // What changed while nobody watched, or before the permission.
+    if (allowed && !calendarWatched) ProactiveScheduler.calendarChanged(context)
+    calendarWatched = allowed
   }
 
   fun stop() {
     if (!started) return
     started = false
+    calendarWatched = false
     runCatching { context.unregisterReceiver(receiver) }
     runCatching { context.unregisterReceiver(packages) }
     runCatching { context.getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(devices) }

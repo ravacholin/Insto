@@ -34,11 +34,13 @@ internal object DayBriefingSources {
     val timers = runCatching {
       DayBriefing.timers(com.example.clock.LocalClockController.timers(app), com.example.clock.LocalClockController.now(app))
     }.getOrDefault(emptyList())
-    val reminders = runCatching {
-      UserReminders.rules(app).filter { !it.completed && it.enabled && it.expiresAt > now }.map(UserReminders::title)
-    }.getOrDefault(emptyList()) + runCatching { TimeReminders.today(app, now) }.getOrDefault(emptyList())
+    val byState = runCatching {
+      UserReminders.rules(app).filter { !it.completed && it.enabled }.map { UserReminders.title(it) to it.expiresAt }
+    }.getOrDefault(emptyList())
+    val timed = TimeReminders.all(app)
+    fun reminders(day: BriefingDay) = DayBriefing.reminders(day, now, zone, byState, timed)
     return DayBriefing.Sources(agenda = agenda, nextAlarm = nextAlarm, running = DayBriefing.running(timers, mode, now),
-      reminders = reminders)
+      reminders = reminders(BriefingDay.TODAY), remindersTomorrow = reminders(BriefingDay.TOMORROW))
   }
 
   /** Notes that the briefing was asked today (the last 28 days are kept), for the morning suggestion. */

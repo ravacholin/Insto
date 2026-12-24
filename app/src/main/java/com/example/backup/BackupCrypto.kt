@@ -45,7 +45,8 @@ object BackupCrypto {
   const val NONCE_BYTES = 12
   const val TAG_BITS = 128
   const val HEADER_BYTES = 8 + 1 + 1 + 4 + SALT_BYTES + NONCE_BYTES
-  const val MAX_PLAINTEXT = 1_048_576
+  /** 1.101.0: room for the loose notes at their limit, each as long as one may be (it was 1 MiB). */
+  const val MAX_PLAINTEXT = 8 * 1_048_576
   const val MAX_FILE = HEADER_BYTES + MAX_PLAINTEXT + TAG_BITS / 8
   const val MIN_PASSWORD = 8
   const val MAX_PASSWORD = 256

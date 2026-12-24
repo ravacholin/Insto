@@ -26,15 +26,27 @@ class NotesSection(private val access: NotesAccess) : BackupSection {
   override suspend fun prepare(json: JSONObject, mode: RestoreMode, options: RestoreOptions): PreparedChange {
     val incoming = decode(json)
     val replace = mode == RestoreMode.REPLACE
+    fun left(merged: Merged?) = merged?.left?.takeIf { it > 0 }?.let {
+      "${if (it == 1) "1 nota queda" else "$it notas quedan"} afuera: el máximo es de ${NotesBook.MAX_NOTES} notas. " +
+        if (it == 1) "Sigue en la copia." else "Siguen en la copia."
+    }
+    val expected = left(if (replace) null else merge(access.read(), incoming))
     return object : PreparedChange {
       override val changes = listOf("Se restauran ${describe(incoming) ?: "las notas"}.")
       override val warnings = if (replace) listOf("Se reemplazan las notas y listas de este teléfono.") else emptyList()
-      override val attention = mutableListOf<String>()
+      override val attention = listOfNotNull(expected).toMutableList()
       override suspend fun snapshot(): Restorable {
         val before = access.read()
         return Restorable { access.write(before) }
       }
-      override suspend fun commit() = access.write(if (replace) incoming else merge(access.read(), incoming))
+      override suspend fun commit() {
+        if (replace) return access.write(incoming)
+        val merged = merge(access.read(), incoming)
+        access.write(merged.book)
+        // The notes may have changed since the preview.
+        attention.clear()
+        left(merged)?.let(attention::add)
+      }
     }
   }
 
@@ -53,15 +65,24 @@ class NotesSection(private val access: NotesAccess) : BackupSection {
         book.notes.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "nota" else "notas"}" }).joinToString(" y ")
     }
 
-    /** What is here plus what the copy has and this phone does not (by list name and item, canonically). */
-    fun merge(local: NotesBook, incoming: NotesBook): NotesBook {
+    /** [left]: loose notes of the copy without room here. */
+    class Merged(val book: NotesBook, val left: Int)
+
+    /**
+     * What is here plus what the copy has and this phone does not (by list name and item, canonically). What is here
+     * always stays; of the copy's loose notes, the most recent ones that fit.
+     */
+    fun merge(local: NotesBook, incoming: NotesBook): Merged {
       var book = local
       val now = System.currentTimeMillis()
       for (list in incoming.lists) {
         book = book.add(list.key, list.name, list.items.filter { it.checkedAt == null }.map { it.text }, now).book
       }
-      for (note in incoming.notes.reversed()) book = book.addNote(note.text, now).book
-      return book.copy(lastList = local.lastList ?: incoming.lastList)
+      val here = book.notes.map { it.key }.toSet()
+      val missing = incoming.notes.filter { it.key !in here }
+      val fit = missing.take((NotesBook.MAX_NOTES - book.notes.size).coerceAtLeast(0))
+      for (note in fit.reversed()) book = book.addNote(note.text, now).book
+      return Merged(book.copy(lastList = local.lastList ?: incoming.lastList), missing.size - fit.size)
     }
   }
 }

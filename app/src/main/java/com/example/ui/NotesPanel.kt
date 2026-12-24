@@ -98,7 +98,7 @@ internal class NotesPanel(
     }
     if (others.size >= 2 && !runChain(others.joinToString(" y "))) return false
     val lines = ArrayList<String>()
-    for (command in notes.filterNotNull()) lines += apply(command, show = others.isEmpty())
+    for (command in notes.filterNotNull()) lines += apply(command, show = others.isEmpty()).line
     if (others.size == 1) {
       chainNote = lines.joinToString(" ")
       runCommand(commands.single())
@@ -106,10 +106,22 @@ internal class NotesPanel(
     return true
   }
 
-  /** Saves the note of a request that goes on with a reminder; its line, or null when it could not (already said) or the request changed. */
+  /**
+   * Saves the note of a request that goes on with a reminder; its line, or null when it could not (already said) or the
+   * request changed. Without room for the note the reminder does not go on either: both, or nothing.
+   */
   suspend fun addQuietly(command: NotesCommand): String? {
     val generation = session.generation
-    return saved { apply(command, show = false) }?.takeIf { generation == session.generation }
+    val applied = saved { apply(command, show = false) }?.takeIf { generation == session.generation } ?: return null
+    if (applied.saved) return applied.line
+    notSaved("${applied.line} Tampoco guardé el recordatorio.")
+    return null
+  }
+
+  /** There was no room: the reason instead of the card. What the person wrote or dictated stays where it was. */
+  private fun notSaved(reason: String) {
+    session.lifecycle.transition(session.generation, SessionState.FAILED)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, error = reason, status = null)
   }
 
   /** «Anotá pan y recordame en 10 minutos sacarlo»: the note, and Insto's own timer with it on its card. */
@@ -259,9 +271,10 @@ internal class NotesPanel(
           status = "¿Vacío ${NotesLists.phrase(list.name)}? Tiene ${list.items.size} ${if (list.items.size == 1) "ítem" else "ítems"}.")
         return@launch
       }
-      val line = withContext(Dispatchers.IO) { runCatchingCancellable { applyNow(command) }.getOrNull() }
+      val applied = withContext(Dispatchers.IO) { runCatchingCancellable { applyNow(command) }.getOrNull() }
       if (generation != session.generation) return@launch
-      if (line == null) {
+      if (applied?.saved == false) notSaved(applied.line)
+      if (applied == null) {
         session.lifecycle.transition(session.generation, SessionState.FAILED)
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, error = "No pude guardar la nota. Volvé a intentarlo.", status = null)
       }
@@ -282,22 +295,26 @@ internal class NotesPanel(
     null
   }
 
+  /** What a command answers. Not [saved]: there was no room for the note, and its card was not shown. */
+  private class Applied(val line: String, val saved: Boolean = true)
+
   /** Applies [command] (an addition or a removal of a chain); returns its line. [show]: the card too. */
-  private suspend fun apply(command: NotesCommand, show: Boolean): String =
+  private suspend fun apply(command: NotesCommand, show: Boolean): Applied =
     withContext(Dispatchers.IO) { if (show) applyNow(command) else applyQuiet(command) }
 
-  private fun applyQuiet(command: NotesCommand): String {
+  private fun applyQuiet(command: NotesCommand): Applied {
     val before = store.read()
     val (key, name) = resolve(before, (command as? NotesCommand.Add)?.list ?: (command as? NotesCommand.Remove)?.list
       ?: (command as? NotesCommand.Check)?.list)
-    val (_, change) = store.update { book -> change(book, command, key, name).let { it.book to it } }
+    val (_, change) = store.update { book -> book.apply(command, key, name, clock()).let { it.book to it } }
+    if (change.full) return Applied(NotesSpeech.NOTES_FULL, saved = false)
     LocalCounters.add(LocalCounters.Key.NOTES_CHANGED)
     ActionRepeatMemory.markOther()
-    return NotesSpeech.change(command, change, change.list?.let { k -> change.book.list(k)?.name } ?: name)
+    return Applied(NotesSpeech.change(command, change, change.list?.let { k -> change.book.list(k)?.name } ?: name))
   }
 
   /** Runs [command] against the store and shows the result. Off the main thread. */
-  private suspend fun applyNow(command: NotesCommand): String {
+  private suspend fun applyNow(command: NotesCommand): Applied {
     val before = store.read()
     when (command) {
       is NotesCommand.Read -> {
@@ -305,13 +322,13 @@ internal class NotesPanel(
         LocalCounters.add(LocalCounters.Key.NOTES_READ)
         val card = listCard(before, key, undoFrom = null, name = name)
         withContext(Dispatchers.Main) { show(card); speak(card.spoken) }
-        return card.spoken
+        return Applied(card.spoken)
       }
       NotesCommand.ReadNotes -> {
         LocalCounters.add(LocalCounters.Key.NOTES_READ)
         val card = notesCard(before, undoFrom = null)
         withContext(Dispatchers.Main) { show(card); speak(card.spoken) }
-        return card.spoken
+        return Applied(card.spoken)
       }
       NotesCommand.Lists -> {
         LocalCounters.add(LocalCounters.Key.NOTES_READ)
@@ -324,21 +341,22 @@ internal class NotesPanel(
               spoken = spoken))
           speak(spoken)
         }
-        return spoken
+        return Applied(spoken)
       }
       is NotesCommand.AddNote -> {
         val (book, change) = store.update { it.addNote(command.text, clock()).let { c -> c.book to c } }
+        if (change.full) return Applied(NotesSpeech.NOTES_FULL, saved = false)
         LocalCounters.add(LocalCounters.Key.NOTES_CHANGED)
         ActionRepeatMemory.markOther()
         val card = notesCard(book, undoFrom = before.takeIf { change.done.isNotEmpty() })
         val line = NotesSpeech.change(command, change, "")
         withContext(Dispatchers.Main) { show(card.copy(spoken = "$line ${card.spoken}".trim())) }
-        return line
+        return Applied(line)
       }
       else -> {
         val list = (command as? NotesCommand.Add)?.list ?: (command as? NotesCommand.Remove)?.list ?: (command as? NotesCommand.Check)?.list
         val (key, name) = resolve(before, list)
-        val (book, change) = store.update { b -> change(b, command, key, name).let { it.book to it } }
+        val (book, change) = store.update { b -> b.apply(command, key, name, clock()).let { it.book to it } }
         LocalCounters.add(LocalCounters.Key.NOTES_CHANGED)
         ActionRepeatMemory.markOther()
         val shownKey = change.list ?: key
@@ -346,16 +364,9 @@ internal class NotesPanel(
         val line = NotesSpeech.change(command, change, shownName)
         val card = listCard(book, shownKey, undoFrom = before.takeIf { change.done.isNotEmpty() }, name = shownName)
         withContext(Dispatchers.Main) { show(card.copy(spoken = "$line ${NotesSpeech.list(book.list(shownKey), shownName)}")) }
-        return line
+        return Applied(line)
       }
     }
-  }
-
-  private fun change(book: NotesBook, command: NotesCommand, key: String, name: String): NotesBook.Change = when (command) {
-    is NotesCommand.Add -> book.add(key, name, command.items, clock())
-    is NotesCommand.Check -> book.check(key, command.items, clock())
-    is NotesCommand.Remove -> book.remove(key, command.items, clock())
-    else -> NotesBook.Change(book, key, emptyList(), emptyList())
   }
 
   /** The key and shown name for a said list name; none said: the last one used, else «súper». */

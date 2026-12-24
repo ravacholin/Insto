@@ -4,6 +4,8 @@ import androidx.compose.ui.draw.clip
 import com.example.ui.theme.carbonPlate
 import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -90,13 +92,16 @@ fun NotesCardView(
       }
       // The items come up one after another (1.42.0), once per list: a toggle, an undo or an item added later shows still.
       val cascade = rememberCascade("notes:${card.listKey ?: "-"}")
-      Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      // 1.101.0: up to a thousand loose notes; only those in view are drawn.
+      if (card.listKey == null) LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        itemsIndexed(card.items) { index, item ->
+          Text(item.text, style = type.bodyLarge, modifier = Modifier.cascadeIn(cascade, index + 1).padding(vertical = 4.dp))
+        }
+      } else Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         card.items.forEachIndexed { index, item -> key(item.id) {
           val checked = item.checkedAt != null
           val reveal = Modifier.cascadeIn(cascade, index + 1)
-          if (card.listKey == null) {
-            Text(item.text, style = type.bodyLarge, modifier = reveal.padding(vertical = 4.dp))
-          } else Row(
+          Row(
             reveal.fillMaxWidth().heightIn(min = 44.dp)
               .toggleable(checked, role = Role.Checkbox) { tapped += item.id; onToggle(item) }
               .testTag("overlay_notes_item"),
