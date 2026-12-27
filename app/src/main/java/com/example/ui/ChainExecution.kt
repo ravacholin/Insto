@@ -166,6 +166,7 @@ internal class ChainExecution(
         else PanelHistory.record(app, ticket, judged)
       }
       ActionAssurance.count(judged.verdict)
+      com.example.phone.CapabilityHealthRuntime.current()?.verdict(command, result, judged.verdict, session)
       val kind = ResultUndoPolicy.kind(command, result.executionData)
       val reversal: PanelReversal? = when {
         !ResultUndoPolicy.offered(kind, judged.verdict) -> null

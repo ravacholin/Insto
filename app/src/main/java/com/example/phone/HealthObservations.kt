@@ -12,7 +12,9 @@ internal data class PendingHealthObservation(
   val count: Long = 1,
   val samples: List<Long> = listOfNotNull(duration),
 ) {
-  val critical get() = id == "ai.router" || code.state.isProblem || code == HealthCode.UNSUPPORTED || id == "omniremote.authorization"
+  val critical get() = id == "ai.router" || code.state.isProblem || code == HealthCode.UNSUPPORTED || id == "omniremote.authorization" ||
+    // Only the plain successes may be merged or lost: every other result changes a rate.
+    code.outcome.let { it != null && it != HealthOutcome.VERIFIED && it != HealthOutcome.UNVERIFIED }
   fun equivalent(other: PendingHealthObservation) = code == other.code && evidence == other.evidence &&
     stage == other.stage && executionRef == other.executionRef
 }

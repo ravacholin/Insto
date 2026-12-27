@@ -97,6 +97,11 @@ internal enum class HealthCode(
   NO_RESULT(HealthState.DEGRADED, "No se pudo verificar el resultado.", "Comprobá el estado antes de repetir el pedido.", confirmed = false),
   REJECTED(HealthState.NOT_OPERATIONAL, "La ejecución terminó con un rechazo.", confirmed = false),
   INTERNAL(HealthState.UNKNOWN, "La comprobación terminó con un error interno.", confirmed = false),
+  PARTIAL(HealthState.LIMITED, "Se hizo una parte de la operación."),
+  CLARIFICATION(HealthState.VERIFIED, "Insto entendió el pedido y tuvo que preguntar un dato."),
+  /** They count apart and never replace the last evidence: nothing was learnt about the function. */
+  CANCELLED(HealthState.UNKNOWN, "La operación se canceló antes de terminar.", confirmed = false),
+  SUPERSEDED(HealthState.UNKNOWN, "Otra orden reemplazó a esta antes de terminar.", confirmed = false),
 }
 
 internal enum class HealthEvidence { DEFINITION, PREFLIGHT, ACTIVE_TEST, EXECUTION, JOURNAL, TRANSPORT }
@@ -144,8 +149,27 @@ internal data class HealthDiagnostic(
   val technicalFailures: Long = 0,
   val semanticRejections: Long = 0,
   val resolvedInterpretations: Long = 0,
+  /** Executions that failed since the last one that worked. A preflight never changes it. */
+  val operationStreak: Int = 0,
+  val streakSince: Long? = null,
+  /** The last execution that ran, whatever [observation] holds now, and its failure while [operationStreak] lasts. */
+  val operationAt: Long? = null,
+  val operationCode: HealthCode? = null,
+  val lastFailureCode: HealthCode? = null,
+  /** The last safe read of configuration and permissions, kept when it could not replace [observation]. */
+  val preflight: HealthCode? = null,
+  val preflightAt: Long = 0,
+  val preflightExpiresAt: Long = 0,
+  /** The last time an execution worked after failing, and how many failures it ended. */
+  val recoveredAt: Long? = null,
+  val recoveredStreak: Int = 0,
+  val history: HealthHistory = HealthHistory(),
 ) {
   val state get() = observation.code.state
+  /** Its last executions failed and none has worked since, recently enough to still say something ([now] null: always). */
+  fun unresolved(now: Long?) = operationStreak > 0 &&
+    (now == null || operationAt == null || now - operationAt < HealthAssessment.HOLD_MILLIS)
+  fun assess(now: Long) = HealthAssessment.of(this, now)
   fun at(now: Long) = if (now in checkedAt until expiresAt) this
     else copy(observation = HealthObservation(HealthCode.UNKNOWN, HealthEvidence.DEFINITION))
   val advertisedStatus get() = observation.code to (observation.configured to observation.authorized)
@@ -170,6 +194,10 @@ internal data class HealthIncident(
 internal data class HealthSnapshot(
   val diagnostics: Map<String, HealthDiagnostic> = emptyMap(),
   val incidents: List<HealthIncident> = emptyList(),
+  /** Correlated interruptions, open and closed ([HealthEpisode]). */
+  val episodes: List<HealthEpisode> = emptyList(),
+  /** HTTP calls that left the phone, by function, provider and model ([HealthCalls]). */
+  val calls: Map<String, HealthHistory> = emptyMap(),
 ) {
   val reportedIncidents get() = incidents.filter(HealthIncident::reportable)
 
@@ -180,8 +208,10 @@ internal data class HealthSnapshot(
     ).values.sortedBy { it.last().at }
 }
 
-internal data class HealthIssue(val id: String, val capabilities: List<HealthDiagnostic>) {
-  val code get() = capabilities.first().observation.code
+internal data class HealthIssue(val id: String, val capabilities: List<HealthDiagnostic>, val assessments: List<HealthAssessment>) {
+  val main get() = assessments.first()
+  val code get() = main.code
+  val severity get() = assessments.maxOf(HealthAssessment::severity)
 
   val label: String? get() {
     if (id == "ai.groq.key") return "Clave de Groq"
@@ -196,21 +226,57 @@ internal data class HealthIssue(val id: String, val capabilities: List<HealthDia
   }
 }
 
-internal class HealthOverview(rows: Collection<HealthDiagnostic>) {
-  val verified = rows.count { it.state == HealthState.VERIFIED }
-  val available = rows.count { it.state == HealthState.AVAILABLE }
-  val pendingOrLimited = rows.count { it.state == HealthState.UNKNOWN || it.state == HealthState.LIMITED }
-  val limits = rows.filter { it.state == HealthState.UNSUPPORTED }
+/**
+ * The summary every reader shares. [now] null: the rows were already read and count as current. [episodes]: components
+ * that fail in the same active interruption are one notice.
+ */
+internal class HealthOverview(private val rows: Collection<HealthDiagnostic>, now: Long? = null, episodes: List<HealthEpisode> = emptyList()) {
+  val assessments: Map<String, HealthAssessment> = rows.associate { it.id to HealthAssessment.of(it, now) }
+  private val shown = rows.filter { it.id !in hidden }
+  private fun HealthDiagnostic.assessed(): HealthAssessment = assessments.getValue(id)
+  private fun having(vararg verdicts: HealthVerdict): List<HealthDiagnostic> = rows.filter { it.assessed().verdict in verdicts }
+
+  val verified = having(HealthVerdict.VERIFIED).size
+  private val limited = having(HealthVerdict.AVAILABLE).count { (if (now == null) it else it.at(now)).state == HealthState.LIMITED }
+  val available = having(HealthVerdict.AVAILABLE).size - limited
+  val pendingOrLimited = having(HealthVerdict.UNKNOWN, HealthVerdict.STALE).size + limited
+  val limits = having(HealthVerdict.UNSUPPORTED)
   /** 1.53.0: turned off by the person; shown apart and never counted as a notice. */
-  val off = rows.filter { it.state == HealthState.OFF }
-  val issues = rows.filter { it.state.isProblem && it.id !in hidden }.groupBy { row ->
+  val off = having(HealthVerdict.DISABLED)
+  /** Worked before, or never did: nothing recent says how it is now. */
+  val unverified = shown.filter { it.assessed().verdict == HealthVerdict.UNKNOWN || it.assessed().verdict == HealthVerdict.STALE }
+  /** Failed once, or suspended for a moment: worth knowing, not a notice. */
+  val isolated = shown.filter { it.assessed().severity == HealthSeverity.LOW }
+  /** Failed repeatedly in the last week and has worked since. */
+  val recovered = if (now == null) emptyList() else shown.filter { row ->
+    !row.assessed().issue && row.operationStreak == 0 && row.recoveredStreak >= HealthAssessment.DEGRADED_AFTER &&
+      row.recoveredAt.let { it != null && now - it < HealthHistory.WEEK }
+  }
+
+  val issues: List<HealthIssue> = shown.filter { it.assessed().issue }.groupBy { row ->
+    val assessed = row.assessed()
     when {
-      row.observation.code == HealthCode.PERMISSION && row.id in calendarPermissionIds -> "calendar.permissions"
+      assessed.code == HealthCode.PERMISSION && row.id in calendarPermissionIds -> "calendar.permissions"
       // The four Groq rows read the same key: one notice, one fix.
-      row.id in groqKeyIds && row.observation.code in credentialCodes -> "ai.groq.key"
-      else -> row.id
+      row.id in groqKeyIds && assessed.code in credentialCodes -> "ai.groq.key"
+      assessed.evidence != HealthEvidence.EXECUTION || now == null -> row.id
+      else -> episodes.lastOrNull { it.status(now) == "activo" && it.components[row.id]?.open == true }?.id ?: row.id
     }
-  }.map { (id, capabilities) -> HealthIssue(id, capabilities) }
+  }.map { (key, capabilities) ->
+    val ordered = capabilities.sortedByDescending { it.assessed().severity }
+    HealthIssue(if (key.startsWith("inc_")) ordered.first().id else key, ordered, ordered.map { it.assessed() })
+  }.sortedByDescending(HealthIssue::severity)
+
+  /** The worst thing the evidence supports; without notices, whether anything was really verified. */
+  val general: HealthVerdict = when {
+    issues.any { it.severity == HealthSeverity.HIGH } -> HealthVerdict.FAILING
+    issues.any { issue -> issue.assessments.any { it.verdict == HealthVerdict.FAILING || it.verdict == HealthVerdict.DEGRADED } } ->
+      HealthVerdict.DEGRADED
+    issues.isNotEmpty() -> HealthVerdict.BLOCKED
+    verified > 0 -> HealthVerdict.VERIFIED
+    available > 0 -> HealthVerdict.AVAILABLE
+    else -> HealthVerdict.UNKNOWN
+  }
 
   companion object {
     /** Kept for the protocol and the engine's history, never shown nor counted (the badge and the screen agree). */
@@ -226,37 +292,105 @@ internal class HealthOverview(rows: Collection<HealthDiagnostic>) {
 /** The only data admitted to persistence is typed evidence. IDs must come from the registered catalog. */
 internal class HealthStore(private val file: File, private val beforeCommit: () -> Unit = {}) {
   fun load(ids: Set<String>): HealthSnapshot = runCatching {
-    require(file.length() <= 512_000L)
+    require(file.length() <= MAX_BYTES)
     val root = JSONObject(file.readText())
     val records = root.getJSONArray("records")
     val incidents = root.getJSONArray("incidents")
     // A renamed id whose new id is also stored keeps the newer record: the old one is dropped.
     val stored = (0 until records.length()).mapNotNull { records.optJSONObject(it)?.optString("id") }.toSet()
     fun legacy(id: String): String? = RENAMED[id].let { renamed -> if (renamed == null) id else renamed.takeIf { it !in stored } }
-    HealthSnapshot(
-      (0 until records.length()).mapNotNull { index -> runCatching {
-        val row = records.getJSONObject(index)
-        val id = legacy(row.getString("id"))?.takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
-        val samples = row.getJSONArray("samples")
-        id to HealthDiagnostic(id, HealthObservation(HealthCode.valueOf(row.getString("code")),
-          HealthEvidence.valueOf(row.getString("evidence")), row.booleanOrNull("configured"), row.booleanOrNull("authorized")),
-          row.getLong("at"), row.getLong("expires"), row.longOrNull("success"), row.longOrNull("failure"),
-          row.getInt("streak"), row.longOrNull("latency"), row.getLong("successes"), row.getLong("failures"),
-          row.getLong("timeouts"), (0 until samples.length()).toList().takeLast(32).map(samples::getLong),
-          row.getInt("attempts"), row.getLong("retry"), row.getLong("recoveries"),
-          row.optLong("technical_failures"), row.optLong("semantic_rejections"), row.optLong("resolved_interpretations"))
-      }.getOrNull() }.toMap(),
-      (0 until incidents.length()).toList().takeLast(64).mapNotNull { index -> runCatching {
-        val row = incidents.getJSONObject(index)
-        val id = (RENAMED[row.getString("id")] ?: row.getString("id")).takeIf { it in ids || DEVICE.matches(it) }
-          ?: return@runCatching null
-        HealthIncident(id, HealthCode.valueOf(row.getString("code")), row.getLong("at"),
-          row.optString("stage").takeIf(String::isNotEmpty)?.let(HealthStage::valueOf), row.booleanOrNull("recovery"),
-          row.optString("execution").takeIf(REFERENCE::matches), row.optLong("occurrences", 1))
-      }.getOrNull() }.filter(HealthIncident::reportable))
+    val rows = (0 until records.length()).mapNotNull { index -> runCatching {
+      val row = records.getJSONObject(index)
+      val id = legacy(row.getString("id"))?.takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
+      val samples = row.getJSONArray("samples")
+      val base = HealthDiagnostic(id, HealthObservation(HealthCode.valueOf(row.getString("code")),
+        HealthEvidence.valueOf(row.getString("evidence")), row.booleanOrNull("configured"), row.booleanOrNull("authorized")),
+        row.getLong("at"), row.getLong("expires"), row.longOrNull("success"), row.longOrNull("failure"),
+        row.getInt("streak"), row.longOrNull("latency"), row.getLong("successes"), row.getLong("failures"),
+        row.getLong("timeouts"), (0 until samples.length()).toList().takeLast(32).map(samples::getLong),
+        row.getInt("attempts"), row.getLong("retry"), row.getLong("recoveries"),
+        row.optLong("technical_failures"), row.optLong("semantic_rejections"), row.optLong("resolved_interpretations"))
+      id to if (row.has("history")) extended(base, row) else base
+      }.getOrNull() }.toMap()
+    val events = (0 until incidents.length()).toList().takeLast(64).mapNotNull { index -> runCatching {
+      val row = incidents.getJSONObject(index)
+      val id = (RENAMED[row.getString("id")] ?: row.getString("id")).takeIf { it in ids || DEVICE.matches(it) }
+        ?: return@runCatching null
+      HealthIncident(id, HealthCode.valueOf(row.getString("code")), row.getLong("at"),
+        row.optString("stage").takeIf(String::isNotEmpty)?.let(HealthStage::valueOf), row.booleanOrNull("recovery"),
+        row.optString("execution").takeIf(REFERENCE::matches), row.optLong("occurrences", 1))
+      }.getOrNull() }.filter(HealthIncident::reportable)
+    HealthSnapshot(if (root.optInt("schema", 1) >= SCHEMA) rows else rows.mapValues { migrated(it.value, events) }, events,
+      episodes(root.optJSONArray("episodes"), ids), calls(root.optJSONObject("calls")))
   }.getOrDefault(HealthSnapshot())
 
+  /**
+   * A file from before 1.103.0: a streak of failures survived under a preflight that said «disponible». Its executions
+   * are the ones counted in `failures`; the cause comes from the last incident kept, when there is one.
+   */
+  private fun migrated(row: HealthDiagnostic, events: List<HealthIncident>): HealthDiagnostic {
+    val streak = minOf(row.consecutiveFailures.toLong(), row.failures).toInt()
+    if (streak <= 0 || row.lastFailure == null) return row.copy(operationAt = row.lastSuccess)
+    val cause = (row.observation.code.takeIf { it.outcome?.failed == true }
+      ?: events.lastOrNull { it.id == row.id && it.recovery == null && it.code.outcome?.failed == true }?.code)
+    return row.copy(operationStreak = streak, operationAt = row.lastFailure, operationCode = cause, lastFailureCode = cause)
+  }
+
+  private fun extended(base: HealthDiagnostic, row: JSONObject) = base.copy(
+    operationStreak = row.optInt("op_streak"), streakSince = row.longOrNull("op_since"), operationAt = row.longOrNull("op_at"),
+    operationCode = code(row, "op_code"), lastFailureCode = code(row, "failure_code"),
+    preflight = code(row, "pre_code"), preflightAt = row.optLong("pre_at"), preflightExpiresAt = row.optLong("pre_expires"),
+    recoveredAt = row.longOrNull("recovered_at"), recoveredStreak = row.optInt("recovered_streak"),
+    history = history(row.optJSONObject("history")))
+
+  private fun code(row: JSONObject, key: String) = row.optString(key).let { name -> HealthCode.entries.firstOrNull { it.name == name } }
+
+  private fun history(json: JSONObject?): HealthHistory = if (json == null) HealthHistory() else runCatching {
+    val versions = json.optJSONArray("versions")
+    HealthHistory(
+      json.optString("windows").split(';').filter(String::isNotEmpty).takeLast(HealthHistory.MAX_BUCKETS).map { entry ->
+        val (start, span, stats) = entry.split(':', limit = 3)
+        HealthHistory.Bucket(start.toLong(), span.toLong(), HealthStats.decode(stats))
+      },
+      (0 until (versions?.length() ?: 0)).map { versions!!.getJSONObject(it) }.takeLast(HealthHistory.MAX_VERSIONS).map {
+        HealthVersionStats(HealthRelease(it.getString("version"), it.getInt("build"), it.optString("commit")),
+          it.getLong("since"), it.getLong("last"), HealthStats.decode(it.getString("stats")))
+      })
+  }.getOrDefault(HealthHistory())
+
+  private fun json(history: HealthHistory, windows: Boolean) = JSONObject()
+    .put("windows", if (!windows) "" else history.buckets.joinToString(";") { "${it.start}:${it.span}:${it.stats.encode()}" })
+    .put("versions", JSONArray(history.versions.map {
+      JSONObject().put("version", it.release.version).put("build", it.release.build).put("commit", it.release.commit)
+        .put("since", it.since).put("last", it.last).put("stats", it.stats.encode())
+    }))
+
+  private fun calls(json: JSONObject?): Map<String, HealthHistory> = json?.keys()?.asSequence().orEmpty()
+    .filter(HealthCalls::valid).take(HealthCalls.MAX).associateWith { history(json!!.optJSONObject(it)) }
+
+  private fun episodes(json: JSONArray?, ids: Set<String>): List<HealthEpisode> =
+    (0 until (json?.length() ?: 0)).toList().takeLast(HealthEpisodes.MAX).mapNotNull { index -> runCatching {
+      val row = json!!.getJSONObject(index)
+      val parts = row.getJSONObject("components")
+      val components = parts.keys().asSequence().filter { it in ids || DEVICE.matches(it) }.associateWith { id ->
+        val part = parts.getJSONObject(id)
+        HealthEpisode.Component(HealthCode.valueOf(part.getString("code")), part.getBoolean("open"), part.getBoolean("operation"),
+          part.getLong("failures"))
+      }
+      val refs = row.optJSONArray("refs")
+      HealthEpisode(row.getString("id"), row.getString("cause"), HealthOrigin.valueOf(row.getString("origin")), row.getLong("started"),
+        row.getLong("last"), components, row.getLong("occurrences"), row.longOrNull("resolved"),
+        (0 until (refs?.length() ?: 0)).map { refs!!.getString(it) }.filter(REFERENCE::matches)).takeIf { components.isNotEmpty() }
+    }.getOrNull() }
+
   fun save(snapshot: HealthSnapshot) {
+    val full = encode(snapshot, windows = true)
+    // The limit [load] accepts. The windows are the only part that grows with use: the evidence itself always fits.
+    val text = if (full.length <= MAX_BYTES - 32_000) full else encode(snapshot, windows = false)
+    writeAtomically(file, text, "insto-health-", beforeCommit)
+  }
+
+  private fun encode(snapshot: HealthSnapshot, windows: Boolean): String {
     val records = JSONArray(snapshot.diagnostics.values.map { row ->
       JSONObject().put("id", row.id).put("code", row.observation.code.name).put("evidence", row.observation.evidence.name)
         .put("configured", row.observation.configured).put("authorized", row.observation.authorized)
@@ -265,15 +399,31 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
         .put("failures", row.failures).put("timeouts", row.timeouts).put("samples", JSONArray(row.durations))
         .put("attempts", row.recoveryAttempts).put("retry", row.retryAt).put("recoveries", row.recoveries)
         .put("technical_failures", row.technicalFailures).put("semantic_rejections", row.semanticRejections).put("resolved_interpretations", row.resolvedInterpretations)
+        .put("op_streak", row.operationStreak).put("op_since", row.streakSince).put("op_at", row.operationAt)
+        .put("op_code", row.operationCode?.name).put("failure_code", row.lastFailureCode?.name)
+        .put("pre_code", row.preflight?.name).put("pre_at", row.preflightAt).put("pre_expires", row.preflightExpiresAt)
+        .put("recovered_at", row.recoveredAt).put("recovered_streak", row.recoveredStreak)
+        .put("history", json(row.history, windows))
     })
     val incidents = JSONArray(snapshot.incidents.map { row ->
       JSONObject().put("id", row.id).put("code", row.code.name).put("at", row.at)
         .put("stage", row.stage?.name).put("recovery", row.recovery).put("occurrences", row.occurrences).put("execution", row.executionRef?.takeIf(REFERENCE::matches))
     })
-    writeAtomically(file, JSONObject().put("records", records).put("incidents", incidents).toString(), "insto-health-", beforeCommit)
+    val episodes = JSONArray(snapshot.episodes.map { row ->
+      JSONObject().put("id", row.id).put("cause", row.cause).put("origin", row.origin.name).put("started", row.startedAt)
+        .put("last", row.lastAt).put("occurrences", row.occurrences).put("resolved", row.resolvedAt)
+        .put("refs", JSONArray(row.refs.filter(REFERENCE::matches)))
+        .put("components", JSONObject(row.components.mapValues { (_, part) ->
+          JSONObject().put("code", part.code.name).put("open", part.open).put("operation", part.operation).put("failures", part.failures)
+        }))
+    })
+    return JSONObject().put("schema", SCHEMA).put("records", records).put("incidents", incidents).put("episodes", episodes)
+      .put("calls", JSONObject(snapshot.calls.mapValues { json(it.value, windows) })).toString()
   }
 
   private companion object {
+    const val SCHEMA = 2
+    const val MAX_BYTES = 512_000
     val DEVICE = Regex("omniremote\\.device\\.[0-9a-f]{20}(?:\\.read)?")
     // 1.53.0: «vosk.installed» read the same files as «vosk.files».
     val RENAMED = mapOf("voice.vosk_diagnostics" to "voice.local_transcription", "vosk.installed" to "vosk.files")
@@ -293,6 +443,7 @@ internal class CapabilityHealthEngine(
   parallelism: Int = 4,
   private val disk: CoroutineDispatcher = Dispatchers.IO,
   private val persistenceIntervalMillis: Long = 5_000,
+  val release: HealthRelease = HealthRelease.UNKNOWN,
 ) {
   class Metrics {
     val writes = AtomicLong()
@@ -374,9 +525,10 @@ internal class CapabilityHealthEngine(
         flights.keys.removeAll { key -> key.first == it }
       }
       val snapshot = current.value
-      val affected = ids.mapNotNull { id -> snapshot.diagnostics[id]?.takeIf { it.expiresAt != 0L } }
+      val affected = ids.mapNotNull { id -> snapshot.diagnostics[id]?.takeIf {
+        it.expiresAt != 0L || it.preflightExpiresAt != 0L } }
       if (affected.isEmpty()) null else commit(snapshot.copy(
-        diagnostics = snapshot.diagnostics + affected.associate { it.id to it.copy(expiresAt = 0) }), critical = true)
+        diagnostics = snapshot.diagnostics + affected.associate { it.id to it.copy(expiresAt = 0, preflightExpiresAt = 0) }), critical = true)
     }
     return pending?.let { persist(it) } ?: true
   }
@@ -389,9 +541,11 @@ internal class CapabilityHealthEngine(
     val key = id to (authorized && spec.effect != HealthEffect.READ_ONLY)
     val flight = state {
       val cached = current.value.diagnostics[id]
-      if (!refresh && cached != null && wallClock() in cached.checkedAt until cached.expiresAt) {
+      val now = wallClock()
+      if (!refresh && cached != null && (now in cached.checkedAt until cached.expiresAt ||
+          now in cached.preflightAt until cached.preflightExpiresAt)) {
         metrics.avoidedChecks.incrementAndGet()
-        return cached
+        return cached.at(now)
       }
       if (key in flights) metrics.avoidedChecks.incrementAndGet()
       flights.getOrPut(key) {
@@ -471,6 +625,33 @@ internal class CapabilityHealthEngine(
     pending?.let { persist(it) }
   }
 
+  /** The person saved another key or account: what the previous one was rejected for no longer describes it. */
+  suspend fun reconfigured(ids: Set<String>) {
+    load()
+    state {
+      val snapshot = current.value
+      val affected = ids.mapNotNull { snapshot.diagnostics[it] }.filter { it.operationCode?.outcome == HealthOutcome.AUTH }
+      if (affected.isNotEmpty()) commit(snapshot.copy(
+        diagnostics = snapshot.diagnostics + affected.associate { it.id to it.copy(operationStreak = 0, streakSince = null,
+          operationCode = null, expiresAt = 0) },
+        episodes = affected.fold(snapshot.episodes) { all, row -> HealthEpisodes.recovered(all, row.id, wallClock(), operation = true) }),
+        critical = true)
+    }
+  }
+
+  /** One HTTP call to a provider: [key] is built by [HealthCalls]. Written with the next batch. */
+  suspend fun recordCall(key: String, outcome: HealthOutcome, millis: Long?) {
+    if (!HealthCalls.valid(key)) return
+    load()
+    state {
+      val snapshot = current.value
+      val history = (snapshot.calls[key] ?: HealthHistory()).add(wallClock(), release) { it.plus(outcome, 1, listOfNotNull(millis)) }
+      val kept = if (key in snapshot.calls || snapshot.calls.size < HealthCalls.MAX) snapshot.calls
+        else snapshot.calls - snapshot.calls.minBy { it.value.last }.key
+      commit(snapshot.copy(calls = kept + (key to history)), critical = false)
+    }
+  }
+
   private fun update(spec: HealthCheck, observation: HealthObservation, duration: Long?, stage: HealthStage?,
     operation: Boolean, executionRef: String? = null, count: Long = 1,
     samples: List<Long> = listOfNotNull(duration)): Pair<HealthDiagnostic, Revision?> {
@@ -478,15 +659,58 @@ internal class CapabilityHealthEngine(
     val now = wallClock()
     val old = snapshot.diagnostics[spec.id] ?: HealthDiagnostic(spec.id)
     val code = observation.code
-    // A successful read-only preflight cannot disprove a failed execution or renew an earlier functional proof.
+    val outcome = if (operation) code.outcomeOf(spec.id) else null
+    val answered = outcome?.answered == true
+    val failed = outcome?.failed == true
+    // Handing the order over again does not disprove that its effect was missing last time.
+    val proves = answered && !(outcome == HealthOutcome.UNVERIFIED && old.operationCode == HealthCode.NO_RESULT)
+    val recovered = proves && old.operationStreak > 0
+    val history = if (outcome == null) old.history
+      else old.history.add(now, release) { it.plus(outcome, count, samples, recovered) }
+
+    // Cancelled, replaced or never started: counted, but it says nothing about the function. The open circuit is the
+    // exception: that row is the circuit itself.
+    if (outcome != null && spec.id != "ai.breaker" && (code == HealthCode.SAFETY_BLOCK || outcome in withoutEvidence)) {
+      val counted = old.copy(history = history,
+        semanticRejections = old.semanticRejections + if (outcome == HealthOutcome.SEMANTIC) count else 0)
+      return counted to commit(snapshot.copy(diagnostics = snapshot.diagnostics + (spec.id to counted)), critical = false)
+    }
+
+    // A successful read-only preflight cannot disprove a failed execution, not even an expired one, nor renew an
+    // earlier functional proof. It can disprove what another preflight had found.
+    val preflight = !operation && code in setOf(HealthCode.PREFLIGHT, HealthCode.DECLARATION)
+    val superficial = !operation && (preflight || code == HealthCode.VERIFIED && observation.evidence !in functional)
+    val holds = superficial && old.operationStreak >= HealthAssessment.DEGRADED_AFTER && old.unresolved(now)
     val permissionGranted = old.observation.code == HealthCode.PERMISSION &&
       code == HealthCode.PREFLIGHT && observation.authorized == true
-    if (!operation && !permissionGranted && code in setOf(HealthCode.PREFLIGHT, HealthCode.DECLARATION) &&
-      old.at(now).state !in setOf(HealthState.UNKNOWN, HealthState.AVAILABLE)) return old to null
-    val success = code == HealthCode.VERIFIED
+    val foundByPreflight = old.state.isProblem && old.observation.evidence == HealthEvidence.PREFLIGHT && old.operationAt != old.checkedAt
+    if (holds || preflight && !permissionGranted && !foundByPreflight &&
+      old.at(now).state !in setOf(HealthState.UNKNOWN, HealthState.AVAILABLE)) {
+      val read = old.copy(preflight = code, preflightAt = now, preflightExpiresAt = now + spec.ttlMillis).let { row ->
+        if (!holds || row.observation.code == row.operationCode) row
+        // What a preflight had found is over: the standing evidence is again the execution that failed.
+        else row.copy(observation = HealthObservation(row.operationCode ?: HealthCode.NO_RESULT, HealthEvidence.EXECUTION,
+          observation.configured ?: row.observation.configured, observation.authorized ?: row.observation.authorized),
+          checkedAt = row.operationAt ?: row.checkedAt, expiresAt = 0)
+      }
+      return read to commit(snapshot.copy(diagnostics = snapshot.diagnostics + (spec.id to read),
+        episodes = HealthEpisodes.recovered(snapshot.episodes, spec.id, now, operation = false)), critical = false)
+    }
+
+    // Asking for a missing datum is the router working: it stays a resolved interpretation, as before.
+    val success = code == HealthCode.VERIFIED || code == HealthCode.CLARIFICATION
     val semanticRejection = code == HealthCode.SEMANTIC_REJECTION
-    val technicalFailure = spec.id == "ai.router" && !success && !semanticRejection
-    val failure = code.state.isProblem && code != HealthCode.CONSENT && (operation || code != HealthCode.PERMISSION)
+    // An event of the log: an execution that failed or was blocked, or a condition a check has just found.
+    val event = if (operation) failed || outcome == HealthOutcome.BLOCKED && code.state.isProblem
+      else code.state.isProblem && code != HealthCode.CONSENT && code != HealthCode.PERMISSION && old.observation.code != code
+    val problem = event || !operation && code.state.isProblem && code != HealthCode.CONSENT && code != HealthCode.PERMISSION
+    // Only something that exercised the function ends the streak of its executions.
+    val worked = proves || !operation && success && observation.evidence in functional
+    val streak = when {
+      worked -> 0
+      failed -> (old.operationStreak + count).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+      else -> old.operationStreak
+    }
     val elapsed = duration?.coerceAtLeast(0)
     val ttl = when {
       operation || spec.effect != HealthEffect.READ_ONLY -> spec.ttlMillis
@@ -499,28 +723,52 @@ internal class CapabilityHealthEngine(
         authorized = observation.authorized ?: old.observation.authorized),
       checkedAt = now, expiresAt = now + ttl,
       lastSuccess = if (success) now else old.lastSuccess,
-      lastFailure = if (failure) now else old.lastFailure,
-      consecutiveFailures = if (success || semanticRejection) 0 else old.consecutiveFailures + if (failure && (operation || old.observation.code != code)) count.coerceAtMost(Int.MAX_VALUE - old.consecutiveFailures.toLong()).toInt() else 0,
-      latencyMillis = elapsed,
+      lastFailure = if (problem) now else old.lastFailure,
+      consecutiveFailures = when {
+        proves || !operation && success -> 0
+        failed || !operation && event -> (old.consecutiveFailures + count).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        else -> old.consecutiveFailures
+      },
+      latencyMillis = if (outcome?.kind == HealthOutcome.Kind.NOT_RUN) old.latencyMillis else elapsed,
       successes = old.successes + if (operation && success) count else 0,
-      failures = old.failures + if (operation && failure) count else 0,
+      failures = old.failures + if (failed) count else 0,
       resolvedInterpretations = old.resolvedInterpretations + if (operation && spec.id == "ai.router" && success) count else 0,
-      technicalFailures = old.technicalFailures + if (operation && technicalFailure) count else 0,
+      technicalFailures = old.technicalFailures + if (spec.id == "ai.router" && failed) count else 0,
       semanticRejections = old.semanticRejections + if (operation && semanticRejection) count else 0,
-      timeouts = old.timeouts + if (code in setOf(HealthCode.TIMEOUT, HealthCode.BUDGET_EXHAUSTED)) count else 0,
-      durations = if (operation && samples.isNotEmpty()) (old.durations + samples.map { it.coerceAtLeast(0) }).takeLast(32) else old.durations,
+      timeouts = old.timeouts + if (code == HealthCode.TIMEOUT || outcome == HealthOutcome.TIMEOUT) count else 0,
+      durations = if ((answered || failed) && samples.isNotEmpty()) (old.durations + samples.map { it.coerceAtLeast(0) }).takeLast(32) else old.durations,
       recoveryAttempts = if (success) 0 else old.recoveryAttempts,
       retryAt = if (success) 0 else old.retryAt,
+      operationStreak = streak,
+      streakSince = if (streak == 0) null else if (failed && old.operationStreak == 0) now else old.streakSince,
+      operationAt = if (answered || failed) now else old.operationAt,
+      operationCode = if (streak == 0) null else if (failed) code else old.operationCode,
+      lastFailureCode = if (failed) code else old.lastFailureCode,
+      preflight = if (operation) old.preflight else code,
+      preflightAt = if (operation) old.preflightAt else now,
+      preflightExpiresAt = if (operation) old.preflightExpiresAt else 0,
+      recoveredAt = if (worked && old.operationStreak > 0) now else old.recoveredAt,
+      recoveredStreak = if (worked && old.operationStreak > 0) old.operationStreak else old.recoveredStreak,
+      history = history,
     )
     val incidentStage = stage ?: HealthStage.PERMISSION.takeIf { operation && code == HealthCode.PERMISSION }
-    val incidents = if (failure && (operation || old.observation.code != code))
+    val incidents = if (event)
       snapshot.incidents + HealthIncident(spec.id, code, now, incidentStage, executionRef = executionRef, occurrences = count) else snapshot.incidents
-    val critical = incidents !== snapshot.incidents || updated.observation.authorized != old.observation.authorized ||
+    val episodes = when {
+      event && code.outcome?.failed == true ->
+        HealthEpisodes.failed(snapshot.episodes, spec.id, code, now, operation, executionRef, count)
+      worked || !operation && code.state.available == true ->
+        HealthEpisodes.recovered(snapshot.episodes, spec.id, now, operation = worked)
+      else -> snapshot.episodes
+    }
+    val critical = incidents !== snapshot.incidents || episodes !== snapshot.episodes ||
+      updated.observation.authorized != old.observation.authorized ||
       updated.observation.configured != old.observation.configured || updated.retryAt != old.retryAt ||
       old.state.available == true && code.state.available != true ||
       old.state == HealthState.VERIFIED && code.state != HealthState.VERIFIED ||
       (code.state.isProblem || old.state.isProblem) && code != old.observation.code
-    return updated to commit(HealthSnapshot(snapshot.diagnostics + (spec.id to updated), incidents.takeLast(64)), critical)
+    return updated to commit(snapshot.copy(diagnostics = snapshot.diagnostics + (spec.id to updated),
+      incidents = incidents.takeLast(64), episodes = episodes), critical)
   }
 
   /** Runs only the registered safe repair, never an execution supplied by a caller. Budget is durable before repair. */
@@ -568,6 +816,12 @@ internal class CapabilityHealthEngine(
     } finally {
       withContext(NonCancellable) { state { recovering -= id } }
     }
+  }
+
+  private companion object {
+    val withoutEvidence = setOf(HealthOutcome.SKIPPED, HealthOutcome.CANCELLED, HealthOutcome.SUPERSEDED)
+    /** Evidence that exercised the function, as opposed to reading that it could work. */
+    val functional = setOf(HealthEvidence.ACTIVE_TEST, HealthEvidence.EXECUTION, HealthEvidence.JOURNAL, HealthEvidence.TRANSPORT)
   }
 
   private fun generation(id: String) = generations[id] ?: 0

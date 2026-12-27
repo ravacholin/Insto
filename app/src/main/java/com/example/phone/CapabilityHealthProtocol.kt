@@ -21,24 +21,45 @@ internal fun HealthDiagnostic.wire(): Map<String, Any> = buildMap {
 }
 
 /** The export has no user-controlled labels, provider payloads, stack traces, order text or target IDs. */
-internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, performance: Map<String, Any> = emptyMap(), spotify: JSONObject? = null): String {
+internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, performance: Map<String, Any> = emptyMap(), spotify: JSONObject? = null,
+  context: HealthReportContext = HealthReportContext()): String {
   val records = diagnostics.values.filter { it.id in allowed && !it.id.startsWith("omniremote.device.") }
     .sortedBy { it.id }
   val history = reportedIncidents.filter { it.id in allowed && !it.id.startsWith("omniremote.device.") }
-  val overview = HealthOverview(records.filterNot { it.id == "ai.groq" }.map { it.at(now) })
-  return JSONObject().put("version", 1).put("generated_at", now)
+  val overview = HealthOverview(records.filterNot { it.id == "ai.groq" }, now, episodes)
+  val changes = HealthReport.changes(this, context.release, allowed)
+  val (regressions, improvements) = changes.partition(HealthChange::worse)
+  fun ids(rows: Collection<HealthDiagnostic>) = JSONArray(rows.map(HealthDiagnostic::id))
+  val checks = context.checks.associateBy(HealthCheck::id)
+  return JSONObject().put("version", 1).put("schema_version", HealthReport.SCHEMA).put("generated_at", now)
+    .put("app", JSONObject().put("version", context.release.version).put("build", context.release.build).put("commit", context.release.commit))
+    .put("windows_ms", JSONObject().put("last_1h", HealthHistory.HOUR).put("last_24h", HealthHistory.DAY).put("last_7d", HealthHistory.WEEK))
     .put("summary", JSONObject()
       .put("issues", JSONArray(overview.issues.map { issue ->
         JSONObject().put("id", issue.id).put("code", issue.code.name)
           .put("affected_capabilities", JSONArray(issue.capabilities.map(HealthDiagnostic::id)))
+          .put("state", issue.main.verdict.name).put("severity", issue.severity.name).put("reason", issue.main.reason)
+          .put("since", issue.main.since)
+          .put("incident_id", episodes.lastOrNull { it.status(now) == "activo" && it.components[issue.main.id]?.open == true }?.id)
       }))
-      .put("device_limits", JSONArray(overview.limits.map(HealthDiagnostic::id))))
+      .put("device_limits", JSONArray(overview.limits.map(HealthDiagnostic::id)))
+      .put("state", overview.general.name).put("text", HealthReport.headline(overview))
+      .put("verified", overview.verified).put("available", overview.available)
+      .put("isolated_failures", ids(overview.isolated)).put("recovered", ids(overview.recovered))
+      .put("disabled_by_user", ids(overview.off)).put("pending_verification", ids(overview.unverified))
+      .put("regressions", JSONArray(regressions.map(HealthReport::describe)))
+      .put("improvements", JSONArray(improvements.map(HealthReport::describe)))
+      .put("recommendations", JSONArray(HealthReport.recommendations(overview, regressions))))
     .put("capabilities", JSONArray(records.map { row ->
       JSONObject(row.at(now).wire()).put("id", row.id).put("source", row.observation.evidence.name)
         .put("last_success", row.lastSuccess).put("last_failure", row.lastFailure)
         .put("consecutive_failures", row.consecutiveFailures).put("successes", row.successes).put("failures", row.failures)
         .put("p50_ms", row.percentile(50)).put("p95_ms", row.percentile(95)).put("timeouts", row.timeouts)
         .put("recoveries", row.recoveries).apply {
+          put("historical_scope", "all_versions; before 1.103.0 failures include skipped and blocked executions")
+          put("assessment", HealthReport.assessment(row, HealthAssessment.of(row, now), now, checks[row.id],
+            context.checks.firstOrNull { it.verifies == row.id }))
+          put("metrics", HealthReport.metrics(row.history, context.release, now))
           if (row.id == "ai.router") {
             put("successes_and_failures_scope", "all_recorded_versions")
             put("resolved_interpretations", row.resolvedInterpretations)
@@ -54,6 +75,8 @@ internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, per
     .put("recent_correlated_ai_incidents", incidentGroups(history.filter { it.id.startsWith("ai.") && it.executionRef != null }).size)
     .put("performance", JSONObject(performance).takeIf { performance.isNotEmpty() })
     .put("spotify", spotify)
+    .put("ai", HealthReport.ai(this, context, now))
+    .put("correlated_incidents", JSONArray(episodes.map { HealthReport.episode(it, now) }))
     .put("incidents", JSONArray(history.map { row ->
       JSONObject().put("id", row.id).put("code", row.code.name).put("at", row.at)
         .put("stage", row.stage?.name).put("interpretation_ref", row.executionRef?.takeIf { row.id.startsWith("ai.") }).put("recovered", row.recovery).put("occurrences", row.occurrences)

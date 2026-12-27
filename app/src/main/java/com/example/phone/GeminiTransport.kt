@@ -100,7 +100,7 @@ internal object GeminiTransport {
     val purpose = stage?.function
     val speculative = currentCoroutineContext()[com.example.ai.AiAheadOfNeed]?.op
     val sent = System.nanoTime()
-    fun traced(failure: com.example.ai.AiFailure?, answer: String? = null, cancelled: Boolean = false) {
+    fun traced(failure: com.example.ai.AiFailure?, answer: String? = null, cancelled: Boolean = false, code: HealthCode? = null) {
       val aiProvider = if (provider == Provider.GROQ) com.example.ai.AiProvider.GROQ else com.example.ai.AiProvider.GEMINI
       val modelId = traceModel ?: url.substringAfterLast('/')
       val millis = (System.nanoTime() - sent) / 1_000_000
@@ -113,6 +113,11 @@ internal object GeminiTransport {
           // Settled by whoever reads it: used, discarded by a validation, or wasted ([com.example.ai.forAiFunction]).
           else -> com.example.ai.AiRequestCalls.Outcome.RECEIVED
         }, speculative, stage))
+      if (!GeminiDiagnostics.probing) HealthCalls.report(purpose?.id, aiProvider.name, modelId, when {
+        cancelled -> HealthOutcome.CANCELLED
+        failure == null -> HealthOutcome.VERIFIED
+        else -> code?.outcome ?: HealthOutcome.TECHNICAL
+      }, millis)
     }
     return try {
       val result = withTimeoutOrNull(limit) {
@@ -156,7 +161,7 @@ internal object GeminiTransport {
       throw error
     } catch (error: ModelUnavailable) {
       complete(ProviderCircuit.Outcome.Neutral)
-      traced(com.example.ai.AiFailure.MODEL_MISSING)
+      traced(com.example.ai.AiFailure.MODEL_MISSING, code = HealthCode.MODEL)
       throw error
     } catch (error: Exception) {
       currentCoroutineContext().ensureActive()
@@ -168,7 +173,7 @@ internal object GeminiTransport {
         else com.example.ai.AiCircuitPolicy.Service.GEMINI_CHAT
       val failure = com.example.ai.AiFailure.of(classified.kind, classified.operationalCode)
       complete(com.example.ai.AiCircuitPolicy.outcome(service, failure, classified.retryAfterMillis))
-      traced(failure)
+      traced(failure, code = classified.operationalCode)
       throw classified
     } finally {
       if (attempt != null) circuit?.abandon(attempt)

@@ -1,3 +1,26 @@
+# Insto 1.103.0
+
+Versión Android 138.
+
+- **El Centro de salud dice lo que pasa, no lo que está configurado.** Una función que falla varias veces seguidas aparece
+  como «Degradada» o «Fallando» aunque su clave, su permiso y su configuración estén bien. Antes, a los 15 minutos una
+  comprobación de configuración la devolvía a «Disponible».
+- **Una falla aislada no es un aviso.** Va a «Fallas aisladas» y sube a «Para revisar» si se repite. Lo que falló y volvió a
+  funcionar queda en «Se recuperaron».
+- **«Evidencia desactualizada» ya no se confunde con «Sin verificar».** Y cuando Insto no prueba algo solo, dice por qué
+  (reproduciría música, mandaría un mensaje, encendería un dispositivo).
+- **Spotify y la música cuentan lo que de verdad pasó:** la reproducción y la sincronización de tu biblioteca tienen su
+  propia fila, con las sincronizaciones a medias aparte.
+- **Un corte es un incidente.** El historial junta lo que falló por la misma causa, con su comienzo, su cierre y las
+  funciones que tocó, y solo culpa a un servicio externo cuando hay evidencia.
+- **Informe técnico, esquema 2.** Suma métricas de 1 hora, 24 horas, 7 días y por versión instalada, llamadas reales a la IA
+  por función, proveedor y modelo, el recorrido de los últimos pedidos, regresiones entre versiones y recomendaciones. Los
+  porcentajes y percentiles salen solo con casos suficientes. Los campos anteriores siguen igual y no lleva textos ni claves.
+- **Las cuentas no mezclan todo.** Un rechazo por contenido, una cancelación o un pedido que no llegó a salir dejaron de
+  contar como falla. Los totales viejos se conservan; hasta esta versión incluían esos casos.
+- **El envío al agente ya no depende de qué parte de Insto se use primero.** Según el orden de arranque, el transporte de
+  Slack podía quedar sin definir.
+
 # Insto 1.102.0
 
 Versión Android 137.

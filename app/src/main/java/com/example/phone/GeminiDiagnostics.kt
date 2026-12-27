@@ -41,7 +41,8 @@ object GeminiDiagnostics {
 
   internal suspend fun <T> correlate(block: suspend () -> T): T {
     if (interpretationRef.get() != null) return block()
-    val ref = java.util.UUID.randomUUID().toString().replace("-", "").take(20)
+    // The request's own reference when the panel gave one: its transcription, its calls and its execution share it.
+    val ref = com.example.ai.AiRequestCalls.current()?.id ?: com.example.ai.AiRequestCalls.reference()
     return try {
       withContext(interpretationRef.asContextElement(ref)) { block() }
     } catch (error: kotlinx.coroutines.CancellationException) {
@@ -49,6 +50,9 @@ object GeminiDiagnostics {
       throw error
     }
   }
+
+  /** «Probar IA» and other manual probes: what they call is not the person's use. */
+  internal val probing get() = manualProbe.get() == true
 
   internal fun observe(capability: String, code: HealthCode, duration: Long? = null) {
     if (manualProbe.get() == true) return
@@ -63,13 +67,17 @@ object GeminiDiagnostics {
         report(when (it) {
           is InterpretationResult -> resultCode(it)
           VerificationResult.Denied -> HealthCode.SEMANTIC_REJECTION
+          is VerificationResult.Failed -> resultCode(it.failure)
           else -> HealthCode.VERIFIED
         })
       }
     } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
       if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isCancelled != true) report(HealthCode.TIMEOUT)
+        // The stage or the request that was waiting ended first: nothing is known of the provider.
+        else report(HealthCode.CANCELLED)
       throw error
     } catch (error: kotlinx.coroutines.CancellationException) {
+      report(HealthCode.CANCELLED)
       throw error
     } catch (error: DecisionException) {
       report(error.operationalCode)
@@ -120,8 +128,11 @@ object GeminiDiagnostics {
     observe("ai.router", resultCode(result), durationMillis)
   }
 
-  internal fun resultCode(result: InterpretationResult) = result.failureCause()?.healthCode()
-    ?: if (result is InterpretationResult.Rejected) HealthCode.SEMANTIC_REJECTION else HealthCode.VERIFIED
+  internal fun resultCode(result: InterpretationResult) = result.failureCause()?.healthCode() ?: when (result) {
+    is InterpretationResult.Rejected -> HealthCode.SEMANTIC_REJECTION
+    is InterpretationResult.Incomplete, is InterpretationResult.Clarification -> HealthCode.CLARIFICATION
+    else -> HealthCode.VERIFIED
+  }
 
   @Synchronized private fun cancelled() {
     current = current.copy(cancelledInterpretations = current.cancelledInterpretations + 1)

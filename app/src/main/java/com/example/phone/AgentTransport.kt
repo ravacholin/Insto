@@ -68,8 +68,14 @@ interface AgentTransport {
   fun openChat(context: Context, prepared: String? = null): Boolean
 
   companion object {
-    /** Tests replace it. */
-    @Volatile var current: AgentTransport = SlackAgentTransport
+    @Volatile private var replaced: AgentTransport? = null
+    /**
+     * Tests replace it. Read on use: [SlackAgentTransport] initializes this interface before it exists, so an initial
+     * value here stayed null when that object was the first one used.
+     */
+    var current: AgentTransport
+      get() = replaced ?: SlackAgentTransport
+      set(value) { replaced = value }
   }
 }
 

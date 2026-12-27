@@ -21,7 +21,8 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   private val omniremote = OmniremoteHealth(app, onDevice = ::register)
   val engine: CapabilityHealthEngine = CapabilityHealthEngine(scope, HealthStore(File(app.noBackupFilesDir, FILE)),
     listOf(AndroidHealthChecks(app), AiHealthChecks(app), WhatsAppHealthChecks(app), AgentHealthChecks(app), InstinctHealthChecks(app), omniremote).flatMap { it.checks() },
-    monotonic = SystemClock::elapsedRealtime)
+    monotonic = SystemClock::elapsedRealtime,
+    release = HealthRelease(com.example.BuildConfig.VERSION_NAME, com.example.BuildConfig.VERSION_CODE, com.example.BuildConfig.COMMIT))
   private val pending = HealthObservations()
   private val catalogUpdates = HealthCatalogUpdates()
   private var loggedDrops = 0L
@@ -43,10 +44,11 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
         "instinct-log-url", "instinct-log-token" ->
           engine.checks.keys.filter { it.startsWith("instinct.") }.toSet()
         "routes-key.enc" -> setOf("routes.key")
-        "spotify-key.enc" -> setOf("spotify.account")
+        "spotify-key.enc" -> setOf("spotify.account", "spotify.playback", "spotify.catalog")
         else -> return
       }
       invalidate(ids)
+      if (path.endsWith("-key.enc")) scope.launch { engine.reconfigured(ids) }
     }
   }
 
@@ -60,8 +62,9 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
         else -> HealthStage.INTERPRETATION
       }
       report(id, code, duration, stage,
-        if (router) HealthEvidence.EXECUTION else HealthEvidence.TRANSPORT, executionRef = ref?.takeIf { code.state.isProblem })
+        if (router) HealthEvidence.EXECUTION else HealthEvidence.TRANSPORT, executionRef = ref)
     }
+    HealthCalls.observer = { key, outcome, millis -> scope.launch { engine.recordCall(key, outcome, millis) } }
     scope.launch {
       engine.load()
       val bootMarker = runCatching { android.provider.Settings.Global.getInt(app.contentResolver, "boot_count", -1) }.getOrDefault(-1)
@@ -112,8 +115,11 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
 
   fun report(id: String, code: HealthCode, duration: Long? = null, stage: HealthStage? = null,
     evidence: HealthEvidence = HealthEvidence.EXECUTION, executionRef: String? = null) {
+    if (executionRef != null) HealthJourneys.add(executionRef, HealthJourneys.Step(System.currentTimeMillis(), id, code, duration, stage))
     if (!engine.contains(id)) return
-    pending.offer(PendingHealthObservation(id, code, evidence, duration, stage, executionRef))
+    // The reference correlates failures. On a success it would only keep equal ones from being merged.
+    pending.offer(PendingHealthObservation(id, code, evidence, duration, stage,
+      executionRef.takeIf { code.state.isProblem || code.outcome?.failed == true }))
   }
 
   // Router outcomes are local telemetry. They can appear on the next existing catalog publication.
@@ -205,14 +211,17 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
 
   suspend fun answer(command: CapabilityHealthCommand): String {
     engine.load()
-    suspend fun explain(id: String) = engine.check(id).let { row ->
+    suspend fun explain(id: String): String {
+      engine.check(id)
       val label = engine.checks[id]?.label ?: id
-      "$label. ${row.state.label}. ${row.observation.code.detail}"
+      val now = System.currentTimeMillis()
+      val assessed = (engine.snapshots.value.diagnostics[id] ?: HealthDiagnostic(id)).assess(now)
+      return "$label. ${assessed.verdict.label}. ${assessed.reason}"
     }
-    fun overview(checks: Collection<HealthCheck>) = HealthOverview(checks.map { engine.result(it.id) })
+    fun overview(checks: Collection<HealthCheck>) = this.overview(checks.map(HealthCheck::id))
     fun summary(): String {
       val health = overview(engine.checks.values)
-      if (health.issues.isEmpty()) return "Todo en orden: ${health.verified} funciones verificadas y ${health.available} disponibles." +
+      if (health.issues.isEmpty()) return "Sin problemas activos: ${health.verified} funciones verificadas y ${health.available} disponibles." +
         if (health.off.isEmpty()) "" else " Tenés ${health.off.size} apagadas por elección."
       return "Hay ${health.issues.size} ${if (health.issues.size == 1) "cosa" else "cosas"} para revisar, " +
         "${health.verified} funciones verificadas y ${health.available} disponibles. Podés verlas en el Centro de salud."
@@ -262,16 +271,28 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     engine.checkAll(refresh = true)
     runCatching { com.example.alarmvoice.AlarmVolumeDucker.restoreLeftover(app) }
     val repaired = recover()
-    val rows = engine.checkAll(refresh = true)
-    return Repair(repaired, HealthOverview(rows.values).issues.size)
+    engine.checkAll(refresh = true)
+    return Repair(repaired, overview().issues.size)
   }
+
+  /** The summary of every registered check with the evidence kept now; nothing runs. */
+  fun overview(ids: Collection<String> = engine.checks.keys, snapshot: HealthSnapshot = engine.snapshots.value,
+    now: Long = System.currentTimeMillis()) =
+    HealthOverview(ids.map { snapshot.diagnostics[it] ?: HealthDiagnostic(it) }, now, snapshot.episodes)
+
+  /** The technical report («Exportar informe técnico»). */
+  fun technicalReport(): String = engine.snapshots.value.sanitizedReport(System.currentTimeMillis(), engine.checks.keys,
+    performance(), SpotifyDiagnostics(app).report(),
+    HealthReportContext(engine.release, engine.checks.values.toList(), HealthJourneys.recent(), com.example.ai.AiCallLedger.recent()))
 
   fun localRef(session: Long): String = sha256("$process:$session").take(20)
 
-  fun commandResult(command: PhoneCommand, result: PhoneActionResult, duration: Long, executionRef: String? = null) {
+  fun commandResult(command: PhoneCommand, result: PhoneActionResult, duration: Long, executionRef: String? = null,
+    awaitsVerdict: Boolean = false) {
     val id = commandId(command) ?: return
     if (result.confirmation != null || result.contactOptions.isNotEmpty() ||
       result.appOptions.isNotEmpty()) return
+    if (awaitsVerdict && observedLater(command, result)) return
     val missing = result.needsCamera || result.needsContacts || result.needsNotifications ||
       result.accessSettingsAction != null
     if (result.outcome == PhoneActionOutcome.COMPLETED && !result.verifiedLocally && result.healthCode == null &&
@@ -312,6 +333,24 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     }
     report(id, code, duration, stage, executionRef = executionRef)
   }
+
+  /**
+   * How a playback the panel observed ended. The order alone («accepted», «opened») says nothing of what sounded, so
+   * [commandResult] leaves these to the verification: one execution, one result.
+   */
+  fun verdict(command: PhoneCommand, result: PhoneActionResult, verdict: OutcomeVerdict, session: Long, duration: Long? = null) {
+    if (!observedLater(command, result)) return
+    val id = commandId(command) ?: return
+    report(id, when (verdict) {
+      OutcomeVerdict.VERIFIED -> HealthCode.VERIFIED
+      OutcomeVerdict.NOT_ACHIEVED -> HealthCode.NO_RESULT
+      OutcomeVerdict.NOT_OBSERVABLE, OutcomeVerdict.INDETERMINATE -> HealthCode.HANDOFF
+    }, duration, HealthStage.VERIFICATION, executionRef = localRef(session))
+  }
+
+  private fun observedLater(command: PhoneCommand, result: PhoneActionResult) =
+    (command is PhoneCommand.Media || command is PhoneCommand.MusicSearch) && result.healthCode == null &&
+      result.outcome in setOf(PhoneActionOutcome.COMPLETED, PhoneActionOutcome.HANDOFF, PhoneActionOutcome.UNCERTAIN)
 
   /** Keep device-specific records local unless the target is already present in the authorized catalog. */
   fun protocolOperations(): Map<String, Map<String, Any>> = publicOperations.associateWith(::protocolStatus)
@@ -458,7 +497,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       }
       is PhoneCommand.Volume -> "volume"
       is PhoneCommand.Torch -> "torch"
-      is PhoneCommand.Media -> "media"
+      is PhoneCommand.Media, is PhoneCommand.MusicSearch -> "media"
       is PhoneCommand.Scene -> "scene"
       is PhoneCommand.TemporaryMode, PhoneCommand.EndMode -> "temporary_mode"
       is PhoneCommand.OpenApp -> "open_app"

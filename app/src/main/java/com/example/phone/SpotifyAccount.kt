@@ -518,7 +518,13 @@ internal class SpotifyAccount(context: Context) {
     diagnostics.authorizationChanged()
     runCatching { MusicCatalogStore(app).clear() }
   }
-  fun record(attempt: SpotifyAttempt) = diagnostics.record(attempt)
+  fun record(attempt: SpotifyAttempt) {
+    diagnostics.record(attempt)
+    // «Probar conexión» is the person's check, not a use.
+    val (id, code) = SpotifyHealth.observation(attempt) ?: return
+    CapabilityHealthRuntime.current()?.report(id, code, (System.currentTimeMillis() - attempt.at).coerceAtLeast(0),
+      HealthStage.EXECUTION, HealthEvidence.TRANSPORT)
+  }
   suspend fun execute(command: PhoneCommand, host: SpotifyPlayerHost): Observation =
     service.execute(command, host).also { if (command is PhoneCommand.MusicSearch) MusicCatalogRefresh.request(app) }
   suspend fun refreshCatalog(now: Long, previous: MusicCatalog = MusicCatalog.EMPTY) = service.refreshCatalog(now, previous)

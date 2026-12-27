@@ -154,7 +154,7 @@ internal object SpotifyErrorResponse {
  * Written by one coroutine at a time; the device look-up that runs beside the music resolution has its own attempt,
  * merged afterwards ([absorbProbe]). The stage table is still guarded, so a late write can never corrupt it.
  */
-internal class SpotifyAttempt(private val operation: String) {
+internal class SpotifyAttempt(val operation: String) {
   val at = System.currentTimeMillis()
   private val started = System.nanoTime()
   private val stages = linkedMapOf<SpotifyStage, Long>()

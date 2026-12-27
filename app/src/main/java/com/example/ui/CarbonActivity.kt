@@ -160,6 +160,14 @@ enum class CarbonActivity(
       else -> UNCERTAIN
     }
 
+    /** 1.103.0: the conclusion of the Centro de salud, with the same meanings as [ofHealth]. */
+    internal fun ofVerdict(verdict: com.example.phone.HealthVerdict): CarbonActivity = when (verdict) {
+      com.example.phone.HealthVerdict.VERIFIED -> CONFIRMED
+      com.example.phone.HealthVerdict.DISABLED, com.example.phone.HealthVerdict.UNSUPPORTED -> AVAILABLE
+      com.example.phone.HealthVerdict.FAILING, com.example.phone.HealthVerdict.DEGRADED, com.example.phone.HealthVerdict.BLOCKED -> ERROR
+      else -> UNCERTAIN
+    }
+
     /**
      * 1.81.0: the dictation card. The microphone open is [LISTENING]; phrases still being written, recovered or the last
      * ones while it finishes are [TRANSCRIBING]; «IA» reworking the text is [INTERPRETING]. Once done, a dictation with

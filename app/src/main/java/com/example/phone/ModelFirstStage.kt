@@ -40,11 +40,18 @@ internal class ModelFirstStage(
     while (pending.isNotEmpty() && calls < MAX_CALLS) {
       val attempt = pending.removeAt(0)
       calls++
+      val began = System.nanoTime()
+      fun backupEnded(code: HealthCode) {
+        if (backup) GeminiDiagnostics.observe("ai.fallback", code, (System.nanoTime() - began) / 1_000_000)
+      }
       try {
         val reading = ask(attempt, input, if (guarded && !backup) PRIMARY_MILLIS else FALLBACK_MILLIS, backup)
+        val judged = judged(request, reading, backup)
+        backupEnded(GeminiDiagnostics.resultCode(judged))
         circuit?.let { breaker.complete(it, null) }
-        return Outcome(judged(request, reading, backup), calls = calls)
+        return Outcome(judged, calls = calls)
       } catch (error: DecisionException) {
+        backupEnded(error.operationalCode)
         circuit?.let { breaker.complete(it, error.kind, error.retryAfterMillis) }
         failure = error.asFailure()
         // Another provider first; a second model of the same one only when this model does not exist.

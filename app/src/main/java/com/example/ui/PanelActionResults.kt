@@ -130,6 +130,7 @@ internal class PanelActionResults(
       reservation?.close()
       recordLatency(VoiceLatencyStage.VERIFY, SystemClock.elapsedRealtime() - verificationStarted)
       com.example.phone.ActionAssurance.count(first.verdict)
+      com.example.phone.CapabilityHealthRuntime.current()?.verdict(command, result, first.verdict, generation())
       if (ticket != null || afterVerification != null) history.launch {
         ticket?.let { PanelHistory.record(app, it, first) }
         afterVerification?.invoke(first)
@@ -154,6 +155,7 @@ internal class PanelActionResults(
       val took = SystemClock.elapsedRealtime() - verificationStarted
       recordLatency(VoiceLatencyStage.VERIFY, took)
       com.example.phone.ActionAssurance.count(observation.verdict, took)
+      com.example.phone.CapabilityHealthRuntime.current()?.verdict(command, result, observation.verdict, request, took)
       ticket?.let { PanelHistory.settle(app, it, observation) }
       afterVerification?.invoke(observation)
       observation

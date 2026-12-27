@@ -21,10 +21,12 @@ import kotlinx.coroutines.withContext
  *
  * Only process memory, last [AiCallLedger.MAX] requests: never a text, a key or a provider body.
  */
-class AiRequestCalls(val id: String = java.util.UUID.randomUUID().toString().take(8)) :
+class AiRequestCalls(val id: String = reference()) :
   AbstractCoroutineContextElement(Key) {
   companion object Key : CoroutineContext.Key<AiRequestCalls> {
     suspend fun current(): AiRequestCalls? = currentCoroutineContext()[Key]
+    /** An opaque reference, the same shape the Centro de salud keeps. */
+    fun reference(): String = java.util.UUID.randomUUID().toString().replace("-", "").take(20)
   }
 
   enum class Outcome { RECEIVED, USED, DISCARDED, WASTED, CANCELLED, FAILED }
@@ -131,10 +133,13 @@ object AiCallLedger {
 
   private val requests = ArrayDeque<Request>()
 
-  /** Runs one interactive request with its own [AiRequestCalls] and keeps its calls, when it made any. */
-  suspend fun <T> request(clock: () -> Long = System::currentTimeMillis, block: suspend () -> T): T {
+  /**
+   * Runs one interactive request with its own [AiRequestCalls] and keeps its calls, when it made any. [id]: the
+   * request's reference in the Centro de salud, when it already has one (it came by voice).
+   */
+  suspend fun <T> request(clock: () -> Long = System::currentTimeMillis, id: String? = null, block: suspend () -> T): T {
     if (com.example.phone.Simulation.running) return block()
-    val calls = AiRequestCalls()
+    val calls = AiRequestCalls(id ?: AiRequestCalls.reference())
     try {
       return withContext(calls) { block() }
     } finally {

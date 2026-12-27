@@ -56,7 +56,7 @@ class DictationRewriter(
       val millis = try { deadline.attempt(timeoutMillis, successors = remote.size - 1 - index) }
         catch (_: com.example.ai.AiBudgetExhausted) { break }
       try {
-        val done = kotlinx.coroutines.withContext(deadline) {
+        val done = kotlinx.coroutines.withContext(deadline + com.example.ai.AiCallPurpose(com.example.ai.AiFunction.REWRITE)) {
           when (step.model.provider) {
             com.example.ai.AiProvider.GROQ -> Outcome.Done(groq(source, order, step, millis), GeminiTransport.Provider.GROQ.label)
             else -> Outcome.Done(gemini(source, order, step, millis), GeminiTransport.Provider.GEMINI.label)
