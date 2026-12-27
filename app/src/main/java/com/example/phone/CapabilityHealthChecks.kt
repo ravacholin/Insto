@@ -502,7 +502,7 @@ internal class InstinctHealthChecks(private val app: Context) : CapabilityHealth
     }) {
       if (!InstinctProposalSettings(app).isEnabled()) optional(false)
       else if (!InstinctCatalogPublisher.active(app)) configured(false)
-      else if (InstinctCatalogPublisher.last(app).failure != null) status(HealthCode.PROVIDER_DOWN)
+      else if (InstinctCatalogPublisher.last(app).failure != null) status(InstinctCatalogPublisher.last(app).code ?: HealthCode.PROVIDER_DOWN)
       else if (InstinctCatalogPublisher.last(app).at?.let { System.currentTimeMillis() - it in 0..900_000L } == true)
         status(HealthCode.VERIFIED, configured = true, evidence = HealthEvidence.TRANSPORT)
       else configured(true)

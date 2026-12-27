@@ -16,6 +16,10 @@ responden sin abrirla.
    una falla vista al usar la función, así que la dejaba en rojo aunque la función ya anduviera.
    Desde la 1.103.0 siguen, plegados y solo si hay algo: **Empeoró con la versión**, **Fallas aisladas** y **Se
    recuperaron**. Cómo se decide cada estado: [capability-health.md](architecture/capability-health.md).
+   Desde la 1.103.1, las fallas de hace más de una semana y las de una versión anterior a la 1.103.0 no son avisos:
+   figuran como «Evidencia desactualizada» y cuentan entre lo pendiente de verificar. «Todavía no se usó con un
+   resultado observable» sale solo en lo que nunca se usó; lo demás dice que ya se usó y qué falta. El texto es el
+   mismo en la pantalla, la voz y el informe (`HealthSafety.pending`).
 3. **Desactivadas por vos** (plegado): funciones apagadas en Ajustes. No son avisos.
 4. **Funciones** (plegado, por área): todo lo que funciona o todavía no se comprobó. Una fila «con limitaciones» que
    tiene arreglo (por ejemplo, la ubicación todo el tiempo) muestra su botón ahí.
@@ -86,7 +90,8 @@ Cuando la persona vuelve de otra pantalla, se comprueban otra vez las filas afec
      sonando.
    - `notifications.listener`: vuelve a enlazar el lector de notificaciones.
    - `instinct.poll_job`: rearma el sondeo del buzón.
-   - `instinct.catalog`: republica el catálogo.
+   - `instinct.catalog`: republica el catálogo. Desde la 1.103.1, el aviso dice la causa de la última falla (red, límite
+     de pedidos, servidor, respuesta inválida o credencial), con el mismo criterio que la bitácora.
 4. Vuelve a comprobar y dice cuántas cosas reparó y cuántas necesitan a la persona.
 
 Nunca abre pantallas ni concede nada por su cuenta. Tampoco toca los planificadores con efectos laterales:

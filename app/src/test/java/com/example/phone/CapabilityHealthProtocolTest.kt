@@ -37,10 +37,17 @@ class CapabilityHealthProtocolTest {
     val policy = InstinctAutonomyPolicy().with(InstinctCategory.LINTERNA, InstinctAutonomy.NUNCA)
     fun catalog(row: HealthDiagnostic, mailbox: Boolean = true) = InstinctProtocolCatalog.json(
       emptyList(), policy, InstinctCatalogChannels(mailbox = mailbox), "1.26.0",
-      availability = mapOf("volume" to "disponible"), capabilityHealth = mapOf("volume" to row.wire(), "torch" to bad.wire()))
+      availability = mapOf("volume" to "disponible"), capabilityHealth = mapOf("volume" to row.wire(), "torch" to bad.wire()),
+      healthKeys = InstinctCatalogHealthKeys(listOf(row, bad.copy(id = "torch")).mapNotNull { r -> r.publicationKey()?.let { r.id to it } }.toMap()))
     val first = catalog(good)
     assertEquals(first.hash, catalog(good).hash)
     assertNotEquals(first.hash, catalog(bad).hash)
+    // The JSON carries the current dates; the hash does not read them.
+    val later = catalog(good.copy(observation = statusOf(HealthCode.PREFLIGHT), checkedAt = 20, expiresAt = 110))
+    assertNotEquals(first.canonical, later.canonical)
+    assertEquals(first.hash, later.hash)
+    // Without its health published, a problem changes nothing.
+    assertEquals(catalog(good, mailbox = false).hash, catalog(bad, mailbox = false).hash)
     val root = JSONObject(first.canonical)
     assertEquals(InstinctProtocolCatalog.VERSION, root.getInt("version_protocolo"))
     val capabilities = root.getJSONArray("capacidades")
@@ -51,8 +58,15 @@ class CapabilityHealthProtocolTest {
     assertFalse(catalog(good, mailbox = false).canonical.contains("\"salud\""))
     assertFalse(good.at(100).wire().containsKey("disponible"))
     assertFalse(good.copy(observation = good.observation.copy(authorized = true)).at(100).wire().containsKey("autorizada"))
-    assertEquals(good.publicationKey(), good.copy(checkedAt = 20, expiresAt = 110).publicationKey())
-    assertNotEquals(good.publicationKey(), good.copy(checkedAt = 105, expiresAt = 195).publicationKey())
+    assertNull(good.publicationKey())
+    assertNull(good.copy(checkedAt = 105, expiresAt = 195).publicationKey())
+    assertEquals("PROVIDER_DOWN", bad.publicationKey())
+    val denied = good.copy(observation = HealthObservation(HealthCode.PERMISSION, authorized = false))
+    assertNotNull(denied.publicationKey())
+    // A cut of the channel with the agent passes; a token it rejects does not.
+    val channel = HealthDiagnostic("instinct.channel", statusOf(HealthCode.NETWORK))
+    assertNull(channel.publicationKey())
+    assertNotNull(channel.copy(observation = statusOf(HealthCode.CREDENTIAL_REJECTED)).publicationKey())
   }
 
   @Test fun reportHasNoPrivateIdentifiersOrPayloads() {

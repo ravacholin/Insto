@@ -1,3 +1,22 @@
+# Insto 1.103.1
+
+Versión Android 139.
+
+- **La biblioteca de Spotify vuelve a sincronizarse completa.** Los álbumes guardados se piden de a 20, porque los 50
+  juntos podían pasar el tamaño máximo que Insto acepta. Si falla una página, se usan las anteriores.
+- **Un tema que quitaste de favoritos desaparece del catálogo aunque fallen los álbumes.** Antes, una falla de los álbumes
+  conservaba también los temas viejos.
+- **Las fallas de una versión anterior ya no se muestran como actuales.** Pasan a «Evidencia desactualizada» hasta que uses
+  la función otra vez, y la primera falla nueva cuenta como una. Los totales históricos no cambian.
+- **Lo que falló hace más de una semana ya no aparece como «Disponible»** solo porque su configuración está bien.
+- **«Todavía no se usó» aparece solo en lo que nunca se usó.** Para el resto, la pantalla, la voz y el informe dicen lo
+  mismo: que ya se usó y qué falta para darlo por verificado.
+- **Una falla al publicar el catálogo del agente dice su causa:** sin red, límite de pedidos, error del servidor, respuesta
+  inválida o credencial rechazada. Antes, casi todas decían que el servidor estaba caído.
+- **El catálogo del agente se publica solo cuando cambia algo:** una regla, una rutina, un permiso, la configuración o el
+  problema de una función. Antes salía también cada vez que se renovaba la fecha de una comprobación. Después de una
+  publicación fallida, el próximo intento vuelve a publicar.
+
 # Insto 1.103.0
 
 Versión Android 138.

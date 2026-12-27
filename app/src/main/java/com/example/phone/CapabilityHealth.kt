@@ -166,16 +166,19 @@ internal data class HealthDiagnostic(
   val history: HealthHistory = HealthHistory(),
 ) {
   val state get() = observation.code.state
+  /**
+   * 1.103.1: the streak comes whole from before 1.103.0, whose counters included calls that never ran. Nothing has run
+   * since, so it says that the function failed with another version, not that it fails now.
+   */
+  val inherited get() = operationStreak > 0 && streakSince == null && history.versions.none { it.stats.ran > 0 }
+  /** It was used at least once, with any result; a check of its configuration is not a use. */
+  val used get() = successes + failures > 0 || history.versions.any { it.stats.ran > 0 }
   /** Its last executions failed and none has worked since, recently enough to still say something ([now] null: always). */
-  fun unresolved(now: Long?) = operationStreak > 0 &&
+  fun unresolved(now: Long?) = operationStreak > 0 && !inherited &&
     (now == null || operationAt == null || now - operationAt < HealthAssessment.HOLD_MILLIS)
   fun assess(now: Long) = HealthAssessment.of(this, now)
   fun at(now: Long) = if (now in checkedAt until expiresAt) this
     else copy(observation = HealthObservation(HealthCode.UNKNOWN, HealthEvidence.DEFINITION))
-  val advertisedStatus get() = observation.code to (observation.configured to observation.authorized)
-
-  fun publicationKey() = Triple(advertisedStatus, expiresAt != 0L,
-    if (expiresAt > checkedAt) checkedAt / (expiresAt - checkedAt) else 0L)
 
   fun percentile(percent: Int): Long? = durations.sorted().let { it.getOrNull((it.size * percent + 99) / 100 - 1) }
 }
@@ -320,13 +323,14 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
         row.optString("stage").takeIf(String::isNotEmpty)?.let(HealthStage::valueOf), row.booleanOrNull("recovery"),
         row.optString("execution").takeIf(REFERENCE::matches), row.optLong("occurrences", 1))
       }.getOrNull() }.filter(HealthIncident::reportable)
-    HealthSnapshot(if (root.optInt("schema", 1) >= SCHEMA) rows else rows.mapValues { migrated(it.value, events) }, events,
+    HealthSnapshot(rows.mapValues { (_, row) -> if (root.optInt("schema", 1) >= SCHEMA) unmixed(row) else migrated(row, events) }, events,
       episodes(root.optJSONArray("episodes"), ids), calls(root.optJSONObject("calls")))
   }.getOrDefault(HealthSnapshot())
 
   /**
    * A file from before 1.103.0: a streak of failures survived under a preflight that said «disponible». Its executions
-   * are the ones counted in `failures`; the cause comes from the last incident kept, when there is one.
+   * are the ones counted in `failures`; the cause comes from the last incident kept, when there is one. It stays without
+   * [HealthDiagnostic.streakSince], which is what tells it from a streak seen here ([HealthDiagnostic.inherited]).
    */
   private fun migrated(row: HealthDiagnostic, events: List<HealthIncident>): HealthDiagnostic {
     val streak = minOf(row.consecutiveFailures.toLong(), row.failures).toInt()
@@ -334,6 +338,17 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
     val cause = (row.observation.code.takeIf { it.outcome?.failed == true }
       ?: events.lastOrNull { it.id == row.id && it.recovery == null && it.code.outcome?.failed == true }?.code)
     return row.copy(operationStreak = streak, operationAt = row.lastFailure, operationCode = cause, lastFailureCode = cause)
+  }
+
+  /**
+   * 1.103.0 went on counting from the inherited streak. Without a start it was never broken since, so its own part is
+   * every failure the versions recorded.
+   */
+  private fun unmixed(row: HealthDiagnostic): HealthDiagnostic {
+    val failing = row.history.versions.filter { it.stats.failed > 0 }
+    if (row.operationStreak == 0 || row.streakSince != null || failing.isEmpty()) return row
+    return row.copy(operationStreak = failing.sumOf { it.stats.failed }.coerceAtMost(row.operationStreak.toLong()).toInt(),
+      streakSince = failing.minOf { it.since })
   }
 
   private fun extended(base: HealthDiagnostic, row: JSONObject) = base.copy(
@@ -657,11 +672,14 @@ internal class CapabilityHealthEngine(
     samples: List<Long> = listOfNotNull(duration)): Pair<HealthDiagnostic, Revision?> {
     val snapshot = current.value
     val now = wallClock()
-    val old = snapshot.diagnostics[spec.id] ?: HealthDiagnostic(spec.id)
     val code = observation.code
     val outcome = if (operation) code.outcomeOf(spec.id) else null
     val answered = outcome?.answered == true
     val failed = outcome?.failed == true
+    // The first use with a result starts over: it neither continues nor «recovers» a streak of another version.
+    val old = (snapshot.diagnostics[spec.id] ?: HealthDiagnostic(spec.id)).let {
+      if (it.inherited && (answered || failed)) it.copy(operationStreak = 0, operationCode = null) else it
+    }
     // Handing the order over again does not disprove that its effect was missing last time.
     val proves = answered && !(outcome == HealthOutcome.UNVERIFIED && old.operationCode == HealthCode.NO_RESULT)
     val recovered = proves && old.operationStreak > 0

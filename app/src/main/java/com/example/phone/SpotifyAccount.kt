@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.encodeUtf8
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Versioned, encrypted together. A legacy raw refresh token keeps its original client and historical grant. */
@@ -207,7 +208,7 @@ internal class SpotifyService(
         }
         check = check.copy(catalog = true, api = true)
       } catch (e: SpotifyApiException) {
-        if (e.failure.problem !in setOf(SpotifyProblem.DENIED, SpotifyProblem.REQUEST, SpotifyProblem.RESPONSE)) throw e
+        if (e.failure.problem !in setOf(SpotifyProblem.DENIED, SpotifyProblem.REQUEST, SpotifyProblem.RESPONSE, SpotifyProblem.TOO_LARGE)) throw e
         check = check.copy(catalogError = e.failure)
         attempt.failure = e.failure
       }
@@ -385,6 +386,9 @@ internal class SpotifyService(
    * corta las demás: lo suyo se conserva de [previous]. Un 429 corta el resto (el enfriamiento ya está puesto) y conserva
    * lo anterior de lo que faltó; una autorización vencida corta todo. Lo confirmado desde Insto siempre se conserva.
    * Con todas las fuentes fallidas, null: el catálogo anterior queda como estaba. [skipped] dice qué fuentes fallaron.
+   *
+   * 1.103.1: los álbumes guardados se piden por páginas (cada uno trae sus temas y 50 juntos pasan el tope de bytes) y
+   * fallan aparte de los temas guardados. Una página que falla deja usar las anteriores.
    */
   suspend fun refreshCatalog(now: Long, previous: MusicCatalog = MusicCatalog.EMPTY,
     skipped: (Set<MusicCatalogEntry.Source>) -> Unit = {}): MusicCatalog? {
@@ -401,14 +405,13 @@ internal class SpotifyService(
       val failed = mutableSetOf<MusicCatalogEntry.Source>()
       var ok = 0
       var limited = false
-      suspend fun source(kind: MusicCatalogEntry.Source, path: String, vararg query: Pair<String, String>, use: (JSONObject) -> Unit) {
+      suspend fun ask(path: String, vararg query: Pair<String, String>): JSONObject = attempt.measure(SpotifyStage.CATALOG) {
+        api.catalogFor(active, base.newBuilder().addPathSegments(path).apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build())
+      }
+      suspend fun guarded(kind: MusicCatalogEntry.Source, read: suspend () -> Unit) {
         if (limited) { failed += kind; return }
         try {
-          val answer = attempt.measure(SpotifyStage.CATALOG) {
-            api.catalogFor(active, base.newBuilder().addPathSegments(path).apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build())
-          }
-          use(answer)
-          ok++
+          read()
         } catch (e: CancellationException) {
           throw e
         } catch (e: SpotifyApiException) {
@@ -420,13 +423,40 @@ internal class SpotifyService(
           failed += kind
         }
       }
+      suspend fun source(kind: MusicCatalogEntry.Source, path: String, vararg query: Pair<String, String>, use: (JSONObject) -> Unit) =
+        guarded(kind) { use(ask(path, *query)); ok++ }
+      suspend fun albums() {
+        val items = JSONArray()
+        guarded(MusicCatalogEntry.Source.SAVED_ALBUMS) {
+          var size = ALBUM_PAGE
+          var offset = 0
+          while (offset < ALBUMS) {
+            suspend fun page(limit: Int) = ask("me/albums", "limit" to "$limit", "offset" to "$offset")
+            var limit = minOf(size, ALBUMS - offset)
+            val answer = try { page(limit) } catch (e: SpotifyApiException) {
+              if (e.failure.problem != SpotifyProblem.TOO_LARGE || limit < 2) throw e
+              // Once per page; the following ones start from the size that fitted.
+              limit /= 2
+              size = limit
+              page(limit)
+            }
+            val rows = answer.optJSONArray("items")
+            if (offset == 0) ok++
+            for (i in 0 until (rows?.length() ?: 0)) items.put(rows!!.get(i))
+            if ((rows?.length() ?: 0) < limit || answer.has("next") && answer.isNull("next")) break
+            offset += limit
+          }
+        }
+        // Una sola vez, con todo lo leído: el tope por artista vale sobre el total.
+        if (items.length() > 0) builder.savedAlbums(JSONObject().put("items", items))
+      }
       source(MusicCatalogEntry.Source.TOP, "me/top/artists", "time_range" to "short_term", "limit" to "50") { builder.topArtists(it, 3.0) }
       source(MusicCatalogEntry.Source.TOP, "me/top/artists", "time_range" to "medium_term", "limit" to "50") { builder.topArtists(it, 2.0) }
       source(MusicCatalogEntry.Source.TOP, "me/top/tracks", "time_range" to "short_term", "limit" to "50") { builder.topTracks(it, 2.0) }
       source(MusicCatalogEntry.Source.FOLLOWED, "me/following", "type" to "artist", "limit" to "50") { builder.followed(it) }
       source(MusicCatalogEntry.Source.RECENT, "me/player/recently-played", "limit" to "50") { builder.recent(it) }
       source(MusicCatalogEntry.Source.SAVED, "me/tracks", "limit" to "50") { builder.savedTracks(it) }
-      source(MusicCatalogEntry.Source.SAVED, "me/albums", "limit" to "50") { builder.savedAlbums(it) }
+      albums()
       if (SpotifyPkce.PLAYLISTS in active.token.scopes)
         source(MusicCatalogEntry.Source.PLAYLIST, "me/playlists", "limit" to "50") { builder.playlists(it) }
       runCatching { skipped(failed) }
@@ -450,7 +480,11 @@ internal class SpotifyService(
     }
   }
 
-
+  private companion object {
+    /** Álbumes guardados por página y en total. */
+    const val ALBUM_PAGE = 20
+    const val ALBUMS = 50
+  }
 }
 
 /** Android storage adapter. The legacy preference is read until a successful refresh or authorization upgrades it. */

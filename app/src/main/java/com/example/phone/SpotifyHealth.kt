@@ -33,7 +33,7 @@ internal object SpotifyHealth {
     SpotifyProblem.NETWORK -> HealthCode.NETWORK
     SpotifyProblem.TIMEOUT -> HealthCode.TIMEOUT
     SpotifyProblem.SERVER -> HealthCode.PROVIDER_DOWN
-    SpotifyProblem.RESPONSE -> HealthCode.RESPONSE
+    SpotifyProblem.RESPONSE, SpotifyProblem.TOO_LARGE -> HealthCode.RESPONSE
     SpotifyProblem.REQUEST -> HealthCode.HTTP_REQUEST_REJECTED
     // Answered well: there is no such song, which is about the request.
     SpotifyProblem.NOT_FOUND -> HealthCode.SEMANTIC_REJECTION

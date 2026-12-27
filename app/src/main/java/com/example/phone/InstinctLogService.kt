@@ -178,13 +178,7 @@ object InstinctLog {
         }
         is InstinctLogClient.Result.Failed -> {
           status(app, result)
-          publication(when (result.failure) {
-            InstinctLogClient.Failure.NETWORK -> HealthCode.NETWORK
-            InstinctLogClient.Failure.INVALID -> HealthCode.RESPONSE
-            InstinctLogClient.Failure.TOKEN, InstinctLogClient.Failure.LOGIN -> HealthCode.CREDENTIAL_REJECTED
-            InstinctLogClient.Failure.NOT_CONFIGURED -> HealthCode.CONFIG
-            InstinctLogClient.Failure.HTTP -> if (result.code == 429) HealthCode.RATE_LIMIT else HealthCode.PROVIDER_DOWN
-          })
+          publication(InstinctLogClient.healthCode(result.failure, result.code))
           return result.failure != InstinctLogClient.Failure.TOKEN && result.failure != InstinctLogClient.Failure.NOT_CONFIGURED
         }
       }

@@ -3,7 +3,7 @@ package com.example.phone
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Additive wire representation. Absolute timestamps avoid changing the catalog hash on every read. */
+/** Additive wire representation, as of now. Only [publicationKey] counts for the catalog's hash. */
 internal fun HealthDiagnostic.wire(): Map<String, Any> = buildMap {
   put("estado", state.name)
   put("codigo", observation.code.name)
@@ -18,6 +18,28 @@ internal fun HealthDiagnostic.wire(): Map<String, Any> = buildMap {
     put("comprobada_en", checkedAt)
     put("vigente_hasta", expiresAt)
   }
+}
+
+/** The operations that are the channel with the agent itself. */
+private val agentChannel = setOf("instinct.channel", "instinct.mailbox", "instinct.push", "instinct.sync")
+
+/**
+ * What of a capability is a change for the agent, and so goes into the catalog's hash: a permission or a configuration
+ * lost, or a problem, a limit or a switch of the function. Null: nothing to tell.
+ *
+ * It reads the evidence kept, not [HealthDiagnostic.at]: neither its dates nor its expiry are a change, and verified,
+ * available and not yet checked are the same news. Nor is a passing cut of the channel with the agent: it could only be
+ * told through the channel that is down. A locked phone and a hand-off come and go with each use.
+ */
+internal fun HealthDiagnostic.publicationKey(): String? {
+  val code = observation.code
+  val passing = code == HealthCode.OFFLINE || code == HealthCode.UNLOCK || code == HealthCode.CONSENT ||
+    id in agentChannel && (code.transient || code == HealthCode.LIMITED)
+  val condition = code.name.takeIf {
+    !passing && (state.isProblem || state == HealthState.OFF || state == HealthState.UNSUPPORTED || code == HealthCode.LIMITED)
+  }
+  return listOfNotNull(condition, "sin permiso".takeIf { observation.authorized == false },
+    "sin configurar".takeIf { observation.configured == false }).joinToString(" ").takeIf(String::isNotEmpty)
 }
 
 /** The export has no user-controlled labels, provider payloads, stack traces, order text or target IDs. */

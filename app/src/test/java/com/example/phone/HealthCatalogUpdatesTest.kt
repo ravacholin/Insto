@@ -16,27 +16,32 @@ class HealthCatalogUpdatesTest {
     backgroundScope.launch { updates.publish { published.add(latest) } }
 
     repeat(10) { index ->
-      val now = 1 + testScheduler.currentTime
-      val id = "capability-$index"
-      latest = latest + (id to HealthDiagnostic(id, HealthObservation(HealthCode.VERIFIED), now, now + 1000))
-      updates.observe(latest, now)
+      // Problems that end, one after the other: a change each, and none of them a loss.
+      latest = (index until 10).associate { "capability-$it" to problem("capability-$it") }
+      updates.observe(latest)
       advanceTimeBy(10)
     }
-    runCurrent()
-    assertEquals(listOf(latest), published)
-
-    val now = 1 + testScheduler.currentTime
-    latest = latest.mapValues { (_, row) -> row.copy(successes = 100, latencyMillis = 2) }
-    updates.observe(latest, now)
-    advanceTimeBy(100)
-    runCurrent()
-    assertEquals(1, published.size)
-
-    latest = latest + ("capability-0" to latest.getValue("capability-0").copy(
-      observation = HealthObservation(HealthCode.PERMISSION, authorized = false)))
-    updates.observe(latest, 1 + testScheduler.currentTime)
-    runCurrent()
-    assertEquals(latest, published.last())
+    advanceTimeBy(100); runCurrent()
+    // The first one was a loss and did not wait; the rest shared one window.
     assertEquals(2, published.size)
+
+    latest = mapOf("volume" to HealthDiagnostic("volume", HealthObservation(HealthCode.VERIFIED), 1, 1000))
+    updates.observe(latest)
+    advanceTimeBy(200); runCurrent()
+    val quiet = published.size
+    // Its dates, its expiry and verified or available are not a change.
+    latest = mapOf("volume" to HealthDiagnostic("volume", HealthObservation(HealthCode.PREFLIGHT, HealthEvidence.PREFLIGHT), 900, 2000, successes = 100))
+    updates.observe(latest)
+    updates.observe(emptyMap())
+    advanceTimeBy(200); runCurrent()
+    assertEquals(quiet, published.size)
+
+    latest = mapOf("volume" to HealthDiagnostic("volume", HealthObservation(HealthCode.PERMISSION, authorized = false)))
+    updates.observe(latest)
+    runCurrent()
+    assertEquals("A loss does not wait", latest, published.last())
+    assertEquals(quiet + 1, published.size)
   }
+
+  private fun problem(id: String) = HealthDiagnostic(id, HealthObservation(HealthCode.REJECTED, HealthEvidence.EXECUTION))
 }

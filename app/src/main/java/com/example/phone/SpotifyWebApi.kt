@@ -72,6 +72,7 @@ internal class SpotifyWebApi(
       val problem = when (ProviderHttp.classify(e)) {
         ProviderHttp.FailureKind.TIMEOUT -> SpotifyProblem.TIMEOUT
         ProviderHttp.FailureKind.NETWORK -> SpotifyProblem.NETWORK
+        ProviderHttp.FailureKind.TOO_LARGE -> SpotifyProblem.TOO_LARGE
         else -> SpotifyProblem.RESPONSE
       }
       throw SpotifyApiException(SpotifyFailure(problem, stage, path))

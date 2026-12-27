@@ -34,9 +34,16 @@ informe. Orden de decisión:
 1. Desactivada por la persona o no compatible.
 2. Bloqueada por un permiso, una configuración o una credencial.
 3. Sus ejecuciones: 3 fallos seguidos es `FAILING`, 2 es `DEGRADED`, 1 queda como aislado (salvo credencial rechazada, cuota
-   agotada, modelo o versión inexistente, que no se arreglan repitiendo). Vale 7 días; después es `STALE`.
+   agotada, modelo o versión inexistente, que no se arreglan repitiendo). Vale 7 días; después es `STALE`, aunque la
+   comprobación previa esté vigente y bien (1.103.1). Solo un problema actual encontrado después por una comprobación
+   se informa en su lugar.
 4. Más de la mitad de fallos en 24 horas, con 6 usos o más: `DEGRADED`.
 5. Recién ahí, la comprobación previa: `VERIFIED`, `AVAILABLE`, `STALE` (hubo evidencia y venció) o `UNKNOWN` (nunca hubo).
+
+Una racha **heredada** (1.103.1) viene entera de antes de 1.103.0: no tiene `streakSince` ni ejecuciones en el historial
+por versión. Es `STALE`, nunca `FAILING` ni `DEGRADED`, y el primer uso con resultado empieza de cero. Los totales
+históricos no cambian. Si 1.103.0 siguió contando sobre una racha heredada, al leer el archivo quedan solo los fallos que
+registró el historial por versión.
 
 Una comprobación previa se guarda aparte (`preflight`) y no reemplaza una racha de fallos ni cierra el incidente que abrió
 una ejecución. Una entrega (`HANDOFF`) tampoco desmiente un efecto que faltó (`NO_RESULT`).
@@ -66,10 +73,12 @@ históricos anteriores a 1.103.0 incluyen omisiones y bloqueos como fallos (`his
 
 `HealthSafety.reason` da el motivo: reproducir, enviar un mensaje, cambiar un dispositivo, el calendario, las alarmas, la
 accesibilidad o consumir cuota. Esas funciones se verifican con el próximo uso o con una prueba activa autorizada.
+`HealthSafety.pending` arma el texto completo de lo pendiente (nunca usada, usada sin confirmar, funcionó y venció, o falló)
+para la pantalla, la voz y `not_verified_because`.
 
 ## Instinct y proveedores
 
-El protocolo v8 agrega `salud` y `salud_destinos` en las capacidades del catálogo vivo y `salud_operativa` para el canal y los servicios autorizados. Los campos tradicionales mantienen su significado. Se publica por el trabajo existente, agrupando transiciones y omitiendo cambios que sólo alteran los contadores. El cliente calcula la antigüedad a partir de `comprobada_en` y deja de usar una prueba después de `vigente_hasta`. La consulta `#insto ver salud operativa` requiere el buzón firmado y usa los acuses configurados.
+El protocolo v8 agrega `salud` y `salud_destinos` en las capacidades del catálogo vivo y `salud_operativa` para el canal y los servicios autorizados. Los campos tradicionales mantienen su significado. Se publica por el trabajo existente, agrupando transiciones. Desde 1.103.1, `HealthDiagnostic.publicationKey` define qué cuenta como cambio, para el disparo (`HealthCatalogUpdates`) y para el hash del catálogo: permiso o configuración perdidos o recuperados, y el problema, la limitación o el apagado de una función. No cuentan las fechas, el vencimiento, el paso entre verificada y disponible ni un corte pasajero del canal con el agente. Perder algo se publica sin esperar la ventana de agrupación. El JSON lleva `comprobada_en` y `vigente_hasta` del momento de publicar. El cliente calcula la antigüedad a partir de `comprobada_en` y deja de usar una prueba después de `vigente_hasta`. La consulta `#insto ver salud operativa` requiere el buzón firmado y usa los acuses configurados.
 
 Un proveedor integra sus comprobaciones implementando `CapabilityHealthContributor`. Sus sondas devuelven códigos y fuentes tipadas y registran el efecto requerido. En Omniremote, la identidad del paquete y la autorización de Insto corresponden al servicio Binder explícito. La autorización observada proviene del proveedor. Insto observa que el paquete está instalado y qué contrato responde. La comprobación no busca una huella independiente del certificado de Omniremote. La identidad de un televisor o computadora se vincula al destino ya autorizado de ese catálogo.
 

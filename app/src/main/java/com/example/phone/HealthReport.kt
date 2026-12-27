@@ -32,6 +32,28 @@ internal object HealthSafety {
     id.startsWith("ai.") && id != "ai.router" && !id.startsWith("ai.learned") -> "Probarla consumiría tu cuota de IA"
     else -> null
   }?.let { "$it. Se verifica con el próximo uso." }
+
+  /**
+   * Why [row] is not verified now, for the screen, the voice answer and the report alike; empty when there is nothing
+   * to say. Only what was never used says so: the rest says that it was used and what is missing.
+   */
+  fun pending(row: HealthDiagnostic, assessed: HealthAssessment): List<String> {
+    if (!assessed.pending) return emptyList()
+    val untried = reason(row.id)
+    return when {
+      !row.used && row.operationStreak == 0 -> listOf(untried ?:
+        if (assessed.verdict == HealthVerdict.STALE) "Falta una comprobación reciente." else "Todavía no se usó con un resultado observable.")
+      // It already says that it failed and what is missing.
+      row.operationStreak > 0 && assessed.verdict == HealthVerdict.STALE -> listOfNotNull(assessed.reason, untried)
+      row.operationStreak > 0 -> listOfNotNull("Ya se usó, pero la última vez falló: falta un uso nuevo que funcione.", untried)
+      row.successes == 0L -> listOfNotNull("Ya se usó, pero sin confirmar el resultado final: falta un uso que lo confirme.", untried)
+      else -> listOfNotNull("Ya se usó y funcionó: falta un uso reciente que lo confirme.", untried)
+    }
+  }
+
+  /** The conclusion and, when it is pending, what is missing. */
+  fun explain(row: HealthDiagnostic, assessed: HealthAssessment): String =
+    (listOf(assessed.reason) + pending(row, assessed)).distinct().joinToString(" ")
 }
 
 /** Schema 2: what is added to the export of [sanitizedReport]. The fields of version 1 keep their names and meaning. */
@@ -78,8 +100,8 @@ internal object HealthReport {
       .put("last_operation_failure", row.lastFailureCode?.name)
       .put("current", now in row.checkedAt until row.expiresAt))
     .apply {
-      if (assessed.verdict in setOf(HealthVerdict.UNKNOWN, HealthVerdict.STALE, HealthVerdict.AVAILABLE)) {
-        put("not_verified_because", HealthSafety.reason(row.id) ?: "Todavía no se usó con un resultado observable.")
+      if (assessed.pending) {
+        put("not_verified_because", HealthSafety.pending(row, assessed).joinToString(" "))
         val active = test ?: check?.takeIf { it.effect != HealthEffect.READ_ONLY }
         active?.let { put("active_test", JSONObject().put("id", it.id).put("effect", it.effect.name).put("needs_authorization", true)) }
       }
