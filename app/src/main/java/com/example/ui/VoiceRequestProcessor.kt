@@ -269,7 +269,8 @@ internal class VoiceRequestProcessor(
     if (!reusedTranscript) {
       CapabilityHealthRuntime.current()?.report(
         if (local != null) AndroidHealthChecks.LOCAL_TRANSCRIPTION else TranscriptionHealth.id(remoteSource),
-        HealthCode.VERIFIED, local?.localMillis ?: (clock() - transcriptionStarted), HealthStage.TRANSCRIPTION)
+        HealthCode.VERIFIED, local?.localMillis ?: (clock() - transcriptionStarted), HealthStage.TRANSCRIPTION,
+        executionRef = request.executionRef)
       if (result == null && local == null) TranscriptionDiagnostics.safely {
         chain(remoteSource, clock() - transcriptionStarted, emptyList())
       }

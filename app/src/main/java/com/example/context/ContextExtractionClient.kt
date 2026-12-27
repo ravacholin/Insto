@@ -78,7 +78,7 @@ class ContextExtractionClient(
       val millis = try { deadline.attempt(timeoutMillis ?: deadline.totalMillis, successors = steps.size - 1 - index) }
         catch (_: com.example.ai.AiBudgetExhausted) { break }
       try {
-        body = kotlinx.coroutines.withContext(deadline) {
+        body = kotlinx.coroutines.withContext(deadline + com.example.ai.AiCallPurpose(com.example.ai.AiFunction.CONTEXT)) {
           GeminiTransport.post(key, request(text, image, now, zone, step.reasoning?.id ?: "minimal").toString(),
             "https://generativelanguage.googleapis.com/v1beta/models/${step.model.id}:generateContent",
             transport, millis, model = step.model.id)

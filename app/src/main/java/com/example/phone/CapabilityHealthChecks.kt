@@ -289,6 +289,13 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
         else -> status(HealthCode.PREFLIGHT, configured = true)
       }
     },
+    // Fed by real use (SpotifyHealth): checking them never plays anything nor asks Spotify.
+    HealthCheck("spotify.playback", "Reproducción en Spotify") {
+      if (SpotifyAccount(app).linked()) status(HealthCode.DECLARATION) else optional(false)
+    },
+    HealthCheck("spotify.catalog", "Sincronización de tu música de Spotify") {
+      if (SpotifyAccount(app).linked()) status(HealthCode.DECLARATION) else optional(false)
+    },
     HealthCheck("ai.router", "Router local", ttlMillis = 60 * 60_000L) {
       val local = PhoneCommandParser().parse("poné el volumen al treinta")
       status(if (local == PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.SET, 30))) HealthCode.VERIFIED

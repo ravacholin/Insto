@@ -8,7 +8,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import com.example.phone.CapabilityHealthRuntime
-import com.example.phone.HealthOverview
 import com.example.phone.InstinctProposalCenter
 import com.example.phone.InstinctProposalProtocol
 import com.example.phone.InstinctProposalSettings
@@ -46,9 +45,7 @@ internal fun rememberHealthIssueCount(): Int {
   LaunchedEffect(engine) { runCatchingCancellable { engine.load() } }
   return remember(snapshot) {
     runCatching {
-      val now = System.currentTimeMillis()
-      val rows = engine.checks.values.map { snapshot.diagnostics[it.id]?.at(now) ?: engine.result(it.id) }
-      HealthOverview(rows).issues.size
+      runtime.overview(snapshot = snapshot).issues.size
     }.getOrDefault(0)
   }
 }
@@ -66,9 +63,7 @@ internal fun rememberHealthAttention(): Set<String> {
   LaunchedEffect(engine) { runCatchingCancellable { engine.load() } }
   return remember(snapshot) {
     runCatching {
-      val now = System.currentTimeMillis()
-      val rows = engine.checks.values.map { snapshot.diagnostics[it.id]?.at(now) ?: engine.result(it.id) }
-      HealthOverview(rows).issues.mapNotNullTo(mutableSetOf()) { issue ->
+      runtime.overview(snapshot = snapshot).issues.mapNotNullTo(mutableSetOf()) { issue ->
         com.example.ui.HealthFixes.section(issue.capabilities.first().id)
       }
     }.getOrDefault(emptySet())

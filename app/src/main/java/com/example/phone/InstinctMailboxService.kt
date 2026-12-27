@@ -261,8 +261,10 @@ object InstinctMailbox {
         is Result.Done -> HealthCode.VERIFIED
         is Result.Failed -> instinctMailboxHealth(result.reason)
       }
-      health.report("instinct.poll", code, evidence = HealthEvidence.TRANSPORT)
-      health.report("instinct.channel", code, evidence = HealthEvidence.TRANSPORT)
+      // One exchange seen by two rows: the shared reference keeps it one incident.
+      val ref = health.localRef(now)
+      health.report("instinct.poll", code, evidence = HealthEvidence.TRANSPORT, executionRef = ref)
+      health.report("instinct.channel", code, evidence = HealthEvidence.TRANSPORT, executionRef = ref)
       if (result is Result.Done && (result.orders > 0 || result.badSignatures > 0)) {
         health.report("instinct.signature", if (result.badSignatures > 0) HealthCode.RESPONSE else HealthCode.VERIFIED,
           evidence = HealthEvidence.TRANSPORT)

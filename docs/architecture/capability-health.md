@@ -22,8 +22,50 @@ Los códigos distinguen hechos observados de causas probables. Por ejemplo, una 
 - El diagnóstico general ejecuta hasta cuatro comprobaciones simultáneas durante 30 segundos. Cada sonda tiene su propio plazo. Solicitudes coincidentes comparten el trabajo y el último consumidor puede cancelarlo.
 - Las sondas generales leen estado, configuración o catálogos. La captura breve del micrófono, la carga nativa de Vosk y la lectura bajo demanda de un destino requieren un toque de autorización. Las capacidades con efectos externos se verifican mediante sus ejecuciones normales.
 - La recuperación de Omniremote descarta el catálogo local y vuelve a negociar una sesión temporal. La recuperación de Instinct rearma el trabajo autorizado del buzón o vuelve a intentar publicar su catálogo. Dos intentos por incidente y un intervalo mínimo persistente limitan los reintentos. La recuperación se verifica mediante evidencia nueva. Las órdenes cuyo efecto quedó incierto siguen el flujo de reconciliación existente.
-- Las observaciones se escriben atómicamente en `noBackupFilesDir`. Se conservan hasta 64 incidentes y 32 muestras de latencia por capacidad. La vigencia se evalúa al leer y se invalida por arranque, cambios de red, paquetes, micrófono y configuración observada. No se agrega trabajo periódico. Los fallos repetidos pueden consolidar comprobaciones relacionadas.
+- Las observaciones se escriben atómicamente en `noBackupFilesDir`. Se conservan hasta 64 eventos, 40 incidentes correlacionados y 32 muestras de latencia por capacidad, además del historial por ventanas. La vigencia se evalúa al leer y se invalida por arranque, cambios de red, paquetes, micrófono y configuración observada. No se agrega trabajo periódico. Los fallos repetidos pueden consolidar comprobaciones relacionadas.
 - El informe contiene identificadores del catálogo, tiempos, métricas y códigos. `summary.issues` agrupa los avisos vigentes de permisos de calendario y `summary.device_limits` enumera las capacidades sin soporte. `capabilities` conserva el detalle por capacidad. Los permisos detectados en comprobaciones previas aparecen como avisos vigentes. El historial conserva los fallos de órdenes y los resultados de recuperación. Los nombres de dispositivos, destinos, claves, transcripciones, líneas de órdenes y resultados privados quedan fuera del informe.
+
+## De la evidencia a la conclusión (1.103.0)
+
+`HealthState` y `HealthCode` siguen siendo el motivo de la última observación y el vocabulario del protocolo (`wire()`, sin
+cambios). La conclusión es `HealthAssessment.of`, una función pura que usan la pantalla, la insignia, Ajustes, la voz y el
+informe. Orden de decisión:
+
+1. Desactivada por la persona o no compatible.
+2. Bloqueada por un permiso, una configuración o una credencial.
+3. Sus ejecuciones: 3 fallos seguidos es `FAILING`, 2 es `DEGRADED`, 1 queda como aislado (salvo credencial rechazada, cuota
+   agotada, modelo o versión inexistente, que no se arreglan repitiendo). Vale 7 días; después es `STALE`.
+4. Más de la mitad de fallos en 24 horas, con 6 usos o más: `DEGRADED`.
+5. Recién ahí, la comprobación previa: `VERIFIED`, `AVAILABLE`, `STALE` (hubo evidencia y venció) o `UNKNOWN` (nunca hubo).
+
+Una comprobación previa se guarda aparte (`preflight`) y no reemplaza una racha de fallos ni cierra el incidente que abrió
+una ejecución. Una entrega (`HANDOFF`) tampoco desmiente un efecto que faltó (`NO_RESULT`).
+
+| Pieza | Responsabilidad |
+| --- | --- |
+| `HealthOutcome` (`HealthMetrics.kt`) | Cómo cuenta cada código. Un rechazo por contenido es una respuesta; bloqueadas, omitidas, canceladas y reemplazadas no se ejecutaron. Solo los fallos entran en `failures`. |
+| `HealthHistory` | Cubos de 15 minutos (2 h), 1 hora (25 h) y 1 día (7 días), hasta 48 por capacidad, y las últimas 4 versiones. Se actualiza al registrar; no hay trabajo periódico. |
+| `HealthStats` | Conteos e histograma de latencia (pasos de 20 %, solo respuestas). Tasas desde 5 casos, p50 desde 5, p95 desde 20, p99 desde 100. |
+| `HealthChange` | Cambio entre dos versiones: 10 casos por lado, 10 puntos de diferencia y z ≥ 1,96; o p95 1,5 veces mayor y 200 ms más. |
+| `HealthEpisode` (`HealthEpisodes.kt`) | Un incidente por causa: misma referencia de pedido, o misma causa dentro de 5 minutos. Se cierra cuando se recuperan sus componentes. Hasta 40. Un timeout queda «sin determinar». |
+| `HealthCalls` | Llamadas HTTP reales a la IA por función, proveedor y modelo, desde `GeminiTransport` y la cadena de transcripción. Hasta 48 series. |
+| `HealthJourneys` | Recorrido de los últimos 30 pedidos, en memoria: transcripción, lecturas, router, ejecución y verificación, con la referencia que comparten con `AiCallLedger`. |
+
+`capability-health.json` pasa a `schema: 2`. Un archivo anterior se lee igual: conserva sus totales y su racha de fallos, y
+los campos nuevos empiezan vacíos. Si se acerca a los 512.000 bytes que admite la lectura, se guardan las versiones y se
+omiten las ventanas.
+
+### Informe, esquema 2
+
+`version: 1` y todos sus campos siguen igual. Se agregan `schema_version`, `app`, `windows_ms`, `correlated_incidents`, `ai` y,
+en `summary`, estado, texto, gravedad, fallas aisladas, recuperadas, pendientes, regresiones, mejoras y recomendaciones. Cada
+capacidad suma `assessment` (estado, motivo, fuente, fecha, dimensiones y por qué no se verificó) y `metrics`. Los totales
+históricos anteriores a 1.103.0 incluyen omisiones y bloqueos como fallos (`historical_scope`).
+
+### Qué no se prueba solo
+
+`HealthSafety.reason` da el motivo: reproducir, enviar un mensaje, cambiar un dispositivo, el calendario, las alarmas, la
+accesibilidad o consumir cuota. Esas funciones se verifican con el próximo uso o con una prueba activa autorizada.
 
 ## Instinct y proveedores
 

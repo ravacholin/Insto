@@ -1,6 +1,9 @@
 package com.example.speech
 
+import com.example.phone.HealthCalls
+import com.example.phone.HealthOutcome
 import com.example.phone.LocalCounters
+import com.example.phone.outcome
 import java.io.File
 import org.json.JSONObject
 
@@ -313,11 +316,23 @@ object TranscriptionDiagnostics {
     }
   }
 
+  /** The model of each engine that answers a final recording, for the statistics by provider and model. */
+  private fun call(source: TranscriptionSource, outcome: HealthOutcome, millis: Long?) = when (source) {
+    TranscriptionSource.GEMINI -> HealthCalls.report("transcription", "gemini", GeminiTranscriber.MODEL, outcome, millis)
+    TranscriptionSource.GEMINI_LIVE -> HealthCalls.report("live", "gemini", GeminiLiveProtocol.MODEL, outcome, millis)
+    TranscriptionSource.GROQ -> HealthCalls.report("transcription", "groq", current.lastModel?.id ?: "whisper", outcome, millis)
+    TranscriptionSource.LOCAL -> Unit
+  }
+
   /**
    * The chain's outcome for one final recording: [answered] gave the text after [millis] (null: none did), after the
    * [attempts] that failed or were skipped. Feeds «Calidad y latencia» and the Centro de salud's day totals.
    */
   @Synchronized internal fun chain(answered: TranscriptionSource?, millis: Long?, attempts: List<RemoteAttempt>) {
+    for (attempt in attempts) attempt.failure?.let { error ->
+      call(attempt.source, if (error.doubtful) HealthOutcome.SEMANTIC else error.healthCode.outcome ?: HealthOutcome.TECHNICAL, attempt.millis)
+    }
+    answered?.let { call(it, HealthOutcome.VERIFIED, millis) }
     var providers = current.providers
     fun update(source: TranscriptionSource, change: (ProviderStats) -> ProviderStats) {
       providers = providers + (source to change(providers[source] ?: ProviderStats()))

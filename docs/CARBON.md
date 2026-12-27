@@ -178,7 +178,7 @@ Integridad semántica:
 - **Lo incierto es incierto**: ni marca ni cruz.
 - **Una transcripción parcial no es definitiva**: el texto provisional va en cursiva y aparte; un dictado incompleto es
   `UNCERTAIN`; un dictado terminado no dibuja éxito (no es una acción).
-- «Todo en orden» en el Centro de salud no se dibuja como confirmado: no es lo mismo que «verificado».
+- «Sin problemas activos» en el Centro de salud no se dibuja como confirmado: no es lo mismo que «verificado».
 
 Dependencia de texto conocida: el envío al agente se reconoce por el estado «Enviando a …» que escribe
 `AgentSendStatus` (una función escribe, otra lee). No hay hoy un estado tipado equivalente fuera de `MainViewModel`, y

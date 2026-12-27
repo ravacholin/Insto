@@ -59,7 +59,6 @@ import com.example.phone.HealthIssue
 import com.example.phone.HealthOverview
 import com.example.phone.HealthState
 import com.example.phone.healthSettings
-import com.example.phone.sanitizedReport
 import com.example.ui.HealthFix
 import com.example.ui.HealthFixes
 import com.example.ui.PanelFix
@@ -164,8 +163,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
       val saved = withContext(Dispatchers.IO) {
         runCatching {
           context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
-            val spotify = com.example.phone.SpotifyDiagnostics(context).report()
-            it.write(engine.snapshots.value.sanitizedReport(System.currentTimeMillis(), engine.checks.keys, runtime.performance(), spotify))
+            it.write(runtime.technicalReport())
           } != null
         }.getOrDefault(false)
       }
@@ -178,7 +176,10 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
   val checks = engine.checks
   val rows = checks.values.filterNot { it.id in HealthOverview.hidden }
     .associateWith { snapshot.diagnostics[it.id]?.at(now) ?: engine.result(it.id) }
-  val overview = HealthOverview(rows.values)
+  val overview = runtime.overview(checks.keys, snapshot, now)
+  val changes = remember(snapshot) {
+    com.example.phone.HealthReport.changes(snapshot, engine.release, checks.keys).filter { it.worse && it.id in checks }
+  }
   val lastCheck = rows.values.maxOfOrNull { it.checkedAt }?.takeIf { it > 0 }
   val issueIds = overview.issues.flatMap { issue -> issue.capabilities.map { it.id } }.toSet()
 
@@ -202,8 +203,9 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           "rearmar la sincronización) y vuelve a comprobar todo. Lo que necesita tu permiso queda abajo, con su botón.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedButton(onClick = { work {
-            val after = HealthOverview(engine.checkAll(refresh = true).filterKeys { it !in HealthOverview.hidden }.values)
-            if (after.issues.isEmpty()) "Diagnóstico terminado: todo en orden." else "Diagnóstico terminado: ${after.issues.size} para revisar."
+            engine.checkAll(refresh = true)
+            val after = runtime.overview()
+            if (after.issues.isEmpty()) "Diagnóstico terminado: sin problemas activos." else "Diagnóstico terminado: ${after.issues.size} para revisar."
           } }, enabled = job == null) { Text("Diagnóstico completo") }
           OutlinedButton(onClick = { work {
             val gemini = com.example.phone.GeminiSettings(context)
@@ -230,9 +232,27 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
               IssueCard(issue, ::label, job == null, checks, onFix = { fix -> apply(fix, issue.capabilities.map { it.id }) },
                 onCheck = { spec ->
                   if (spec.effect != HealthEffect.READ_ONLY) consent = spec
-                  else work { refresh(issue.capabilities.map { it.id }); engine.result(spec.id).observation.code.detail }
+                  else work { refresh(issue.capabilities.map { it.id }); runtime.overview().assessments.getValue(spec.id).reason }
                 })
             }
+          }
+        }
+        // 1.103.0: what is worth knowing and is not a notice.
+        if (changes.isNotEmpty()) Folded("Empeoró con la versión (${changes.size})", "health_regressions") {
+          changes.forEach { Text(com.example.phone.HealthReport.describe(it).replaceBefore(':', label(it.id)),
+            style = MaterialTheme.typography.bodyMedium) }
+        }
+        if (overview.isolated.isNotEmpty()) Folded("Fallas aisladas (${overview.isolated.size})", "health_isolated") {
+          SettingsDescription("Pasaron una vez o duran un momento. Si se repiten, suben a «Para revisar».")
+          overview.isolated.forEach { row ->
+            Text(label(row.id), style = MaterialTheme.typography.titleSmall)
+            Text(overview.assessments.getValue(row.id).reason, style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.secondary)
+          }
+        }
+        if (overview.recovered.isNotEmpty()) Folded("Se recuperaron (${overview.recovered.size})", "health_recovered") {
+          overview.recovered.forEach { row ->
+            Text("${label(row.id)} · volvió a funcionar ${row.recoveredAt?.let(::formatHealthTime).orEmpty()}, después de " +
+              "${row.recoveredStreak} fallos seguidos", style = MaterialTheme.typography.bodySmall)
           }
         }
 
@@ -251,9 +271,9 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
         val rest = rows.filter { (spec, row) -> spec.id !in issueIds && row.state != HealthState.UNSUPPORTED && row.state != HealthState.OFF }
         Folded("Funciones (${rest.size})", "health_rest") {
           rest.entries.groupBy { HealthCatalog.area(it.key.id) }.toSortedMap().forEach { (area, entries) ->
-            AreaRows(area, entries.map { it.key to it.value }, job == null, onFix = { fix, id -> apply(fix, listOf(id)) }) { spec ->
+            AreaRows(area, entries.map { it.key to it.value }, overview.assessments, job == null, onFix = { fix, id -> apply(fix, listOf(id)) }) { spec ->
               if (spec.effect != HealthEffect.READ_ONLY) consent = spec
-              else work { engine.check(spec.id, refresh = true).observation.code.detail }
+              else work { engine.check(spec.id, refresh = true); runtime.overview().assessments.getValue(spec.id).reason }
             }
           }
         }
@@ -293,7 +313,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           WeatherSourcesSection()
           AiCallsSection()
           HorizontalDivider()
-          IncidentHistory(snapshot.incidentGroups(), ::label)
+          IncidentHistory(snapshot.episodes, now, ::label)
           TextButton(onClick = { export.launch("insto-salud.json") }) { Text("Exportar informe técnico") }
         }
       }
@@ -333,7 +353,7 @@ private fun HealthSummary(overview: HealthOverview, lastCheck: Long?, working: B
   Column(Modifier.fillMaxWidth().padding(top = InstoCarbon.Space.s, bottom = InstoCarbon.Space.m).testTag("health_summary"),
     verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.m)) {
     CarbonStatus(activity, if (working) "Comprobando" else "Estado", time = lastCheck?.let { "Última comprobación ${formatHealthTime(it)}" })
-    Text(if (count == 0) "Todo en orden" else if (count == 1) "1 cosa para revisar" else "$count cosas para revisar",
+    Text(if (count == 0) (if (overview.verified > 0) "Sin problemas activos" else "Falta verificar con el uso") else if (count == 1) "1 cosa para revisar" else "$count cosas para revisar",
       style = InstoCarbon.editorial(30f), color = if (count == 0) InstoCarbon.Content.primary else InstoCarbon.Content.signal)
     val readouts = buildList {
       add("Verificadas" to overview.verified)
@@ -364,23 +384,22 @@ private fun IssueCard(
   onCheck: (HealthCheck) -> Unit,
 ) {
   val first = issue.capabilities.first()
-  val code = first.observation.code
+  val code = issue.code
   val fix = HealthFixes.fixFor(first.id, code, repairable = checks[first.id]?.recovery != null,
     sdk = android.os.Build.VERSION.SDK_INT)
   // 1.81.0: an interactive plate (it holds the fix), its state as Carbon Alive reads it, the detail in Fog.
   Column(Modifier.fillMaxWidth().clip(InstoCarbon.card).carbonPlate(InstoCarbon.card, interactive = true)
     .padding(InstoCarbon.Space.l).testTag("health_issue_${issue.id}"),
     verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.xs)) {
-      CarbonStatus(com.example.ui.CarbonActivity.ofHealth(first.state), first.state.label,
-        time = first.checkedAt.takeIf { it > 0 }?.let(::formatHealthTime))
+      CarbonStatus(com.example.ui.CarbonActivity.ofVerdict(issue.main.verdict), issue.main.verdict.label,
+        time = issue.main.at?.let(::formatHealthTime))
       Text(issue.label ?: label(first.id), style = MaterialTheme.typography.titleMedium)
       if (issue.capabilities.size > 1) Text(issue.capabilities.joinToString(" · ") { label(it.id) },
         style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.tertiary)
-      Text("${first.state.label}. ${code.detail}", style = MaterialTheme.typography.bodyMedium, color = InstoCarbon.Content.secondary)
+      Text(issue.main.reason, style = MaterialTheme.typography.bodyMedium, color = InstoCarbon.Content.secondary)
       if (!code.confirmed) Text("Causa sin confirmar", style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.tertiary)
       if (fix == null) code.action?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.secondary) }
-      if (first.consecutiveFailures > 1) Text("Falló ${first.consecutiveFailures} veces seguidas.",
-        style = InstoCarbon.datum(), color = InstoCarbon.Content.tertiary)
+      issue.main.since?.let { Text("Desde ${formatHealthTime(it)}.", style = InstoCarbon.datum(), color = InstoCarbon.Content.tertiary) }
       Row(Modifier.padding(top = InstoCarbon.Space.xs), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
         fix?.let { Button(onClick = { onFix(it) }, enabled = idle || it !is HealthFix.Repair) { Text(it.label) } }
@@ -397,12 +416,13 @@ private fun IssueCard(
 private fun AreaRows(
   area: HealthArea,
   entries: List<Pair<HealthCheck, HealthDiagnostic>>,
+  assessments: Map<String, com.example.phone.HealthAssessment>,
   idle: Boolean,
   onFix: (HealthFix, String) -> Unit,
   onCheck: (HealthCheck) -> Unit,
 ) {
   var open by rememberSaveable(area) { mutableStateOf(false) }
-  val verified = entries.count { it.second.state == HealthState.VERIFIED }
+  val verified = entries.count { assessments[it.first.id]?.verdict == com.example.phone.HealthVerdict.VERIFIED }
   FoldHeader("${area.label} · ${entries.size}" + if (verified > 0) " ($verified verificadas)" else "", open, kicker = false) {
     open = !open
   }
@@ -411,9 +431,12 @@ private fun AreaRows(
     Column(Modifier.fillMaxWidth().padding(start = InstoCarbon.Space.m, bottom = InstoCarbon.Space.s),
       verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.hair)) {
       Text(spec.label, style = MaterialTheme.typography.titleSmall)
-      CarbonStatus(com.example.ui.CarbonActivity.ofHealth(row.state),
-        if (row.state == HealthState.UNKNOWN) "Sin comprobar todavía" else row.state.label, glyph = 12.dp)
-      if (row.state == HealthState.LIMITED) Text(row.observation.code.detail, style = MaterialTheme.typography.bodySmall,
+      val assessed = assessments[spec.id] ?: com.example.phone.HealthAssessment.of(row)
+      val pending = assessed.verdict == com.example.phone.HealthVerdict.UNKNOWN || assessed.verdict == com.example.phone.HealthVerdict.STALE
+      CarbonStatus(com.example.ui.CarbonActivity.ofVerdict(assessed.verdict), assessed.verdict.label, glyph = 12.dp)
+      if (pending) com.example.phone.HealthSafety.reason(spec.id)?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+        color = InstoCarbon.Content.tertiary) }
+      if (row.state == HealthState.LIMITED || assessed.verdict == com.example.phone.HealthVerdict.STALE) Text(assessed.reason, style = MaterialTheme.typography.bodySmall,
         color = InstoCarbon.Content.secondary)
       // Limited is not a notice, but when it has a fix (location all the time) the button is here.
       val fix = if (row.state == HealthState.LIMITED) HealthFixes.fixFor(spec.id, row.observation.code,
@@ -476,21 +499,21 @@ private fun foldExit(): androidx.compose.animation.ExitTransition =
     androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(com.example.ui.theme.InstoMotion.Short))
 
 @Composable
-private fun IncidentHistory(groups: List<List<com.example.phone.HealthIncident>>, label: (String) -> String) {
+private fun IncidentHistory(episodes: List<com.example.phone.HealthEpisode>, now: Long, label: (String) -> String) {
   var open by rememberSaveable { mutableStateOf(false) }
   TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar incidentes" else "Historial de incidentes") }
   if (!open) return
-  if (groups.isEmpty()) com.example.ui.components.CarbonEmptyState("Todavía no hay incidentes registrados.")
-  groups.takeLast(12).asReversed().forEach { entries ->
-    val details = entries.joinToString("\n") { entry ->
-      val result = when (entry.recovery) {
-        true -> "Recuperación verificada."
-        false -> "Recuperación sin verificar."
-        null -> entry.code.detail
-      }
-      "${label(entry.id)} · $result"
+  if (episodes.isEmpty()) com.example.ui.components.CarbonEmptyState("Todavía no hay incidentes registrados.")
+  episodes.takeLast(12).asReversed().forEach { episode ->
+    val status = when {
+      episode.resolvedAt != null -> "Resuelto ${formatHealthTime(episode.resolvedAt)}"
+      episode.status(now) == "activo" -> "Activo"
+      else -> "Sin confirmar si se resolvió"
     }
-    Text("${formatHealthTime(entries.last().at)} · $details", style = InstoCarbon.datum(), color = InstoCarbon.Content.secondary)
+    val parts = episode.components.entries.joinToString("\n") { (id, part) -> "${label(id)} · ${part.code.detail}" }
+    val times = if (episode.occurrences == 1L) "1 vez" else "${episode.occurrences} veces"
+    Text("${formatHealthTime(episode.startedAt)} · $status · $times · origen: ${episode.origin.label}\n$parts",
+      style = InstoCarbon.datum(), color = InstoCarbon.Content.secondary)
   }
 }
 

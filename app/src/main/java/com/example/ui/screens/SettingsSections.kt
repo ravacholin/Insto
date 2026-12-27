@@ -273,7 +273,7 @@ internal fun settingsEntries(
 
     // Mantenimiento
     SettingsEntry(SettingsKeys.HEALTH,
-      if (healthIssues > 0) "$healthIssues ${if (healthIssues == 1) "cosa" else "cosas"} para revisar" else "Todo en orden") {
+      if (healthIssues > 0) "$healthIssues ${if (healthIssues == 1) "cosa" else "cosas"} para revisar" else "Sin problemas activos") {
       SettingsDescription("Comprueba permisos, servicios y proveedores, y arregla lo que puede.")
       OutlinedButton(onClick = onOpenHealth) { Text("Abrir Centro de salud") }
     },

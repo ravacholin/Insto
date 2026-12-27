@@ -172,7 +172,8 @@ class GeminiCoordinator(
           }
       }
       currentCoroutineContext().ensureActive()
-      fallbackTiming.millis?.let { GeminiDiagnostics.observe("ai.fallback", GeminiDiagnostics.resultCode(result), it) }
+      // What the backup answered, not what became of the request: that is the router's result.
+      fallbackTiming.millis?.let { GeminiDiagnostics.observe("ai.fallback", fallbackTiming.code, it) }
       onTerminal(result, (System.nanoTime() - began) / 1_000_000L)
       result
     } finally {
@@ -658,11 +659,14 @@ class GeminiCoordinator(
     } catch (_: Exception) {
       InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE, "Groq devolvió datos inválidos.")
     }
+    currentCoroutineContext()[FallbackTiming]?.let {
+      it.code = GeminiDiagnostics.resultCode(result)
+      it.millis = (System.nanoTime() - started) / 1_000_000
+    }
     val validated = when {
       result is InterpretationResult.Failure -> validator.unavailableRoute(request, local, result)
       else -> validator.validateProposal(request, local, steps, result, choice)
     }
-    currentCoroutineContext()[FallbackTiming]?.millis = (System.nanoTime() - started) / 1_000_000
     return validated
   }
 
@@ -673,5 +677,6 @@ class GeminiCoordinator(
 private class FallbackTiming : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
   companion object Key : kotlin.coroutines.CoroutineContext.Key<FallbackTiming>
   var millis: Long? = null
+  var code: HealthCode = HealthCode.VERIFIED
 }
 

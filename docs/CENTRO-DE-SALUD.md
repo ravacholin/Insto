@@ -7,13 +7,15 @@ responden sin abrirla.
 
 ## Qué muestra
 
-1. **Resumen**: «Todo en orden» o «N cosas para revisar», más los contadores (verificadas, disponibles, sin
+1. **Resumen**: «Sin problemas activos», «Falta verificar con el uso» o «N cosas para revisar», más los contadores (verificadas, disponibles, sin
    comprobar, apagadas por vos) y la hora de la última comprobación. Botones: **Arreglar lo que se pueda**,
    **Diagnóstico completo** y **Probar IA**.
 2. **Para revisar**: los avisos vigentes agrupados por área (`HealthArea`). Cada uno tiene su botón de arreglo y
    «Comprobar». Si la función tiene una prueba activa (`HealthCheck.verifies`), «Comprobar» corre esa prueba (con
    el aviso de lo que consume) y no el chequeo de solo lectura: un chequeo de clave o de permiso no puede desmentir
    una falla vista al usar la función, así que la dejaba en rojo aunque la función ya anduviera.
+   Desde la 1.103.0 siguen, plegados y solo si hay algo: **Empeoró con la versión**, **Fallas aisladas** y **Se
+   recuperaron**. Cómo se decide cada estado: [capability-health.md](architecture/capability-health.md).
 3. **Desactivadas por vos** (plegado): funciones apagadas en Ajustes. No son avisos.
 4. **Funciones** (plegado, por área): todo lo que funciona o todavía no se comprobó. Una fila «con limitaciones» que
    tiene arreglo (por ejemplo, la ubicación todo el tiempo) muestra su botón ahí.
@@ -119,7 +121,7 @@ helper `optional(enabled)` en las funciones opcionales:
 - captura de pantalla;
 - frases y patrones aprendidos;
 - ubicación en segundo plano sin lugares guardados;
-- Google Routes y Spotify sin cuenta.
+- Google Routes y Spotify sin cuenta (con su reproducción y su sincronización, `spotify.playback` y `spotify.catalog`).
 
 ## Ajustes
 

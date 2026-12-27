@@ -42,7 +42,8 @@ class PhoneActionExecutor(
     val result = executeAction(command, confirmed, executionId, foreground, canLaunch, temporaryEdit, timerEdit, healthSession)
     CapabilityHealthRuntime.current()?.let { health ->
       health.commandResult(command, result, android.os.SystemClock.elapsedRealtime() - started,
-        healthSession?.let(health::localRef) ?: executionId?.let { sha256("instinct:$it").take(20) })
+        healthSession?.let(health::localRef) ?: executionId?.let { sha256("instinct:$it").take(20) },
+        awaitsVerdict = healthSession != null)
     }
     return result
   }

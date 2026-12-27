@@ -117,12 +117,12 @@ internal class PanelInterpreter(
    */
   fun reviewsRefusal(refusal: com.example.phone.RequestSafetyPolicy.Refusal): Boolean = coordinator.reviewsRefusal(refusal)
 
-  suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
+  suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, ref: String? = null, stage: (String) -> Unit = {}): InterpretationResult {
     val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
     val began = clock()
     fellBack = false
     // One ledger per request: which AI calls it made and what became of each (com.example.ai.AiCallLedger).
-    val result = com.example.ai.AiCallLedger.request {
+    val result = com.example.ai.AiCallLedger.request(id = ref) {
       withContext(timings) { coordinator.interpret(request, local, stage) }
     }
     val latency = clock() - began
@@ -152,7 +152,7 @@ internal class PanelInterpreter(
     val request = InterpretationRequest(text, draft, sourceContext = sourceContext,
       resolvedCorrection = resolved?.takeIf { draft == null && sourceContext == null })
     return try {
-      val result = interpret(request, local) { stage ->
+      val result = interpret(request, local, com.example.phone.CapabilityHealthRuntime.current()?.localRef(id)) { stage ->
         if (session.lifecycle.isCurrent(id) && !session.paused) state.value = state.value.copy(status = stage)
       }
       if (session.lifecycle.isCurrent(id) && currentCoroutineContext().isActive && !session.paused)
