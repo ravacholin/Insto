@@ -18,6 +18,8 @@ Versión Android 138.
   porcentajes y percentiles salen solo con casos suficientes. Los campos anteriores siguen igual y no lleva textos ni claves.
 - **Las cuentas no mezclan todo.** Un rechazo por contenido, una cancelación o un pedido que no llegó a salir dejaron de
   contar como falla. Los totales viejos se conservan; hasta esta versión incluían esos casos.
+- **El envío al agente ya no depende de qué parte de Insto se use primero.** Según el orden de arranque, el transporte de
+  Slack podía quedar sin definir.
 
 # Insto 1.102.0
 
