@@ -97,12 +97,12 @@ class InstinctCatalogFlowTest {
   @Test fun `a script older than 1_18_0 or a rejected token wait for the person, a network failure retries`() {
     assertTrue(InstinctLogSettings(app).save(url, token))
     answer = { """{"ok":true,"accepted":[]}""" }
-    assertEquals(InstinctCatalogPublisher.Outcome.Failed(InstinctCatalogPublisher.OLD_SCRIPT, retry = false), InstinctCatalogPublisher.publish(app))
+    assertEquals(InstinctCatalogPublisher.Outcome.Failed(InstinctCatalogPublisher.OLD_SCRIPT, retry = false, HealthCode.CONFIG), InstinctCatalogPublisher.publish(app))
     assertTrue(InstinctCatalogPublisher.line(app)!!.contains("no se pudo publicar"))
     answer = { """{"ok":false,"error":"token"}""" }
-    assertEquals(InstinctCatalogPublisher.Outcome.Failed("token rechazado", retry = false), InstinctCatalogPublisher.publish(app))
+    assertEquals(InstinctCatalogPublisher.Outcome.Failed("token rechazado", retry = false, HealthCode.CREDENTIAL_REJECTED), InstinctCatalogPublisher.publish(app))
     InstinctCatalogPublisher.client = { InstinctLogClient(OkHttpClient.Builder().addInterceptor { throw java.io.IOException("sin red") }.build()) }
-    assertEquals(InstinctCatalogPublisher.Outcome.Failed("sin red", retry = true), InstinctCatalogPublisher.publish(app))
+    assertEquals(InstinctCatalogPublisher.Outcome.Failed("sin red", retry = true, HealthCode.NETWORK), InstinctCatalogPublisher.publish(app))
     // The script took one: the failure is gone and «igual» counts as published.
     InstinctCatalogPublisher.client = { InstinctLogClient(OkHttpClient.Builder().addInterceptor(FakeHttp { FakeHttp.Reply(200, """{"ok":true,"catalogo":"igual"}""") }).build()) }
     assertTrue(InstinctCatalogPublisher.publish(app) is InstinctCatalogPublisher.Outcome.Published)

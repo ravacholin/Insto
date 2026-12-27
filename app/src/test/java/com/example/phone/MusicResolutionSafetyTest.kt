@@ -39,7 +39,7 @@ class MusicResolutionSafetyTest {
     var playing: String? = null
     /** Respuesta por «tipo|consulta»; lo que no está responde vacío. */
     val search = mutableMapOf<String, String>()
-    /** Respuesta por ruta del catálogo personal (me/...); un número es un código HTTP. */
+    /** Respuesta por ruta del catálogo personal (me/...); un número es un código HTTP y una función la da por pedido. */
     val library = mutableMapOf<String, Any>()
 
     fun searches() = requests.filter { it.url.encodedPath == "/v1/search" }
@@ -67,7 +67,8 @@ class MusicResolutionSafetyTest {
         path == "/v1/me/player" -> reply(request, 200, JSONObject().put("is_playing", playing != null)
           .put("device", JSONObject().put("id", "phone")).put("item", JSONObject().put("uri", playing))
           .put("context", JSONObject().put("uri", playing)).toString())
-        path.startsWith("/v1/me/") -> when (val answer = library[path.removePrefix("/v1/")]) {
+        path.startsWith("/v1/me/") -> when (val answer = library[path.removePrefix("/v1/")].let { a ->
+          @Suppress("UNCHECKED_CAST") (a as? (okhttp3.HttpUrl) -> Any)?.invoke(request.url) ?: a }) {
           is Int -> reply(request, answer, if (answer == 429) "" else """{"error":{"status":$answer,"message":"no"}}""",
             *(if (answer == 429) arrayOf("Retry-After" to "30") else emptyArray()))
           is String -> reply(request, 200, answer)
@@ -286,6 +287,68 @@ class MusicResolutionSafetyTest {
     val fresh = r.service.refreshCatalog(10, previous)!!
     assertTrue(fresh.artists.any { it.name == "Radiohead" })
     assertTrue("lo de la fuente que falló se conserva", fresh.albums.any { it.name == "Homogenic" })
+  }
+
+  /** [total] álbumes guardados de a páginas, como los da Spotify; [page] puede contestar otra cosa por desplazamiento y tamaño. */
+  private fun Run.albums(total: Int, page: (offset: Int, limit: Int) -> Any? = { _, _ -> null }) {
+    api.library["me/albums"] = { url: okhttp3.HttpUrl ->
+      val offset = url.queryParameter("offset")!!.toInt()
+      val limit = url.queryParameter("limit")!!.toInt()
+      page(offset, limit) ?: JSONObject().put("next", if (offset + limit < total) "más" else JSONObject.NULL)
+        .put("items", org.json.JSONArray((offset until minOf(offset + limit, total)).map { i ->
+          JSONObject("""{"album":{"id":"al$i","uri":"spotify:album:al$i","name":"Álbum $i","artists":[{"id":"a1","name":"Björk"}]}}""") })).toString()
+    }
+  }
+  private fun Run.pages() = api.requests.filter { it.url.encodedPath == "/v1/me/albums" }
+    .map { it.url.queryParameter("offset")!!.toInt() to it.url.queryParameter("limit")!!.toInt() }
+  private val huge get() = """{"items":[],"relleno":"${"x".repeat(1_000_000)}"}"""
+
+  @Test fun savedAlbumsAreReadByPagesUpToFiftyAndStopWhenThereAreNoMore() = runBlocking {
+    val many = Run().apply { albums(120) }
+    val fresh = many.service.refreshCatalog(10)!!
+    assertEquals(listOf(0 to 20, 20 to 20, 40 to 10), many.pages())
+    assertEquals(50, fresh.albums.size)
+    // El tope por artista vale sobre el total: lo mismo que con los cincuenta en una sola respuesta.
+    val whole = MusicCatalogBuilder().savedAlbums(JSONObject().put("items", org.json.JSONArray((0 until 50).map { i ->
+      JSONObject("""{"album":{"id":"al$i","uri":"spotify:album:al$i","name":"Álbum $i","artists":[{"id":"a1","name":"Björk"}]}}""") }))).build(10)
+    assertEquals(whole.artists.single().weight, fresh.artists.single().weight, 0.0001)
+    val few = Run().apply { albums(25) }
+    assertEquals(25, few.service.refreshCatalog(10)!!.albums.size)
+    assertEquals(listOf(0 to 20, 20 to 20), few.pages())
+  }
+
+  @Test fun aPageOverTheLimitIsAskedAgainOnceWithHalfTheSize() = runBlocking {
+    val r = Run().apply { albums(30) { _, limit -> huge.takeIf { limit > 10 } } }
+    var failed: Set<MusicCatalogEntry.Source>? = null
+    val fresh = r.service.refreshCatalog(10) { failed = it }!!
+    assertEquals(listOf(0 to 20, 0 to 10, 10 to 10, 20 to 10), r.pages())
+    assertEquals(30, fresh.albums.size)
+    assertEquals(emptySet<MusicCatalogEntry.Source>(), failed)
+    val stuck = Run().apply { albums(30) { _, _ -> huge } }
+    stuck.service.refreshCatalog(10) { failed = it }
+    assertEquals("Un solo reintento", listOf(0 to 20, 0 to 10), stuck.pages())
+    assertEquals(setOf(MusicCatalogEntry.Source.SAVED_ALBUMS), failed)
+  }
+
+  @Test fun aFailedSecondPageUsesTheFirstAndKeepsTheRestFromBefore() = runBlocking {
+    val r = Run().apply { albums(40) { offset, _ -> 500.takeIf { offset == 20 } } }
+    val previous = MusicCatalogBuilder().savedAlbums(JSONObject(
+      """{"items":[{"album":{"id":"viejo","uri":"spotify:album:viejo","name":"Homogenic"}}]}""")).build(1)
+    var failed: Set<MusicCatalogEntry.Source>? = null
+    val fresh = r.service.refreshCatalog(10, previous) { failed = it }!!
+    assertEquals(setOf(MusicCatalogEntry.Source.SAVED_ALBUMS), failed)
+    assertEquals(21, fresh.albums.size)
+    assertTrue(fresh.albums.any { it.name == "Homogenic" })
+  }
+
+  @Test fun aTrackTakenOutOfFavouritesDisappearsEvenIfTheAlbumsFail() = runBlocking {
+    val r = Run().apply { api.library["me/albums"] = 500 }
+    val previous = MusicCatalogBuilder()
+      .savedTracks(JSONObject("""{"items":[{"track":{"id":"t1","uri":"spotify:track:t1","name":"Hyperballad","artists":[]}}]}"""))
+      .savedAlbums(JSONObject("""{"items":[{"album":{"id":"al","uri":"spotify:album:al","name":"Homogenic"}}]}""")).build(1)
+    val fresh = r.service.refreshCatalog(10, previous)!!
+    assertTrue(fresh.tracks.isEmpty())
+    assertEquals(listOf("Homogenic"), fresh.albums.map { it.name })
   }
 
   @Test fun aRateLimitStopsTheRefreshAndKeepsWhatWasThere() = runBlocking {

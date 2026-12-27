@@ -19,6 +19,8 @@ internal data class HealthAssessment(
 ) {
   /** Worth a notice: not an isolated failure, nor something the person chose or the phone cannot do. */
   val issue get() = severity >= HealthSeverity.MEDIUM
+  /** Nothing current proves that it works: [HealthSafety.pending] says why. */
+  val pending get() = verdict == HealthVerdict.UNKNOWN || verdict == HealthVerdict.STALE || verdict == HealthVerdict.AVAILABLE
 
   companion object {
     const val DEGRADED_AFTER = 2
@@ -70,6 +72,15 @@ internal data class HealthAssessment(
         return result(HealthVerdict.AVAILABLE, "$times Un fallo aislado no alcanza para darla por caída.", HealthSeverity.LOW, shown,
           HealthEvidence.EXECUTION, row.operationAt, row.streakSince)
       }
+      // Failures of more than a week, or of a version before 1.103.0: they describe the past, and a valid configuration
+      // does not say that it works again. A problem a check has found since then is current, and goes on below.
+      val foundSince = row.observation.evidence == HealthEvidence.PREFLIGHT || row.checkedAt > (row.operationAt ?: 0)
+      if (streak > 0 && !(state.isProblem && foundSince))
+        return result(HealthVerdict.STALE, when {
+          row.inherited -> "Falló en una versión anterior; falta un uso nuevo."
+          streak == 1 -> "Su último uso falló hace más de una semana. Falta un uso reciente."
+          else -> "Sus últimos usos fallaron hace más de una semana. Falta un uso reciente."
+        }, shown = row.operationCode ?: HealthCode.UNKNOWN, evidence = HealthEvidence.EXECUTION, at = row.operationAt, since = row.streakSince)
       // A suspension lasts seconds and protects the quota: it is said, never a notice.
       if (code == HealthCode.CIRCUIT_OPEN) return result(HealthVerdict.DEGRADED, code.detail, HealthSeverity.LOW)
       if (state.isProblem && code.outcome != HealthOutcome.SEMANTIC)
@@ -89,8 +100,7 @@ internal data class HealthAssessment(
         HealthState.VERIFIED -> result(HealthVerdict.VERIFIED, code.detail)
         HealthState.AVAILABLE, HealthState.LIMITED -> result(HealthVerdict.AVAILABLE, code.detail)
         else -> if (row.lastSuccess != null || row.operationAt != null)
-          result(HealthVerdict.STALE, if (row.operationStreak > 0) "Sus últimos usos fallaron hace más de una semana. Falta un uso reciente."
-            else "Funcionó antes, pero la comprobación ya venció.", at = row.lastSuccess ?: row.operationAt)
+          result(HealthVerdict.STALE, "Funcionó antes, pero la comprobación ya venció.", at = row.lastSuccess ?: row.operationAt)
         else result(HealthVerdict.UNKNOWN, HealthCode.UNKNOWN.detail)
       }
     }

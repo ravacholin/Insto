@@ -37,12 +37,21 @@ data class InstinctCatalogChannels(
 
 /**
  * The JSON catalog (1.18.0). [canonical] is the canonical form (keys sorted, no spaces, without `hash` nor
- * `publicado`); [hash] its SHA-256 in lowercase hex. [published] is what goes to the sheet.
+ * `publicado`); [hash] identifies its rules: the SHA-256, in lowercase hex, of that form with the health fields replaced
+ * by what counts as a change of theirs (1.103.1, [publicationKey]). Without health it is the SHA-256 of [canonical].
+ * [published] is what goes to the sheet.
  */
 data class InstinctCatalogJson(val canonical: String, val hash: String) {
   /** The catalog with its hash and, when given, the instant it was published. */
   fun published(at: String? = null): String = InstinctCatalogCanonical.withFields(canonical, listOfNotNull("hash" to hash, at?.let { "publicado" to it }))
 }
+
+/** Of each capability, operation and target with something to tell, its [publicationKey]. */
+internal data class InstinctCatalogHealthKeys(
+  val capabilities: Map<String, String> = emptyMap(),
+  val operations: Map<String, String> = emptyMap(),
+  val targets: Map<String, String> = emptyMap(),
+)
 
 /** A JSON writer with one canonical form: keys sorted, no spaces, strings quoted as org.json does. Pure. */
 internal object InstinctCatalogCanonical {
@@ -327,9 +336,9 @@ object InstinctProtocolCatalog {
    * ([InstinctProposalValidator]), the forms, the limits, the enabled routines (names only), the autonomy policy, the
    * quiet hours, the fixed blockers, the channels that are on and the versions. Examples go without the «#insto »
    * prefix. Never an address, a token, a key nor an endpoint: nothing here receives one. [parse] gives each example's
-   * category.
+   * category. [healthKeys]: what of the health counts for the hash.
    */
-  fun json(routines: List<String>, autonomy: InstinctAutonomyPolicy = InstinctAutonomyPolicy(),
+  internal fun json(routines: List<String>, autonomy: InstinctAutonomyPolicy = InstinctAutonomyPolicy(),
     channels: InstinctCatalogChannels = InstinctCatalogChannels(), instoVersion: String,
     availability: Map<String, String> = emptyMap(), calendarIds: List<Long> = emptyList(),
     calendarWriteIds: List<Long> = emptyList(), calendarLabels: Map<Long, String> = emptyMap(), routineRevisions: Map<String, String> = emptyMap(),
@@ -337,6 +346,7 @@ object InstinctProtocolCatalog {
     capabilityHealth: Map<String, Map<String, Any>> = emptyMap(),
     operationsHealth: Map<String, Map<String, Any>> = emptyMap(),
     targetHealth: Map<String, Map<String, Any>> = emptyMap(),
+    healthKeys: InstinctCatalogHealthKeys = InstinctCatalogHealthKeys(),
     parse: (String) -> PhoneRoute = PhoneCommandParser()::parse, scenes: List<String> = emptyList()): InstinctCatalogJson {
     fun category(order: String) = (parse(order) as? PhoneRoute.Local)?.command?.let(InstinctCategory::of)?.label
     val quiet = autonomy.quiet
@@ -464,7 +474,17 @@ object InstinctProtocolCatalog {
       "reglas" to listOf(TRIGGER_RULE, InstinctProbe.RULE),
     )
     val extended = if (channels.mailbox && operationsHealth.isNotEmpty()) value + ("salud_operativa" to operationsHealth) else value
-    val canonical = InstinctCatalogCanonical.write(extended)
-    return InstinctCatalogJson(canonical, sha256(canonical))
+    return InstinctCatalogJson(InstinctCatalogCanonical.write(extended), sha256(InstinctCatalogCanonical.write(rules(extended, healthKeys))))
+  }
+
+  /** [value] with each health field replaced by its key, only where the health is published: what the hash reads. */
+  private fun rules(value: Map<String, Any?>, keys: InstinctCatalogHealthKeys): Map<String, Any?> {
+    fun published(health: Any?, from: Map<String, String>) = (health as? Map<*, *>)?.let { from.filterKeys(it::containsKey) }?.takeIf { it.isNotEmpty() }
+    return value - "salud_operativa" + mapOf("capacidades" to (value["capacidades"] as List<*>).map { item ->
+      val capability = (item as Map<*, *>).entries.associate { it.key as String to it.value }
+      capability - setOf("salud", "salud_destinos") + listOfNotNull(
+        keys.capabilities[capability["id"]]?.takeIf { "salud" in capability }?.let { "salud" to it },
+        published(capability["salud_destinos"], keys.targets)?.let { "salud_destinos" to it })
+    }) + listOfNotNull(published(value["salud_operativa"], keys.operations)?.let { "salud_operativa" to it })
   }
 }

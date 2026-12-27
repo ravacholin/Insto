@@ -35,9 +35,10 @@ internal data class MusicCatalogEntry(
 
   /**
    * De dónde salió: el ranking de lo más escuchado, los artistas seguidos, lo escuchado hace poco, la biblioteca
-   * (temas y álbumes guardados), las playlists propias o un pedido que Insto reprodujo y se confirmó ([CONFIRMED]).
+   * (los temas guardados, [SAVED], y desde 1.103.1 los álbumes guardados aparte, [SAVED_ALBUMS]), las playlists propias
+   * o un pedido que Insto reprodujo y se confirmó ([CONFIRMED]).
    */
-  enum class Source { TOP, FOLLOWED, RECENT, SAVED, PLAYLIST, CONFIRMED }
+  enum class Source { TOP, FOLLOWED, RECENT, SAVED, SAVED_ALBUMS, PLAYLIST, CONFIRMED }
 
   /** El tipo de pedido que esta entrada responde. */
   val musicKind: MusicKind get() = when (kind) {
@@ -122,14 +123,26 @@ internal data class MusicCatalog(
 
   companion object {
     val EMPTY = MusicCatalog()
-    const val VERSION = 2
+    /** 3 (1.103.1): los álbumes guardados tienen su propia procedencia. */
+    const val VERSION = 3
     /** El peso de algo pedido y confirmado desde Insto: a la mitad, para no tapar lo que la cuenta dice que se escucha. */
     const val CONFIRMED_WEIGHT = 0.5
 
-    /** Lee las versiones 1 (solo artistas y playlists, sin procedencia) y 2. Una fila ilegible se saltea. */
+    /**
+     * Hasta la versión 2, [MusicCatalogEntry.Source.SAVED] eran los temas y los álbumes guardados. El tipo dice de cuál
+     * salió; un artista pudo salir de los dos, y conserva ambos hasta el próximo refresco.
+     */
+    private fun separated(kind: MusicCatalogEntry.Kind, sources: Set<MusicCatalogEntry.Source>) = when {
+      MusicCatalogEntry.Source.SAVED !in sources || kind == MusicCatalogEntry.Kind.TRACK -> sources
+      kind == MusicCatalogEntry.Kind.ALBUM -> sources - MusicCatalogEntry.Source.SAVED + MusicCatalogEntry.Source.SAVED_ALBUMS
+      else -> sources + MusicCatalogEntry.Source.SAVED_ALBUMS
+    }
+
+    /** Lee las versiones 1 (solo artistas y playlists, sin procedencia), 2 y 3. Una fila ilegible se saltea. */
     fun parse(text: String): MusicCatalog {
       val json = JSONObject(text)
       val rows = json.getJSONArray("entries")
+      val version = json.optInt("version", 1)
       val entries = (0 until rows.length()).mapNotNull { i ->
         val o = rows.optJSONObject(i) ?: return@mapNotNull null
         val kind = runCatching { MusicCatalogEntry.Kind.valueOf(o.getString("kind")) }.getOrNull() ?: return@mapNotNull null
@@ -137,7 +150,8 @@ internal data class MusicCatalog(
         runCatching {
           MusicCatalogEntry(o.getString("name"), o.getString("id"), o.getString("uri"), kind, o.getDouble("weight"),
             strings("artists"), o.optString("album").takeIf { !o.isNull("album") && it.isNotBlank() },
-            strings("sources").mapNotNull { s -> MusicCatalogEntry.Source.entries.firstOrNull { it.name == s } }.toSet(),
+            strings("sources").mapNotNull { s -> MusicCatalogEntry.Source.entries.firstOrNull { it.name == s } }.toSet()
+              .let { if (version < 3) separated(kind, it) else it },
             o.optInt("plays"), o.optLong("last_at"))
         }.getOrNull()
       }
@@ -230,10 +244,10 @@ internal class MusicCatalogBuilder {
     items.forEach { item ->
       val a = item.optJSONObject("album") ?: return@forEach
       val id = a.optString("id").ifBlank { a.optString("uri").substringAfterLast(':') }
-      add(MusicCatalogEntry.Kind.ALBUM, id, a.optString("name"), a.optString("uri"), 1.0, MusicCatalogEntry.Source.SAVED,
+      add(MusicCatalogEntry.Kind.ALBUM, id, a.optString("name"), a.optString("uri"), 1.0, MusicCatalogEntry.Source.SAVED_ALBUMS,
         names(a), at = time(item.optString("added_at")))
     }
-    capped(items.map { it.optJSONObject("album") }, MusicCatalogEntry.Source.SAVED)
+    capped(items.map { it.optJSONObject("album") }, MusicCatalogEntry.Source.SAVED_ALBUMS)
   }
 
   private fun capped(items: List<JSONObject?>, source: MusicCatalogEntry.Source) {
@@ -257,12 +271,13 @@ internal class MusicCatalogBuilder {
   /**
    * Lo que este refresco no pudo traer se conserva del catálogo anterior: las entradas de una fuente que falló
    * ([failed]) y, siempre, lo confirmado desde Insto. Así un 403 en una fuente o un 429 a mitad de camino no borran nada.
+   * Lo que esa misma fuente alcanzó a traer antes de fallar ya tiene su peso: no se suma otra vez.
    */
   fun carry(previous: MusicCatalog, failed: Set<MusicCatalogEntry.Source>) = apply {
     val keep = failed + MusicCatalogEntry.Source.CONFIRMED
     previous.entries.filter { e -> e.sources.any { it in keep } || (e.sources.isEmpty() && failed.isNotEmpty()) }.forEach { e ->
       val acc = byKey.getOrPut("${e.kind.name}:${e.id}") { Acc(e.name, e.id, e.uri, e.kind) }
-      acc.weight += e.weight
+      if (MusicCatalogEntry.Source.CONFIRMED in e.sources || e.sources.none { it in failed && it in acc.sources }) acc.weight += e.weight
       acc.sources += e.sources.filter { it in keep }
       if (acc.artists.isEmpty()) acc.artists = e.artists
       if (acc.album == null) acc.album = e.album

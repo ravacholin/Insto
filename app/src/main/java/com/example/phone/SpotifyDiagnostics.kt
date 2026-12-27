@@ -30,6 +30,8 @@ internal enum class SpotifyProblem(val label: String) {
   TIMEOUT("Spotify tardó demasiado."),
   SERVER("Spotify devolvió un error de servidor."),
   RESPONSE("Spotify devolvió una respuesta inválida."),
+  /** 1.103.1: over the byte limit of [SpotifyWebApi]; the content was never read. */
+  TOO_LARGE("Spotify devolvió una respuesta demasiado grande."),
   REQUEST("Spotify rechazó la solicitud."),
   NOT_FOUND("Spotify no encontró el contenido pedido."),
   /** 1.57.0: «¿Cuál?» sin respuesta o con «Ninguna»: no se reproduce la primera opción por descarte. */

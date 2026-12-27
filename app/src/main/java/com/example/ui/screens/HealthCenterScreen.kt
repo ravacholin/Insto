@@ -432,12 +432,12 @@ private fun AreaRows(
       verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.hair)) {
       Text(spec.label, style = MaterialTheme.typography.titleSmall)
       val assessed = assessments[spec.id] ?: com.example.phone.HealthAssessment.of(row)
-      val pending = assessed.verdict == com.example.phone.HealthVerdict.UNKNOWN || assessed.verdict == com.example.phone.HealthVerdict.STALE
       CarbonStatus(com.example.ui.CarbonActivity.ofVerdict(assessed.verdict), assessed.verdict.label, glyph = 12.dp)
-      if (pending) com.example.phone.HealthSafety.reason(spec.id)?.let { Text(it, style = MaterialTheme.typography.bodySmall,
-        color = InstoCarbon.Content.tertiary) }
-      if (row.state == HealthState.LIMITED || assessed.verdict == com.example.phone.HealthVerdict.STALE) Text(assessed.reason, style = MaterialTheme.typography.bodySmall,
-        color = InstoCarbon.Content.secondary)
+      // 1.103.1: the same words as the voice answer and the report.
+      val shown = row.state == HealthState.LIMITED || assessed.verdict == com.example.phone.HealthVerdict.STALE
+      if (shown) Text(assessed.reason, style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.secondary)
+      com.example.phone.HealthSafety.pending(row, assessed).filterNot { shown && it == assessed.reason }.takeIf { it.isNotEmpty() }
+        ?.let { Text(it.joinToString(" "), style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.tertiary) }
       // Limited is not a notice, but when it has a fix (location all the time) the button is here.
       val fix = if (row.state == HealthState.LIMITED) HealthFixes.fixFor(spec.id, row.observation.code,
         spec.recovery != null, android.os.Build.VERSION.SDK_INT) else null

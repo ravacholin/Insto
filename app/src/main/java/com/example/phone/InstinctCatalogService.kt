@@ -13,8 +13,8 @@ import org.json.JSONObject
 /**
  * «Catálogo vivo» (1.18.0): Insto publishes the catalog as JSON in the sheet ([InstinctProtocolCatalog.json]), so
  * Instinct reads the rules in force instead of depending on a pasted copy. Published when its hash differs from the
- * last one published (`instinct-catalog-last.json` in noBackupFilesDir): after a setting that goes into it changes,
- * on the first start after an update and on `BOOT_COMPLETED`. Over the log's transport, with JobScheduler retries
+ * last one published (`instinct-catalog-last.json` in noBackupFilesDir) or the last attempt failed: after a setting that
+ * goes into it changes, on the first start after an update and on `BOOT_COMPLETED`. Over the log's transport, with JobScheduler retries
  * like the outbox and a job of its own. A failure never blocks anything.
  */
 object InstinctCatalogPublisher {
@@ -49,8 +49,31 @@ object InstinctCatalogPublisher {
     if (changed && !retry) runCatching { schedule(context) }
   }
 
-  /** The last result: the hash and time of the last catalog the script took, and the last failure, if any. */
-  data class Last(val hash: String?, val at: Long?, val failure: String?)
+  /**
+   * The last result: the hash and time of the last catalog the script took, and the last failure, if any, with what it
+   * is for the Centro de salud ([code], 1.103.1).
+   */
+  internal data class Last(val hash: String?, val at: Long?, val failure: String?, val code: HealthCode? = null) {
+    fun json(): String = JSONObject().put("hash", hash).put("at", at).put("failure", failure).put("code", code?.name).toString()
+
+    companion object {
+      val NONE = Last(null, null, null)
+
+      /** A file from before 1.103.1 has only the reason: its words say the cause. */
+      fun parse(text: String): Last = runCatching {
+        val o = JSONObject(text)
+        val failure = o.optString("failure").takeIf { it.isNotEmpty() }
+        Last(o.optString("hash").takeIf { it.length == 64 }, o.optLong("at", 0L).takeIf { it > 0 }, failure,
+          failure?.let { reason -> HealthCode.entries.firstOrNull { it.name == o.optString("code") } ?: cause(reason) })
+      }.getOrDefault(NONE)
+
+      private fun cause(reason: String): HealthCode = when {
+        reason == "HTTP 429" -> HealthCode.RATE_LIMIT
+        reason.startsWith("HTTP ") -> HealthCode.PROVIDER_DOWN
+        else -> InstinctLogClient.Failure.entries.firstOrNull { it.label == reason }?.let { InstinctLogClient.healthCode(it) } ?: HealthCode.CONFIG
+      }
+    }
+  }
 
   /** Published only with the log configured and «Recibir órdenes de Instinct» on. */
   fun active(context: Context): Boolean = InstinctProposalSettings(context).isEnabled() && InstinctLogSettings(context).configured()
@@ -105,6 +128,8 @@ object InstinctCatalogPublisher {
     val routines = InstinctRoutineGrants(app).access()
     val names = routines.enabledNames()
     val health = CapabilityHealthRuntime.current()
+    val devices = discovery.filterKeys { InstinctCapabilities.specs[it]?.adapter == InstinctCapabilities.Adapter.OMNIREMOTE }
+      .values.flatMap { it.targets }.distinct()
     return InstinctProtocolCatalog.json(names, InstinctAutonomySettings(app).policy(), channels, instoVersion(),
       scenes = runCatching { SceneStore(app).read().map { it.name } }.getOrDefault(emptyList()),
       availability = availability, calendarIds = enabledCalendars, calendarWriteIds = writableCalendars,
@@ -114,21 +139,16 @@ object InstinctCatalogPublisher {
       capabilityTargets = discovery.mapValues { it.value.targets }.filterValues { it.isNotEmpty() },
       capabilityHealth = health?.let { reader -> InstinctCapabilities.specs.keys.associateWith(reader::protocolStatus) }.orEmpty(),
       operationsHealth = health?.protocolOperations().orEmpty(),
-      targetHealth = health?.let { reader ->
-        discovery.filterKeys { InstinctCapabilities.specs[it]?.adapter == InstinctCapabilities.Adapter.OMNIREMOTE }
-          .values.flatMap { it.targets }.distinct().associateWith { reader.protocolStatus(OmniremoteHealth.deviceId(it)) }
-      }.orEmpty(),
+      targetHealth = health?.let { reader -> devices.associateWith { reader.protocolStatus(OmniremoteHealth.deviceId(it)) } }.orEmpty(),
+      healthKeys = health?.protocolKeys(devices) ?: InstinctCatalogHealthKeys(),
       routineRevisions = names.mapNotNull { name -> routines.resolve(name)?.let { name to InstinctRoutines.hash(it) } }.toMap())
   }
 
-  fun last(context: Context): Last = runCatching {
-    val o = JSONObject(File(context.applicationContext.noBackupFilesDir, LAST_FILE).readText())
-    Last(o.optString("hash").takeIf { it.length == 64 }, o.optLong("at", 0L).takeIf { it > 0 }, o.optString("failure").takeIf { it.isNotEmpty() })
-  }.getOrDefault(Last(null, null, null))
+  internal fun last(context: Context): Last =
+    runCatching { Last.parse(File(context.applicationContext.noBackupFilesDir, LAST_FILE).readText()) }.getOrDefault(Last.NONE)
 
   private fun writeLast(context: Context, value: Last) = runCatching {
-    val o = JSONObject().apply { value.hash?.let { put("hash", it) }; value.at?.let { put("at", it) }; value.failure?.let { put("failure", it) } }
-    writeAtomically(File(context.applicationContext.noBackupFilesDir, LAST_FILE), o.toString(), "insto-catalog-")
+    writeAtomically(File(context.applicationContext.noBackupFilesDir, LAST_FILE), value.json(), "insto-catalog-")
   }
 
   /** Something that goes into the catalog changed (or the process started, or the phone booted): the job decides. */
@@ -142,41 +162,52 @@ object InstinctCatalogPublisher {
     if (idle) runCatching { schedule(app) }
   }
 
-  sealed interface Outcome {
+  internal sealed interface Outcome {
     data class Published(val hash: String) : Outcome
     data object Unchanged : Outcome
     data object Inactive : Outcome
-    /** [retry]: no network or an HTTP error; otherwise it waits for the person (token, an old script). */
-    data class Failed(val reason: String, val retry: Boolean) : Outcome
+    /** [retry]: no network or an HTTP error; otherwise it waits for the person (token, an old script). [code]: the cause. */
+    data class Failed(val reason: String, val retry: Boolean, val code: HealthCode) : Outcome
   }
 
   /**
-   * Publishes when the hash differs from the last published one, or always with [force] («Publicar catálogo ahora»).
+   * Publishes [catalog] through [post] when its hash differs from the last one taken, when the last attempt failed (what
+   * the script holds is not known then, and the failure must not stay) or with [force]. The outcome and what to keep.
+   */
+  internal fun deliver(catalog: InstinctCatalogJson, last: Last, token: String, now: Long, force: Boolean = false,
+    post: (String) -> InstinctLogClient.Raw): Pair<Outcome, Last> {
+    if (!force && last.failure == null && last.hash == catalog.hash) return Outcome.Unchanged to last
+    val body = JSONObject().put("token", token).put("action", ACTION).put("hash", catalog.hash)
+      .put("json", catalog.published(InstinctLogEvents.iso(now))).toString()
+    val raw = runCatching { post(body) }.getOrElse { InstinctLogClient.Raw.Failed(InstinctLogClient.Failure.NETWORK) }
+    return when (val outcome = parse(raw, catalog.hash)) {
+      is Outcome.Failed -> outcome to last.copy(failure = outcome.reason, code = outcome.code)
+      else -> outcome to Last(catalog.hash, now, null)
+    }
+  }
+
+  /**
+   * Publishes when the hash differs from the last published one, after a failure, or always with [force] («Publicar
+   * catálogo ahora»). With the same hash as the sheet's, the script answers «igual» and writes nothing.
    * Blocking: call it from a job's thread or off the main thread.
    */
-  fun publish(context: Context, force: Boolean = false): Outcome = synchronized(lock) {
+  internal fun publish(context: Context, force: Boolean = false): Outcome = synchronized(lock) {
     val app = context.applicationContext
     if (!active(app)) return Outcome.Inactive
     val log = InstinctLogSettings(app)
     val url = log.url() ?: return Outcome.Inactive
     val token = log.token() ?: return Outcome.Inactive
-    val catalog = current(app)
-    val last = last(app)
-    if (!force && last.hash == catalog.hash) return Outcome.Unchanged
-    val body = JSONObject().put("token", token).put("action", ACTION).put("hash", catalog.hash)
-      .put("json", catalog.published(InstinctLogEvents.iso(clock()))).toString()
-    val raw = runCatching { client().post(url, body) }.getOrElse { InstinctLogClient.Raw.Failed(InstinctLogClient.Failure.NETWORK) }
-    val outcome = parse(raw, catalog.hash)
+    CapabilityHealthRuntime.current()?.awaitLoaded()
+    val (outcome, result) = deliver(current(app), last(app), token, clock(), force) { client().post(url, it) }
     when (outcome) {
       is Outcome.Published -> {
         publications.incrementAndGet()
-        writeLast(app, Last(catalog.hash, clock(), null))
+        writeLast(app, result)
         CapabilityHealthRuntime.current()?.report("instinct.catalog", HealthCode.VERIFIED, evidence = HealthEvidence.TRANSPORT)
       }
       is Outcome.Failed -> {
-        writeLast(app, last.copy(failure = outcome.reason))
-        CapabilityHealthRuntime.current()?.report("instinct.catalog", if (outcome.retry) HealthCode.PROVIDER_DOWN
-          else HealthCode.CONFIG, evidence = HealthEvidence.TRANSPORT)
+        writeLast(app, result)
+        CapabilityHealthRuntime.current()?.report("instinct.catalog", outcome.code, evidence = HealthEvidence.TRANSPORT)
       }
       else -> Unit
     }
@@ -189,16 +220,16 @@ object InstinctCatalogPublisher {
   internal fun parse(raw: InstinctLogClient.Raw, hash: String): Outcome = when (raw) {
     is InstinctLogClient.Raw.Failed -> Outcome.Failed(raw.reason,
       retry = raw.failure != InstinctLogClient.Failure.TOKEN && raw.failure != InstinctLogClient.Failure.NOT_CONFIGURED &&
-        raw.failure != InstinctLogClient.Failure.LOGIN)
+        raw.failure != InstinctLogClient.Failure.LOGIN, code = InstinctLogClient.healthCode(raw.failure, raw.code))
     is InstinctLogClient.Raw.Body -> {
       val o = raw.text?.let { runCatching { JSONObject(it) }.getOrNull() }
       when {
-        o == null -> Outcome.Failed(InstinctLogClient.Failure.INVALID.label, retry = true)
-        !o.optBoolean("ok", false) && o.optString("error") == "token" -> Outcome.Failed(InstinctLogClient.Failure.TOKEN.label, retry = false)
-        !o.optBoolean("ok", false) && o.optString("error") == ACTION -> Outcome.Failed("el script rechazó el catálogo", retry = false)
+        o == null -> Outcome.Failed(InstinctLogClient.Failure.INVALID.label, retry = true, code = HealthCode.RESPONSE)
+        !o.optBoolean("ok", false) && o.optString("error") == "token" -> Outcome.Failed(InstinctLogClient.Failure.TOKEN.label, retry = false, code = HealthCode.CREDENTIAL_REJECTED)
+        !o.optBoolean("ok", false) && o.optString("error") == ACTION -> Outcome.Failed("el script rechazó el catálogo", retry = false, code = HealthCode.CONFIG)
         o.optBoolean("ok", false) && o.optString(ACTION) in setOf("guardado", "igual") -> Outcome.Published(hash)
         // A script older than 1.18.0 answers the events branch: {ok:true, accepted:[]}.
-        else -> Outcome.Failed(OLD_SCRIPT, retry = false)
+        else -> Outcome.Failed(OLD_SCRIPT, retry = false, code = HealthCode.CONFIG)
       }
     }
   }
@@ -227,7 +258,7 @@ object InstinctCatalogText {
   /** «••••» and the last 6 characters of the hash. */
   fun mask(hash: String): String = "••••" + hash.takeLast(6)
 
-  fun line(last: InstinctCatalogPublisher.Last, currentHash: String, clock: (Long) -> String): String {
+  internal fun line(last: InstinctCatalogPublisher.Last, currentHash: String, clock: (Long) -> String): String {
     val published = if (last.hash != null && last.at != null) "publicado ${clock(last.at)} · ${mask(last.hash)}" else null
     return "Catálogo para ${AgentIdentity.current}: " + when {
       last.failure != null -> "no se pudo publicar (motivo: ${last.failure})" + (published?.let { "; el último, $it" } ?: "")

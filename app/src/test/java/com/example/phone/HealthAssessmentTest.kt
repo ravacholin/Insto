@@ -205,12 +205,82 @@ class HealthAssessmentTest {
     val row = engine.snapshots.value.diagnostics["media"] ?: fail("The old record was lost").let { return@runTest }
     assertEquals(14L, row.failures)
     assertEquals(3L, row.successes)
-    assertEquals(HealthVerdict.FAILING, row.assess(now).verdict)
-    assertEquals(HealthCode.REJECTED, row.assess(now).code)
+    // 1.103.1: nothing has run since, so the old streak is history and not a failure of today.
+    val seen = row.assess(now)
+    assertEquals(HealthVerdict.STALE, seen.verdict)
+    assertEquals("Falló en una versión anterior; falta un uso nuevo.", seen.reason)
+    assertEquals(HealthCode.REJECTED, seen.code)
+    assertFalse(seen.issue)
     engine.use("ai.gemini", HealthCode.TIMEOUT)
     advanceTimeBy(60_000); runCurrent()
     val reopened = HealthStore(file).load(ids.toSet())
     assertEquals(engine.snapshots.value, reopened)
+  }
+
+  @Test fun anInheritedStreakAlreadyMigratedIsNotAFailureOfTodayAndTheNextOneStartsOver() = runTest {
+    // Written by 1.103.0: schema 2, the old streak and no run by version.
+    file.writeText("""{"schema":2,"records":[{"id":"media","code":"PREFLIGHT","evidence":"PREFLIGHT","at":${now - 1000},
+      "expires":${now + 900_000},"failure":${now - 5000},"streak":0,"timeouts":0,"samples":[],"attempts":0,"retry":0,"recoveries":0,
+      "successes":3,"failures":14,"op_streak":11,"op_at":${now - 5000},"op_code":"REJECTED","failure_code":"REJECTED","pre_code":"PREFLIGHT","history":{"windows":"","versions":[]}}],"incidents":[]}""")
+    val engine = engine()
+    engine.load()
+    assertEquals(HealthVerdict.STALE, engine.verdict("media").verdict)
+    assertTrue(engine.overview().issues.isEmpty())
+    engine.use("media", HealthCode.TIMEOUT)
+    val first = engine.snapshots.value.diagnostics.getValue("media")
+    assertEquals(1, first.operationStreak)
+    assertEquals("The historic counter stays", 15L, first.failures)
+    assertFalse(engine.verdict("media").issue)
+    repeat(2) { now += 60_000; engine.use("media", HealthCode.TIMEOUT) }
+    val third = engine.verdict("media")
+    assertEquals(HealthVerdict.FAILING, third.verdict)
+    assertTrue(third.reason, "3 veces" in third.reason)
+  }
+
+  @Test fun failuresThat1103AddedToAnInheritedStreakCountAlone() = runTest {
+    val before = engine()
+    before.use("media", HealthCode.TIMEOUT)
+    advanceTimeBy(60_000); runCurrent()
+    val root = JSONObject(file.readText())
+    val row = root.getJSONArray("records").let { rows -> (0 until rows.length()).map(rows::getJSONObject).single { it.getString("id") == "media" } }
+    row.put("op_streak", 12).remove("op_since")
+    file.writeText(root.toString())
+    val engine = engine()
+    engine.load()
+    assertEquals(1, engine.snapshots.value.diagnostics.getValue("media").operationStreak)
+    assertFalse(engine.verdict("media").issue)
+  }
+
+  @Test fun oldFailuresUnderAGoodConfigurationAreStaleAndPending() = runTest {
+    val engine = engine()
+    repeat(3) { engine.use("media", HealthCode.REJECTED) }
+    now += HealthAssessment.HOLD_MILLIS
+    engine.check("media", refresh = true)
+    val row = engine.snapshots.value.diagnostics.getValue("media")
+    val seen = row.assess(now)
+    assertEquals(HealthVerdict.STALE, seen.verdict)
+    assertEquals("Sus últimos usos fallaron hace más de una semana. Falta un uso reciente.", seen.reason)
+    assertFalse(seen.issue)
+    assertTrue(engine.overview().unverified.any { it.id == "media" })
+    val safety = HealthSafety.reason("media")
+    assertEquals(listOf(seen.reason, safety), HealthSafety.pending(row, seen))
+    assertEquals("Said once", "${seen.reason} $safety", HealthSafety.explain(row, seen))
+  }
+
+  @Test fun onlyWhatWasNeverUsedSaysSo() = runTest {
+    val engine = engine()
+    val untried = "Todavía no se usó con un resultado observable."
+    engine.check("ai.router", refresh = true)
+    fun pending(id: String) = engine.snapshots.value.diagnostics.getValue(id).let { HealthSafety.pending(it, it.assess(now)).joinToString(" ") }
+    assertEquals(untried, pending("ai.router"))
+    engine.use("ai.router", HealthCode.VERIFIED)
+    assertEquals("", pending("ai.router"))
+    now += HealthHistory.DAY
+    engine.check("ai.router", refresh = true)
+    assertTrue(pending("ai.router"), pending("ai.router").startsWith("Ya se usó y funcionó"))
+    val report = JSONObject(engine.snapshots.value.sanitizedReport(now, ids.toSet())).getJSONArray("capabilities")
+    val router = (0 until report.length()).map(report::getJSONObject).single { it.getString("id") == "ai.router" }
+    assertEquals(pending("ai.router"), router.getJSONObject("assessment").getString("not_verified_because"))
   }
 
   @Test fun aNewKeyForgetsTheRejectionOfTheOldOne() = runTest {

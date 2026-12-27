@@ -66,17 +66,22 @@ Se reutilizan `SpotifyService`, `SpotifyLookup`, `MusicNameResolver`, `MusicChoi
 `MusicLearning`, `MusicCatalogRefresh`, `VocabularyHintProvider`, `GroqTranscriber`,
 `TranscriptionCircuitBreaker.shared` y `DurableFiles`. No hay servicios, workers, sondeos ni proveedores nuevos.
 
-- **Catálogo** (`MusicCatalogStore.kt`, formato 2): artistas, temas, álbumes y playlists. Cada entrada: nombre, tipo,
+- **Catálogo** (`MusicCatalogStore.kt`, formato 3): artistas, temas, álbumes y playlists. Cada entrada: nombre, tipo,
   id, uri, artistas, álbum (en un tema), peso 0..1 por tipo, procedencia (`TOP`, `FOLLOWED`, `RECENT`, `SAVED`,
-  `PLAYLIST`, `CONFIRMED`), reproducciones y última fecha. Fuentes: `me/top/artists` (corto y mediano plazo),
+  `SAVED_ALBUMS`, `PLAYLIST`, `CONFIRMED`), reproducciones y última fecha. Fuentes: `me/top/artists` (corto y mediano plazo),
   `me/top/tracks`, `me/following`, `me/player/recently-played`, `me/tracks`, `me/albums`, `me/playlists`, y lo que
   Insto reprodujo y la persona confirmó (eligió o corrigió). Mismos permisos que 1.54.0: no se pide ninguno nuevo.
   Límites por tipo: 250 artistas, 200 temas, 100 álbumes, 100 playlists (los temas nunca desplazan artistas). Cada
   fuente se pide y se degrada por separado: un 403/404 o una respuesta rara conserva lo anterior de esa fuente; un 429
   corta el resto (enfriamiento de `SpotifyWebApi`) y conserva lo anterior; una autorización vencida corta todo. Lo
-  confirmado desde Insto siempre se conserva. Lee el formato 1 sin perder nada; escritura atómica; un archivo dañado se
+  confirmado desde Insto siempre se conserva. Lee los formatos 1 y 2 sin perder nada; escritura atómica; un archivo dañado se
   aparta y se sigue con el anterior. Las claves fonéticas no se guardan: se calculan en memoria con caché LRU.
   «Actualizar catálogo» en Ajustes no pide más de una vez cada 10 minutos. Nunca se sincroniza en el camino del pedido.
+  Desde 1.103.1, `me/albums` se pide en páginas de 20 hasta 50 álbumes, porque cada álbum trae sus temas y la respuesta
+  entera podía pasar el tope de 1 MB, que no cambia. Una página demasiado grande se reintenta una vez con la mitad. Si
+  falla una página, se usan las anteriores y la fuente queda como fallida. Los álbumes (`SAVED_ALBUMS`) fallan aparte de
+  los temas (`SAVED`): en el formato 2 compartían la procedencia, y al leerlo se separan por tipo. El diagnóstico
+  distingue «Spotify devolvió una respuesta demasiado grande», sin contenido ni datos personales.
 - **Fonética** (`MusicMatching.kt`): se mantienen Jaro-Winkler y Jaccard. Cada nombre tiene formas alternativas
   acotadas: rioplatense, inglés, inglés dicho por hispanohablantes, alemán/nórdico a la criolla (eu → oi, sch, ø, ß),
   ll → l, siglas deletreadas con letras inglesas o castellanas («eisi disi» → AC/DC); lo oído, además, con «c» dura y

@@ -685,7 +685,7 @@ Hasta 1.17.0, Instinct conocía las reglas por el texto que Pablo copiaba y pega
 
 `InstinctProtocolCatalog.json(...)` (lógica pura) arma el catálogo a partir de **las mismas fuentes** que el texto: la lista blanca y sus ejemplos (`InstinctProposalValidator`, agrupados en acciones, diferidas, clima, disparadores y recurrentes), las consultas, los límites, las rutinas habilitadas (solo los nombres), la política de autonomía por categoría, las horas de silencio, los bloqueos fijos, lo prohibido, los canales activos (WhatsApp, bitácora, buzón, timbre, orden en el timbre, acuses) y las versiones de Insto y del protocolo. Los ejemplos van **sin** el prefijo `#insto ` (campo `orden`).
 
-- Lleva su `hash`: el SHA-256 de la **forma canónica** (claves ordenadas, sin espacios, sin `hash` ni `publicado`).
+- Lleva su `hash`: el SHA-256 de la **forma canónica** (claves ordenadas, sin espacios, sin `hash` ni `publicado`). Desde 1.103.1, `salud`, `salud_destinos` y `salud_operativa` entran al hash resumidos a lo que es un cambio (un permiso, una configuración o el problema de una función), sin fechas ni vencimientos. Por eso, si el catálogo lleva salud, el hash **no** se puede recalcular a partir del JSON: es un identificador para comparar.
 - **Nunca** incluye la URL, el token, la clave ni el endpoint: la función ni los recibe, y un test lo comprueba. Otro test valida cada ejemplo con el parser.
 - Copia de referencia, con la política por defecto, sin rutinas y con los canales apagados: [`instinct-catalog.json`](instinct-catalog.json).
 
@@ -698,7 +698,7 @@ Hasta 1.17.0, Instinct conocía las reglas por el texto que Pablo copiaba y pega
 
 ### Publicación
 
-- Con la bitácora configurada y «Recibir órdenes de Instinct» encendido, se publica **cuando cambia el hash** respecto del último publicado (`instinct-catalog-last.json` en `noBackupFilesDir`): al cambiar la autonomía, las horas de silencio, un permiso de rutina, el buzón, el timbre, la orden en el timbre, los acuses o la bitácora; en el primer arranque después de una actualización (`MY_PACKAGE_REPLACED` y al iniciar el proceso: el hash lleva la versión de Insto) y en `BOOT_COMPLETED`.
+- Con la bitácora configurada y «Recibir órdenes de Instinct» encendido, se publica **cuando cambia el hash** respecto del último publicado (`instinct-catalog-last.json` en `noBackupFilesDir`), o cuando la última publicación falló, aunque el hash sea el mismo (1.103.1; si la planilla ya lo tiene, el script responde `igual` y no escribe): al cambiar la autonomía, las horas de silencio, un permiso de rutina, el buzón, el timbre, la orden en el timbre, los acuses o la bitácora; en el primer arranque después de una actualización (`MY_PACKAGE_REPLACED` y al iniciar el proceso: el hash lleva la versión de Insto) y en `BOOT_COMPLETED`.
 - Va por el transporte de `InstinctLogClient`, con un job propio de `JobScheduler` (restricción de red y *backoff* exponencial, como la bandeja). Sin red o con un error HTTP, reintenta; un token rechazado o un script viejo esperan a que lo corrijas. **Un fallo nunca bloquea nada.**
 - **Ajustes:** «Catálogo para Instinct: publicado HH:MM · ••••<6 del hash>» y el botón **«Publicar catálogo ahora»**.
 

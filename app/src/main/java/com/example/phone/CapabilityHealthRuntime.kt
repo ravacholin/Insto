@@ -25,6 +25,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     release = HealthRelease(com.example.BuildConfig.VERSION_NAME, com.example.BuildConfig.VERSION_CODE, com.example.BuildConfig.COMMIT))
   private val pending = HealthObservations()
   private val catalogUpdates = HealthCatalogUpdates()
+  private val loaded = java.util.concurrent.CountDownLatch(1)
   private var loggedDrops = 0L
   private val lastReactive = mutableMapOf<String, Long>()
   private val started = SystemClock.elapsedRealtime()
@@ -66,7 +67,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     }
     HealthCalls.observer = { key, outcome, millis -> scope.launch { engine.recordCall(key, outcome, millis) } }
     scope.launch {
-      engine.load()
+      try { engine.load() } finally { loaded.countDown() }
       val bootMarker = runCatching { android.provider.Settings.Global.getInt(app.contentResolver, "boot_count", -1) }.getOrDefault(-1)
       val file = File(app.noBackupFilesDir, BOOT_FILE)
       if (bootMarker >= 0 && runCatching { file.readText().toInt() }.getOrNull() != bootMarker) {
@@ -100,7 +101,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     }
     scope.launch {
       engine.snapshots.collect { snapshot ->
-        catalogUpdates.observe(snapshot.diagnostics.filterKeys(::publishedId), System.currentTimeMillis())
+        catalogUpdates.observe(snapshot.diagnostics.filterKeys(::publishedId))
       }
     }
     scope.launch {
@@ -123,7 +124,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   }
 
   // Router outcomes are local telemetry. They can appear on the next existing catalog publication.
-  private fun publishedId(id: String) = id in InstinctCapabilities.specs || id in publicOperations && id != "ai.router" ||
+  private fun publishedId(id: String) = id in InstinctCapabilities.specs || id in publicOperations && id !in localOnly ||
     id in omniremotePublicationSignals ||
     id.startsWith("omniremote.device.") && !id.endsWith(".read")
 
@@ -215,8 +216,9 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       engine.check(id)
       val label = engine.checks[id]?.label ?: id
       val now = System.currentTimeMillis()
-      val assessed = (engine.snapshots.value.diagnostics[id] ?: HealthDiagnostic(id)).assess(now)
-      return "$label. ${assessed.verdict.label}. ${assessed.reason}"
+      val row = engine.snapshots.value.diagnostics[id] ?: HealthDiagnostic(id)
+      val assessed = row.assess(now)
+      return "$label. ${assessed.verdict.label}. ${HealthSafety.explain(row, assessed)}"
     }
     fun overview(checks: Collection<HealthCheck>) = this.overview(checks.map(HealthCheck::id))
     fun summary(): String {
@@ -355,7 +357,24 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   /** Keep device-specific records local unless the target is already present in the authorized catalog. */
   fun protocolOperations(): Map<String, Map<String, Any>> = publicOperations.associateWith(::protocolStatus)
 
+  /** [targets]: the devices of the catalog, by their protocol id. */
+  fun protocolKeys(targets: Collection<String>): InstinctCatalogHealthKeys {
+    fun keys(ids: Collection<String>, of: (String) -> String = { it }) = ids.mapNotNull { id -> protocolKey(of(id))?.let { id to it } }.toMap()
+    return InstinctCatalogHealthKeys(keys(InstinctCapabilities.specs.keys), keys(publicOperations), keys(targets, OmniremoteHealth::deviceId))
+  }
+
   fun protocolStatus(id: String): Map<String, Any> = engine.result(id).wire()
+
+  /** What of [id] counts as a change of the catalog, from the evidence kept, expired or not ([publicationKey]). */
+  private fun protocolKey(id: String): String? = if (id in localOnly) null else engine.snapshots.value.diagnostics[id]?.publicationKey()
+
+  /**
+   * Waits for the evidence kept, off the main thread: a catalog built before it is read would say that no function has
+   * a problem, and would be published only to be corrected a moment later.
+   */
+  fun awaitLoaded() {
+    if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) loaded.await(5, java.util.concurrent.TimeUnit.SECONDS)
+  }
 
   suspend fun latestFailure(): String {
     engine.load()
@@ -470,6 +489,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     const val BOOT_FILE = "capability-health-boot"
     private val clockCapabilities = setOf("insto_timer", "insto_alarm")
     private val publicOperations = setOf("ai.router", "ai.llm", "instinct.channel", "instinct.mailbox", "instinct.push", "instinct.sync")
+    private val localOnly = setOf("ai.router")
     private val observedSettings = setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF,
       PlatformAction.VIBRATE_ON, PlatformAction.DND_ON, PlatformAction.DND_OFF)
     private val networkChecks = setOf("ai.gemini", "ai.groq_verify", "ai.groq_extraction", "ai.llm", "ai.transcription",

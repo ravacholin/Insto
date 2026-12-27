@@ -97,10 +97,20 @@ class MusicMemoryTest {
       .confirm(SpotifyLink("spotify:track:c1", "Confirmado", "Alguien"), 2)
     val fresh = MusicCatalogBuilder()
       .topArtists(items(JSONObject("""{"id":"a2","name":"Nuevo"}""")), 1.0)
-      .carry(previous, setOf(MusicCatalogEntry.Source.SAVED))
+      .carry(previous, setOf(MusicCatalogEntry.Source.SAVED_ALBUMS))
       .build(3)
     assertEquals(setOf("Homogenic", "Nuevo", "Confirmado"), fresh.entries.map { it.name }.toSet())
     assertFalse("lo de una fuente que sí respondió se reemplaza", fresh.entries.any { it.name == "Viejo" })
+  }
+
+  @Test fun beforeVersion3SavedAlbumsAndTracksSharedTheirSourceAndAreToldApartWhenRead() {
+    val v2 = """{"version":2,"refreshed_at":5,"entries":[
+      {"name":"Homogenic","id":"al1","uri":"spotify:album:al1","kind":"ALBUM","weight":1.0,"sources":["SAVED"]},
+      {"name":"Hyperballad","id":"t2","uri":"spotify:track:t2","kind":"TRACK","weight":1.0,"sources":["SAVED"]}]}"""
+    val catalog = MusicCatalog.parse(v2)
+    assertEquals(setOf(MusicCatalogEntry.Source.SAVED_ALBUMS), catalog.albums.single().sources)
+    assertEquals(setOf(MusicCatalogEntry.Source.SAVED), catalog.tracks.single().sources)
+    assertEquals(catalog, MusicCatalog.parse(catalog.json().toString()))
   }
 
   @Test fun aConfirmedRequestEntersTheCatalogOnceAndIsReinforced() {

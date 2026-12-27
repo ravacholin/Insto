@@ -314,6 +314,16 @@ class InstinctLogClient(
 
   companion object {
     const val TIMEOUT_SECONDS = 15L
+
+    /** What a [failure] is for the Centro de salud: the same for everything that goes to the script. */
+    internal fun healthCode(failure: Failure, http: Int = 0): HealthCode = when (failure) {
+      Failure.NETWORK -> HealthCode.NETWORK
+      Failure.INVALID -> HealthCode.RESPONSE
+      Failure.TOKEN, Failure.LOGIN -> HealthCode.CREDENTIAL_REJECTED
+      Failure.NOT_CONFIGURED -> HealthCode.CONFIG
+      Failure.HTTP -> if (http == 429) HealthCode.RATE_LIMIT else HealthCode.PROVIDER_DOWN
+    }
+
     private const val MAX_HOPS = 2
     private const val MAX_RESPONSE_BYTES = 65_536
     private val REDIRECTS = setOf(301, 302, 303, 307, 308)
