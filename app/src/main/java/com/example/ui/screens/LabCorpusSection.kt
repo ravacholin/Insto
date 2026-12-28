@@ -3,7 +3,7 @@ package com.example.ui.screens
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -12,62 +12,65 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import com.example.lab.LabCorpus
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.lab.LabCorpusEvaluation
 import com.example.lab.LabRealProviders
 import com.example.phone.PhoneCommandCodec
-import com.example.phone.Simulation
 import com.example.ui.components.SettingsDescription
 import com.example.ui.theme.CarbonDialog
 import com.example.ui.theme.OutlinedButton
 import com.example.ui.theme.TextButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * «Evaluar el corpus con IA real» (docs/LAB.md): the versioned corpus through both paths, one phrase at a time. It says
- * how many calls it will make and asks first; it executes nothing, keeps nothing and can be cancelled at any moment.
+ * how many calls it will make and asks first; it executes nothing and can be cancelled at any moment. The evaluation
+ * belongs to [LabCorpusEvaluation]: this only shows it, so leaving the screen does not stop it.
  */
 @Composable
 internal fun LabCorpusSection(onMessage: (String) -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var job by remember { mutableStateOf<Job?>(null) }
-  var progress by remember { mutableStateOf<String?>(null) }
-  var asking by remember { mutableStateOf<Estimate?>(null) }
-  var reports by remember { mutableStateOf<List<LabCorpus.Report>>(emptyList()) }
-  DisposableEffect(Unit) { onDispose { job?.cancel() } }
+  val evaluation = remember(context) { LabCorpusEvaluation.of(context) }
+  val state by evaluation.state.collectAsStateWithLifecycle()
+  var counting by remember { mutableStateOf(false) }
+  var asking by remember { mutableStateOf<LabCorpusEvaluation.Estimate?>(null) }
 
-  fun launched(failure: String, body: suspend () -> Unit) {
-    if (job?.isActive == true) return
-    job = scope.launch {
-      try { body() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { onMessage(failure) } finally { progress = null }
+  fun background(failure: String, body: suspend () -> Unit) {
+    scope.launch {
+      try { withContext(Dispatchers.IO) { body() } } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { onMessage(failure) }
     }
   }
+  fun count(resume: Boolean) {
+    if (counting) return
+    counting = true
+    background("No pude leer el corpus.") { try { asking = evaluation.estimate(resume) } finally { counting = false } }
+  }
+  LaunchedEffect(evaluation) { background("No pude leer la evaluación guardada.") { evaluation.load() } }
 
-  if (!LabRealProviders.available(context)) return
-  if (job?.isActive == true && progress != null) {
-    Text(progress.orEmpty(), style = MaterialTheme.typography.bodyMedium)
-    TextButton(onClick = { job?.cancel(); job = null; progress = null; onMessage("Evaluación cancelada.") },
-      modifier = Modifier.testTag("lab_corpus_cancel")) { Text("Cancelar la evaluación") }
-  } else OutlinedButton(onClick = {
-    progress = "Contando las llamadas…"
-    launched("No pude leer el corpus.") {
-      val estimate = withContext(Dispatchers.Default) {
-        val cases = LabCorpus.decode(context.assets.open(LabCorpus.ASSET).bufferedReader().use { it.readText() })
-        Estimate(cases, LabCorpus.needingModel(cases) { LabCorpus.probe(true, it) }, LabCorpus.needingModel(cases) { LabCorpus.probe(false, it) })
+  if (state.running) {
+    Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+    SettingsDescription("Podés salir de esta pantalla. $INTERRUPTIBLE")
+    TextButton(onClick = evaluation::cancel, modifier = Modifier.testTag("lab_corpus_cancel")) { Text("Cancelar la evaluación") }
+  } else {
+    state.notice?.let { SettingsDescription(it) }
+    if (LabRealProviders.available(context)) {
+      if (counting) Text("Contando las llamadas…", style = MaterialTheme.typography.bodyMedium)
+      if (state.remaining > 0) OutlinedButton(onClick = { count(resume = true) }, enabled = !counting, modifier = Modifier.testTag("lab_corpus_continue")) {
+        Text("Continuar la evaluación (faltan ${state.remaining})")
       }
-      asking = estimate
+      OutlinedButton(onClick = { count(resume = false) }, enabled = !counting, modifier = Modifier.testTag("lab_corpus")) { Text("Evaluar el corpus con IA real") }
     }
-  }, modifier = Modifier.testTag("lab_corpus")) { Text("Evaluar el corpus con IA real") }
+    if (state.reports.isNotEmpty()) TextButton(onClick = { background("No pude borrar la evaluación.") { evaluation.discard() } }) { Text("Borrar esta evaluación") }
+  }
 
-  reports.forEach { report ->
+  state.reports.forEach { report ->
     Text(report.summary(), style = MaterialTheme.typography.bodyMedium)
+    report.steps().forEach { SettingsDescription(it) }
+    SettingsDescription(report.times())
     report.failures()?.let { SettingsDescription("Llamadas sin respuesta: $it") }
     report.unread.takeIf { it.isNotEmpty() }?.let { SettingsDescription("Las leyó el teléfono porque ningún modelo dio una lectura válida: " + it.joinToString { said -> "«$said»" }) }
     report.wrong.take(MAX_SHOWN).forEach { run ->
@@ -81,36 +84,19 @@ internal fun LabCorpusSection(onMessage: (String) -> Unit) {
 
   asking?.let { estimate ->
     CarbonDialog(onDismissRequest = { asking = null },
-      title = { Text("¿Evaluar ${estimate.cases.size} frases con IA real?") },
-      text = { Text("Va a hacer al menos ${estimate.modelFirst + estimate.classic} llamadas a ${LabRealProviders.NAMES}: ${estimate.modelFirst} por «IA primero» " +
+      title = { Text(if (estimate.resume) "¿Continuar la evaluación con IA real?" else "¿Evaluar ${estimate.phrases / 2} frases con IA real?") },
+      text = { Text((if (estimate.resume) "Faltan ${estimate.phrases} lecturas entre los dos caminos; las terminadas no se repiten. " else "") +
+        "Va a hacer al menos ${estimate.modelFirst + estimate.classic} llamadas a ${LabRealProviders.NAMES}: ${estimate.modelFirst} por «IA primero» " +
         "(hasta ${estimate.modelFirst * 2} si hay fallas) y ${estimate.classic} o más por «Clásica», que puede encadenar varias por frase. Consume cuota de tus claves. " +
-        "Va despacio para respetar los límites gratuitos: puede tardar varios minutos. No se ejecuta nada y podés cancelar cuando quieras.") },
+        "Va despacio para respetar los límites gratuitos: puede tardar varios minutos. No se ejecuta nada y podés cancelar cuando quieras. $INTERRUPTIBLE" +
+        if (!estimate.resume && state.reports.isNotEmpty()) " Reemplaza la evaluación guardada." else "") },
       confirmButton = { TextButton(onClick = {
         asking = null
-        reports = emptyList()
-        progress = "Empezando…"
-        launched("La evaluación no pudo terminar.") {
-          for (modelFirst in listOf(true, false)) {
-            val label = if (modelFirst) "IA primero" else "Clásica"
-            val providers = LabRealProviders.build(context, modelFirst)
-            val runs = ArrayList<LabCorpus.Run>()
-            for ((index, case) in estimate.cases.withIndex()) {
-              currentCoroutineContext().ensureActive()
-              progress = "$label: ${index + 1} de ${estimate.cases.size}"
-              val said = progress
-              // As a simulation: its failures and quotas are never the panel's.
-              runs += withContext(Dispatchers.Default) { Simulation.run { LabCorpus.paced(case, providers) { millis ->
-                if (millis > 10_000) progress = "$said · esperando el límite del proveedor"
-                delay(millis)
-              } } }
-            }
-            reports = reports + LabCorpus.Report(label, runs)
-          }
-        }
-      }) { Text("Evaluar") } },
+        if (!evaluation.start(estimate.resume)) onMessage("Ya hay una evaluación en curso.")
+      }) { Text(if (estimate.resume) "Continuar" else "Evaluar") } },
       dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancelar") } })
   }
 }
 
-private class Estimate(val cases: List<LabCorpus.Case>, val modelFirst: Int, val classic: Int)
+private const val INTERRUPTIBLE = "Android puede interrumpirla si cierra Insto: lo terminado queda guardado y vas a poder continuar."
 private const val MAX_SHOWN = 40

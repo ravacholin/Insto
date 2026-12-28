@@ -267,7 +267,7 @@ object AiBudgets {
  * How each provider's circuit counts a failure. One table for every breaker ([ProviderCircuit]); the differences are
  * kept on purpose and written next to each case:
  * - Decisions closes on an answer that is not an outage (a rejected key, a bad request), as it always did: a key
- *   problem is reported by the panel, not hidden behind a suspension;
+ *   problem is reported by the panel, not hidden behind a suspension; a budget already spent is neutral;
  * - Gemini's model circuits in the transport only open on quota: its outages are counted by the Decisions circuit,
  *   which also observes extraction, so one Gemini failure never opens two circuits;
  * - Groq's chat circuit opens on a rejected key (5 min) and on a model it does not serve (1 min), since nothing else
@@ -295,8 +295,10 @@ internal object AiCircuitPolicy {
         null -> ProviderCircuit.Outcome.Success
         AiFailure.QUOTA -> ProviderCircuit.Outcome.Open(retryAfterMillis ?: quotaMillis)
         AiFailure.MODEL_MISSING, AiFailure.DISABLED, AiFailure.CIRCUIT_OPEN -> ProviderCircuit.Outcome.Open(recoveryMillis)
-        AiFailure.CONNECTION, AiFailure.SERVER, AiFailure.TIMEOUT, AiFailure.INVALID_FORMAT, AiFailure.INTERRUPTED,
-        AiFailure.BUDGET_EXHAUSTED -> ProviderCircuit.Outcome.Failure
+        AiFailure.CONNECTION, AiFailure.SERVER, AiFailure.TIMEOUT, AiFailure.INVALID_FORMAT, AiFailure.INTERRUPTED ->
+          ProviderCircuit.Outcome.Failure
+        // What earlier stages spent says nothing about Gemini: neither a failure nor an answer.
+        AiFailure.BUDGET_EXHAUSTED -> ProviderCircuit.Outcome.Neutral
         else -> ProviderCircuit.Outcome.Success
       }
       Service.GEMINI_CHAT -> when (failure) {

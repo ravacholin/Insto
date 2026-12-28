@@ -1,3 +1,20 @@
+# Insto 1.104.0
+
+Versión Android 140.
+
+- **La evaluación del Laboratorio sigue aunque salgas de la pantalla.** Al volver ves el progreso, los resultados parciales
+  y Cancelar. Nunca corren dos a la vez.
+- **Cada frase terminada queda guardada.** Si Android cierra Insto, podés continuar sin repetirlas, siempre que no hayan
+  cambiado la versión, el corpus ni los modelos. La frase que estaba en curso se vuelve a pedir.
+- **El informe separa cada paso:** primer intento, después del respaldo y después de los reintentos del Laboratorio. Agrega
+  el tiempo real y cuánto se esperó por la cuota.
+- **Quedarse sin tiempo ya no cuenta como una falla de Gemini.** Un pedido que agotó su plazo antes de llamar no suspende el
+  servicio. Una demora real de Gemini sigue contando.
+- **Las estadísticas de IA dicen lo que pasó.** Un pedido complejo cuenta como complejo, una respuesta que Insto no pudo
+  usar cuenta como descartada y Groq suma un éxito solo cuando su respuesta se pudo leer.
+- **Personalizado:** «IA primero» mira el modelo que le toca a cada pedido. Antes, con la extracción a cargo del teléfono,
+  ignoraba el modelo elegido para pedidos complejos.
+
 # Insto 1.103.1
 
 Versión Android 139.

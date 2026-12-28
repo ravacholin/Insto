@@ -41,7 +41,7 @@ internal class InterpretationProviders(
       breaker.complete(attempt, null)
       return result
     } catch (error: DecisionException) {
-      breaker.complete(attempt, error.kind, error.retryAfterMillis)
+      breaker.complete(attempt, error)
       throw error
     } finally {
       breaker.abandon(attempt)
@@ -68,7 +68,7 @@ internal class InterpretationProviders(
     } catch (unavailable: DecisionQuestionsUnavailable) {
       throw unavailable
     } catch (error: DecisionException) {
-      breaker.complete(attempt, error.kind, error.retryAfterMillis)
+      breaker.complete(attempt, error)
       throw error
     } finally {
       breaker.abandon(attempt)

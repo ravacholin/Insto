@@ -63,6 +63,8 @@ object BackupInventory {
     // 1.59.0: Insto Lab (docs/LAB.md).
     f("lab-cases.json", Class.HISTORY, null,
       "Laboratorio: casos de prueba elegidos por la persona, en noBackupFilesDir; solo sale del teléfono si los exporta"),
+    f("lab-corpus-run.jsonl", Class.HISTORY, null,
+      "Laboratorio: última evaluación del corpus, frase por frase, en noBackupFilesDir; solo frases del corpus, ninguna de la persona"),
     f("routed-requests.json", Class.HISTORY, null,
       "pedidos enviados a ChatGPT o al agente: texto, destino y estado, 3 días, en noBackupFilesDir; nunca sale del teléfono"),
     f("context-memory.json", Class.HISTORY, null,

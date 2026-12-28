@@ -22,6 +22,8 @@ data class InterpretationRequest(
    */
   internal val normalized: String by lazy(LazyThreadSafetyMode.PUBLICATION) { PhoneCommandParser.normalize(text) }
   internal val steps: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { ConversationSession.splitSteps(text) }
+  /** Several steps or a draft in progress: a «pedido complejo» of the model center. */
+  internal val complex: Boolean get() = draft != null || steps.size > 1
   internal val generalRequest: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) { RequestSafetyPolicy.isGeneralRequest(text) }
   internal val indirectPhoneRequest: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
     RequestSafetyPolicy.isIndirectPhoneRequest(text)

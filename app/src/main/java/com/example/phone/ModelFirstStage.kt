@@ -1,7 +1,5 @@
 package com.example.phone
 
-import com.example.ai.AiFunction
-import com.example.ai.AiProvider
 import com.example.ai.AiRecoveryPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -46,13 +44,17 @@ internal class ModelFirstStage(
       }
       try {
         val reading = ask(attempt, input, if (guarded && !backup) PRIMARY_MILLIS else FALLBACK_MILLIS, backup)
-        val judged = judged(request, reading, backup)
+        val judged = try { judged(request, reading, backup) } catch (error: Exception) {
+          // It arrived and was read, but what it says breaks the contract: discarded, not used.
+          com.example.ai.AiRequestCalls.current()?.discardLast(attempt.function)
+          throw error
+        }
         backupEnded(GeminiDiagnostics.resultCode(judged))
         circuit?.let { breaker.complete(it, null) }
         return Outcome(judged, calls = calls)
       } catch (error: DecisionException) {
         backupEnded(error.operationalCode)
-        circuit?.let { breaker.complete(it, error.kind, error.retryAfterMillis) }
+        circuit?.let { breaker.complete(it, error) }
         failure = error.asFailure()
         // Another provider first; a second model of the same one only when this model does not exist.
         val next = pending.sortedBy { it.provider == attempt.provider }.firstOrNull { AiRecoveryPolicy.allowsNext(error, attempt.provider, it.provider) }
@@ -70,10 +72,9 @@ internal class ModelFirstStage(
 
   private suspend fun ask(attempt: ReadAttempt, input: RequestContract.Input, millis: Long, backup: Boolean): ModelReading {
     GeminiDiagnostics.extraction()
-    val function = if (attempt.provider == AiProvider.GROQ) AiFunction.ALTERNATIVE else AiFunction.EXTRACTION
     val reading = try {
       timedStage(if (backup) InterpretationStage.FALLBACK else InterpretationStage.EXTRACTION) {
-        providerStage(millis) { com.example.ai.forAiFunction(function) { attempt.read(input) } }
+        providerStage(millis) { com.example.ai.forAiFunction(attempt.function) { attempt.read(input) } }
       }
     } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()

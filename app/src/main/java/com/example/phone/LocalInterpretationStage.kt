@@ -22,7 +22,7 @@ internal class LocalInterpretationStage(
    * Whether a refusal that only reads the wording ([RefusalNature.reviewable]) waits for Decisions' review instead of
    * ending here ([SemanticRefusalReview]). False offline, without Decisions, or for a draft.
    */
-  private val reviewsRefusal: (RequestSafetyPolicy.Refusal) -> Boolean = { false },
+  private val reviewsRefusal: (RequestSafetyPolicy.Refusal, InterpretationRequest) -> Boolean = { _, _ -> false },
 ) {
   /** What the provider stage needs from this reading when it did not answer by itself. */
   class Reading(
@@ -40,7 +40,7 @@ internal class LocalInterpretationStage(
       .let { if (operationalContext != null) OperationalContext.withoutDiscourseLead(it) else it }
     val isSingleNewTurn = request.draft == null && steps.size == 1
     RequestSafetyPolicy.refusal(request.text)?.let { refusal ->
-      if (reviews && request.draft == null && reviewsRefusal(refusal))
+      if (reviews && request.draft == null && reviewsRefusal(refusal, request))
         return Reading(null, steps, directSequence = false, isSingleNewTurn, provisionalRefusal = refusal)
       return Reading(refusal.asResult(), steps, directSequence = false, isSingleNewTurn)
     }

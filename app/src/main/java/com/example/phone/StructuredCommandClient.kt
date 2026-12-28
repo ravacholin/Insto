@@ -72,15 +72,21 @@ class StructuredCommandClient(
     }
   }
 
-  override fun ready(): Boolean = com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.EXTRACTION).steps
-    .any { it.model.provider == com.example.ai.AiProvider.GEMINI } && !runCatching(key).getOrNull().isNullOrBlank()
+  override fun ready(): Boolean = ready(com.example.ai.AiFunction.EXTRACTION, com.example.ai.AiFunction.COMPLEX)
+  override fun ready(request: InterpretationRequest): Boolean = ready(functionOf(request))
+  private fun ready(vararg functions: com.example.ai.AiFunction): Boolean = functions.any { function ->
+    com.example.ai.AiModelCenter.plan(function).steps.any { it.model.provider == com.example.ai.AiProvider.GEMINI }
+  } && !runCatching(key).getOrNull().isNullOrBlank()
+
+  private fun functionOf(request: InterpretationRequest) =
+    if (request.complex) com.example.ai.AiFunction.COMPLEX else com.example.ai.AiFunction.EXTRACTION
 
   /** «IA primero»: one call per attempt, on the models of the center for this request ([RequestContract]). */
   override suspend fun attempts(request: InterpretationRequest): List<ReadAttempt> {
     if (runCatching(key).getOrNull().isNullOrBlank()) return emptyList()
-    val function = if (request.draft != null || request.steps.size > 1) com.example.ai.AiFunction.COMPLEX else com.example.ai.AiFunction.EXTRACTION
+    val function = functionOf(request)
     return com.example.ai.AiModelCenter.requestPlan(function).steps.filter { it.model.provider == com.example.ai.AiProvider.GEMINI }.map { step ->
-      ReadAttempt(com.example.ai.AiProvider.GEMINI, step.model.id) { input ->
+      ReadAttempt(com.example.ai.AiProvider.GEMINI, step.model.id, function) { input ->
         val body = input.json()
         if (body.length > 16000) throw DecisionException("El pedido o su contexto es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
         GeminiDiagnostics.measure("ai.llm") {

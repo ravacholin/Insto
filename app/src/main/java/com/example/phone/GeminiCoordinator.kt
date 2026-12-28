@@ -84,16 +84,20 @@ class GeminiCoordinator(
 
   private val modelStage = ModelFirstStage(localStage, readers, readerBreaker)
 
-  /** The one place that chooses between the two paths. Whatever a model cannot be asked for goes by the grammar, as always. */
-  fun modelFirstNow(): Boolean = modelFirst() && online() && com.example.ai.AiModelCenter.remoteAllowedNow() && readers.any { it.ready() }
+  /**
+   * The one place that chooses between the two paths, for [request] when it is known. Whatever a model cannot be asked
+   * for goes by the grammar, as always: a complex request nobody may read stays on this path, without a call.
+   */
+  fun modelFirstNow(request: InterpretationRequest? = null): Boolean = modelFirst() && online() &&
+    com.example.ai.AiModelCenter.remoteAllowedNow() && readers.any { if (request == null || request.complex) it.ready() else it.ready(request) }
 
   /**
    * Whether [refusal], a reading of the wording only, is reviewed by Decisions before it is final
    * ([SemanticRefusalReview]): Decisions on and the request may leave the phone. The panel asks the same before its own
    * early refusal, so both gates agree.
    */
-  fun reviewsRefusal(refusal: RequestSafetyPolicy.Refusal): Boolean =
-    if (modelFirst() && !ModelFirstStage.final(refusal) && modelFirstNow()) true
+  fun reviewsRefusal(refusal: RequestSafetyPolicy.Refusal, request: InterpretationRequest? = null): Boolean =
+    if (modelFirst() && !ModelFirstStage.final(refusal) && modelFirstNow(request)) true
     else refusal.reviewable && router.isEnabled() && online() && com.example.ai.AiModelCenter.remoteAllowedNow()
 
   /**
@@ -157,7 +161,7 @@ class GeminiCoordinator(
       // what the earlier ones left; when nothing is left, the reading they produced stands.
       val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
       val result = withContext(deadline) {
-        val first = if (taught == null && modelFirstNow())
+        val first = if (taught == null && modelFirstNow(request))
           withContext(fallbackTiming + config + budget) { readWithModelFirst(request, local, stage, deadline) } else null
         // What a model read was already checked by value ([ModelProposalCheck]).
         taught ?: first?.takeIf { it.checked }?.result ?: heldByCondition(request, SemanticCommandGuard.review(request, first?.result ?:
@@ -588,10 +592,7 @@ class GeminiCoordinator(
     } catch (_: Exception) {
       InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE, "Gemini devolvió datos inválidos.")
     }
-    // A budget spent by earlier stages says nothing about Gemini's health.
-    if (recovered == null) (proposal as? InterpretationResult.Failure).let { failed ->
-      if (failed?.healthCode() != HealthCode.BUDGET_EXHAUSTED) extractionHealth.record(failed?.kind)
-    }
+    if (recovered == null) (proposal as? InterpretationResult.Failure).let { extractionHealth.record(it?.kind, it?.healthCode()) }
     val result = validator.validateProposal(request, local, steps, proposal, choice)
     if (result is InterpretationResult.Failure) {
       if (allowFallback && fallback != null &&
