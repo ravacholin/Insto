@@ -18,15 +18,19 @@ class DecisionsCircuitBreaker(
 
   internal fun acquire(): CircuitAttempt? = circuit.acquire()
 
-  internal fun complete(attempt: CircuitAttempt, failure: GeminiFailureKind?, retryAfterMillis: Long? = null) {
-    circuit.complete(attempt, outcome(failure, retryAfterMillis))
+  /** [code]: the failure's operational code, when it has one: it tells a spent budget from a real timeout. */
+  internal fun complete(attempt: CircuitAttempt, failure: GeminiFailureKind?, retryAfterMillis: Long? = null, code: HealthCode? = null) {
+    circuit.complete(attempt, outcome(failure, code, retryAfterMillis))
   }
+
+  internal fun complete(attempt: CircuitAttempt, error: DecisionException) =
+    complete(attempt, error.kind, error.retryAfterMillis, error.operationalCode)
 
   /** Decisions failed recently: the next interpretation is likely to need the fallback provider. */
   internal fun degraded(): Boolean = circuit.degraded()
 
   /** Records a call this circuit only observes (Gemini extraction): same failure rules, no gating, no probe. */
-  internal fun record(failure: GeminiFailureKind?) { circuit.record(outcome(failure)) }
+  internal fun record(failure: GeminiFailureKind?, code: HealthCode? = null) { circuit.record(outcome(failure, code)) }
 
   /** Repeated failures (or a quota or unavailable answer) opened the circuit and its recovery window is still running. */
   internal fun openRecently(): Boolean = circuit.openRecently()
@@ -35,7 +39,7 @@ class DecisionsCircuitBreaker(
 
   // The shared table ([com.example.ai.AiCircuitPolicy]): an answer that is not an outage (authentication, a bad
   // request) closes this circuit, as it always did.
-  private fun outcome(failure: GeminiFailureKind?, retryAfterMillis: Long? = null): ProviderCircuit.Outcome =
+  private fun outcome(failure: GeminiFailureKind?, code: HealthCode?, retryAfterMillis: Long? = null): ProviderCircuit.Outcome =
     com.example.ai.AiCircuitPolicy.outcome(com.example.ai.AiCircuitPolicy.Service.DECISIONS,
-      failure?.let { com.example.ai.AiFailure.of(it) }, retryAfterMillis, recoveryMillis, quotaRecoveryMillis)
+      failure?.let { com.example.ai.AiFailure.of(it, code) }, retryAfterMillis, recoveryMillis, quotaRecoveryMillis)
 }

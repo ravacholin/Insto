@@ -105,7 +105,8 @@ en `AiModelCatalog.RETIRED`, que dice qué modelo lo reemplaza y con qué nombre
 Desde la 1.99.0 este ajuste elige cómo se lee un pedido que el teléfono no entiende completo. **IA primero** (por
 defecto) hace una sola llamada, con el modelo de «Extracción de parámetros» o el de «Pedidos complejos», y usa el otro
 proveedor solo si esa falla. **Clásica** conserva las etapas anteriores (clasificación, verificación, extracción y
-respaldo). Es temporal y se conserva al cambiar de perfil; «Restaurar» vuelve a IA primero. Ver
+respaldo). En Personalizado, IA primero mira el modelo que le toca a ese pedido, simple o complejo, y lo cuenta en su propia
+función (1.104.0). Es temporal y se conserva al cambiar de perfil; «Restaurar» vuelve a IA primero. Ver
 [INTERPRETACION-HIBRIDA.md](INTERPRETACION-HIBRIDA.md).
 
 ## Garantías
@@ -156,7 +157,8 @@ transcripción). Ahora leen una sola tabla, `AiCircuitPolicy`, que conserva a pr
 servicio:
 
 - Decisions se cierra ante una respuesta que no es una caída, como una clave rechazada. El panel informa ese error; no
-  queda oculto tras una suspensión.
+  queda oculto tras una suspensión. Un presupuesto agotado (`BUDGET_EXHAUSTED`) no cuenta ni a favor ni en contra: el plazo
+  del pedido se terminó antes de llamar. Un tiempo de espera real sí cuenta como falla (1.104.0).
 - Los circuitos de Gemini en el transporte solo se abren por cuota. Sus caídas las cuenta el circuito de Decisions,
   que también observa la extracción, así que una sola falla nunca abre dos circuitos.
 - El de Groq se abre ante una clave rechazada (5 min) y un modelo que no sirve (1 min). Las fallas de red, tiempo y

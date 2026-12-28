@@ -92,6 +92,7 @@ class AiRecoveryTest {
     val decisions = AiCircuitPolicy.Service.DECISIONS
     assertEquals(ProviderCircuit.Outcome.Success, AiCircuitPolicy.outcome(decisions, AiFailure.AUTH))
     assertEquals(ProviderCircuit.Outcome.Failure, AiCircuitPolicy.outcome(decisions, AiFailure.TIMEOUT))
+    assertEquals(ProviderCircuit.Outcome.Neutral, AiCircuitPolicy.outcome(decisions, AiFailure.BUDGET_EXHAUSTED))
     assertEquals(ProviderCircuit.Outcome.Open(5_000), AiCircuitPolicy.outcome(decisions, AiFailure.QUOTA, 5_000))
     val groq = AiCircuitPolicy.Service.GROQ_CHAT
     assertEquals(ProviderCircuit.Outcome.Open(AiCircuitPolicy.GROQ_AUTH_MILLIS), AiCircuitPolicy.outcome(groq, AiFailure.AUTH))

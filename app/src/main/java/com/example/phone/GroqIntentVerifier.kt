@@ -36,10 +36,10 @@ class GroqIntentVerifier(
       if (body.length > 16000) throw DecisionException("El pedido o su contexto es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
       GeminiDiagnostics.measure("ai.groq_extraction") {
         try {
-          RequestContract.parse(strictObject(stats(function, step) {
-            complete(RequestContract.instructions(input.request.now), body,
-              currentCoroutineContext()[ProviderStageLimit]?.millis ?: 6_000, completionTokens(request), jsonObjectFormat, step)
-          }))
+          stats(function, step) {
+            RequestContract.parse(strictObject(complete(RequestContract.instructions(input.request.now), body,
+              currentCoroutineContext()[ProviderStageLimit]?.millis ?: 6_000, completionTokens(request), jsonObjectFormat, step)))
+          }
         } catch (error: CancellationException) {
           throw error
         } catch (error: DecisionException) {
@@ -94,14 +94,14 @@ class GroqIntentVerifier(
       // Inside the try: a verification that cannot run is a failed one, never a confirmed one.
       val step = step(com.example.ai.AiFunction.VERIFICATION)
       GeminiDiagnostics.measure("ai.groq_verify") {
-        val answer = strictObject(stats(com.example.ai.AiFunction.VERIFICATION, step) {
-          complete(instruction, request.modelInput(), 1500, 192, verificationFormat, step)
-        })
-        require(answer.length() == 1)
-        when (answer.opt("confirmed")) {
-          true -> VerificationResult.Confirmed
-          false -> VerificationResult.Denied
-          else -> throw DecisionException("Groq devolvió una verificación inválida.", GeminiFailureKind.INVALID_RESPONSE)
+        stats(com.example.ai.AiFunction.VERIFICATION, step) {
+          val answer = strictObject(complete(instruction, request.modelInput(), 1500, 192, verificationFormat, step))
+          require(answer.length() == 1)
+          when (answer.opt("confirmed")) {
+            true -> VerificationResult.Confirmed
+            false -> VerificationResult.Denied
+            else -> throw DecisionException("Groq devolvió una verificación inválida.", GeminiFailureKind.INVALID_RESPONSE)
+          }
         }
       }
     } catch (_: TimeoutCancellationException) {
@@ -127,10 +127,8 @@ class GroqIntentVerifier(
     val instructions = extractionPrompt(request, choice)
     val step = step(com.example.ai.AiFunction.ALTERNATIVE)
     return GeminiDiagnostics.measure("ai.groq_extraction") {
-      try {
-        val proposal = strictObject(stats(com.example.ai.AiFunction.ALTERNATIVE, step) {
-          complete(instructions, input, 6000, completionTokens(request), jsonObjectFormat, step)
-        })
+      try { stats(com.example.ai.AiFunction.ALTERNATIVE, step) {
+        val proposal = strictObject(complete(instructions, input, 6000, completionTokens(request), jsonObjectFormat, step))
         if (proposal.opt("kind") == "intent") {
           require(narrowedType(request, choice) == null)
           require(request.draft == null && ConversationSession.splitSteps(request.text).size == 1)
@@ -144,7 +142,7 @@ class GroqIntentVerifier(
             else -> error("Invalid local interpretation")
           }
         } else ExpectedChoice.check(StructuredCommandClient.parseProposal(proposal, request.now), narrowedType(request, choice))
-      } catch (error: CancellationException) {
+      } } catch (error: CancellationException) {
         throw error
       } catch (error: DecisionException) {
         throw error
@@ -180,7 +178,8 @@ class GroqIntentVerifier(
     return answer.getJSONObject("message").getString("content").trim()
   }
 
-  private suspend fun stats(function: com.example.ai.AiFunction, step: com.example.ai.AiStep, call: suspend () -> String): String {
+  /** [call] includes decoding its answer: one that cannot be read is a failed call, never a success. */
+  private suspend fun <T> stats(function: com.example.ai.AiFunction, step: com.example.ai.AiStep, call: suspend () -> T): T {
     val started = System.nanoTime()
     return try {
       call().also { com.example.ai.AiFunctionStats.answered(function, step.model.id, (System.nanoTime() - started) / 1_000_000) }

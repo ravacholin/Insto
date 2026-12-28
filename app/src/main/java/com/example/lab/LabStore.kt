@@ -83,6 +83,21 @@ object LabRealProviders {
 
   fun available(context: Context): Boolean = runCatching { GeminiSettings(context).isEnabled() }.getOrDefault(false)
 
+  /**
+   * What decides who answers, without any key: an evaluation continues only while it stays the same. The profile, the
+   * models of every function an interpretation uses, and which providers have a key.
+   */
+  fun configuration(context: Context): String {
+    val app = context.applicationContext
+    val config = com.example.ai.AiModelCenter.config()
+    val functions = listOf(com.example.ai.AiFunction.EXTRACTION, com.example.ai.AiFunction.COMPLEX, com.example.ai.AiFunction.VERIFICATION,
+      com.example.ai.AiFunction.ALTERNATIVE).map { function -> function.id + "=" + com.example.ai.AiModelPlanner.plan(function, config).steps
+        .joinToString("+") { "${it.model.id}/${it.reasoning?.id}" } }
+    val decisions = "decisions=" + com.example.ai.AiModelCenter.decisionsModels(GeminiSettings(app).decisionsMode(), config).joinToString("+")
+    val groq = runCatching { GroqKeyStore(app).readValue() }.getOrNull() != null
+    return (listOf(config.profile.id, "gemini=${available(app)}", "groq=$groq", decisions) + functions).joinToString(" ")
+  }
+
   /** [modelFirst]: the path of «IA primero» instead of the classic one. */
   fun build(context: Context, modelFirst: Boolean = com.example.ai.AiModelCenter.config().modelFirst): LabSimulator.Providers {
     val app = context.applicationContext

@@ -20,13 +20,18 @@ sealed interface ModelReading {
 class ReadAttempt(
   val provider: com.example.ai.AiProvider,
   val model: String,
+  /** What the call is counted as ([com.example.ai.AiRequestCalls]). */
+  val function: com.example.ai.AiFunction =
+    if (provider == com.example.ai.AiProvider.GROQ) com.example.ai.AiFunction.ALTERNATIVE else com.example.ai.AiFunction.EXTRACTION,
   val read: suspend (RequestContract.Input) -> ModelReading,
 )
 
 /** A provider that answers [RequestContract]. */
 interface RequestReader {
-  /** Whether it has a key and a model now. Local and cheap. */
+  /** Whether it has a key and a model now for some request. Local and cheap. */
   fun ready(): Boolean
+  /** Whether [attempts] would have a call to make for [request]. */
+  fun ready(request: InterpretationRequest): Boolean = ready()
   /** The calls it could make now, in order; empty without a key or when the chosen models leave it out. Calls nobody. */
   suspend fun attempts(request: InterpretationRequest): List<ReadAttempt>
 }

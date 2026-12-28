@@ -246,4 +246,60 @@ class ModelFirstTest {
     assertTrue(runCatching { RequestContract.parse(JSONObject("""{"kind":"plan","steps":[{"id":"s1","command":{"type":"torch","enabled":true}}]}""")) }.isFailure)
     assertTrue(runCatching { RequestContract.parse(JSONObject("""{"kind":"plan"}""")) }.isFailure)
   }
+
+  /** Well formed, but it drops the draft's step: the contract breaks after decoding, and that is a failure of the provider too. */
+  @Test fun twoAnswersThatBreakTheDraftInARowOpenTheCircuitOfTheFirstProvider() {
+    val draft = DraftPlan(listOf(CommandDraft("s1", JSONObject("""{"type":"reminder","text":"llamar al contador","date":"2026-12-17"}"""))))
+    val gemini = Reader(AiProvider.GEMINI, answer = answer("""{"type":"torch","enabled":true}"""))
+    val groq = Reader(AiProvider.GROQ, answer = answer("""{"type":"reminder","text":"llamar al contador","date":"2026-12-17","time":"15:30"}"""))
+    val coordinator = coordinator(gemini, groq)
+    val calls = List(3) {
+      assertTrue(coordinator.read("tipo tres y media de la tarde", draft) is InterpretationResult.Plan)
+      gemini.calls to groq.calls
+    }
+    assertEquals(listOf(1 to 1, 2 to 2, 2 to 3), calls)
+  }
+
+  @Test fun aSpentBudgetSaysNothingOfTheProviderButARealTimeoutDoes() {
+    fun asked(error: () -> DecisionException): Int {
+      val gemini = Reader(AiProvider.GEMINI) { throw error() }
+      val coordinator = coordinator(gemini, Reader(AiProvider.GROQ, answer = answer("""{"type":"torch","enabled":true}""")))
+      repeat(3) { coordinator.read("necesito luz acá") }
+      return gemini.calls
+    }
+    assertEquals(3, asked { DecisionException("sin tiempo", GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED) })
+    assertEquals(2, asked { DecisionException("tardó", GeminiFailureKind.TIMEOUT) })
+  }
+
+  /** What the ledger says of one request read by the real Gemini client over a scripted network. */
+  private fun ledger(text: String, draft: DraftPlan? = null, vararg commands: String): com.example.ai.AiRequestCalls.Call = runBlocking {
+    com.example.ai.AiCallLedger.resetForTest()
+    val reading = JSONObject().put("kind", "plan").put("unrepresented", JSONArray())
+      .put("steps", JSONArray(commands.mapIndexed { i, c -> JSONObject().put("id", "s${i + 1}").put("command", JSONObject(c)) }))
+    val http = FakeHttp { FakeHttp.Reply(200, JSONObject().put("candidates", JSONArray().put(JSONObject().put("finishReason", "STOP")
+      .put("content", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", reading.toString())))))).toString()) }
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { error("Decisions") }), StructuredCommandExtractor { error("clásico") },
+      readers = listOf(StructuredCommandClient({ "clave" }, http)), modelFirst = { true })
+    com.example.ai.AiCallLedger.request {
+      coordinator.interpret(InterpretationRequest(text, draft, now = now()), if (draft == null) PhoneCommandParser(::now).parse(text) else PhoneRoute.Instinct)
+    }
+    com.example.ai.AiCallLedger.recent().single().calls.single().also { com.example.ai.AiCallLedger.resetForTest() }
+  }
+
+  @Test fun aRequestOfSeveralStepsOrWithADraftIsCountedAsComplex() {
+    val draft = DraftPlan(listOf(CommandDraft("s1", JSONObject("""{"type":"reminder","text":"llamar al contador","date":"2026-12-17"}"""))))
+    val whole = """{"type":"reminder","text":"llamar al contador","date":"2026-12-17","time":"15:30"}"""
+    assertEquals(com.example.ai.AiFunction.EXTRACTION, ledger("necesito luz acá", null, """{"type":"torch","enabled":true}""").function)
+    assertEquals(com.example.ai.AiFunction.COMPLEX, ledger("necesito luz acá y después bajá un poco la música", null,
+      """{"type":"torch","enabled":true}""", """{"type":"volume","operation":"DOWN"}""").function)
+    assertEquals(com.example.ai.AiFunction.COMPLEX, ledger("tipo tres y media de la tarde", draft, whole).function)
+  }
+
+  @Test fun anAnswerThatBreaksTheContractIsDiscardedAndARefusedOneWasUsed() {
+    val draft = DraftPlan(listOf(CommandDraft("s1", JSONObject("""{"type":"reminder","text":"llamar al contador","date":"2026-12-17"}"""))))
+    val torch = """{"type":"torch","enabled":true}"""
+    assertEquals(com.example.ai.AiRequestCalls.Outcome.DISCARDED, ledger("tipo tres y media de la tarde", draft, torch).outcome)
+    assertEquals(com.example.ai.AiRequestCalls.Outcome.USED,
+      ledger("mandale a Juan que hola", null, """{"type":"message","contact":"Pedro","content":"hola"}""").outcome)
+  }
 }

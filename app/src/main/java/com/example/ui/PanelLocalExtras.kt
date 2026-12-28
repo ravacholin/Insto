@@ -68,7 +68,7 @@ internal class PanelLocalExtras(private val host: Host) {
    * [grammar]: no model answered, so what these grammars read is what there is.
    */
   suspend fun route(text: String, grammar: Boolean = false): Result? {
-    val waits = !grammar && host.interpreter.modelFirstNow()
+    val waits = !grammar && host.interpreter.modelFirstNow(text)
     val joined = CompoundRequestParser.split(text) != null
     // «¿Y mañana?» after the weather or the agenda (1.40.0): with a context of the last 2 minutes, in memory only.
     when (val next = host.followUps.resolve(text)) {

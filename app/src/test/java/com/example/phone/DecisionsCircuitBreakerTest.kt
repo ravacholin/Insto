@@ -70,4 +70,16 @@ class DecisionsCircuitBreakerTest {
     health.record(null)
     assertFalse("A successful extraction closes it", health.openRecently())
   }
+
+  /** The code tells them apart: both are a [GeminiFailureKind.TIMEOUT]. A spent budget neither opens nor closes the circuit. */
+  @Test fun aSpentBudgetIsNeutralAndATimeoutCounts() {
+    val health = DecisionsCircuitBreaker()
+    repeat(3) { health.record(GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED) }
+    assertFalse(health.degraded())
+    health.record(GeminiFailureKind.TIMEOUT, HealthCode.TIMEOUT)
+    health.complete(requireNotNull(health.acquire()), DecisionException("x", GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED))
+    assertFalse(health.openRecently())
+    health.record(GeminiFailureKind.TIMEOUT, HealthCode.TIMEOUT)
+    assertTrue(health.openRecently())
+  }
 }

@@ -51,8 +51,19 @@ tareas para el Dot, 13 consultas para ChatGPT y 4 que deben preguntar): 187 en t
 resultados correctos (`act` con sus comandos, `ask`, `reject` o `external`; vale cualquiera de los listados).
 
 **«Evaluar el corpus con IA real»** cuenta primero cuántas frases no cierra el teléfono, muestra cuántas llamadas hará como
-mínimo por cada camino y pide confirmación. Después corre «IA primero» y «Clásica», una frase por vez. No ejecuta ni guarda
-nada y se cancela en cualquier momento. Muestra aciertos, fallas, fallas técnicas aparte y p50/p95 de cada camino.
+mínimo por cada camino y pide confirmación. Después corre «IA primero» y «Clásica», una frase por vez. No ejecuta nada y se
+cancela en cualquier momento. Muestra aciertos, fallas, fallas técnicas aparte y p50/p95 de cada camino.
+
+**Sigue al salir de la pantalla (1.104.0).** Su único dueño es `LabCorpusEvaluation`, con la vida del proceso y sin servicio:
+Android puede interrumpirla. Nunca hay dos a la vez.
+
+- Cada frase terminada se agrega a `lab-corpus-run.jsonl`, en `noBackupFilesDir`: solo frases del corpus y sus resultados.
+- «Continuar» pide las que faltan, con su propia estimación y confirmación. Exige la misma versión de Insto, el mismo corpus
+  (SHA-256) y la misma configuración de modelos (`LabRealProviders.configuration`: perfil, modelos, razonamiento y qué
+  proveedores tienen clave, nunca la clave). La frase que estaba en curso se vuelve a pedir.
+- Si los modelos cambian a mitad de camino, se detiene y descarta la frase en curso.
+- El informe separa **primer intento** (el primer proveedor solo; «sin resolver» si hizo falta otro o falló una llamada),
+  **tras el respaldo** y **tras los reintentos del Laboratorio**. El tiempo real y las esperas por cuota van aparte.
 
 - Una llamada sin respuesta es una falla técnica, no un error de lectura; el informe lista «proveedor: motivo × veces» (1.99.1).
 - Deja 4 s entre frases que consultan a un modelo y, si el proveedor limita, espera 30 s y repite hasta dos veces. Corre como

@@ -78,7 +78,7 @@ internal class PanelInterpreter(
   /** The setting, whatever can answer now: with it on, what a grammar reads in part is said to be a part. */
   val prefersModel: Boolean get() = com.example.ai.AiModelCenter.config().modelFirst
   /** Whether what the phone does not read whole goes to a model now: the coordinator's own decision. */
-  fun modelFirstNow(): Boolean = coordinator.modelFirstNow()
+  fun modelFirstNow(text: String? = null): Boolean = coordinator.modelFirstNow(text?.let { InterpretationRequest(it) })
   /** The last request had to be read by the grammar because no model answered. */
   @Volatile var fellBack = false
     private set
@@ -115,7 +115,8 @@ internal class PanelInterpreter(
    * Whether a refusal of the wording waits for Decisions' review in the interpretation instead of ending the turn
    * here (docs/INTERPRETACION-HIBRIDA.md, «Rechazos»): the same rule the coordinator applies.
    */
-  fun reviewsRefusal(refusal: com.example.phone.RequestSafetyPolicy.Refusal): Boolean = coordinator.reviewsRefusal(refusal)
+  fun reviewsRefusal(refusal: com.example.phone.RequestSafetyPolicy.Refusal, text: String): Boolean =
+    coordinator.reviewsRefusal(refusal, InterpretationRequest(text))
 
   suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, ref: String? = null, stage: (String) -> Unit = {}): InterpretationResult {
     val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
