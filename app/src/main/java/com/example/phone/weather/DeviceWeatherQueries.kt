@@ -10,16 +10,25 @@ import com.example.phone.PhoneCommandParser
 import com.example.phone.PlatformAction
 import com.example.phone.WeatherIntentParser
 import com.example.phone.WeatherLocationCard
+import com.example.runCatchingCancellable
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import kotlin.math.round
 
@@ -40,8 +49,19 @@ internal class DeviceWeatherQueries(
   private val android = AndroidWeatherLocation(context)
   private val fixes = fixResolver ?: WeatherFixResolver(policy, clock, SystemClock::elapsedRealtime, android::permitted, android::last, android::current)
   private val modes = Mutex()
+  private val devicePlace = Mutex()
+  /** Open-Meteo's zone per point: a failed request must not send the same foreign place back to the SMN. */
+  private val zones = java.util.concurrent.ConcurrentHashMap<WeatherPoint, String>()
   private val locationChanges = MutableStateFlow(0L)
   val locationUpdates = locationChanges.asStateFlow()
+
+  /**
+   * 1.105.0: every current reading of the person's own place, with the question it answers, whoever asked it (the card,
+   * Insto Main, «Mi día»). The cover follows them, so it never shows an older number than the card just did.
+   */
+  private val readings = MutableSharedFlow<Pair<PhoneCommand.Platform, SmnWeatherReply>>(extraBufferCapacity = 16,
+    onBufferOverflow = BufferOverflow.DROP_OLDEST)
+  val answers = readings.asSharedFlow()
   private val bundledStations by lazy {
     context.assets.open("smn-stations.tsv").bufferedReader().useLines { rows ->
       rows.filterNot { it.startsWith("#") }.map { row ->
@@ -73,21 +93,82 @@ internal class DeviceWeatherQueries(
 
   override suspend fun refresh(command: PhoneCommand.Platform): SmnWeatherReply = answer(command, refresh = true)
 
+  /**
+   * Today's and tomorrow's card. The day's readings are asked together and share the service's downloads and caches. The
+   * first card waits for what was asked and the current temperature; the rest completes it when it arrives.
+   */
+  @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+  override fun cards(command: PhoneCommand.Platform, refresh: Boolean): Flow<SmnWeatherReply> = flow {
+    val control = command.action == PlatformAction.WEATHER_LOCATION
+    if (!control && !WeatherCard.covers(command)) {
+      emit(answer(command, refresh))
+      return@flow
+    }
+    // A change of mode or «actualizar ubicación» answers with the temperature of the place it leaves in use.
+    val changed = if (control) answer(command, refresh) else null
+    if (changed != null && changed.reading == null) {
+      emit(changed)
+      return@flow
+    }
+    // A location order's content is a duration or a day, never a place.
+    val place = command.content.takeUnless { control }
+    coroutineScope {
+      fun part(asked: PhoneCommand.Platform, again: Boolean = refresh) = async { runCatchingCancellable { answer(asked, again) }.getOrNull() }
+      val temperature = PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = place)
+      val todays = WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, place)
+      val tomorrows = WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW, place)
+      val now = if (control) null else part(temperature)
+      val today = part(todays)
+      val tomorrow = part(tomorrows)
+      val asked = when (command) {
+        temperature -> now
+        todays -> today
+        tomorrows -> tomorrow
+        else -> if (control) null else part(command)
+      }
+      val reply = changed ?: asked?.await() ?: unavailable("No pude consultar el clima. Probá de nuevo en unos minutos.")
+      val current = changed ?: now?.await()
+      suspend fun rest() {
+        today.await()
+        tomorrow.await()
+      }
+      val whole = withTimeoutOrNull(CARD_GRACE_MILLIS) { rest() } != null
+      fun <T> kotlinx.coroutines.Deferred<T>.arrived(): T? = takeIf { it.isCompleted }?.getCompleted()
+      val early = WeatherCard.Parts(current, today.arrived(), tomorrow.arrived())
+      emit(WeatherCard.build(command, reply, early))
+      if (!WeatherCard.usable(reply)) {
+        listOf(now, today, tomorrow).forEach { it?.cancel() }
+        return@coroutineScope
+      }
+      if (!whole) rest()
+      // The rain is asked apart only when today's forecast does not carry it, from what the service already has.
+      val rain = if (!WeatherCard.needsRain(today.await())) null
+        else part(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = place), again = false).await()
+      val complete = WeatherCard.Parts(current, today.await(), tomorrow.await(), rain)
+      if (complete != early) emit(WeatherCard.build(command, reply, complete))
+    }
+  }
+
   private suspend fun answer(command: PhoneCommand.Platform, refresh: Boolean): SmnWeatherReply = withContext(Dispatchers.IO) {
     val control = command.action == PlatformAction.WEATHER_LOCATION
     val operation = command.argument.takeIf { control }
+    var switched = false
     val state = modes.withLock {
       val now = clock()
       val saved = store.get(JSONObject::modeState)
       val current = saved.effective(now)
       val next = when (operation) {
         "habitual" -> current.select(WeatherLocationMode.HABITUAL)
+        // 1.105.0: in Habitual it used to read the phone's position for that card alone: the card said one place and the
+        // cover another. Asking for the phone's position now follows it everywhere, until «Habitual» is chosen again.
+        "refresh" -> if (current.mode == WeatherLocationMode.HABITUAL && fixes.allowed()) current.select(WeatherLocationMode.ADAPTIVE) else current
         "adaptive" -> current.select(WeatherLocationMode.ADAPTIVE)
         "travel" -> current.select(WeatherLocationMode.TRAVEL,
           travelDeadline(command.content, Calendar.getInstance().apply { timeInMillis = now }))
         "end" -> current.endTravel()
         else -> current
       }
+      switched = next.mode != current.mode
       if (next != saved) {
         store.update(next::writeTo)
         locationChanges.update { it + 1 }
@@ -107,12 +188,13 @@ internal class DeviceWeatherQueries(
     val force = operation == "refresh"
     val target = when {
       query.content != null -> explicitTarget(query.content)
-      state.mode == WeatherLocationMode.HABITUAL && !force -> home()
+      state.mode == WeatherLocationMode.HABITUAL -> home()
       else -> deviceTarget(force)
     } ?: return@withContext decorate(
       SmnWeatherReply("No pude identificar «${query.content}» como una localidad única del SMN. Probá agregar la provincia.", false),
       state, Target("unresolved", query.content.orEmpty()),
     )
+    val location = locationChanges.value
     val day = ForecastDay.of(query.argument).takeIf { query.action == PlatformAction.WEATHER_FORECAST }
     // 1.50.0: rain hour by hour and the SMN warnings, by the argument of the rain query.
     val ask = HourlyAsk.of(query.argument).takeIf { query.action == PlatformAction.WEATHER_RAIN }
@@ -134,13 +216,17 @@ internal class DeviceWeatherQueries(
     recordSource(query, reply)
     val change = when (operation) {
       "habitual", "adaptive", "travel", "end" -> "Modo meteorológico: ${state.mode.label}."
+      "refresh" -> "Modo meteorológico: ${state.mode.label}.".takeIf { switched }
       else -> null
     }
     val display = if (change == null) reply else reply.copy(
       text = "$change ${reply.text}", answered = true,
       display = reply.display ?: InfoAnswer.text("Clima", "$change ${reply.text}"),
     )
-    decorate(display, state, target, force)
+    decorate(display, state, target).also {
+      // Only the person's own place, and only if it is still the same one.
+      if (query.content == null && WeatherCard.usable(it) && location == locationChanges.value) readings.tryEmit(query to it)
+    }
   }
 
   /**
@@ -155,6 +241,8 @@ internal class DeviceWeatherQueries(
       it.put("homeName", name).put("homeLabel", selected.label).put("homePoint", selected.point?.json())
       it.put("homeLocalityId", selected.locality?.id)
     }
+    // 1.105.0: Insto Main kept the previous city until its next reading.
+    locationChanges.update { it + 1 }
     selected
   }
 
@@ -189,7 +277,7 @@ internal class DeviceWeatherQueries(
   private fun home(note: String? = null): Target = store.get { json ->
     val name = json.optString("homeName").takeIf(String::isNotBlank) ?: return@get null
     val point = json.optJSONObject("homePoint")?.weatherPoint()
-    val label = json.optString("homeLabel", name)
+    val label = PlaceNames.written(json.optString("homeLabel", name))
     val locality = json.optInt("homeLocalityId").takeIf { it > 0 }?.let { SmnLocality(it, label, "", point) }
     if (point == null && locality == null) return@get null
     Target("habitual:$name", label, point, note = note, locality = locality, place = name)
@@ -197,32 +285,34 @@ internal class DeviceWeatherQueries(
       ?.copy(key = "habitual:" + store.get { it.optString("homeName") }, note = note)
     ?: catalogTarget(INITIAL_HOME)!!.copy(key = "habitual:$INITIAL_HOME", note = note)
 
-  private suspend fun deviceTarget(force: Boolean): Target {
+  /**
+   * The phone's place, one for every reading (1.105.0): the position, its name and the point the sources are asked for
+   * are the saved ones until the phone moves [WeatherLocationPolicy.placeMoveKm] away. Then they change together and
+   * Insto Main asks everything again ([locationUpdates]). Before, each reading resolved and named its own.
+   */
+  private suspend fun deviceTarget(force: Boolean): Target = devicePlace.withLock {
     val resolution = fixes.resolve(force)
     val current = resolution.fix.takeIf { resolution.verified }
     val previous = store.get { json -> json.optJSONObject("fix")?.let { runCatching { it.weatherFix() }.getOrNull() } }
     val fix = current ?: listOfNotNull(resolution.fix, previous).maxByOrNull { it.time }
-      ?: return home(if (android.permitted()) "Sin ubicación verificada del teléfono. Uso la ubicación habitual."
+      ?: return@withLock home(if (android.permitted()) "Sin ubicación verificada del teléfono. Uso la ubicación habitual."
         else "Insto no tiene permiso de ubicación. Uso la ubicación habitual.")
+    val moved = previous == null || previous.point.distanceTo(fix.point) >= policy.placeMoveKm
     // Kilometre-scale positions are sufficient for selection and independent of Android's precise grant on disk.
-    val rounded = fix.copy(point = fix.point.rounded())
-    val nearby = bundledStations.minByOrNull { it.point.distanceTo(fix.point) }
-      ?.takeIf { it.point.distanceTo(fix.point) <= policy.maxStationDistanceKm }
-    val previousLabel = if (current == null && fix == previous) store.get { it.optString("locationLabel") } else ""
-    val label = previousLabel.ifBlank {
-      nearby?.let { "Zona de ${localityName(it)}" } ?: "Ubicación del teléfono"
-    }
-    if (current != null && rounded != previous) store.update {
-      if (rounded.time >= (it.optJSONObject("fix")?.optLong("time") ?: 0L)) {
-        it.put("fix", rounded.json()).put("locationLabel", label)
-      }
-    }
+    val anchor = fix.copy(point = if (moved) fix.point.rounded() else previous!!.point)
+    val saved = if (moved) "" else store.get { it.optString("locationLabel") }.orEmpty()
+    val label = saved.takeIf(String::isNotBlank)?.let(PlaceNames::written)
+      ?: bundledStations.minByOrNull { it.point.distanceTo(anchor.point) }
+        ?.takeIf { it.point.distanceTo(anchor.point) <= policy.maxStationDistanceKm }?.let { "Zona de ${localityName(it)}" }
+      ?: "Ubicación del teléfono"
+    if (anchor != previous) store.update { it.put("fix", anchor.json()).put("locationLabel", label) }
+    if (moved) locationChanges.update { it + 1 }
     val note = when {
       current != null -> null
       fix == previous -> "Ubicación actual sin verificar. Uso la última ubicación meteorológica guardada."
       else -> "Ubicación actual sin verificar. Uso la última ubicación conocida de Android."
     }
-    return Target("device", label, fix.point, fix, note)
+    Target("device", label, anchor.point, anchor, note)
   }
 
   /** A place in the bundled station catalog only: never a network request. */
@@ -279,10 +369,8 @@ internal class DeviceWeatherQueries(
     else -> key
   }
 
-  private fun localityName(station: SmnStation): String =
-    localityKey(station).split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) } +
-      station.province.takeIf { it.isNotEmpty() && PhoneCommandParser.normalize(it) != localityKey(station) }
-        ?.lowercase()?.split(' ')?.joinToString(" ", prefix = ", ") { it.replaceFirstChar(Char::uppercase) }.orEmpty()
+  private fun localityName(station: SmnStation): String = PlaceNames.written(listOfNotNull(localityKey(station),
+    station.province.takeIf { it.isNotEmpty() && PhoneCommandParser.normalize(it) != localityKey(station) }).joinToString(", "))
 
   private suspend fun findLocality(city: String, province: String): SmnLocality? =
     lookup { smn.localities(city) }?.filter {
@@ -300,12 +388,12 @@ internal class DeviceWeatherQueries(
     val point = target.point ?: return false
     if (bundledStations.any { it.point.distanceTo(point) <= WeatherRegion.NEAR_STATION_KM }) return false
     if (!WeatherRegion.inBox(point)) return true
-    val zone = smn.hourly(point)?.timezone ?: return false
+    val zone = zones[point] ?: smn.hourly(point)?.timezone?.also { zones[point] = it } ?: return false
     return !WeatherRegion.argentineZone(zone)
   }
 
   private fun place(target: Target, abroad: Boolean) =
-    WeatherPlace(target.label, target.point, localityId = target.locality?.id, abroad = abroad)
+    WeatherPlace(target.label, target.point, localityId = target.locality?.id, abroad = abroad, own = true)
 
   /**
    * The rain and forecast cards with what 1.50.0 adds: an SMN warning in force first, then Open-Meteo's rain hour by
@@ -322,7 +410,7 @@ internal class DeviceWeatherQueries(
     if (extras.alerts.isEmpty() && extras.rain == null && extras.gusts == null) return reply
     val warning = extras.alerts.firstOrNull()
     val rows = listOfNotNull(
-      warning?.let { InfoAnswer.Row("Aviso del SMN", it.event.replaceFirstChar(Char::uppercase), "emitido a las ${SmnWeatherText.clock(it.issuedAtMillis)}") },
+      warning?.let { InfoAnswer.Row(WeatherCard.WARNING, it.event.replaceFirstChar(Char::uppercase), "emitido a las ${SmnWeatherText.clock(it.issuedAtMillis)}") },
       extras.rain?.let { InfoAnswer.Row("Por hora", it, "según Open-Meteo") },
       extras.gusts?.let { InfoAnswer.Row("Viento", it.trimEnd('.'), "según Open-Meteo") },
     )
@@ -335,7 +423,7 @@ internal class DeviceWeatherQueries(
     }
     val notes = listOfNotNull(warning?.let { SmnAlertText.line(it) }, extras.rain?.let { "$it · Open-Meteo" },
       extras.gusts?.trimEnd('.')?.let { "$it · Open-Meteo" })
-    return reply.copy(text = text, display = display, notes = notes)
+    return reply.copy(text = text, display = display, notes = notes, extras = rows)
   }
 
   private suspend fun temperature(target: Target, state: WeatherModeState, feelsLike: Boolean, refresh: Boolean,
@@ -380,7 +468,7 @@ internal class DeviceWeatherQueries(
   private suspend fun rain(target: Target, refresh: Boolean, abroad: Boolean = false): SmnWeatherReply {
     if (abroad) return smn.rain(place(target, true), refresh)
     val locality = forecastLocality(target)
-    return smn.rain(WeatherPlace(target.label, target.point, localityId = locality?.id), refresh)
+    return smn.rain(place(target, false).copy(localityId = locality?.id), refresh)
   }
 
   /** The locality lookup (which may ask ws1) runs inside the forecast's own ws1 request, within its time limit. */
@@ -453,13 +541,12 @@ internal class DeviceWeatherQueries(
       station = station), state, target)
   }
 
-  private fun decorate(reply: SmnWeatherReply, state: WeatherModeState, target: Target, manual: Boolean = false): SmnWeatherReply {
+  private fun decorate(reply: SmnWeatherReply, state: WeatherModeState, target: Target): SmnWeatherReply {
     val now = clock()
     val fix = target.fix
     val location = target.label + (if (fix?.approximate == true) " · aproximada" else "") +
       (fix?.let { " · hace ${age(it.time, now)}" } ?: "")
-    val mode = if (manual && state.mode == WeatherLocationMode.HABITUAL && target.device)
-      "Habitual · actualización puntual" else state.mode.label
+    val mode = state.mode.label
     val observation = reply.observedAtMillis?.let {
       val label = if (reply.station != null) "Medición" else "Dato del tiempo"
       "$label de hace ${age(it, now)}"
@@ -471,7 +558,7 @@ internal class DeviceWeatherQueries(
       weatherLocation = WeatherLocationCard(mode, location, reply.station, observation, expires, target.note,
         target.key.takeIf { it.startsWith("explicit:") && reply.answered }?.substringAfter(':')),
     )
-    return reply.copy(text = text, display = display)
+    return reply.copy(text = text, display = display, place = target.label)
   }
 
   private fun saveReading(key: String, target: Target, reply: SmnWeatherReply) {
@@ -530,6 +617,9 @@ internal class DeviceWeatherQueries(
   companion object {
     /** The habitual locality until another one is saved. */
     const val INITIAL_HOME = "capital federal"
+
+    /** The first card waits this much for the rest of the day, so what is already in memory comes in a single card. */
+    private const val CARD_GRACE_MILLIS = 300L
 
     /**
      * `smn_id_interno` of localities the ws1 search does not return by name (catalog data, not a separate path):

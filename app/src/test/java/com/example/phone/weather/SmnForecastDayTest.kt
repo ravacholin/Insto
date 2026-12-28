@@ -90,6 +90,20 @@ class SmnForecastDayTest {
     assertTrue("The ws1 request is cancelled, not awaited", cancelled.get())
   }
 
+  /** 1.105.0: the same day does not jump to the model's numbers because ws1 was slow once. */
+  @Test fun unTropiezoDeWs1ConservaElUltimoPronosticoOficial() = runBlocking {
+    var down = false
+    val (service, _) = service { url -> if (down && url.startsWith(API)) awaitCancellation() else smn(url) }
+    val before = service.forecastDay(place, ForecastDay.TOMORROW, catalog)
+    down = true
+    clock.now += SmnWeatherService.FORECAST_TTL_MILLIS + 1
+    val after = service.forecastDay(place, ForecastDay.TOMORROW, catalog)
+    assertEquals(WeatherSource.SMN, after.source)
+    assertEquals(before.forecast, after.forecast)
+    clock.now += SmnWeatherService.OFFICIAL_KEPT_MILLIS
+    assertEquals(WeatherSource.SMN_MODEL, service.forecastDay(place, ForecastDay.TOMORROW, catalog).source)
+  }
+
   @Test fun ws1LentoPeroDentroDelPlazoTienePreferencia() = runBlocking {
     val (service, _) = service { url -> if (url.startsWith(API)) { delay(100); json(official) } else smn(url) }
     assertEquals(WeatherSource.SMN, service.forecastDay(place, ForecastDay.TODAY, catalog).source)

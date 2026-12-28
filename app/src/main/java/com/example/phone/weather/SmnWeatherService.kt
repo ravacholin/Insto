@@ -18,6 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import com.example.phone.InfoAnswer
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,7 +49,16 @@ data class SmnWeatherReply(
    * today's rain without asking again. Empty for every other answer.
    */
   val hours: List<OpenMeteoHour> = emptyList(),
+  /** 1.105.0: the current reading behind a temperature answer, as published; [WeatherCard] and the cover draw it. */
+  val reading: CurrentReading? = null,
+  /** 1.105.0: the place asked, named the same way in every answer (never the station's or the forecast's own name). */
+  val place: String? = null,
+  /** 1.105.0: the rows a warning, Open-Meteo's hours and its gusts add to a rain or forecast answer. */
+  val extras: List<InfoAnswer.Row> = emptyList(),
 )
+
+/** A current reading as published. [feelsCelsius] and [description] are null when the source gives none. */
+data class CurrentReading(val celsius: BigDecimal, val feelsCelsius: BigDecimal?, val description: String?)
 
 /**
  * Boundary used by the view model; tests replace it. The structured readings of [WeatherReadings] (numbers, not the
@@ -58,6 +69,14 @@ fun interface WeatherQueries : WeatherReadings {
   suspend fun answer(command: PhoneCommand.Platform): SmnWeatherReply
 
   suspend fun refresh(command: PhoneCommand.Platform): SmnWeatherReply = answer(command)
+
+  /**
+   * 1.105.0: what the panel shows for [command]. A general question (temperature, rain, forecast) gives the one weather
+   * card ([WeatherCard]): first with what was asked and, if the rest of the day is still on its way, once more complete,
+   * with the same sentence. Any other question gives its own answer, once.
+   */
+  fun cards(command: PhoneCommand.Platform, refresh: Boolean = false): Flow<SmnWeatherReply> =
+    flow { emit(if (refresh) refresh(command) else answer(command)) }
 
   fun supportsOffline(): Boolean = false
   fun needsLocationPermission(command: PhoneCommand.Platform): Boolean = false
@@ -75,6 +94,8 @@ data class WeatherPlace(
   val localityId: Int? = null,
   /** 1.50.0: outside Argentina Open-Meteo is the main source; the SMN is neither asked nor named. */
   val abroad: Boolean = false,
+  /** 1.105.0: [label] names it in every answer, whatever name the forecast's own locality has. */
+  val own: Boolean = false,
 )
 
 /** Waits of the forecast query: ws1 is shown only if it answers within [officialMillis]; nothing after [totalMillis]. */
@@ -103,6 +124,11 @@ class SmnWeatherService(
   private val inflight = HashMap<String, Deferred<Any?>>()
   private class ForecastRequest(val result: Deferred<SmnForecast>, var readers: Int = 0)
   private val forecastsInFlight = HashMap<Int, ForecastRequest>()
+  /**
+   * 1.105.0: the last official forecast of each place and when it was downloaded. ws1 answers late now and then; without
+   * this, the same day jumped between the SMN's numbers and the model's from one question to the next.
+   */
+  private val officialByPlace = java.util.concurrent.ConcurrentHashMap<String, Pair<SmnForecast, Long>>()
 
   suspend fun temperature(place: WeatherPlace, feelsLikeOnly: Boolean, refresh: Boolean = false): SmnWeatherReply {
     if (place.abroad) return backupTemperature(place, feelsLikeOnly, refresh, null, primary = true)
@@ -121,7 +147,8 @@ class SmnWeatherService(
         val backup = if (row.description == null && place.point != null) backupObservation(place.point, refresh) else null
         val answer = SmnWeatherText.temperatureAnswer(row, feelsLikeOnly, backup)
         SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = row.observedAtMillis,
-          station = row.stationName, source = WeatherSource.SMN)
+          station = row.stationName, source = WeatherSource.SMN, reading = CurrentReading(row.temperatureCelsius,
+            (row.feelsLike as? FeelsLike.Value)?.celsius, row.description ?: backup?.description))
       }
       row.observedAtMillis > now -> backupTemperature(place, feelsLikeOnly, refresh, SmnErrorKind.MALFORMED)
         ?: failure(SmnWeatherText.futureObservation(row.stationName), SmnErrorKind.MALFORMED)
@@ -137,10 +164,12 @@ class SmnWeatherService(
     val forecast = try {
       forecast(id, refresh)
     } catch (error: SmnException) {
-      return backupRain(place, refresh, error.kind) ?: failure(SmnWeatherText.rainFailure, error.kind)
+      // The same official forecast today's card keeps, so the rain does not change source on its own.
+      officialByPlace[placeKey(place)]?.takeIf { (_, at) -> clock() - at <= OFFICIAL_KEPT_MILLIS }?.first
+        ?: return backupRain(place, refresh, error.kind) ?: failure(SmnWeatherText.rainFailure, error.kind)
     }
     val now = clock()
-    val location = forecast.locationName ?: "la localidad $id del SMN"
+    val location = if (place.own) place.label else forecast.locationName ?: "la localidad $id del SMN"
     if (!fresh(forecast, now))
       return backupRain(place, refresh, SmnErrorKind.UNAVAILABLE) ?: failure(SmnWeatherText.staleForecast(location), SmnErrorKind.UNAVAILABLE)
     return SmnWeatherText.rainAnswer(location, window(forecast.periods, now), now).let {
@@ -176,7 +205,7 @@ class SmnWeatherService(
         runCatching {
           val id = place.localityId ?: resolveLocality?.invoke()
             ?: throw SmnException(SmnErrorKind.UNAVAILABLE, "Sin localidad del SMN para el pronóstico.")
-          forecast(id, refresh)
+          forecast(id, refresh).also { officialByPlace[placeKey(place)] = it to clock() }
         }
       }
     // Cancelación: como falla, por lo mismo.
@@ -194,6 +223,8 @@ class SmnWeatherService(
           if (chosen == null && result.isSuccess) errors[WeatherSource.SMN] = SmnErrorKind.UNAVAILABLE
         }
       }
+      if (chosen == null && !place.abroad) chosen = officialByPlace[placeKey(place)]
+        ?.takeIf { (_, at) -> now - at <= OFFICIAL_KEPT_MILLIS }?.let { officialDay(it.first, place, date, now) }
       if (chosen == null && modelFile != null) {
         val result = withTimeoutOrNull(remaining()) { modelFile.await() }
         if (result == null) errors[WeatherSource.SMN_MODEL] = SmnErrorKind.TIMEOUT
@@ -303,6 +334,8 @@ class SmnWeatherService(
 
   data class Extras(val alerts: List<SmnAlert> = emptyList(), val rain: String? = null, val gusts: String? = null)
 
+  private fun placeKey(place: WeatherPlace) = "${place.label}@${place.point?.let(::pointKey)}"
+
   private fun officialDay(forecast: SmnForecast, place: WeatherPlace, date: SmnDate, now: Long): DayForecast? {
     if (!fresh(forecast, now)) return null
     val day = forecast.days.firstOrNull { it.date == date } ?: return null
@@ -315,7 +348,7 @@ class SmnWeatherService(
     // The sky of the part of the day that is current (today) or the afternoon (tomorrow), else the first published one.
     val sky = slots.firstOrNull { it.description != null && it.period == SmnPeriod.AFTERNOON && date != SmnDate.of(now) }?.description
       ?: slots.firstOrNull { it.description != null }?.description
-    return DayForecast(date, WeatherSource.SMN, forecast.locationName ?: place.label,
+    return DayForecast(date, WeatherSource.SMN, if (place.own) place.label else forecast.locationName ?: place.label,
       minCelsius = day.minCelsius, maxCelsius = day.maxCelsius, description = sky,
       slots = slots, issuedAtMillis = forecast.updatedAtMillis)
   }
@@ -463,7 +496,8 @@ class SmnWeatherService(
     place.point?.let { backupObservation(it, refresh) }?.let {
       SmnWeatherText.fallbackTemperatureAnswer(it, feelsLikeOnly, place.label, primary).let { answer ->
         SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = it.observedAtMillis,
-          source = WeatherSource.OPEN_METEO, error = error)
+          source = WeatherSource.OPEN_METEO, error = error,
+          reading = CurrentReading(it.temperatureCelsius, it.feelsLikeCelsius, it.description))
       }
     }
 
@@ -543,6 +577,8 @@ class SmnWeatherService(
     internal const val MAX_MODEL_AGE_MILLIS = 48 * 60 * 60_000L
     internal const val MAX_MODEL_STATION_KM = 150.0
     internal const val RAIN_WINDOW_MILLIS = WeatherConditions.RAIN_WINDOW_MILLIS
+    /** 1.105.0: how long an official forecast is preferred to the model while ws1 does not answer (it is issued twice a day). */
+    internal const val OFFICIAL_KEPT_MILLIS = 6 * 60 * 60_000L
     private const val MAX_CACHE_ENTRIES = 64
     private const val DIRECTORY_TTL_MILLIS = 24 * 60 * 60_000L
     private const val FUTURE_TOLERANCE_MILLIS = 15 * 60_000L

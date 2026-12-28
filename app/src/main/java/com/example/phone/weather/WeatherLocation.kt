@@ -17,6 +17,8 @@ internal data class WeatherLocationPolicy(
   val fixTimeoutMillis: Long = 3_000,
   val retryDelayMillis: Long = 30_000,
   val maxStationDistanceKm: Double = 150.0,
+  /** 1.105.0: how far the phone moves before its place (point and name) changes, for every reading at once. */
+  val placeMoveKm: Double = 5.0,
 )
 
 internal data class WeatherModeState(
@@ -53,6 +55,24 @@ internal data class SmnStation(val name: String, val province: String, val point
 }
 
 internal data class SmnLocality(val id: Int, val name: String, val province: String, val point: WeatherPoint?)
+
+/** Place names as they are written: the station catalog comes in capitals and without accents. */
+internal object PlaceNames {
+  private val accented = listOf("Antártida", "Bahía", "Bolívar", "Bolsón", "Córdoba", "Gualeguaychú", "Iguazú", "Ituzaingó",
+    "Jáchal", "Juárez", "Julián", "Junín", "Malargüe", "María", "Martín", "Metán", "Morón", "Neuquén", "Oberá", "Olavarría",
+    "Orán", "Paraná", "Pehuajó", "Peña", "Pigüé", "Río", "Ríos", "Sáenz", "Suárez", "Trébol", "Tucumán")
+    .associateBy(PhoneCommandParser::normalize)
+  private val small = setOf("de", "del", "la", "las", "los", "el")
+
+  /** «mar del plata, BUENOS AIRES» → «Mar del Plata, Buenos Aires»; a name already written stays the same. */
+  fun written(name: String): String = name.split(", ").joinToString(", ") { part ->
+    part.split(' ').mapIndexed { index, word ->
+      val key = word.lowercase()
+      accented[PhoneCommandParser.normalize(word)] ?: if (index > 0 && key in small) key
+        else if (word.any(Char::isLowerCase) && word.any(Char::isUpperCase)) word else key.replaceFirstChar(Char::uppercase)
+    }.joinToString(" ")
+  }
+}
 
 internal fun stationKey(name: String): String = when (val key = PhoneCommandParser.normalize(name)
     .removeSuffix(" aeropuerto").removeSuffix(" aero")) {

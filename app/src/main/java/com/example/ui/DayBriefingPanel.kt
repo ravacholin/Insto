@@ -72,6 +72,8 @@ internal class DayBriefingPanel(
     /** The SMN's answer in one line, as the summary says it. */
     fun line(reply: SmnWeatherReply?): String? {
       if (reply == null || !reply.answered) return null
+      // 1.105.0: the day as the weather card says it, word for word.
+      reply.forecast?.let { return com.example.phone.weather.WeatherCard.dayText(it) }
       val display = reply.display
       return (if (display != null) listOfNotNull(display.headline, display.caption).joinToString(" ").ifBlank { null } else null)
         ?: reply.text.lineSequence().firstOrNull()?.take(140)

@@ -41,9 +41,14 @@ object WeatherIntentParser {
   )
   private val named = Regex("^(?:en|para) ([a-z][a-z ,'-]{0,99})$")
   // Forecast: «pronóstico de mañana», «qué tiempo hace hoy en Rosario», «cómo va a estar el tiempo mañana».
-  private val forecastHead = Regex("^(?:(?:el )?pronostico(?: del (?:tiempo|clima))?|" +
+  // 1.105.0: «clima», «el clima de mañana», «clima en Rosario» and «¿cómo está el clima?»: the same card, on the phone.
+  private val forecastHead = Regex("^(?:(?:el )?(?:pronostico(?: del (?:tiempo|clima))?|clima)|" +
     "(?:que|como) tiempo (?:hace|hara|habra|va a hacer|va a estar|tenemos|vamos a tener)|" +
     "como (?:esta|estara|va a estar|viene) el (?:tiempo|clima))(?: (.+))?$")
+  private val bareClima = Regex("^(?:el )?clima\\b")
+  private val clima = Regex("^(?:(?:el )?clima|como (?:esta|viene) el clima)\\b")
+  private val climaNow = Regex("^(?:de )?(?:ahora|ahora mismo|actual|en este momento)$")
+  private val otherDayAlone = Regex("^(?:(?:de|del|para|para el|el|este) )?(?:pasado manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|finde|fin de semana|semana)$")
   // «¿Va a llover mañana?» is tomorrow's forecast; other days and parts of the day keep the rain scope.
   private val rainTomorrowHead = Regex("^(?:va a llover|llueve|llovera|hay lluvia|vamos a tener lluvia) (.+)$")
   private const val DAY = "(?:(?:de|para) )?(hoy|manana)"
@@ -132,18 +137,21 @@ object WeatherIntentParser {
     val tail = head?.groupValues?.get(1) ?: rainy?.groupValues?.get(1) ?: return null
     if (head != null && tail.isEmpty()) {
       // «Pronóstico» alone is today's; «qué tiempo hace» alone is left to the general route.
-      return if (s.contains("pronostico")) PhoneRoute.Local(forecastCommand(TODAY)) else null
+      return if (s.contains("pronostico") || clima.matches(s)) PhoneRoute.Local(forecastCommand(TODAY)) else null
     }
     val match = forecastTail.matchEntire(tail)
     if (match == null) {
       if (rainy != null) return null
+      // «clima laboral de mañana» is not about the weather: after «clima», only a day alone keeps the scope notice.
+      if (clima.containsMatchIn(s) && climaNow.matches(tail)) return PhoneRoute.Local(forecastCommand(TODAY))
+      if (bareClima.containsMatchIn(s) && !otherDayAlone.matches(tail)) return null
       return if (otherDay.containsMatchIn(tail)) PhoneRoute.Unsupported(FORECAST_SCOPE, reason = RejectionReason.OUT_OF_SCOPE) else null
     }
     val (dayFirst, placeAfter, placeFirst, dayAfter) = match.destructured
     val day = dayFirst.ifEmpty { dayAfter }
     // Rain alone keeps its six-hour window today; only «mañana» makes it a forecast.
     if (rainy != null && day != "manana") return null
-    if (head != null && day.isEmpty() && !s.startsWith("pronostico") && !s.startsWith("el pronostico")) return null
+    if (head != null && day.isEmpty() && !s.startsWith("pronostico") && !s.startsWith("el pronostico") && !clima.containsMatchIn(s)) return null
     val place = placeAfter.ifEmpty { placeFirst }.takeIf { it.isNotEmpty() }?.let { qualify(it, text) }
     if (place != null && (!validPlace(place) || units.containsMatchIn(place))) return null
     val content = place?.let { if (capitalTail.matches("en $it")) "capital federal" else it }
