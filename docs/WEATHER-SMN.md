@@ -9,6 +9,19 @@ y, como respaldo nombrado, Open-Meteo.
 | `weather_rain` | `PlatformAction.WEATHER_RAIN` | API `ws1` del SMN, pronóstico por localidad |
 | `weather_forecast` | `PlatformAction.WEATHER_FORECAST` con `argument = "today"` o `"tomorrow"` | `ws1`, el modelo numérico del SMN (`pron5d`) y Open-Meteo, en ese orden de preferencia |
 
+**Tres tarjetas y un solo lugar (1.105.0).** Hoy («Clima»), mañana y lluvia. `WeatherQueries.cards` responde temperatura,
+sensación y pronóstico con `WeatherCard`, con los números enteros de la portada; la pregunta decide solo `spoken`. La primera
+emisión espera lo preguntado y la temperatura; si falta el resto del día, una segunda completa la misma tarjeta. La lluvia y las
+preguntas particulares conservan su respuesta, con un botón «Clima» para volver.
+
+- **Lugar:** `deviceTarget` guarda un punto y un nombre para todas las lecturas. Cambian juntos cuando el teléfono se aleja
+  `placeMoveKm` (5 km), y `locationUpdates` avisa a la portada. `SmnWeatherReply.place` lleva ese nombre: ni la estación ni la
+  localidad de `ws1` lo reemplazan (`WeatherPlace.own`). La estación figura aparte, como origen de la medición.
+- **Lecturas:** `DeviceWeatherQueries.answers` publica cada lectura vigente del lugar propio y la portada la toma.
+  `WeatherCard.dayText` dice un día en una línea y `WeatherCard.source` nombra las fuentes, en la portada y en la tarjeta.
+- **Fuente estable:** si `ws1` no contesta, el pronóstico y la lluvia conservan el último oficial del lugar durante 6 horas
+  antes de pasar al modelo o a Open-Meteo.
+
 Las tres aceptan un `content` opcional con el lugar («rosario, santa fe»). Las consultas y el
 manejo de modos se interpretan de forma local. Instinct puede proponerlas por su canal habitual.
 El resultado se muestra en el panel de Insto y el acuse registra el estado de ejecución.
@@ -69,7 +82,7 @@ como consulta general), «escribí un cuento sobre la lluvia», «no consultes l
 «quiero cambiar el formato de temperatura», «si llueve…» (es una condición), «qué calor
 hace» (es una exclamación).
 
-- **Pronóstico:** «pronóstico de hoy», «pronóstico de mañana», «el pronóstico para mañana»,
+- **Pronóstico:** «clima», «el clima de mañana», «clima en Rosario», «¿cómo está el clima?», «pronóstico de hoy», «pronóstico de mañana», «el pronóstico para mañana»,
   «pronóstico» (es el de hoy), «¿qué tiempo hace hoy?», «¿qué tiempo va a hacer mañana?», «¿cómo va a
   estar el tiempo mañana?» y «¿va a llover mañana?» (que es el pronóstico de mañana, no la ventana de
   seis horas). Todas aceptan «en {lugar}» antes o después del día: «¿qué tiempo hace mañana en
@@ -111,7 +124,7 @@ trata como condición. Cualquier otra frase con «si» sigue el control habitual
   el viaje termina al comienzo de la próxima ocurrencia de ese día en la zona horaria del teléfono.
   Tanto el vencimiento como «Desactivá el modo viaje» restauran el modo anterior.
 
-El toque corto en **Ubicación** pide una actualización puntual. El toque prolongado abre el
+El toque corto en **Ubicación** actualiza la posición; en Habitual, además, pasa a Adaptativo (1.105.0). El toque prolongado abre el
 selector de modos. La tarjeta muestra la zona usada, la estación que midió la temperatura,
 las antigüedades disponibles y la fecha de vencimiento. El botón **Actualizar** sigue
 actualizando los datos meteorológicos de la consulta.

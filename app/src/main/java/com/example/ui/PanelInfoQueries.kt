@@ -131,36 +131,56 @@ internal class PanelInfoQueries(
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Consultando el SMN…", error = null)
     weatherJob?.cancel()
     weatherJob = viewModelScope.launch {
-      val reply = try {
-        if (refresh) weather.refresh(command) else weather.answer(command)
+      // 1.105.0: the first card answers; a later one is the same card completed, over it and for the same request only.
+      var shown: com.example.phone.InfoAnswer? = null
+      try {
+        weather.cards(command, refresh).collect { reply ->
+          val card = shown
+          if (card == null) shown = showWeather(command, generation, reply)
+          else if (generation == floatingGeneration && floatingState.value.answer === card && reply.display != null) {
+            val completed = weatherAnswer(command, reply)
+            shown = completed
+            floatingState.value = floatingState.value.copy(answer = completed)
+          }
+        }
       } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
       } catch (_: Exception) {
-        null
-      }
-      if (generation != floatingGeneration) return@launch
-      proposals.runningProposal?.takeIf { command == proposals.proposalCommand }?.let { proposal ->
-        // The weather card stays on-device. The acknowledgment contains only execution status.
-        val completed = reply?.answered == true
-        InstinctProposalCenter.report(application, proposal, PhoneActionResult(
-          if (completed) "Acción meteorológica completada en Insto." else "Consulta meteorológica sin datos disponibles.",
-          outcome = if (completed) PhoneActionOutcome.COMPLETED else PhoneActionOutcome.REJECTED,
-        ), com.example.phone.Observation(com.example.phone.OutcomeVerdict.VERIFIED, detail = "acción meteorológica completada"))
-        proposals.runningProposal = null
-      }
-      if (reply == null || !reply.answered && reply.display == null) {
-        retainDecisionRequest(reply?.text ?: "No pude consultar el SMN. Volvé a intentarlo.")
-      } else {
-        retainLocalAudio = false
-        floatingSession.discardPending()
-        val answer = (reply.display ?: com.example.phone.InfoAnswer.text("Clima", reply.text, source = "SMN"))
-          .copy(actions = com.example.phone.InfoActions.weather(command),
-            openAction = com.example.phone.InfoActions.weatherApp(command))
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
-          answer = answer, error = null)
-        if (reply.answered) recordAnswered(command)
+        if (shown == null) showWeather(command, generation, null)
       }
     }
+  }
+
+  private fun weatherAnswer(command: PhoneCommand.Platform, reply: com.example.phone.weather.SmnWeatherReply) =
+    (reply.display ?: com.example.phone.InfoAnswer.text("Clima", reply.text, source = "SMN"))
+      .copy(actions = com.example.phone.InfoActions.weather(command),
+        openAction = com.example.phone.InfoActions.weatherApp(command))
+
+  /** The answer of a weather query, or its failure with the request kept to retry; the card it left on the panel. */
+  private fun showWeather(
+    command: PhoneCommand.Platform, generation: Long, reply: com.example.phone.weather.SmnWeatherReply?,
+  ): com.example.phone.InfoAnswer? {
+    if (generation != floatingGeneration) return null
+    proposals.runningProposal?.takeIf { command == proposals.proposalCommand }?.let { proposal ->
+      // The weather card stays on-device. The acknowledgment contains only execution status.
+      val completed = reply?.answered == true
+      InstinctProposalCenter.report(application, proposal, PhoneActionResult(
+        if (completed) "Acción meteorológica completada en Insto." else "Consulta meteorológica sin datos disponibles.",
+        outcome = if (completed) PhoneActionOutcome.COMPLETED else PhoneActionOutcome.REJECTED,
+      ), com.example.phone.Observation(com.example.phone.OutcomeVerdict.VERIFIED, detail = "acción meteorológica completada"))
+      proposals.runningProposal = null
+    }
+    if (reply == null || !reply.answered && reply.display == null) {
+      retainDecisionRequest(reply?.text ?: "No pude consultar el SMN. Volvé a intentarlo.")
+      return null
+    }
+    retainLocalAudio = false
+    floatingSession.discardPending()
+    val answer = weatherAnswer(command, reply)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
+      answer = answer, error = null)
+    if (reply.answered) recordAnswered(command)
+    return answer
   }
 
   private var routeJob: kotlinx.coroutines.Job? = null

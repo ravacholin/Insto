@@ -18,6 +18,8 @@ internal class WeatherFixResolver(
   private var lastAttemptEnded: Long? = null
   @Volatile private var lastResult: WeatherFix? = null
 
+  fun allowed(): Boolean = permitted()
+
   fun lastKnown(): WeatherFix? = if (permitted()) newest() else null
 
   private fun newest(): WeatherFix? = listOfNotNull(last(), lastResult).maxByOrNull { it.time }

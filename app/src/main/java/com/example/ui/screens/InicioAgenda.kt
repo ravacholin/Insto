@@ -27,27 +27,21 @@ internal object InicioLinks {
   val alarms: InfoAction = InfoAction.Run("Ver alarmas", PhoneCommand.ClockList(true))
 
   /**
-   * The weather on Insto Main opens Insto's own SMN cards, never the SMN app straight away: the temperature opens the
-   * «¿qué temperatura hace?» card, each forecast line its day's forecast. The SMN app stays one touch away, on the
-   * card's datum ([InfoActions.weatherApp]).
+   * The weather on Insto Main opens Insto's own weather card, never the SMN app straight away. 1.105.0: it is one card
+   * ([com.example.phone.weather.WeatherCard]), the one «clima» shows; tomorrow's line opens it on tomorrow. The SMN app
+   * stays one touch away, on the card's datum ([InfoActions.weatherApp]).
    */
-  val weather: InfoAction = InfoAction.Run("Ver el clima", PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE))
+  val weather: InfoAction = InfoAction.Run("Ver el clima", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY))
 
-  val forecastToday: InfoAction =
-    InfoAction.Run("Ver el pronóstico de hoy", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY))
-
-  val forecastTomorrow: InfoAction =
-    InfoAction.Run("Ver el pronóstico de mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
+  val weatherTomorrow: InfoAction =
+    InfoAction.Run("Ver el clima de mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
 
   /**
-   * «Clima de hoy» / «Clima de mañana» under «Tu día»: they used to only refresh the cover's lines in the background,
-   * so touching them showed nothing. They open the day's forecast card, asking the SMN again instead of the cache.
+   * «Actualizar clima» under «Tu día»: the same card, asking the sources again instead of the cache. The cover takes the
+   * new readings from it.
    */
-  val refreshForecastToday: InfoAction =
-    InfoAction.Run("Clima de hoy", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), refreshWeather = true)
-
-  val refreshForecastTomorrow: InfoAction =
-    InfoAction.Run("Clima de mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), refreshWeather = true)
+  val refreshWeather: InfoAction =
+    InfoAction.Run("Actualizar clima", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), refreshWeather = true)
 
   val reminders: InfoAction = InfoAction.ShowReminders("Ver recordatorios")
 

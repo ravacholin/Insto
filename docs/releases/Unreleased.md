@@ -1,3 +1,22 @@
+# Insto 1.105.0
+
+Versión Android 141.
+
+- **De viaje, Insto nombra un solo lugar.** La portada, «clima», la lluvia, mañana y «Mi día» usan la misma ubicación y el
+  mismo nombre. Antes cada dato buscaba la suya y podía decir la estación, la localidad del pronóstico o «Zona de…».
+- **Si te movés más de 5 km, cambian todos juntos** y la portada vuelve a consultar. Sin una posición verificada queda el
+  último lugar: no vuelve solo a la localidad habitual.
+- **Tocar «Ubicación» en modo Habitual pasa a Adaptativo.** Antes cambiaba la tarjeta y dejaba la portada en tu ciudad.
+  «Volvé a mi ubicación habitual» o el toque largo lo deshacen.
+- **Las mismas fuentes en todos lados.** «Tu día» muestra el mismo pie que la tarjeta. Si el SMN tarda, por 6 horas se
+  conserva su último pronóstico, en lugar de saltar a su modelo o a Open-Meteo. Fuera del país, una falla ya no lo devuelve al SMN.
+- **Tres tarjetas: hoy, mañana y lluvia.** «Clima», «¿qué temperatura hace?», «sensación térmica», «pronóstico de hoy» y la
+  temperatura de Insto Main abren la de hoy. Cada una lleva a las otras dos.
+- **Insto Main toma cada lectura nueva de las tarjetas,** vuelve a preguntar al abrirlo y revisa la temperatura cada 10
+  minutos. Podía quedar 30 minutos atrasado. También se actualiza al cambiar la localidad habitual.
+- **«Clima» suelto se entiende en el teléfono,** también «clima de mañana» y «clima en Rosario».
+- **«Tu día» tiene un solo botón,** «Actualizar clima». Los lugares se escriben con tildes.
+
 # Insto 1.104.0
 
 Versión Android 140.

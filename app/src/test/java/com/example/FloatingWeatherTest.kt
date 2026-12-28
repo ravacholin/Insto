@@ -8,6 +8,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.phone.DecisionClassifier
 import com.example.phone.HybridPhoneRouter
+import com.example.phone.InfoAnswer
 import com.example.phone.PhoneCommand
 import com.example.phone.PlatformAction
 import com.example.phone.WeatherIntentParser
@@ -18,6 +19,7 @@ import com.example.ui.MainViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -66,11 +68,36 @@ class FloatingWeatherTest {
       assertEquals(state.status, state.answer?.spoken)
       assertNull(state.error)
       assertEquals("", state.text)
-      vm.runInfoAction(checkNotNull(state.answer).actions.first())
+      vm.runInfoAction(checkNotNull(state.answer).actions.single { it.label == "Actualizar" })
       runCurrent()
       assertEquals(weather.requests, weather.refreshes)
       assertEquals(1, weather.refreshes.size)
       assertNull("No browser, WhatsApp or other app", shadowOf(app).nextStartedActivity)
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
+  }
+
+  /** 1.105.0: the rest of the day completes the card on screen, for its own request only and without saying it again. */
+  @Test fun laTarjetaSeCompletaSobreSiMisma() = runTest {
+    setMainForTest(StandardTestDispatcher(testScheduler))
+    val rest = CompletableDeferred<Unit>()
+    fun card(vararg rows: String) = InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Clima", "28 °C", rows = rows.map { InfoAnswer.Row(it, "x") }, spoken = "Hay 28.")
+    val weather = object : WeatherQueries {
+      override suspend fun answer(command: PhoneCommand.Platform): SmnWeatherReply = error("The panel asks for the card")
+      override fun cards(command: PhoneCommand.Platform, refresh: Boolean) = flow {
+        emit(SmnWeatherReply("Hay 28.", true, card("Hoy")))
+        rest.await()
+        emit(SmnWeatherReply("Hay 28.", true, card("Hoy", "Mañana")))
+      }
+    }
+    val vm = viewModel(weather)
+    try {
+      vm.updateFloatingText("clima"); vm.sendFloatingText { fail("Must not be sent to Instinct") }; runCurrent()
+      assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
+      assertEquals(listOf("Hoy"), vm.floatingAssistant.value.answer?.rows?.map { it.lead })
+      rest.complete(Unit); runCurrent()
+      assertEquals(listOf("Hoy", "Mañana"), vm.floatingAssistant.value.answer?.rows?.map { it.lead })
+      assertEquals("Hay 28.", vm.floatingAssistant.value.status)
+      assertEquals(3, vm.floatingAssistant.value.answer?.actions?.size)
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 

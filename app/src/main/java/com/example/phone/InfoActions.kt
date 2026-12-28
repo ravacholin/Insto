@@ -12,29 +12,28 @@ object InfoActions {
   const val MAX = 3
 
   /**
-   * The weather card of [asked]: refresh the same query from the source, switch between temperature and rain, or
-   * between today's and tomorrow's forecast.
+   * The weather card of [asked]. 1.105.0: three cards, today («Clima»), tomorrow and the rain, each one leading to the
+   * others for the same place; the rain by the hour, the laundry and the warnings go back to today's.
    */
   fun weather(asked: PhoneCommand.Platform): List<InfoAction> = when (asked.action) {
-    PlatformAction.WEATHER_TEMPERATURE -> listOf(
-      InfoAction.Run("Actualizar", asked, refreshWeather = true),
-      InfoAction.Run("¿Llueve?", PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = asked.content)),
-    )
-    // 1.50.0: the classic rain card offers the hour-by-hour table; the hourly and warning cards keep it short.
+    PlatformAction.WEATHER_TEMPERATURE -> today(asked)
     PlatformAction.WEATHER_RAIN -> listOfNotNull(
       InfoAction.Run("Actualizar", asked, refreshWeather = true),
       InfoAction.Run("Por hora", asked.copy(argument = "hourly")).takeIf { asked.argument == null },
-      InfoAction.Run("Temperatura", PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = asked.content))
-        .takeIf { asked.argument != "alerts" && asked.argument != "storms" },
+      InfoAction.Run("Clima", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, asked.content)),
     )
-    // The other day first, for the same place, then the same forecast from the source again.
-    PlatformAction.WEATHER_FORECAST -> listOf(
-      if (asked.argument == WeatherIntentParser.TOMORROW) InfoAction.Run("Hoy", asked.copy(argument = WeatherIntentParser.TODAY))
-      else InfoAction.Run("Mañana", asked.copy(argument = WeatherIntentParser.TOMORROW)),
+    PlatformAction.WEATHER_FORECAST -> if (asked.argument != WeatherIntentParser.TOMORROW) today(asked) else listOf(
+      InfoAction.Run("Hoy", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, asked.content)),
       InfoAction.Run("Actualizar", asked, refreshWeather = true),
     )
     else -> emptyList()
   }
+
+  private fun today(asked: PhoneCommand.Platform): List<InfoAction> = listOf(
+    InfoAction.Run("Mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW, asked.content)),
+    InfoAction.Run("¿Llueve?", PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = asked.content)),
+    InfoAction.Run("Actualizar", asked, refreshWeather = true),
+  )
 
   /** The launcher name of the SMN's own app («SMN: Tiempo y Pronóstico»), matched like «abrí SMN». */
   const val SMN_APP = "SMN"

@@ -72,20 +72,13 @@ class InicioMainTest {
     assertEquals(InfoAction.Run("Abrir calendario", PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA)), InicioLinks.calendar)
   }
 
-  @Test fun theWeatherOpensInstosOwnSmnCardsNotTheSmnApp() {
-    val links = listOf(InicioLinks.weather, InicioLinks.forecastToday, InicioLinks.forecastTomorrow)
-    links.forEach { assertTrue(it.toString(), (it as InfoAction.Run).command !is PhoneCommand.OpenApp) }
-    assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE), (InicioLinks.weather as InfoAction.Run).command)
-    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), (InicioLinks.forecastToday as InfoAction.Run).command)
-    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), (InicioLinks.forecastTomorrow as InfoAction.Run).command)
-  }
-
-  @Test fun tuDiasWeatherButtonsOpenAFreshForecastCard() {
-    val today = InicioLinks.refreshForecastToday as InfoAction.Run
-    val tomorrow = InicioLinks.refreshForecastTomorrow as InfoAction.Run
-    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), today.command)
-    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), tomorrow.command)
-    assertTrue(today.refreshWeather && tomorrow.refreshWeather)
+  @Test fun allTheWeatherOfTheCoverOpensTheOneWeatherCard() {
+    val today = WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY)
+    assertEquals(today, (InicioLinks.weather as InfoAction.Run).command)
+    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), (InicioLinks.weatherTomorrow as InfoAction.Run).command)
+    val refresh = InicioLinks.refreshWeather as InfoAction.Run
+    assertEquals(today, refresh.command)
+    assertTrue(refresh.refreshWeather)
   }
 
   @Test fun instrumentsSayWhatTheyAreAndWhatTouchingThemOpens() {

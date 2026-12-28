@@ -65,6 +65,8 @@ class WeatherIntentTest {
     val tomorrow = forecast(WeatherIntentParser.TOMORROW)
     for ((text, expected) in listOf(
       "pronóstico de hoy" to today, "Pronóstico de mañana" to tomorrow, "el pronóstico para mañana" to tomorrow,
+      "clima" to today, "el clima" to today, "Clima de hoy" to today, "¿Cómo está el clima?" to today, "clima ahora" to today,
+      "el clima de mañana" to tomorrow, "clima mañana" to tomorrow, "clima en Rosario" to forecast(WeatherIntentParser.TODAY, "rosario"),
       "pronóstico" to today, "¿Qué tiempo hace hoy?" to today, "qué tiempo hace mañana" to tomorrow,
       "¿Cómo va a estar el tiempo mañana?" to tomorrow, "¿Va a llover mañana?" to tomorrow, "decime si va a llover mañana" to tomorrow,
       "¿Qué tiempo va a hacer mañana?" to tomorrow,
@@ -107,7 +109,7 @@ class WeatherIntentTest {
 
   @Test fun mananaSueltoNoEsUnaConsultaDelClima() {
     for (text in listOf("mañana a las 8 poneme una alarma", "lluvia de ideas", "mañana", "poneme una alarma mañana a las 8",
-      "qué tiempo hace", "recordame mañana el pronóstico", "el tiempo pasa volando", "¿cuánto tiempo falta para mañana?")) {
+      "clima laboral de mañana", "el clima es lindo", "qué tiempo hace", "recordame mañana el pronóstico", "el tiempo pasa volando", "¿cuánto tiempo falta para mañana?")) {
       val route = parser.parse(text)
       val command = (route as? PhoneRoute.Local)?.command as? PhoneCommand.Platform
       assertFalse(text, command?.action == PlatformAction.WEATHER_FORECAST)

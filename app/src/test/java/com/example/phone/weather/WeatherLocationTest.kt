@@ -22,6 +22,14 @@ class WeatherLocationTest {
     assertEquals(WeatherModeState(), travel.select(WeatherLocationMode.HABITUAL))
   }
 
+  @Test fun losLugaresSeEscribenConTildes() {
+    assertEquals("Mar del Plata, Buenos Aires", PlaceNames.written("mar del plata, BUENOS AIRES"))
+    assertEquals("Neuquén", PlaceNames.written("neuquen"))
+    assertEquals("Gualeguaychú, Entre Ríos", PlaceNames.written("Gualeguaychu, Entre Rios"))
+    assertEquals("La Rioja", PlaceNames.written("LA RIOJA"))
+    assertEquals("Zona de Villa Gesell, Buenos Aires", PlaceNames.written("Zona de Villa Gesell, Buenos Aires"))
+  }
+
   @Test fun hastaElMartesVenceAlInicioDelMartes() {
     val now = Calendar.getInstance(TimeZone.getTimeZone("America/Argentina/Buenos_Aires")).apply {
       clear()

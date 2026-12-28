@@ -102,16 +102,6 @@ internal object InicioCover {
     return trimmed.removePrefix("Ciudad Autónoma de ").substringBefore(',').trim().ifEmpty { trimmed }
   }
 
-  /** «SMN · actualizado 11/12 05:43»: where the forecast comes from and when it was published, in one line. */
-  fun sourceLine(source: String?, publishedAt: Long?, zone: ZoneId): String? {
-    val published = publishedAt?.let {
-      val time = Instant.ofEpochMilli(it).atZone(zone)
-      String.format(java.util.Locale.ROOT, "actualizado %02d/%02d %02d:%02d", time.dayOfMonth, time.monthValue, time.hour,
-        time.minute)
-    }
-    return listOfNotNull(source?.takeIf { it.isNotBlank() }, published).joinToString(" · ").ifEmpty { null }
-  }
-
   /**
    * «Tu día» opened under the cover: the briefing without its «Clima» row, which the cover already shows (the
    * temperature, the range, the forecast lines). The weather notes (a warning, the rain) stay.

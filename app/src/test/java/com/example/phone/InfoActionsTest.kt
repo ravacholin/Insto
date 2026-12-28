@@ -16,22 +16,24 @@ class InfoActionsTest {
     clear(); set(year, month - 1, day, hour, minute)
   }
 
-  @Test fun `weather cards refresh the same query and offer the other reading`() {
-    val feels = PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, WeatherIntentParserFeelsLike)
-    val temperature = InfoActions.weather(feels)
-    assertEquals(listOf("Actualizar", "¿Llueve?"), temperature.map { it.label })
-    assertEquals(InfoAction.Run("Actualizar", feels, refreshWeather = true), temperature[0])
-    assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN), (temperature[1] as InfoAction.Run).command)
-    val rain = InfoActions.weather(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN))
-    assertEquals(listOf("Actualizar", "Por hora", "Temperatura"), rain.map { it.label })
-    assertTrue((rain[0] as InfoAction.Run).refreshWeather)
-    // 1.50.0: the classic rain card offers the hour-by-hour table.
-    assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "hourly"), (rain[1] as InfoAction.Run).command)
-    assertFalse((rain[2] as InfoAction.Run).refreshWeather)
-    assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE), (rain[2] as InfoAction.Run).command)
-    // The hourly cards do not offer themselves again; the warning card only refreshes.
-    assertEquals(listOf("Actualizar", "Temperatura"), InfoActions.weather(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "start")).map { it.label })
-    assertEquals(listOf("Actualizar"), InfoActions.weather(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "alerts")).map { it.label })
+  @Test fun `weather cards refresh the same query and lead to the other cards`() {
+    val today = InfoAction.Run("Mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
+    val rain = InfoAction.Run("¿Llueve?", PhoneCommand.Platform(PlatformAction.WEATHER_RAIN))
+    // 1.105.0: the temperature, the feels-like and today's forecast are one card with the same buttons.
+    listOf(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE), PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, WeatherIntentParserFeelsLike),
+      WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY)).forEach { asked ->
+      assertEquals(listOf(today, rain, InfoAction.Run("Actualizar", asked, refreshWeather = true)), InfoActions.weather(asked))
+    }
+    val tomorrow = WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW, "rosario")
+    assertEquals(listOf(InfoAction.Run("Hoy", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, "rosario")),
+      InfoAction.Run("Actualizar", tomorrow, refreshWeather = true)), InfoActions.weather(tomorrow))
+    assertEquals(listOf("Actualizar", "Por hora", "Clima"), InfoActions.weather(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN)).map { it.label })
+    // A particular answer (the rain by the hour, a warning) goes back to that card.
+    listOf("start", "hourly", "alerts").forEach { argument ->
+      val actions = InfoActions.weather(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument))
+      assertEquals(listOf("Actualizar", "Clima"), actions.map { it.label })
+      assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), (actions[1] as InfoAction.Run).command)
+    }
     assertTrue(InfoActions.weather(PhoneCommand.Platform(PlatformAction.BATTERY)).isEmpty())
   }
 

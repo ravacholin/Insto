@@ -2,10 +2,14 @@ package com.example.phone.weather
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.phone.InfoAction
 import com.example.phone.PhoneCommand
 import com.example.phone.PlatformAction
 import com.example.phone.WeatherIntentParser
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
@@ -52,9 +56,9 @@ class DeviceWeatherQueriesTest {
           {"id":33,"name":"Rosario","province":"Santa Fe","coord":{"lat":-32.95,"lon":-60.67}}
         ]""")
         url == SmnModelForecastClient.URL -> ok(fixture("pron5d-20261205.zip"), "application/zip")
-        url in setOf("${API}v1/forecast/location/19", "${API}v1/forecast/location/33") -> {
+        url in setOf("${API}v1/forecast/location/19", "${API}v1/forecast/location/33", "${API}v1/forecast/location/4864") -> {
           val id = url.substringAfterLast('/')
-          val name = if (id == "19") "Córdoba" else "Rosario"
+          val name = when (id) { "19" -> "Córdoba"; "33" -> "Rosario"; else -> "Capital Federal" }
           json(String(fixture("forecast-4864.unverified.json")).replace("4864", id).replace("Capital Federal", name))
         }
         else -> error("Solicitud inesperada: $url")
@@ -144,9 +148,64 @@ class DeviceWeatherQueriesTest {
     assertTrue(queries().answer(WeatherIntentParser.locationCommand("end")).station.orEmpty().startsWith("Córdoba"))
   }
 
+  /** 1.105.0: the general questions end in one card, whose readings the cover gets; a new home moves them all. */
+  @Test fun unaSolaTarjetaYLaPortadaRecibeSusLecturas() = runBlocking {
+    val weather = queries()
+    weather.saveHome("cordoba, cordoba")
+    val moved = weather.locationUpdates.value
+    assertTrue("Saving the home locality moves the cover", moved > 0)
+    val heard = mutableListOf<Pair<PhoneCommand.Platform, SmnWeatherReply>>()
+    val listener = launch(Dispatchers.Unconfined) { weather.answers.collect { heard += it } }
+    val today = WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY)
+    val cards = listOf(temperature, temperature.copy(argument = WeatherIntentParser.FEELS_LIKE), today).map { weather.cards(it).toList().last().display!! }
+    listener.cancel()
+    cards.forEach {
+      assertEquals("Clima", it.label)
+      assertEquals(cards[0].headline to cards[0].caption, it.headline to it.caption)
+      assertEquals(cards[0].rows.map { row -> row.lead to row.text }, it.rows.map { row -> row.lead to row.text })
+      assertEquals(cards[0].source, it.source)
+    }
+    assertTrue(heard.map { it.first }.containsAll(listOf(temperature, today, WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))))
+    val cover = heard.last { it.first == temperature }.second
+    assertTrue(cards[0].caption, cards[0].caption!!.endsWith(cover.place!!))
+    // A particular question keeps its own answer, once.
+    assertEquals(1, weather.cards(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "hourly")).toList().size)
+  }
+
+  /** 1.105.0, on holiday: every reading says the same place, and it changes for all of them at once. */
+  @Test fun deViajeTodasLasLecturasNombranElMismoLugar() = runBlocking {
+    val weather = queries()
+    val asked = listOf(temperature, PhoneCommand.Platform(PlatformAction.WEATHER_RAIN),
+      WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
+    suspend fun places() = asked.map { weather.answer(it).place }.distinct()
+    assertEquals(1, places().size)
+    // «↻ Ubicación» in Habitual used to move only the card on screen.
+    val card = weather.cards(WeatherIntentParser.locationCommand("refresh")).toList().last()
+    assertEquals("Adaptativo", card.display?.weatherLocation?.mode)
+    assertEquals(listOf("Zona de Córdoba"), places())
+    assertEquals("Zona de Córdoba", card.place)
+    assertTrue(weather.answer(asked[1]).text, weather.answer(asked[1]).text.contains("Zona de Córdoba"))
+    // A walk around town changes nothing; another city changes every reading and tells the cover.
+    val settled = weather.locationUpdates.value
+    point = WeatherPoint(-31.42, -64.2)
+    assertEquals(listOf("Zona de Córdoba"), places())
+    assertEquals(settled, weather.locationUpdates.value)
+    point = WeatherPoint(-32.95, -60.67)
+    assertEquals(listOf("Zona de Rosario, Santa Fe"), places())
+    assertEquals(settled + 1, weather.locationUpdates.value)
+    // The holiday's length is not a place: the card is complete and leads to tomorrow here.
+    val holiday = weather.cards(WeatherIntentParser.locationCommand("travel", "604800")).toList().last().display!!
+    assertEquals("Viaje", holiday.weatherLocation?.mode)
+    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW),
+      (holiday.rows.single { it.lead == "Mañana" }.action as InfoAction.Run).command)
+    // Without a verified position, the last place stays: never back home on its own.
+    permitted = false
+    assertEquals(listOf("Zona de Rosario, Santa Fe"), places())
+  }
+
   @Test fun laLocalidadGuardadaSirveParaElPronosticoYLasCondiciones() = runBlocking {
     val weather = queries()
-    assertTrue(weather.saveHome("cordoba, cordoba").orEmpty().contains("ordoba"))
+    assertTrue(weather.saveHome("cordoba, cordoba").orEmpty().contains("Córdoba"))
     assertEquals("Córdoba", weather.answer(temperature).station?.substringBefore(' '))
     // Instinct's conditions read the saved locality, not Capital Federal, without asking Android.
     assertNotNull(weather.currentTemperature())

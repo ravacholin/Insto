@@ -54,11 +54,6 @@ class InicioCoverTest {
     assertNull(InicioCover.shortPlace(" "))
   }
 
-  @Test fun sourceLineSaysWhereAndWhenOnce() {
-    assertEquals("SMN · actualizado 11/12 05:43", InicioCover.sourceLine("SMN", at("2026-12-11T05:43"), zone))
-    assertNull(InicioCover.sourceLine(null, null, zone))
-  }
-
   @Test fun tuDiaLeavesTheWeatherToTheCover() {
     val answer = InfoAnswer(InfoAnswer.Kind.TEXT, "Tu día", rows = listOf(
       InfoAnswer.Row("Clima", "19–27 °C hoy"), InfoAnswer.Row(null, "Lluvia probable desde ~16 h"),

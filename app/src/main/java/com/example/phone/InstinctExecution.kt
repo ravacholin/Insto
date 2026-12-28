@@ -128,7 +128,8 @@ enum class ActionEffect {
         PlatformAction.BATTERY, PlatformAction.ROUTINE_LIST, PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN,
         PlatformAction.WEATHER_FORECAST -> READ_ONLY
         PlatformAction.WEATHER_LOCATION -> when (command.argument) {
-          "status", "refresh" -> READ_ONLY
+          // 1.105.0: «actualizá mi ubicación» may turn Adaptativo on.
+          "status" -> READ_ONLY
           "travel" -> NON_IDEMPOTENT
           else -> IDEMPOTENT_SET
         }

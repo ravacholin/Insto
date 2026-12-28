@@ -123,7 +123,7 @@ object SmnWeatherText {
 
   private fun percent(value: Int) = if (value == 0) "un cero" else "un $value"
   private fun hours(period: SmnPeriod) = "${period.startHour} a ${period.endHour}"
-  private fun partOfDay(period: SmnPeriod) = when (period) {
+  internal fun partOfDay(period: SmnPeriod) = when (period) {
     SmnPeriod.EARLY_MORNING -> "madrugada"
     SmnPeriod.MORNING -> "mañana"
     SmnPeriod.AFTERNOON -> "tarde"
@@ -313,7 +313,7 @@ object SmnWeatherText {
     else -> null
   }
 
-  private fun millimetres(value: BigDecimal) = "${number(value.stripTrailingZeros().let { if (it.scale() < 0) it.setScale(0) else it })}${InfoAnswer.NBSP}mm"
+  internal fun millimetres(value: BigDecimal) = "${number(value.stripTrailingZeros().let { if (it.scale() < 0) it.setScale(0) else it })}${InfoAnswer.NBSP}mm"
 
   private fun slotText(slot: DaySlot): String = listOfNotNull(
     range(slot.minCelsius, slot.maxCelsius)?.let(InfoAnswer::celsius),
