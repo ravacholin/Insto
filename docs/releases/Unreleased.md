@@ -1,3 +1,22 @@
+# Insto 1.112.0
+
+Versión Android 148.
+
+- **Lluvia inminente: no se pierden ni se borran avisos correctos.** Para retirar un aviso hacen falta dos consultas seguidas sin esa
+  lluvia. Si el teléfono no consigue una posición nueva, usa la última de hasta una hora antes que tu localidad habitual, y lo que
+  se ve en un lugar no toca los avisos del otro.
+- **Menos avisos apurados por una lluvia débil.** Sale enseguida desde 2,5 mm/h. De 1 a 2,5 mm/h consulta también 4 puntos a 2,5 km
+  y avisa si la mayoría coincide. Si no responden, avisa como antes. Esas consultas cuentan en el cupo.
+- **Dice la intensidad de toda la lluvia.** Una que empieza suave y se hace fuerte se anuncia como fuerte. Si cambia, se corrige la
+  misma notificación, sin sonido.
+- **No confirma dos veces con los mismos datos.** Le pregunta a Rainbow cuándo renovó su pronóstico.
+- **Vuelve a probar antes.** Después de una falla consulta a los 10 minutos, y mientras hay un aviso en pie, también. De noche, una
+  pregunta pendiente ya no despierta el teléfono.
+- **El aviso abre su mismo pronóstico** durante 10 minutos.
+- **«¿Llovió?» pregunta menos.** Si Rainbow y la estación del SMN más cercana coinciden, se responde sola. La pregunta llega a los 70
+  minutos. Los avisos retirados van aparte, y los aciertos se cuentan desde esta versión, con los anteriores en un renglón. Desde
+  10 lluvias muestra el error típico de la hora.
+
 # Insto 1.111.0
 
 Versión Android 147.
