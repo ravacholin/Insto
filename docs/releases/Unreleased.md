@@ -1,3 +1,19 @@
+# Insto 1.111.0
+
+Versión Android 147.
+
+- **«¿Cuándo llueve?» y «¿Cuándo para?» miran minuto a minuto.** Con la clave de Rainbow guardada, combinan su pronóstico de las
+  próximas 4 horas con el de Open-Meteo. Cuanto más lejos está la lluvia, menos precisa es la respuesta, y si las dos fuentes no
+  coinciden lo dice. Estas preguntas envían a Rainbow las coordenadas del lugar, redondeadas a unos 100 metros, aunque el aviso
+  esté apagado. Sin clave, responde Open-Meteo, como antes.
+- **Frases nuevas.** «¿Está por llover?», «¿en cuánto llueve?», «¿falta mucho para que llueva?», «¿cuánto falta para que pare de
+  llover?». Después de una respuesta de lluvia, también «¿falta mucho para que pare?».
+- **Lluvia inminente: cada lluvia tiene su aviso.** Una segunda lluvia separada por 40 minutos o más ya no queda sin avisar. Si el
+  comienzo se corre, se actualiza la misma notificación, sin sonido. Un minuto suelto de lluvia ya no cuenta como «llueve ahora».
+- **El aviso dice la hora.** «Lluvia probable cerca de las 14:35». Si usó tu localidad habitual por falta de ubicación, lo aclara.
+  Al tocarlo abre «¿Cuándo llueve?» para ese lugar.
+- **El radar aprende antes.** En menos de 3 horas en vez de unas 12.
+
 # Insto 1.110.0
 
 Versión Android 146.

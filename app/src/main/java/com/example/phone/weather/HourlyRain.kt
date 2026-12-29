@@ -28,8 +28,8 @@ sealed interface HourlyAsk {
 
     fun of(argument: String?): HourlyAsk? = when (argument) {
       null -> null
-      "start" -> Start
-      "stop" -> Stop
+      "start", "start_here" -> Start
+      "stop", "stop_here" -> Stop
       "amount" -> Amount
       "laundry" -> Laundry
       "hourly" -> Table
@@ -196,7 +196,7 @@ object HourlyRain {
     }
 
   /** «~16 h», for the cards. */
-  private fun short(millis: Long, now: Long, clock: PlaceClock): String =
+  internal fun short(millis: Long, now: Long, clock: PlaceClock): String =
     (if (clock.dayOffset(now, millis) == 1) "mañana " else "") + "~${clock.hour(millis)}${InfoAnswer.NBSP}h"
 
   fun intensity(peak: BigDecimal): String = when {
@@ -301,7 +301,7 @@ object HourlyRain {
       sourceLine(weather), text, weatherCondition = InfoAnswer.WeatherCondition.RAIN)
   }
 
-  private fun spellRows(spell: Spell, now: Long, clock: PlaceClock): List<InfoAnswer.Row> = listOfNotNull(
+  internal fun spellRows(spell: Spell, now: Long, clock: PlaceClock): List<InfoAnswer.Row> = listOfNotNull(
     InfoAnswer.Row("Desde", if (spell.ongoing) "ahora" else short(spell.start.atMillis, now, clock)),
     InfoAnswer.Row("Hasta", spell.end?.let { short(it.atMillis, now, clock) } ?: "más allá de $HORIZON_HOURS h"),
     spell.maxPercent?.let { InfoAnswer.Row("Probabilidad", "hasta ${percentText(it)}") },

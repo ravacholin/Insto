@@ -208,6 +208,8 @@ object HabitSuggestions {
     if (!ActionRepeatPolicy.repeatable(command)) return false
     // 1.106.0: the forecast of a date is of no use another day.
     if (command is PhoneCommand.Platform && command.action == PlatformAction.WEATHER_FORECAST && command.argument?.firstOrNull()?.isDigit() == true) return false
+    // 1.111.0: what the rain notice opens is not something the person asks for.
+    if (command is PhoneCommand.Platform && WeatherIntentParser.rainHere(command.argument)) return false
     return when (command) {
       is PhoneCommand.Dial, is PhoneCommand.SavePlace, is PhoneCommand.Stopwatch -> false
       is PhoneCommand.Platform -> command.action in setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON,

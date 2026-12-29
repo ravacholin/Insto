@@ -30,7 +30,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
 
   data class Record(
     val id: Long,
-    /** The predicted start; for an omission, when it was already raining. */
+    /** The start first predicted, the one that is measured; for an omission, when it was already raining. */
     val startAt: Long,
     val kind: Kind = Kind.PREDICTION,
     val peak: Double = 0.0,
@@ -43,7 +43,11 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     val answer: Answer = Answer.PENDING,
     /** Null when no radar was asked. */
     val radar: RadarSaid? = null,
+    /** The start its notice came to show, when it moved. */
+    val correctedAt: Long? = null,
   ) {
+    /** When the rain was last expected: «¿Llovió?» is about this. */
+    val expectedAt: Long get() = correctedAt ?: startAt
     val rained: Boolean get() = answer == Answer.YES || kind == Kind.MANUAL
     val radarPredicted: Boolean get() = radar?.view == RadarNote.View.ARRIVAL
   }
@@ -63,6 +67,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     else change(record.id) { record.copy(radar = it.radar) }
   /** The radar came to see the rain of a prediction already recorded. */
   fun seconded(id: Long, said: RadarSaid) = change(id) { if (it.radarPredicted) it else it.copy(radar = said) }
+  /** The notice in force now shows another start. */
+  fun moved(id: Long, startAt: Long) = change(id) { it.copy(correctedAt = startAt) }
   fun retracted(id: Long) = change(id) { it.copy(notice = if (it.notice == Notice.SHOWN) Notice.RETRACTED else it.notice) }
   fun asked(id: Long, now: Long) = change(id) { it.copy(askedAt = now) }
   /** Only a question still open takes an answer. */
@@ -87,7 +93,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
 
   /** Closes the questions nobody answered, and those that could not be asked in time. */
   fun expired(now: Long) = NowcastLog(records.map {
-    val late = if (it.askedAt > 0) now - it.askedAt >= ANSWER_WAIT else now - it.startAt >= ASK_LIMIT
+    val late = if (it.askedAt > 0) now - it.askedAt >= ANSWER_WAIT else now - it.expectedAt >= ASK_LIMIT
     if (it.answer == Answer.PENDING && late) it.copy(answer = Answer.NONE) else it
   })
 
@@ -102,7 +108,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
 
   /** [hits] of [answered] predictions, and [foreseen] of [rains]. */
   data class Score(val hits: Int, val answered: Int, val foreseen: Int, val rains: Int) {
-    fun text(): String = listOfNotNull(if (answered == 0) "todavía sin respuestas" else "acertó ${share(hits, answered)}",
+    fun hits(): String = "acertó ${share(hits, answered)}"
+    fun text(): String = listOfNotNull(if (answered == 0) "todavía sin respuestas" else hits(),
       if (rains == 0) null else "previó $foreseen de $rains ${if (rains == 1) "lluvia" else "lluvias"}${percent(foreseen, rains)}").joinToString(" · ")
   }
 
@@ -158,7 +165,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
 
   fun encode(): String = JSONObject().put("records", JSONArray(records.map {
     JSONObject().put("id", it.id).put("start", it.startAt).put("kind", it.kind.name).put("peak", it.peak).put("reason", it.reason?.name)
-      .put("home", it.home).put("notice", it.notice.name).put("askedAt", it.askedAt).put("answer", it.answer.name)
+      .put("home", it.home).put("notice", it.notice.name).put("askedAt", it.askedAt).put("answer", it.answer.name).put("corrected", it.correctedAt)
       .put("radar", it.radar?.let { said ->
         JSONObject().put("id", said.radar).put("view", said.view.name).put("start", said.startAt).put("age", said.ageMinutes)
       })
@@ -167,7 +174,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   companion object {
     const val MAX = 200
     const val PERCENT_FROM = 10
-    /** «¿Llovió?» comes this long after the predicted start, and waits this long for an answer. */
+    /** «¿Llovió?» comes this long after the start last expected, and waits this long for an answer. */
     const val ASK_AFTER = 20 * NowcastRules.MINUTE
     const val ANSWER_WAIT = 3 * 60 * NowcastRules.MINUTE
     /** A phone that was off: later than this nobody remembers. */
@@ -180,7 +187,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
 
     /** At night the question waits for the morning. */
     fun askAt(record: Record, zone: ZoneId): Long {
-      val at = record.startAt + ASK_AFTER
+      val at = record.expectedAt + ASK_AFTER
       if (!quiet(at, zone)) return at
       val local = Instant.ofEpochMilli(at).atZone(zone)
       val day = if (local.toLocalTime() >= QUIET_FROM) local.toLocalDate().plusDays(1) else local.toLocalDate()
@@ -200,7 +207,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
           it.optBoolean("home"), Notice.valueOf(it.getString("notice")), it.optLong("askedAt"), Answer.valueOf(it.getString("answer")),
           it.optJSONObject("radar")?.let { said ->
             RadarSaid(said.getString("id"), RadarNote.View.valueOf(said.getString("view")), said.optLong("start"), if (said.has("age")) said.getInt("age") else null)
-          })
+          }, if (it.has("corrected")) it.getLong("corrected") else null)
       })
     }
 

@@ -1,0 +1,226 @@
+package com.example.phone.nowcast
+
+import com.example.phone.InfoAnswer
+import com.example.phone.nowcast.NowcastRules.MINUTE
+import com.example.phone.weather.FallbackWeather
+import com.example.phone.weather.HourlyAsk
+import com.example.phone.weather.HourlyRain
+import com.example.phone.weather.OpenMeteoDay
+import com.example.phone.weather.PlaceClock
+import com.example.phone.weather.SmnWeatherText
+import java.math.BigDecimal
+import java.math.RoundingMode
+import kotlin.math.round
+
+/**
+ * «¿Cuándo llueve?» and «¿Cuándo para?» (1.111.0), the pure part: Rainbow's next four hours minute by minute, and
+ * Open-Meteo for what comes after. The start is read as the notice reads it. Everything is approximate and says so, less
+ * precisely the farther it is; a missing datum is never zero nor «it will not rain».
+ */
+object RainOutlook {
+  /** Dry time that ends the rain. */
+  const val DRY_MINUTES = 15
+  private const val HOUR = 60 * MINUTE
+  private const val NBSP = InfoAnswer.NBSP
+  private val TRACE = BigDecimal("0.1")
+
+  /** Open-Meteo alone, as before 1.111.0, and the next days when nothing is probable in its hours. */
+  fun answer(stop: Boolean, weather: FallbackWeather, days: List<OpenMeteoDay>?, place: String, now: Long): InfoAnswer {
+    val answer = HourlyRain.answer(if (stop) HourlyAsk.Stop else HourlyAsk.Start, weather, place, now)
+    if (days.isNullOrEmpty() || !needsDays(null, weather, now)) return answer
+    val later = later(weather, days, now)
+    return answer.copy(spoken = "${answer.spoken} ${later.text}", rows = answer.rows + InfoAnswer.Row("Después", later.row))
+  }
+
+  /** What was read for one question. [radar] and [record] are the optional rows, already written. */
+  data class Minutes(val slots: List<NowcastSlot>, val fetchedAt: Long, val radar: String? = null, val record: String? = null)
+
+  sealed interface End {
+    data class At(val at: Long) : End
+    /** Still raining where the data ends. */
+    data class After(val at: Long) : End
+    /** Minutes are missing on the way. */
+    data object Unknown : End
+  }
+
+  sealed interface Ahead {
+    /** [millimetres]: until the end or as far as the data goes; null when minutes are missing. */
+    data class Rain(val raining: Boolean, val start: Long, val end: End, val peak: Double, val millimetres: BigDecimal?) : Ahead
+    /** No rain until [until]: as far as the data can tell. */
+    data class Dry(val until: Long) : Ahead
+  }
+
+  /** Null when the data does not reach to say anything of the next hour. */
+  fun read(slots: List<NowcastSlot>, now: Long): Ahead? {
+    val reading = NowcastRules.read(slots, now) ?: return null
+    val minutes = NowcastRules.minutes(slots, now)
+    val reach = minutes.indexOfLast { it?.rate != null } + 1
+    val onset = reading.onset
+    if (onset == null) {
+      // A gap long enough to hide a start: nothing is said past it.
+      val hidden = (0 until reach).firstOrNull { i ->
+        minutes.subList(i, minOf(i + NowcastRules.SPAN, reach)).count { it?.rate == null || NowcastRules.wet(it) } >= NowcastRules.SPAN_WET
+      } ?: reach
+      return if (hidden * MINUTE < HOUR - DRY_MINUTES * MINUTE) null else Ahead.Dry(now + hidden * MINUTE)
+    }
+    val first = ((onset.at - now + MINUTE - 1) / MINUTE).toInt()
+    val known = minutes.subList(first, reach)
+    val dry = known.indices.firstOrNull { i ->
+      i + DRY_MINUTES <= known.size && known.subList(i, i + DRY_MINUTES).all { it?.rate != null && !NowcastRules.wet(it) }
+    }
+    val spell = known.subList(0, dry ?: known.size)
+    val whole = spell.all { it?.rate != null }
+    val lastWet = spell.indexOfLast(NowcastRules::wet) + 1
+    return Ahead.Rain(reading.raining, onset.at, when {
+      // Rain just where the data ends says nothing of how long it lasts.
+      !whole || dry == null && lastWet < DRY_MINUTES -> End.Unknown
+      dry != null -> End.At(onset.at + dry * MINUTE)
+      else -> End.After(onset.at + lastWet * MINUTE)
+    }, spell.maxOf { it?.rate ?: 0.0 },
+      if (whole) spell.fold(BigDecimal.ZERO) { sum, slot -> sum + slot!!.rate!!.toBigDecimal() }.divide(BigDecimal(60), 3, RoundingMode.HALF_UP) else null)
+  }
+
+  // ---- Words ------------------------------------------------------------------------------------------------------
+
+  private fun the(hour: Int) = if (hour == 1) "la" else "las"
+  private fun PlaceClock.time(at: Long) = clock(at).removePrefix("0")
+  private fun minutes(millis: Long) = (round(millis / (5.0 * MINUTE)).toInt() * 5).coerceAtLeast(5)
+  /** The zone's own round tens and hours, also where it is not a whole number of hours from UTC. */
+  private fun PlaceClock.rounded(at: Long, minutes: Int): Long = midnight(at).let { it + Math.floorDiv(at - it + minutes * MINUTE / 2, minutes * MINUTE) * minutes * MINUTE }
+
+  /** «en unos 25 minutos, cerca de las 14:35» · «cerca de las 15:40» · «entre las 16 y las 17», by how far it is. */
+  fun moment(at: Long, now: Long, clock: PlaceClock): String {
+    val away = at - now
+    fun near(minutes: Int) = clock.rounded(at, minutes).let { "cerca de ${the(clock.hour(it))} ${clock.time(it)}" }
+    return when {
+      away <= HOUR -> "en unos ${minutes(away)} minutos, ${near(5)}"
+      away <= 2 * HOUR -> near(10)
+      else -> clock.hour(at).let { "entre ${the(it)} $it y ${the((it + 1) % 24)} ${(it + 1) % 24}" }
+    }
+  }
+
+  /** [moment] for a card: «~14:35», «16 a 17 h». */
+  private fun short(at: Long, now: Long, clock: PlaceClock): String = when {
+    at - now <= HOUR -> "~${clock.time(clock.rounded(at, 5))}"
+    at - now <= 2 * HOUR -> "~${clock.time(clock.rounded(at, 10))}"
+    else -> clock.hour(at).let { "$it a ${(it + 1) % 24}${NBSP}h" }
+  }
+
+  /** «al menos hasta»: never later than what is known. */
+  private fun least(at: Long, clock: PlaceClock) = clock.midnight(at).let { it + Math.floorDiv(at - it, 10 * MINUTE) * 10 * MINUTE }
+
+  private fun amount(value: BigDecimal) = if (value < TRACE) "menos de 0,1${NBSP}mm" else HourlyRain.mm(value)
+
+  private fun hours(until: Long, now: Long): String = when (val hours = ((until - now + DRY_MINUTES * MINUTE) / HOUR).toInt()) {
+    1 -> "la próxima hora"
+    else -> "las próximas $hours horas"
+  }
+
+  // ---- The answer -------------------------------------------------------------------------------------------------
+
+  /**
+   * The answer from both sources. [weather] is null when Open-Meteo failed; [days], when its daily forecast was not
+   * needed ([needsDays]) or failed. [named]: a place said by name, which the sentence repeats.
+   */
+  fun answer(stop: Boolean, minutes: Minutes, ahead: Ahead, weather: FallbackWeather?, days: List<OpenMeteoDay>?, place: String, named: Boolean,
+    now: Long): InfoAnswer {
+    val clock = PlaceClock(weather?.utcOffsetSeconds)
+    val shown = when (ahead) {
+      is Ahead.Rain -> rain(stop, ahead, now, clock)
+      is Ahead.Dry -> dry(stop, ahead, weather, days, now, clock)
+    }
+    val text = if (named) "En $place, ${shown.text.replaceFirstChar(Char::lowercase).replace("rainbow no", "Rainbow no")}" else shown.text
+    val rows = shown.rows + listOfNotNull(minutes.radar?.let { InfoAnswer.Row("Radar", it) }, minutes.record?.let { InfoAnswer.Row("Aciertos", it) })
+    val source = listOfNotNull("${RainbowNowcast.NAME}, datos de las ${clock.clock(minutes.fetchedAt)}", "Open-Meteo".takeIf { shown.openMeteo },
+      "radar ${SinarameRadar.NAME}".takeIf { minutes.radar != null }).joinToString(" · ")
+    return InfoAnswer(InfoAnswer.Kind.RAIN, if (stop) "¿Cuándo para?" else "¿Cuándo llueve?", shown.headline, "en $place", rows, source, text,
+      weatherCondition = InfoAnswer.WeatherCondition.RAIN.takeIf { shown.wet })
+  }
+
+  private class Shown(val text: String, val headline: String?, val rows: List<InfoAnswer.Row>, val openMeteo: Boolean, val wet: Boolean)
+
+  private fun rain(stop: Boolean, rain: Ahead.Rain, now: Long, clock: PlaceClock): Shown {
+    val end = rain.end
+    val intensity = HourlyRain.intensity(rain.peak.toBigDecimal())
+    val least = (end as? End.After)?.let { least(it.at, clock) }?.let { "al menos hasta ${the(clock.hour(it))} ${clock.time(it)}" }
+    val noEnd = "No hay datos suficientes para decir cuándo para."
+    val text = when {
+      rain.raining -> (if (stop) "" else "Ya está lloviendo. ") + when (end) {
+        is End.At -> "Pararía ${moment(end.at, now, clock)}."
+        is End.After -> "Sigue $least."
+        End.Unknown -> noEnd
+      }
+      stop -> "Ahora no llueve. Empezaría ${moment(rain.start, now, clock)}" + when (end) {
+        is End.At -> if (end.at - rain.start <= HOUR) ", y duraría unos ${minutes(end.at - rain.start)} minutos." else ", y pararía ${moment(end.at, now, clock)}."
+        is End.After -> ", y seguiría $least."
+        End.Unknown -> ". $noEnd"
+      }
+      else -> moment(rain.start, now, clock).replaceFirstChar(Char::uppercase) + ". Lluvia $intensity" + when (end) {
+        is End.At -> if (end.at - rain.start <= HOUR) ", unos ${minutes(end.at - rain.start)} minutos." else ". Pararía ${moment(end.at, now, clock)}."
+        is End.After -> ", $least."
+        End.Unknown -> ". $noEnd"
+      }
+    }
+    val from = if (rain.raining) "ahora" else short(rain.start, now, clock)
+    val until = when (end) {
+      is End.At -> short(end.at, now, clock)
+      is End.After -> "${clock.time(least(end.at, clock))} o más"
+      End.Unknown -> "sin datos suficientes"
+    }
+    return Shown(text, if (stop) until.takeIf { end != End.Unknown } else from, listOfNotNull(InfoAnswer.Row("Desde", from), InfoAnswer.Row("Hasta", until),
+      InfoAnswer.Row("Intensidad", intensity),
+      rain.millimetres?.let { InfoAnswer.Row("Cantidad", if (end is End.After && it >= TRACE) "al menos ${HourlyRain.mm(it)}" else amount(it)) }), openMeteo = false, wet = true)
+  }
+
+  private fun dry(stop: Boolean, dry: Ahead.Dry, weather: FallbackWeather?, days: List<OpenMeteoDay>?, now: Long, clock: PlaceClock): Shown {
+    val span = hours(dry.until, now)
+    val known = weather?.takeIf { hourly(it, now) }
+    val spell = known?.let { HourlyRain.spell(it.hours, now) }
+    val chance = spell?.maxPercent?.let { " ($it$NBSP%)" } ?: ""
+    // An hour mostly inside what Rainbow says will be dry.
+    if (spell != null && spell.start.atMillis + HOUR / 2 < dry.until) {
+      val at = if (spell.ongoing) "ahora" else "cerca de ${HourlyRain.at(spell.start.atMillis, now, clock)}"
+      return Shown("Rainbow no ve lluvia en $span, pero Open-Meteo la da como probable $at$chance.", null,
+        listOf(InfoAnswer.Row("Rainbow", "sin lluvia en $span"), InfoAnswer.Row("Open-Meteo", "probable $at$chance")), openMeteo = true, wet = false)
+    }
+    val no = (if (stop) "Ahora no llueve. " else "") + "En $span, no."
+    if (spell != null) {
+      // The two-hour span must not go back into the hours just called dry.
+      val sure = (spell.start.probability ?: 0) >= HourlyRain.SURE_PERCENT || spell.start.atMillis - HOUR < dry.until
+      return Shown("$no Después, es probable ${HourlyRain.around(spell.start, sure, now, clock)}$chance.",
+        HourlyRain.short(spell.start.atMillis, now, clock), HourlyRain.spellRows(spell, now, clock), openMeteo = true, wet = true)
+    }
+    if (known == null) return Shown("$no Open-Meteo no dio datos para después.", "sin lluvia", listOf(InfoAnswer.Row(null, "Sin lluvia en $span")),
+      openMeteo = false, wet = false)
+    val later = later(known, days, now)
+    return Shown("$no ${later.text}", later.headline ?: "sin lluvia", listOf(InfoAnswer.Row(null, "Sin lluvia en $span"), InfoAnswer.Row("Después", later.row)), openMeteo = true, wet = false)
+  }
+
+  /** Some of the next hours of [weather] has data on the rain. */
+  private fun hourly(weather: FallbackWeather, now: Long): Boolean =
+    HourlyRain.window(weather.hours, now, now + HourlyRain.HORIZON_HOURS * HOUR).any { HourlyRain.wet(it) != null }
+
+  /** Whether the daily forecast is needed: nothing probable before. */
+  fun needsDays(ahead: Ahead?, weather: FallbackWeather, now: Long): Boolean =
+    ahead !is Ahead.Rain && hourly(weather, now) && HourlyRain.spell(weather.hours, now) == null
+
+  /** [text] is a whole sentence; [row] says it in a card. [headline]: the day with rain. */
+  class Later(val text: String, val row: String, val headline: String?)
+
+  /** What comes after the dry hours of [weather]: the first day with probable rain, without an hour, or how far there is none. */
+  fun later(weather: FallbackWeather, days: List<OpenMeteoDay>?, now: Long): Later {
+    val clock = PlaceClock(weather.utcOffsetSeconds)
+    val ahead = HourlyRain.window(weather.hours, now, now + HourlyRain.HORIZON_HOURS * HOUR)
+    val end = ahead.last().atMillis + HOUR
+    val gaps = if (ahead.any { HourlyRain.wet(it) == null }) ", en las horas con datos" else ""
+    val after = days.orEmpty().filter { it.date >= clock.date(end) }.sortedBy { it.date }
+    after.firstOrNull { (it.rainPercent ?: 0) >= HourlyRain.RAIN_PERCENT }?.let {
+      val name = SmnWeatherText.dayName(it.date, long = true)
+      val percent = "(${it.rainPercent}$NBSP%)"
+      return Later("El primer día con lluvia probable es el $name $percent, según Open-Meteo.", "probable el $name $percent", name)
+    }
+    val last = after.takeWhile { it.rainPercent != null }.lastOrNull()?.let { "el ${SmnWeatherText.dayName(it.date, long = true)}" }
+      ?: HourlyRain.at(end, now, clock)
+    return Later("Según Open-Meteo, tampoco es probable hasta $last$gaps.", "no es probable hasta $last$gaps", null)
+  }
+}

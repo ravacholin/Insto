@@ -5,6 +5,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.phone.nowcast.NowcastRules.MINUTE
 import com.example.phone.weather.WeatherPoint
+import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
@@ -33,6 +34,7 @@ class RainNowcastSchedulerTest {
   private var key: String? = null
   private var time = now
   private var requests = 0
+  private var failure: NowcastReply.Failed? = null
 
   @Before fun setUp() {
     RainNowcastScheduler.clock = { time }
@@ -44,6 +46,7 @@ class RainNowcastSchedulerTest {
       override val name = "prueba"
       override suspend fun forecast(point: WeatherPoint): NowcastReply {
         requests++
+        failure?.let { return it }
         return NowcastReply.Forecast(List(240) {
           val begin = time + it * MINUTE
           NowcastSlot(begin, begin + MINUTE, if (begin >= now + 20 * MINUTE) 3.0 else 0.0, "rain")
@@ -87,5 +90,58 @@ class RainNowcastSchedulerTest {
     assertEquals(emptyList<Long>(), alarms())
     assertEquals(1, requests)
     assertEquals(NowcastLog.Answer.NONE, RainNowcastScheduler.log(app).records.single().answer)
+  }
+
+  @Test fun `a question counts its request and leaves the rule as it was`() = runBlocking<Unit> {
+    val here = WeatherPoint(-34.60372, -58.38159)
+    suspend fun ask(at: WeatherPoint = here, own: Boolean = true) = RainNowcastScheduler.minutes(app, at, own)
+    assertEquals("without a key", null, ask())
+    assertEquals(0, requests)
+    key = "clave"
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.tick(app)
+    val before = RainNowcastScheduler.state(app)
+    val log = RainNowcastScheduler.log(app)
+    val armed = alarms()
+    fun kept(state: NowcastState) = state.copy(usage = before.usage, answeredAt = before.answeredAt, error = null, errorAt = 0L, pausedUntil = 0L, pausedBy = null)
+    fun unchanged() {
+      assertEquals(before, kept(RainNowcastScheduler.state(app)))
+      assertEquals(log, RainNowcastScheduler.log(app))
+    }
+
+    time = now + 2 * MINUTE
+    assertEquals(240, ask()!!.slots.size)
+    assertEquals(before.usage.dayCount + 1, RainNowcastScheduler.state(app).usage.dayCount)
+    unchanged()
+    assertEquals(armed, alarms())
+    time = now + 6 * MINUTE
+    ask(WeatherPoint(here.latitude + 0.0001, here.longitude))
+    assertEquals("the same rounded place within five minutes", 2, requests)
+    RainNowcastScheduler.setOn(app, true)
+    time = now + 12 * MINUTE
+    RainNowcastScheduler.tick(app)
+    assertEquals("the alarm asks for itself", 3, requests)
+
+    // A city without coverage does not stop the notice; no requests left does, and then nothing is asked.
+    val rosario = WeatherPoint(-32.95, -60.67)
+    failure = NowcastReply.Failed(NowcastError.NO_COVERAGE)
+    assertEquals(null, ask(rosario, own = false))
+    assertEquals(0L, RainNowcastScheduler.state(app).pausedUntil)
+    failure = NowcastReply.Failed(NowcastError.QUOTA, 60 * MINUTE)
+    assertEquals(null, ask(rosario, own = false))
+    assertEquals(time + 60 * MINUTE, RainNowcastScheduler.state(app).pausedUntil)
+    failure = null
+    assertEquals(null, ask(rosario, own = false))
+    assertEquals("paused", 5, requests)
+
+    val state = File(app.noBackupFilesDir, RainNowcastScheduler.STATE_FILE)
+    val free = RainNowcastScheduler.state(app).copy(pausedUntil = 0L, pausedBy = null)
+    state.writeText(free.copy(usage = free.usage.copy(dayCount = NowcastRules.DAY_MAX)).encode())
+    assertEquals(null, ask(rosario, own = false))
+    assertEquals("over the own limit, without pausing anything", 0L, RainNowcastScheduler.state(app).pausedUntil)
+    state.writeText(free.copy(keyRejected = true).encode())
+    assertEquals(null, ask(rosario, own = false))
+    assertEquals(5, requests)
+    RainNowcastScheduler.setOn(app, false)
   }
 }

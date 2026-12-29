@@ -92,6 +92,11 @@ object RadarSlots {
   /** An image appears some 11 minutes after its time: a younger one is not asked for. */
   const val YOUNGEST = 10 * NowcastRules.MINUTE
   const val OLDEST = 50 * NowcastRules.MINUTE
+  /** 1.111.0: while the mask is being learned, how far back the images are asked for and how many in one check. */
+  const val LEARN_OLDEST = 4 * 60 * NowcastRules.MINUTE
+  const val LEARN_MOST = 12
+  /** Older than this an image that is not there will not appear. */
+  const val LATE = 60 * NowcastRules.MINUTE
   /** At the calm pace, once the mask is learned. */
   const val CALM_EVERY = 6 * 60 * NowcastRules.MINUTE
   private const val HOST = "https://radares.hidricosargentina.gob.ar/cache"
@@ -99,10 +104,11 @@ object RadarSlots {
 
   fun url(radar: String, slot: Long) = "$HOST/$radar/${stamp.format(Instant.ofEpochMilli(slot))}.png"
 
-  /** The images of the last 50 minutes not read yet, newest first; empty when none is due. */
+  /** The images not read yet, newest first: of the last 50 minutes, or of the last four hours while the mask is learned. Empty when none is due. */
   fun wanted(read: Collection<Long>, learned: Boolean, attentive: Boolean, now: Long): List<Long> {
     if (!attentive && learned && read.any { now - it < CALM_EVERY }) return emptyList()
     val newest = Math.floorDiv(now - YOUNGEST, STEP) * STEP
-    return generateSequence(newest) { it - STEP }.takeWhile { now - it <= OLDEST }.filter { it !in read }.toList()
+    return generateSequence(newest) { it - STEP }.takeWhile { now - it <= if (learned) OLDEST else LEARN_OLDEST }.filter { it !in read }
+      .take(if (learned) Int.MAX_VALUE else LEARN_MOST).toList()
   }
 }

@@ -113,6 +113,22 @@ class NowcastLogTest {
     assertEquals(at(22, 50), late.nextQuestion(zone))
   }
 
+  @Test fun `a notice that moved is asked about its new time and measured by the first`() {
+    val moved = NowcastLog(listOf(record(at(15)))).moved(at(15), at(15, 40))
+    assertTrue(moved.due(at(15, 59), zone).isEmpty())
+    assertEquals(1, moved.due(at(16), zone).size)
+    assertEquals(at(15), moved.records.single().startAt)
+    assertEquals("Rainbow Weather preveía lluvia cerca de las 15:40.", NowcastText.question(moved.records.single(), at(16), zone))
+    assertEquals(moved, NowcastLog.decode(moved.encode()))
+  }
+
+  @Test fun `the log of 1_109_0 is still read`() {
+    val old = NowcastLog.decode("""{"records":[{"id":1,"start":2,"kind":"PREDICTION","peak":1.5,"reason":"LATE","home":false,"notice":"RETRACTED",
+      "askedAt":0,"answer":"PENDING","radar":{"id":"RMA2","view":"DRY","start":0,"age":15}}]}""").records.single()
+    assertEquals(NowcastLog.Record(1, 2, peak = 1.5, reason = Reason.LATE, notice = Notice.RETRACTED, radar = said(View.DRY)), old)
+    assertEquals(2L, old.expectedAt)
+  }
+
   @Test fun `three hours without an answer close the question`() {
     val asked = NowcastLog(listOf(record(at(15)))).asked(at(15), at(15, 20))
     assertTrue(asked.due(at(16), zone).isEmpty())

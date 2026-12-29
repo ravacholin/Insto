@@ -107,6 +107,36 @@ class WeatherIntentTest {
     }
   }
 
+  /** 1.111.0. */
+  @Test fun estaPorLloverYCuantoFaltaSonLocales() {
+    fun rain(argument: String, place: String? = null) =
+      PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument, content = place))
+    for ((text, expected) in listOf(
+      "¿Está por llover?" to rain("start"), "¿en cuánto llueve?" to rain("start"), "¿en cuánto empieza a llover?" to rain("start"),
+      "¿en cuánto tiempo llueve?" to rain("start"), "¿cuánto falta para que llueva?" to rain("start"),
+      "¿falta mucho para que llueva?" to rain("start"), "¿cuánto falta para la lluvia?" to rain("start"),
+      "¿está por llover en Rosario?" to rain("start", "rosario"), "decime si está por llover, por favor" to rain("start"),
+      "¿falta mucho para que llueva acá?" to rain("start"), "¿en cuánto llueve en casa?" to rain("start", "casa"),
+      "¿en cuánto para de llover?" to rain("stop"), "¿cuánto falta para que pare de llover?" to rain("stop"),
+      "¿cuánto falta para que pare de llover en Mendoza?" to rain("stop", "mendoza"),
+    )) assertEquals(text, expected, parser.parse(text))
+    for (text in listOf("cuando llueva, avisame", "si está por llover, poné una alarma", "escribí que está por llover", "en cuanto llueva avisame",
+      "está por llover, cerrá las ventanas", "¿falta mucho para que pare?", "¿cuánto falta para que termine la clase?", "¿está por llover el sábado?")) {
+      val command = (parser.parse(text) as? PhoneRoute.Local)?.command as? PhoneCommand.Platform
+      assertFalse("$text -> $command", command?.action == PlatformAction.WEATHER_RAIN)
+    }
+  }
+
+  /** What the rain notice opens: it can be run and kept, and nobody can say it, teach it or have it suggested. */
+  @Test fun laPreguntaDelAvisoEsInterna() {
+    for (argument in listOf(WeatherIntentParser.START_HERE, WeatherIntentParser.STOP_HERE)) {
+      val command = PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument)
+      assertEquals(command, PhoneCommandCodec.decode(PhoneCommandCodec.encode(command)))
+      assertNull(TeachableActions.actionFor(command))
+      assertFalse(HabitSuggestions.eligible(command))
+    }
+  }
+
   @Test fun unDiaOUnMomentoNuncaEsUnaLocalidad() {
     val weather = setOf(PlatformAction.WEATHER_FORECAST, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_TEMPERATURE)
     for (text in listOf("clima para el sábado", "pronóstico para el finde", "clima para esta noche", "clima en la noche",

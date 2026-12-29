@@ -209,8 +209,8 @@ object CompoundChainPolicy {
     }
     PlatformAction.WEATHER_TEMPERATURE -> if (command.argument == "feels_like") "Sensación térmica" else "Temperatura"
     PlatformAction.WEATHER_RAIN -> when (command.argument) {
-      "start" -> "Cuándo llueve"
-      "stop" -> "Cuándo para"
+      "start", WeatherIntentParser.START_HERE -> "Cuándo llueve"
+      "stop", WeatherIntentParser.STOP_HERE -> "Cuándo para"
       "amount" -> "Cuánto llueve"
       "laundry" -> "Tender la ropa"
       "hourly" -> "Lluvia por hora"

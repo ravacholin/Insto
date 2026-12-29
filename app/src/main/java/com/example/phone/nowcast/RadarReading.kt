@@ -66,7 +66,7 @@ class RadarLevels {
 /**
  * Where a radar always shows an echo, rain or not: buildings and hills. Learned only from dry images, one memory per
  * radar. Each pixel keeps the share of dry images with an echo; past [MEMORY] images the old ones lose weight.
- * [read]: the images already read, so none is asked for twice.
+ * [read]: the images already read, or that will never be there, so none is asked for twice.
  */
 class RadarClutter(dry: Int = 0, private val share: ShortArray = ShortArray(SIZE * SIZE), read: List<Long> = emptyList(), lastFrameAt: Long = 0L) {
   var dry = dry
@@ -118,16 +118,22 @@ class RadarClutter(dry: Int = 0, private val share: ShortArray = ShortArray(SIZE
     const val NEEDED = 36
     /** Up to here every image weighs the same. */
     const val MEMORY = 72
-    private const val FORMAT = 1
+    private const val FORMAT = 2
+    /** Of 1.109.0: it forgot after two hours which images it had read. */
+    private const val SHORT_FORMAT = 1
     private const val FULL = 0xffff
-    private const val KEEP_READ = 2 * 60 * MINUTE
+    /** Longer than [RadarSlots.LEARN_OLDEST]: an image forgotten while it can still be asked for would be learned twice. */
+    private const val KEEP_READ = RadarSlots.LEARN_OLDEST + 60 * MINUTE
 
     /** Throws when it is damaged: gzip checks itself. */
     fun decode(bytes: ByteArray): RadarClutter = DataInputStream(GZIPInputStream(ByteArrayInputStream(bytes))).use { input ->
-      require(input.readInt() == FORMAT)
+      val format = input.readInt().also { require(it == FORMAT || it == SHORT_FORMAT) }
       val dry = input.readInt().also { require(it in 0..MEMORY) }
       val last = input.readLong()
-      val read = List(input.readInt().also { require(it in 0..100) }) { input.readLong() }
+      val kept = List(input.readInt().also { require(it in 0..100) }) { input.readLong() }
+      // Any image older than the ones it remembers may have been learned already.
+      val read = if (format == FORMAT || kept.isEmpty()) kept
+        else generateSequence(kept.min() - RadarSlots.STEP) { it - RadarSlots.STEP }.takeWhile { kept.max() - it <= KEEP_READ }.toList() + kept
       val raw = ByteArray(SIZE * SIZE * 2).also(input::readFully)
       require(input.read() == -1)
       RadarClutter(dry, ShortArray(SIZE * SIZE) { ((raw[it * 2].toInt() shl 8) or (raw[it * 2 + 1].toInt() and 0xff)).toShort() }, read, last)

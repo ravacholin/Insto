@@ -219,7 +219,7 @@ internal object TeachableActions {
   )
 
   private val rainDetails = listOf(
-    Choice("hourly", "Lluvia hora por hora"), Choice("start", "A qué hora empieza a llover"),
+    Choice("hourly", "Lluvia hora por hora"), Choice("start", "Cuándo empieza a llover"),
     Choice("stop", "Cuándo para de llover"), Choice("amount", "Cuánto va a llover"),
     Choice("laundry", "Si puedo tender la ropa"), Choice("alerts", "Alertas del SMN"), Choice("storms", "Si hay tormentas"),
     Choice("morning", "Lluvia esta mañana"), Choice("afternoon", "Lluvia esta tarde"), Choice("night", "Lluvia esta noche"),

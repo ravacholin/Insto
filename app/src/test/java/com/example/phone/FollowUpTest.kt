@@ -47,6 +47,19 @@ class FollowUpTest {
     assertNull(FollowUpResolver.resolve("¿y en la noche?", context, now))
   }
 
+  /** 1.111.0: without the rain it may be about anything. */
+  @Test fun whenItStopsIsAboutTheRainOnlyAfterIt() {
+    fun rain(argument: String?, place: String? = "rosario") = PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument, content = place)
+    fun resolve(asked: PhoneCommand.Platform?, text: String = "¿Falta mucho para que pare?") =
+      FollowUpResolver.resolve(text, asked?.let { FollowUpContext.weather(it, 0) }, 1_000)
+    assertEquals(FollowUp.Weather(rain("stop")), resolve(rain("start")))
+    assertEquals(FollowUp.Weather(rain("stop")), resolve(rain(null), "¿y cuánto falta para que pare?"))
+    assertEquals(FollowUp.Weather(rain("stop_here", null)), resolve(rain("start_here", null)))
+    assertEquals(FollowUp.Weather(rain("start")), resolve(rain("start_here", null), "¿y en Rosario?"))
+    for (other in listOf(rain("laundry"), rain("alerts"), PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE), null)) assertNull(resolve(other))
+    assertNull(FollowUpResolver.resolve("¿falta mucho para que pare?", FollowUpContext.agenda(0), 1_000))
+  }
+
   @Test fun contextExpiresAndOtherPhrasesFollowTheUsualPath() {
     val agenda = FollowUpContext.agenda(0)
     assertNull(FollowUpResolver.resolve("¿y mañana?", agenda, FollowUpResolver.CONTEXT_MILLIS + 1))

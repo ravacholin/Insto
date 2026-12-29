@@ -4,7 +4,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal data class WeatherFixResolution(val fix: WeatherFix?, val verified: Boolean = false)
+internal data class WeatherFixResolution(val fix: WeatherFix?, val verified: Boolean = false) {
+  /** 1.111.0: where the phone really is, for «Lluvia inminente» and the rain questions; null when it was not verified. */
+  val position: WeatherPoint? get() = fix?.takeIf { verified }?.point
+}
 
 internal class WeatherFixResolver(
   private val policy: WeatherLocationPolicy,

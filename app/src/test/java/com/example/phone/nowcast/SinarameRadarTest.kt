@@ -28,24 +28,35 @@ class SinarameRadarTest {
   private var code = 200
   private var on = true
   private var broken = false
+  /** Images the site does not have. */
+  private var missing: (String) -> Boolean = { false }
 
   private fun look(point: WeatherPoint, attentive: Boolean = false) = runBlocking {
     SinarameRadar(folder.root, { write -> if (on) write(); on }, decode = { IntArray(RadarSite.SIZE * RadarSite.SIZE).takeUnless { broken } }, transport = Interceptor { chain ->
       synchronized(asked) { asked += chain.request().url.toString().substringAfter("cache/") }
       if (code == 0) throw IOException("sin red")
-      Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("x").body("x".toResponseBody("image/png".toMediaType())).build()
+      val status = if (missing(chain.request().url.toString().substringAfter("cache/"))) 404 else code
+      Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("x").body("x".toResponseBody("image/png".toMediaType())).build()
     }).look(point, attentive, now)
   }
   private fun masks() = File(folder.root, SinarameRadar.MASKS_DIR).list().orEmpty().sorted()
   private fun learn(point: WeatherPoint, times: Int) = List(times) { look(point).also { now += 20 * MINUTE } }.last()
 
-  @Test fun `it learns one image per check and then says what it sees`() {
+  @Test fun `it learns in two hours without reading an image twice and then says what it sees`() {
+    val start = now
     val first = look(southSea)
-    assertEquals(listOf("RMA6/20261229080000.png"), asked)
+    assertEquals(12, asked.size)
+    assertEquals("the newest first", "RMA6/20261229080000.png", asked.max())
+    assertEquals("RMA6/20261229061000.png", asked.min())
     assertEquals(RadarGap.LEARNING, first.gap)
-    assertEquals(1, first.learned)
+    assertEquals(12, first.learned)
     now += 20 * MINUTE
-    assertEquals(36, learn(southSea, 35).learned)
+    var learned = 0
+    // 23 images at once and then the two of each 20 minutes: the last check is at 2 h 40 min.
+    while (learned < 36) { learned = look(southSea).learned; now += 20 * MINUTE }
+    assertTrue("${(now - start) / MINUTE}", now - start <= 180 * MINUTE)
+    assertTrue("${asked.size}", asked.size in 36..37)
+    assertEquals("no image twice", asked.size, asked.toSet().size)
     asked.clear()
     now += 60 * MINUTE
     assertEquals("calm and learned: nothing to ask, nothing to say", RadarGap.OLD, look(southSea).gap)
@@ -58,12 +69,40 @@ class SinarameRadarTest {
     assertEquals("no image is asked for twice", requests, asked.size)
   }
 
+  @Test fun `an image that is not there is asked again only while it may appear`() {
+    missing = { it.endsWith("073000.png") || it.endsWith("063000.png") }
+    assertEquals(10, look(southSea).learned)
+    asked.clear()
+    look(southSea)
+    assertTrue("42 minutes old", "RMA6/20261229073000.png" in asked)
+    assertFalse("102 minutes old", "RMA6/20261229063000.png" in asked)
+    asked.clear()
+    now += 20 * MINUTE
+    look(southSea)
+    assertTrue("62 minutes old, for the last time", "RMA6/20261229073000.png" in asked)
+    asked.clear()
+    look(southSea)
+    assertFalse("RMA6/20261229073000.png" in asked)
+  }
+
+  @Test fun `a mask of 1_109_0 does not learn again what it had forgotten`() {
+    look(southSea)
+    val file = File(folder.root, "${SinarameRadar.MASKS_DIR}/RMA6.mask")
+    val bytes = java.util.zip.GZIPInputStream(file.inputStream()).use { it.readBytes() }
+    bytes[3] = 1
+    java.util.zip.GZIPOutputStream(file.outputStream()).use { it.write(bytes) }
+    asked.clear()
+    now += 20 * MINUTE
+    assertEquals(14, look(southSea).learned)
+    assertEquals(listOf("RMA6/20261229081000.png", "RMA6/20261229082000.png"), asked.sorted())
+  }
+
   @Test fun `another radar shares nothing and the first keeps its mask`() {
     learn(southSea, 36)
     val other = look(downtown, attentive = true)
     assertEquals("RMA2", other.radar)
     assertEquals("its own images only", RadarGap.LEARNING, other.gap)
-    assertTrue(other.learned < 10)
+    assertEquals(12, other.learned)
     now += MINUTE
     assertEquals(36, look(southSea).learned)
     now += MINUTE
@@ -80,7 +119,7 @@ class SinarameRadarTest {
   @Test fun `a damaged mask is learned again`() {
     learn(southSea, 2)
     File(folder.root, "${SinarameRadar.MASKS_DIR}/RMA6.mask").writeText("roto")
-    assertEquals(1, look(southSea).learned)
+    assertEquals(12, look(southSea).learned)
   }
 
   @Test fun `no failure is a dry sky`() {
