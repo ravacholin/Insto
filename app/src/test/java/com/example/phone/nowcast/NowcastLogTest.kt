@@ -6,9 +6,11 @@ import com.example.phone.nowcast.NowcastLog.Notice
 import com.example.phone.nowcast.NowcastLog.Reason
 import com.example.phone.nowcast.NowcastRules.MINUTE
 import com.example.phone.nowcast.RadarNote.View
+import com.example.phone.weather.SmnObservationParser
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -57,7 +59,7 @@ class NowcastLogTest {
 
   @Test fun `a detected omission is asked about and only a yes confirms it`() {
     val found = NowcastLog().detected(at(15), home = false, said(View.DRY))
-    assertEquals(1, found.due(at(15, 20), zone).size)
+    assertEquals(1, found.due(at(16, 10), zone).size)
     fun after(answer: Answer) = found.asked(at(15), at(15, 20)).answered(at(15), answer)
     assertEquals("Omisiones: 0 anotadas · 1 detectada · 0 sin confirmar", after(Answer.YES).omissions())
     assertEquals("todavía sin respuestas · previó 0 de 1 lluvia", after(Answer.YES).rainbow().text())
@@ -98,25 +100,116 @@ class NowcastLogTest {
     assertEquals(new, NowcastLog.decode(new.encode()))
   }
 
-  @Test fun `it asks twenty minutes later, never at night, whatever became of the notice`() {
+  @Test fun `the log of 1_111_0 is still read, and its rule is counted apart`() {
+    val old = NowcastLog.decode("""{"records":[{"id":1,"start":2,"kind":"PREDICTION","peak":1.5,"reason":"STRONG","home":false,"notice":"SHOWN","askedAt":9,
+      "answer":"YES","corrected":4,"radar":{"id":"RMA2","view":"ARRIVAL","start":3,"age":15}},
+      {"id":5,"start":5,"kind":"DETECTED","peak":0,"home":false,"notice":"NOT_SHOWN","askedAt":0,"answer":"PENDING"}]}""")
+    val first = old.records.first()
+    assertEquals(listOf(1, 1), old.records.map { it.rule })
+    assertEquals(4L to Reason.STRONG, first.expectedAt to first.reason)
+    assertNull(first.watch)
+    assertEquals(old, NowcastLog.decode(old.encode()))
+    val both = NowcastLog(old.records + record(50, Answer.NO))
+    assertEquals("acertó 0 de 1", both.rainbow().text())
+    assertEquals("Con las reglas anteriores (2 registros): acertó 1 de 1 · previó 1 de 1 lluvia", both.earlier())
+    assertNull(log(1, 1).earlier())
+  }
+
+  // ---- 1.112.0: what is measured without asking ----------------------------------------------------------------------
+
+  private val start = at(15, 20)
+  private fun watched(from: Long = at(15), home: Boolean = false) = NowcastLog(listOf(NowcastLog.Record(from, start, home = home, watch = NowcastLog.Watch(from))))
+  /** A check every [every] minutes from 15:10 to [until]; [rain]: the ones that marked rain. */
+  private fun NowcastLog.checks(until: Long = at(16, 30), every: Int = 10, rain: (Long) -> Boolean = { false }) =
+    generateSequence(at(15, 10)) { it + every * MINUTE }.takeWhile { it <= until }.fold(this) { log, at -> log.checked(at, false, rain(at), near = true) }
+  private fun NowcastLog.station(wet: Boolean, at: Long = at(16)) = observed(StationRain(at, wet), false, at(16, 30))
+  private fun NowcastLog.auto(now: Long = at(16, 30)) = settled(now).records.single().auto
+
+  @Test fun `Rainbow and the station together say whether it rained`() {
+    val rain = watched().checks { it in at(15, 30)..at(15, 50) }
+    assertEquals(NowcastLog.Auto.YES, rain.station(true).auto())
+    assertEquals("without waiting for the end", NowcastLog.Auto.YES, watched().checks(at(15, 40)) { it == at(15, 30) }.station(true).auto(at(16, 5)))
+    val dry = watched().checks().station(false)
+    assertEquals(NowcastLog.Auto.NO, dry.auto())
+    assertNull("the time is not over", dry.auto(at(16, 29)))
+    val settled = dry.settled(at(16, 30))
+    assertTrue("it is not asked", settled.due(at(16, 30), zone).isEmpty())
+    assertNull(settled.nextQuestion(zone))
+    assertEquals("acertó 0 de 1", settled.expired(at(23)).rainbow().text())
+    assertEquals("0 sin respuesta · 1 resuelto sin preguntar, con el SMN · 1 consulta este mes", settled.rest(1))
+    assertEquals(settled, NowcastLog.decode(settled.encode()))
+    assertEquals("the person always has the last word", "acertó 1 de 1 · previó 1 de 1 lluvia", settled.answered(at(15), Answer.YES).rainbow().text())
+  }
+
+  @Test fun `they disagree or something is missing, and the person is asked`() {
+    val rain = watched().checks { it == at(15, 30) }
+    val cases = listOf(rain.station(false), watched().checks().station(true), rain, watched().checks(), watched().station(false),
+      // Rainbow stopped answering, or the hour is of before.
+      watched().checks(at(16, 10)).station(false), watched().checks(every = 30).station(false), watched().checks().station(false, at(15)),
+      // The phone went somewhere else.
+      watched().checks(at(15, 40)).checked(at(15, 50), false, true, near = false).station(true),
+      // The checks of the habitual locality are not of this rain.
+      watched(home = true).checks { true }.station(true), NowcastLog(listOf(record(start))))
+    cases.forEachIndexed { i, log ->
+      assertNull("$i", log.auto())
+      assertEquals("$i", 1, log.settled(at(16, 30)).due(at(16, 30), zone).size)
+    }
+    // With two hours inside, both are needed.
+    val long = NowcastLog(listOf(NowcastLog.Record(at(14, 40), at(14, 55), watch = NowcastLog.Watch(at(14, 40))))).checked(at(15), false, false, true).checks(at(16, 5))
+    val one = long.observed(StationRain(at(16), false), false, at(16, 5))
+    assertNull(one.auto(at(16, 5)))
+    assertEquals(NowcastLog.Auto.NO, one.observed(StationRain(at(15), false), false, at(16, 5)).auto(at(16, 5)))
+    assertFalse("before its time the station is not asked", watched().watching(at(15, 9)))
+    assertTrue(watched().watching(at(15, 10)))
+  }
+
+  @Test fun `only the station's known descriptions say something of the rain`() {
+    val rows = SmnObservationParser.parseZip(javaClass.getResourceAsStream("/smn/tiepre-20261120.zip")!!.readBytes())
+    val said = rows.mapNotNull { it.description }.distinct().groupBy { StationRain.wet(it) }
+    assertEquals(setOf("Cubierto con llovizna en la hora anterior", "Cubierto con lluvia", "Nublado con lluvia", "Nublado con lluvia en la hora anterior",
+      "Parcialmente nublado con lluvia en la hora anterior"), said[true]!!.toSet())
+    assertEquals(setOf("Nublado con nevada", "Nublado con precipitación a la vista", "Nublado con relámpagos sin truenos", "Nublado con tormenta en la hora anterior"),
+      said[null]!!.toSet())
+    for (unknown in listOf(null, "", "Lluvia", "Cubierto con ceniza", "Estado variable")) assertNull(unknown, StationRain.wet(unknown))
+  }
+
+  @Test fun `a notice taken back counts for nothing and is said apart`() {
+    val taken = listOf(record(1, Answer.YES), record(2, Answer.NO), record(3, Answer.NONE)).fold(NowcastLog()) { log, record -> log.plus(record).retracted(record.id) }
+    assertEquals("todavía sin respuestas · previó 0 de 1 lluvia", taken.rainbow().text())
+    assertEquals("3 avisos retirados · llovió en 1", taken.retractedSummary())
+    assertNull(taken.noticeSummary())
+    assertNull(log(1, 1).retractedSummary())
+    val silenced = NowcastLog(listOf(record(1, Answer.NO, notice = Notice.SILENCED))).retracted(1)
+    assertEquals("nor one nobody saw", "todavía sin respuestas", silenced.rainbow().text())
+  }
+
+  @Test fun `the usual error waits for ten rains`() {
+    fun rains(count: Int) = NowcastLog(List(count) { i -> record(i * 1_000L * MINUTE, Answer.YES).let {
+      it.copy(watch = NowcastLog.Watch(it.startAt, rainAt = it.startAt + (if (i % 2 == 0) -4 else 6) * MINUTE, rainTo = it.startAt)) } })
+    assertNull(rains(9).timing())
+    assertEquals("Error típico de la hora: 5 minutos, en 10 lluvias. Es aproximado: se consulta cada 10 minutos.", rains(10).timing())
+    assertNull("not the ones denied", NowcastLog(rains(10).records.map { it.copy(answer = Answer.NO) }).timing())
+  }
+
+  @Test fun `it asks seventy minutes later, never at night, whatever became of the notice`() {
     val start = at(15)
     for (notice in Notice.entries) {
       val log = NowcastLog(listOf(record(start, notice = notice)))
-      assertTrue(log.due(start + 19 * MINUTE, zone).isEmpty())
-      assertEquals(1, log.due(start + 20 * MINUTE, zone).size)
+      assertTrue(log.due(start + 69 * MINUTE, zone).isEmpty())
+      assertEquals(1, log.due(start + 70 * MINUTE, zone).size)
     }
-    assertEquals(at(22, 59), NowcastLog.askAt(record(at(22, 39)), zone))
-    assertEquals(at(7, day = 30), NowcastLog.askAt(record(at(22, 40)), zone))
+    assertEquals(at(22, 59), NowcastLog.askAt(record(at(21, 49)), zone))
+    assertEquals(at(7, day = 30), NowcastLog.askAt(record(at(21, 50)), zone))
     assertEquals(at(7), NowcastLog.askAt(record(at(5)), zone))
-    val late = NowcastLog(listOf(record(at(22, 30))))
+    val late = NowcastLog(listOf(record(at(21, 40))))
     assertTrue("the alarm came late", late.due(at(23, 5), zone).isEmpty())
     assertEquals(at(22, 50), late.nextQuestion(zone))
   }
 
   @Test fun `a notice that moved is asked about its new time and measured by the first`() {
     val moved = NowcastLog(listOf(record(at(15)))).moved(at(15), at(15, 40))
-    assertTrue(moved.due(at(15, 59), zone).isEmpty())
-    assertEquals(1, moved.due(at(16), zone).size)
+    assertTrue(moved.due(at(16, 49), zone).isEmpty())
+    assertEquals(1, moved.due(at(16, 50), zone).size)
     assertEquals(at(15), moved.records.single().startAt)
     assertEquals("Rainbow Weather preveía lluvia cerca de las 15:40.", NowcastText.question(moved.records.single(), at(16), zone))
     assertEquals(moved, NowcastLog.decode(moved.encode()))
@@ -125,7 +218,7 @@ class NowcastLogTest {
   @Test fun `the log of 1_109_0 is still read`() {
     val old = NowcastLog.decode("""{"records":[{"id":1,"start":2,"kind":"PREDICTION","peak":1.5,"reason":"LATE","home":false,"notice":"RETRACTED",
       "askedAt":0,"answer":"PENDING","radar":{"id":"RMA2","view":"DRY","start":0,"age":15}}]}""").records.single()
-    assertEquals(NowcastLog.Record(1, 2, peak = 1.5, reason = Reason.LATE, notice = Notice.RETRACTED, radar = said(View.DRY)), old)
+    assertEquals(NowcastLog.Record(1, 2, peak = 1.5, reason = Reason.LATE, notice = Notice.RETRACTED, radar = said(View.DRY), rule = 1), old)
     assertEquals(2L, old.expectedAt)
   }
 

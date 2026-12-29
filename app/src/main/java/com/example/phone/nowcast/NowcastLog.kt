@@ -22,8 +22,26 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
    */
   enum class Kind { PREDICTION, RADAR, MANUAL, DETECTED }
 
-  /** What let Rainbow's notice out: the second check, a strong rate, no time left for a second check, or the radar. */
-  enum class Reason { CONFIRMED, STRONG, LATE, RADAR }
+  /** What let Rainbow's notice out: the second check, a strong rate, no time left for a second check, the radar, or the points around (1.112.0). */
+  enum class Reason { CONFIRMED, STRONG, LATE, RADAR, AROUND }
+
+  /** How it turned out, when what Rainbow marked as falling and the SMN's nearest station say the same (1.112.0). */
+  enum class Auto { YES, NO }
+
+  /**
+   * What was seen from a prediction until its question. [from]..[to]: the checks with an answer, without a hole of more
+   * than [WATCH_GAP]. [rainAt] and [rainTo]: the first and the last one that marked rain. [broken]: the phone went
+   * somewhere else, so they are not about one place. [station]: the hours of the SMN's nearest station.
+   */
+  data class Watch(val from: Long, val to: Long = from, val rainAt: Long? = null, val rainTo: Long? = null, val broken: Boolean = false,
+    val station: List<StationRain> = emptyList()) {
+    /** [near]: made about where the one before was. After [until] only a dry one says something: that it was dry until then. */
+    fun next(at: Long, raining: Boolean, near: Boolean, until: Long): Watch = when {
+      broken || !near -> copy(broken = true)
+      at > until && raining -> this
+      else -> copy(from = if (at - to <= WATCH_GAP) from else at, to = at, rainAt = if (raining) rainAt ?: at else rainAt, rainTo = if (raining) at else rainTo)
+    }
+  }
 
   /** What the radar said of this rain, and how old its image was. [startAt] only counts for an arrival. */
   data class RadarSaid(val radar: String, val view: RadarNote.View, val startAt: Long = 0L, val ageMinutes: Int? = null)
@@ -45,10 +63,41 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     val radar: RadarSaid? = null,
     /** The start its notice came to show, when it moved. */
     val correctedAt: Long? = null,
+    /** How many of the five points, this one and the four around, agreed; null when it was not asked. */
+    val around: Int? = null,
+    /** The version of the rule that made it ([NowcastRules.VERSION]). */
+    val rule: Int = NowcastRules.VERSION,
+    /** The prediction was taken back before its time, whether or not its notice had been shown. */
+    val withdrawn: Boolean = false,
+    val auto: Auto? = null,
+    val watch: Watch? = null,
   ) {
     /** When the rain was last expected: «¿Llovió?» is about this. */
     val expectedAt: Long get() = correctedAt ?: startAt
-    val rained: Boolean get() = answer == Answer.YES || kind == Kind.MANUAL
+    /** Whether it rained: what the person says, always, and without that what the two sources agree on. Null: not known. */
+    val outcome: Boolean? get() = when {
+      kind == Kind.MANUAL || answer == Answer.YES -> true
+      answer == Answer.NO -> false
+      else -> auto?.let { it == Auto.YES }
+    }
+    val rained: Boolean get() = outcome == true
+    val takenBack: Boolean get() = withdrawn || notice == Notice.RETRACTED
+    /** The rain is looked for between these, and then the question comes. */
+    internal val since: Long get() = expectedAt - WATCH_BEFORE
+    internal val until: Long get() = expectedAt + ASK_AFTER
+    private val open: Boolean get() = kind != Kind.MANUAL && answer == Answer.PENDING && askedAt == 0L && auto == null
+    internal fun watched(at: Long) = open && at <= until + WATCH_GAP
+
+    /** Rain as soon as both have seen it; dry only once the time is over and nothing is missing. Otherwise the person is asked. */
+    internal fun settled(now: Long): Record {
+      val seen = watch?.takeIf { open && !it.broken } ?: return this
+      val hours = seen.station.filter { it.at in since..until }
+      val fell = hours.any { it.wet }
+      if (fell && seen.rainAt != null && seen.rainAt <= until && seen.rainTo!! >= since) return copy(auto = Auto.YES)
+      if (fell || seen.rainAt != null || now < until || seen.from > since + EDGE || seen.to < until - EDGE) return this
+      val due = generateSequence(Math.floorDiv(since + HOUR - 1, HOUR) * HOUR) { it + HOUR }.takeWhile { it <= until }
+      return if (due.all { hour -> hours.any { it.at == hour } }) copy(auto = Auto.NO) else this
+    }
     val radarPredicted: Boolean get() = radar?.view == RadarNote.View.ARRIVAL
   }
 
@@ -60,19 +109,45 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   /** The last record that is the rain of [at]. */
   private fun near(at: Long, which: (Record) -> Boolean) = records.lastOrNull { which(it) && abs(at - it.startAt) < OMISSION_GAP }
   /** A prediction of the radar that the person did not deny. */
-  private fun radarOnly(at: Long) = near(at) { it.kind == Kind.RADAR && it.answer != Answer.NO }
+  private fun radarOnly(at: Long) = near(at) { it.kind == Kind.RADAR && it.outcome != false }
 
-  /** Rainbow's prediction; when it carries the id of a prediction of the radar alone, they become one. */
-  fun predicted(record: Record): NowcastLog = if (records.none { it.id == record.id && it.kind == Kind.RADAR }) plus(record)
-    else change(record.id) { record.copy(radar = it.radar) }
+  /**
+   * Rainbow's prediction. When it carries the id of a prediction of the radar alone, they become one; when it carries the
+   * one of a notice taken back, it is that rain again: one record, still measured by the start it was first given for.
+   */
+  fun predicted(record: Record): NowcastLog = when (records.firstOrNull { it.id == record.id }?.kind) {
+    Kind.RADAR -> change(record.id) { record.copy(radar = it.radar, watch = it.watch ?: record.watch) }
+    Kind.PREDICTION -> change(record.id) {
+      record.copy(startAt = it.startAt, correctedAt = record.startAt.takeIf { at -> at != it.startAt }, askedAt = it.askedAt, answer = it.answer,
+        radar = if (it.radarPredicted) it.radar else record.radar ?: it.radar, watch = it.watch ?: record.watch)
+    }
+    else -> plus(record)
+  }
   /** The radar came to see the rain of a prediction already recorded. */
   fun seconded(id: Long, said: RadarSaid) = change(id) { if (it.radarPredicted) it else it.copy(radar = said) }
   /** The notice in force now shows another start. */
-  fun moved(id: Long, startAt: Long) = change(id) { it.copy(correctedAt = startAt) }
-  fun retracted(id: Long) = change(id) { it.copy(notice = if (it.notice == Notice.SHOWN) Notice.RETRACTED else it.notice) }
+  fun moved(id: Long, startAt: Long) = change(id) { if (it.expectedAt == startAt) it else it.copy(correctedAt = startAt) }
+  fun retracted(id: Long) = change(id) { it.copy(withdrawn = true, notice = if (it.notice == Notice.SHOWN) Notice.RETRACTED else it.notice) }
   fun asked(id: Long, now: Long) = change(id) { it.copy(askedAt = now) }
   /** Only a question still open takes an answer. */
   fun answered(id: Long, answer: Answer) = change(id) { if (it.answer == Answer.PENDING) it.copy(answer = answer) else it }
+
+  /** The records whose outcome is known: another notice of that rain is another record. */
+  fun answered(): Set<Long> = records.filter { it.answer != Answer.PENDING || it.auto != null }.map { it.id }.toSet()
+
+  // ---- How each rain turned out --------------------------------------------------------------------------------------
+
+  /** Whether the SMN's stations say something now for a record. */
+  fun watching(now: Long): Boolean = records.any { it.watched(now) && now >= it.since }
+  /** A check with an answer. [near]: made about where the one before was, of the same origin. */
+  fun checked(at: Long, home: Boolean, raining: Boolean, near: Boolean) = NowcastLog(records.map {
+    if (it.home == home && it.watched(at)) it.copy(watch = it.watch?.next(at, raining, near, it.until) ?: Watch(at).next(at, raining, true, it.until)) else it
+  })
+  fun observed(rain: StationRain, home: Boolean, now: Long) = NowcastLog(records.map {
+    if (it.home != home || !it.watched(now) || it.watch == null || rain.at !in it.since..it.until || it.watch.station.any { hour -> hour.at == rain.at }) it
+      else it.copy(watch = it.watch.copy(station = it.watch.station + rain))
+  })
+  fun settled(now: Long) = NowcastLog(records.map { it.settled(now) })
 
   /** «Está lloviendo y no me avisó». Null when this same rain was already noted by hand. */
   fun omission(now: Long, said: RadarSaid? = null): NowcastLog? {
@@ -88,19 +163,19 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   fun detected(now: Long, home: Boolean, said: RadarSaid?): NowcastLog {
     if (near(now) { it.kind == Kind.MANUAL || it.kind == Kind.DETECTED } != null) return this
     radarOnly(now)?.let { found -> return change(found.id) { it.copy(kind = Kind.DETECTED, startAt = now) } }
-    return plus(Record(now, now, Kind.DETECTED, home = home, notice = Notice.NOT_SHOWN, radar = said))
+    return plus(Record(now, now, Kind.DETECTED, home = home, notice = Notice.NOT_SHOWN, radar = said, watch = Watch(now, rainAt = now, rainTo = now)))
   }
 
   /** Closes the questions nobody answered, and those that could not be asked in time. */
   fun expired(now: Long) = NowcastLog(records.map {
     val late = if (it.askedAt > 0) now - it.askedAt >= ANSWER_WAIT else now - it.expectedAt >= ASK_LIMIT
-    if (it.answer == Answer.PENDING && late) it.copy(answer = Answer.NONE) else it
+    if (it.answer == Answer.PENDING && it.auto == null && late) it.copy(answer = Answer.NONE) else it
   })
 
   /** Turned off: nothing more is asked. */
   fun closed() = NowcastLog(records.map { if (it.answer == Answer.PENDING) it.copy(answer = Answer.NONE) else it })
 
-  private fun waiting() = records.filter { it.answer == Answer.PENDING && it.askedAt == 0L }
+  private fun waiting() = records.filter { it.answer == Answer.PENDING && it.askedAt == 0L && it.auto == null }
   fun due(now: Long, zone: ZoneId): List<Record> = waiting().filter { askAt(it, zone) <= now && !quiet(now, zone) }
   fun nextQuestion(zone: ZoneId): Long? = waiting().minOfOrNull { askAt(it, zone) }
 
@@ -113,12 +188,16 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
       if (rains == 0) null else "previó $foreseen de $rains ${if (rains == 1) "lluvia" else "lluvias"}${percent(foreseen, rains)}").joinToString(" · ")
   }
 
-  private fun group(home: Boolean) = records.filter { it.home == home }
+  /** Only what the rule in use made: another one may be right more or less often. */
+  private fun current() = records.filter { it.rule == NowcastRules.VERSION }
+  private fun group(home: Boolean) = current().filter { it.home == home }
   private fun score(group: List<Record>, predicted: (Record) -> Boolean) = Score(
-    group.count { predicted(it) && it.rained }, group.count { predicted(it) && (it.rained || it.answer == Answer.NO) },
+    group.count { predicted(it) && it.rained }, group.count { predicted(it) && it.outcome != null },
     group.count { predicted(it) && it.rained }, group.count { it.rained })
 
-  fun rainbow(home: Boolean = false) = score(group(home)) { it.kind == Kind.PREDICTION }
+  /** A notice taken back is no hit, no miss and no rain foreseen; if it rained anyway, it is a rain nobody warned of. */
+  private fun foreseen(record: Record) = record.kind == Kind.PREDICTION && !record.takenBack
+  fun rainbow(home: Boolean = false) = score(group(home), ::foreseen)
   /** Only what the radar had data for; [id] picks one radar. */
   fun radar(home: Boolean = false, id: String? = null) =
     score(withRadar(home).filter { id == null || it.radar?.radar == id }) { it.radarPredicted }
@@ -135,37 +214,61 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   fun omissions(home: Boolean = false): String {
     val group = group(home)
     val noted = group.count { it.kind == Kind.MANUAL }
-    val detected = group.count { it.kind == Kind.DETECTED && it.answer == Answer.YES }
-    val open = group.count { it.kind == Kind.DETECTED && (it.answer == Answer.UNKNOWN || it.answer == Answer.NONE) }
+    val detected = group.count { it.kind == Kind.DETECTED && it.rained }
+    val open = group.count { it.kind == Kind.DETECTED && it.outcome == null && it.answer != Answer.PENDING }
     return "Omisiones: ${plural(noted, "anotada", "anotadas")} · ${plural(detected, "detectada", "detectadas")} · $open sin confirmar"
   }
 
   /** The predictions that count for nothing, and what the month took: «3 sin respuesta · 1.240 consultas este mes». */
   fun rest(monthQueries: Int): String {
-    fun count(answer: Answer) = group(false).count { (it.kind == Kind.PREDICTION || it.kind == Kind.RADAR) && it.answer == answer }
+    fun count(answer: Answer) = group(false).count { (it.kind == Kind.PREDICTION || it.kind == Kind.RADAR) && it.answer == answer && it.auto == null }
+    val alone = group(false).count { it.auto != null && it.answer != Answer.YES && it.answer != Answer.NO }
     return listOfNotNull("${grouped(count(Answer.NONE))} sin respuesta", count(Answer.UNKNOWN).takeIf { it > 0 }?.let { "$it «no sé»" },
+      alone.takeIf { it > 0 }?.let { plural(it, "resuelto", "resueltos") + " sin preguntar, con el SMN" },
       plural(monthQueries, "consulta", "consultas") + " este mes").joinToString(" · ")
   }
 
   /** What was asked for the habitual locality, apart; null when there is nothing. */
-  fun homeSummary(): String? = if (group(true).none { it.answer != Answer.PENDING }) null
+  fun homeSummary(): String? = if (group(true).none { it.answer != Answer.PENDING || it.auto != null }) null
     else "Con la localidad habitual, sin la posición del teléfono. ${(sources(home = true) + omissions(home = true)).joinToString(". ")}."
 
   /** What became of Rainbow's notices; null when there is nothing to say. */
   fun noticeSummary(): String? {
-    fun count(notice: Notice) = records.count { it.kind == Kind.PREDICTION && it.notice == notice }
+    fun count(notice: Notice) = current().count { it.kind == Kind.PREDICTION && it.notice == notice }
     val parts = listOfNotNull(
-      count(Notice.RETRACTED).takeIf { it > 0 }?.let { plural(it, "aviso retirado", "avisos retirados") + " antes de empezar" },
       count(Notice.SILENCED).takeIf { it > 0 }?.let { plural(it, "silenciado", "silenciados") + " por una escena" },
       count(Notice.NOT_SHOWN).takeIf { it > 0 }?.let { "$it sin permiso de notificaciones" })
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ", "Incluye ", ".")
   }
+
+  /** «3 avisos retirados · llovió en 1»; null when there is none. */
+  fun retractedSummary(): String? = current().filter { it.kind == Kind.PREDICTION && it.takenBack }.takeIf { it.isNotEmpty() }
+    ?.let { gone -> "${plural(gone.size, "aviso retirado", "avisos retirados")} · llovió en ${gone.count { it.rained }}" }
+
+  /** How far the first check that marked rain usually is from the start first predicted; null with fewer than [PERCENT_FROM] rains. */
+  fun timing(): String? {
+    val errors = group(false).filter { foreseen(it) && it.rained && it.watch?.broken == false }
+      .mapNotNull { record -> record.watch?.rainAt?.let { abs(it - record.startAt) } }.sorted()
+    if (errors.size < PERCENT_FROM) return null
+    val median = (errors[(errors.size - 1) / 2] + errors[errors.size / 2]) / 2
+    return "Error típico de la hora: ${plural(Math.round(median / NowcastRules.MINUTE.toDouble()).toInt(), "minuto", "minutos")}, en ${errors.size} lluvias. " +
+      "Es aproximado: se consulta cada 10 minutos."
+  }
+
+  /** What the earlier rules left, in one line; null when there is nothing. */
+  fun earlier(): String? = records.filter { it.rule != NowcastRules.VERSION }.takeIf { it.isNotEmpty() }
+    ?.let { old -> "Con las reglas anteriores (${plural(old.size, "registro", "registros")}): ${score(old.filter { !it.home }, ::foreseen).text()}" }
 
   // ---- Storage -----------------------------------------------------------------------------------------------------
 
   fun encode(): String = JSONObject().put("records", JSONArray(records.map {
     JSONObject().put("id", it.id).put("start", it.startAt).put("kind", it.kind.name).put("peak", it.peak).put("reason", it.reason?.name)
       .put("home", it.home).put("notice", it.notice.name).put("askedAt", it.askedAt).put("answer", it.answer.name).put("corrected", it.correctedAt)
+      .put("around", it.around).put("rule", it.rule).put("withdrawn", it.withdrawn).put("auto", it.auto?.name)
+      .put("watch", it.watch?.let { seen ->
+        JSONObject().put("from", seen.from).put("to", seen.to).put("rainAt", seen.rainAt).put("rainTo", seen.rainTo).put("broken", seen.broken)
+          .put("station", JSONArray(seen.station.map { hour -> JSONObject().put("at", hour.at).put("wet", hour.wet) }))
+      })
       .put("radar", it.radar?.let { said ->
         JSONObject().put("id", said.radar).put("view", said.view.name).put("start", said.startAt).put("age", said.ageMinutes)
       })
@@ -174,8 +277,17 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   companion object {
     const val MAX = 200
     const val PERCENT_FROM = 10
-    /** «¿Llovió?» comes this long after the start last expected, and waits this long for an answer. */
-    const val ASK_AFTER = 20 * NowcastRules.MINUTE
+    /**
+     * «¿Llovió?» comes this long after the start last expected, and waits this long for an answer. Until then, and from
+     * [WATCH_BEFORE] the start, the rain is looked for (1.112.0; it was 20 minutes): the SMN's stations report by the hour.
+     */
+    const val ASK_AFTER = 70 * NowcastRules.MINUTE
+    const val WATCH_BEFORE = 10 * NowcastRules.MINUTE
+    /** The checks come every 10 or 20 minutes: a longer hole is time nobody looked. */
+    const val WATCH_GAP = 25 * NowcastRules.MINUTE
+    /** How near the ends of that time the first and the last check must be. */
+    private const val EDGE = 10 * NowcastRules.MINUTE
+    private const val HOUR = 60 * NowcastRules.MINUTE
     const val ANSWER_WAIT = 3 * 60 * NowcastRules.MINUTE
     /** A phone that was off: later than this nobody remembers. */
     const val ASK_LIMIT = 12 * 60 * NowcastRules.MINUTE
@@ -186,8 +298,10 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     private fun quiet(at: Long, zone: ZoneId) = Instant.ofEpochMilli(at).atZone(zone).toLocalTime().let { it >= QUIET_FROM || it < QUIET_UNTIL }
 
     /** At night the question waits for the morning. */
-    fun askAt(record: Record, zone: ZoneId): Long {
-      val at = record.expectedAt + ASK_AFTER
+    fun askAt(record: Record, zone: ZoneId): Long = awake(record.expectedAt + ASK_AFTER, zone)
+
+    /** [at], or the morning when it falls at night. */
+    fun awake(at: Long, zone: ZoneId): Long {
       if (!quiet(at, zone)) return at
       val local = Instant.ofEpochMilli(at).atZone(zone)
       val day = if (local.toLocalTime() >= QUIET_FROM) local.toLocalDate().plusDays(1) else local.toLocalDate()
@@ -207,8 +321,19 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
           it.optBoolean("home"), Notice.valueOf(it.getString("notice")), it.optLong("askedAt"), Answer.valueOf(it.getString("answer")),
           it.optJSONObject("radar")?.let { said ->
             RadarSaid(said.getString("id"), RadarNote.View.valueOf(said.getString("view")), said.optLong("start"), if (said.has("age")) said.getInt("age") else null)
-          }, if (it.has("corrected")) it.getLong("corrected") else null)
+          }, if (it.has("corrected")) it.getLong("corrected") else null,
+          if (it.has("around")) it.getInt("around") else null,
+          // Up to 1.111.0 there was one rule and nothing was watched.
+          it.optInt("rule", 1), it.optBoolean("withdrawn"), if (it.has("auto")) Auto.valueOf(it.getString("auto")) else null,
+          it.optJSONObject("watch")?.let(::watch))
       })
+    }
+
+    private fun watch(o: JSONObject): Watch {
+      fun time(key: String) = if (o.has(key)) o.getLong(key) else null
+      val hours = o.getJSONArray("station")
+      return Watch(o.getLong("from"), o.getLong("to"), time("rainAt"), time("rainTo"), o.getBoolean("broken"),
+        (0 until hours.length()).map { hours.getJSONObject(it) }.map { StationRain(it.getLong("at"), it.getBoolean("wet")) })
     }
 
     /** 1.107.0 kept only whether the second check confirmed; without it, the rate was strong. */

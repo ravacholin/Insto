@@ -13,6 +13,7 @@ import com.example.phone.WeatherIntentParser
 import com.example.phone.WeatherLocationCard
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainOutlook
+import com.example.phone.nowcast.StationRain
 import com.example.runCatchingCancellable
 import java.text.DateFormat
 import java.util.Calendar
@@ -47,8 +48,9 @@ internal class DeviceWeatherQueries(
   private val clock: () -> Long = System::currentTimeMillis,
   private val policy: WeatherLocationPolicy = WeatherLocationPolicy(),
   fixResolver: WeatherFixResolver? = null,
-  /** 1.111.0: Rainbow's next hours at a point, for «¿Cuándo llueve?»; whether it is the person's own place. */
-  private val minutes: suspend (WeatherPoint, Boolean) -> RainOutlook.Minutes? = { point, own -> RainNowcastScheduler.minutes(context, point, own) },
+  /** 1.111.0: Rainbow's next hours at a point, for «¿Cuándo llueve?»; whether it is the person's own place, and whether the rain notice was tapped (1.112.0). */
+  private val minutes: suspend (WeatherPoint, own: Boolean, tapped: Boolean) -> RainOutlook.Minutes? =
+    { point, own, tapped -> RainNowcastScheduler.minutes(context, point, own, tapped) },
   private val online: () -> Boolean = { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null },
 ) : WeatherQueries {
   private val store by lazy { WeatherLocationStore(context) }
@@ -228,7 +230,7 @@ internal class DeviceWeatherQueries(
       !online -> unavailable("Sin conexión para consultar el clima.", SmnErrorKind.NETWORK)
       ask == HourlyAsk.Alerts || ask == HourlyAsk.Storms -> smn.alertReply(place(target, abroad), ask == HourlyAsk.Storms, refresh)
       ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh, named = query.content != null) {
-        (target.exact ?: target.point)?.let { minutes(it, query.content == null) }
+        (target.exact ?: target.point)?.let { minutes(it, query.content == null, query.argument == WeatherIntentParser.START_HERE) }
       }
       // A command kept from another day (the history, «otra vez»).
       asked != null && asked !in today..lastDay ->
@@ -283,6 +285,15 @@ internal class DeviceWeatherQueries(
 
   /** 1.107.0: the saved locality's name and coordinates, for «Lluvia inminente» without the phone's position. No network. */
   fun homePlace(): Pair<String, WeatherPoint>? = home().let { home -> home.point?.let { home.label to it } }
+
+  /**
+   * 1.112.0: whether it rained at the SMN station nearest to [point], for the measurements of «Lluvia inminente», from the
+   * same file and cache as the temperature. Null: none near, or its description says nothing of the rain. Throws when the
+   * SMN does not answer.
+   */
+  suspend fun stationRain(point: WeatherPoint): StationRain? =
+    selectStation(bundledStations, point, smn.observations(), { true }, StationRain.REACH_KM)?.second
+      ?.let { row -> StationRain.wet(row.description)?.let { StationRain(row.observedAtMillis, it) } }
 
   /**
    * 1.106.0: what the cover's kept reading depends on (the mode, the habitual locality and the phone's last weather
