@@ -1,3 +1,17 @@
+# Insto 1.109.0
+
+Versión Android 145.
+
+- **Lluvia inminente anota también lo que se le escapa.** Si empieza a llover sin aviso previo, lo registra una sola vez y después
+  pregunta «¿Llovió?». Una pausa corta ya no dispara un aviso nuevo.
+- **Avisa lluvias débiles que ve tarde.** Si ya no hay tiempo para una segunda consulta, avisa cuando la lluvia parece sostenida.
+- **Consulta más seguido.** Cada 20 minutos en vez de 30, y cada 10 desde un 10 % de probabilidad en las próximas 3 horas.
+- **El aviso del SMN en la misma notificación.** Si hay uno a corto plazo vigente en el lugar, aparece al expandirla.
+- **Radar argentino como segunda fuente.** Usa el radar SINARAME más cercano, con su propio aprendizaje, y lo compara con Rainbow
+  en cada lluvia. No se le envía la ubicación. Por defecto solo registra; «Usar el radar para confirmar» permite que adelante el
+  aviso de una lluvia débil. Nunca frena un aviso.
+- **Resumen por fuente.** Cuánto acertó y cuántas lluvias previó cada una, con las omisiones aparte.
+
 # Insto 1.108.0
 
 Versión Android 144.

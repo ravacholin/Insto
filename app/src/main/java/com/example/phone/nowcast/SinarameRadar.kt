@@ -1,0 +1,208 @@
+package com.example.phone.nowcast
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import com.example.phone.DurableFiles
+import com.example.phone.ProviderHttp
+import com.example.phone.nowcast.NowcastRules.MINUTE
+import com.example.phone.weather.WeatherPoint
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Interceptor
+import org.json.JSONObject
+
+enum class RadarError(val text: String) {
+  NETWORK("No hubo conexión con el radar o tardó demasiado."),
+  SERVER("El sitio del radar tuvo un error."),
+  UNREADABLE("El radar envió una imagen que no se pudo leer."),
+}
+
+/** Why the radar says nothing. Only for the settings: for the rules they are all the same. */
+enum class RadarGap { OUT_OF_REACH, LEARNING, OLD, NO_PREVIOUS, NO_MOTION, FAILED }
+
+/**
+ * What the radar said in a check. Never where the phone was. [view] NONE is «no data», never «no rain».
+ * [frameAt]: the newest image read; [learned]: dry images behind the mask, up to [RadarClutter.NEEDED].
+ */
+data class RadarNote(
+  val at: Long,
+  /** Null when no radar reaches the place. */
+  val radar: String?,
+  val view: View = View.NONE,
+  val startAt: Long = 0L,
+  val frameAt: Long = 0L,
+  val learned: Int = 0,
+  val gap: RadarGap? = null,
+  val error: RadarError? = null,
+  val errorAt: Long = 0L,
+) {
+  enum class View { ARRIVAL, DRY, NONE }
+
+  /** For a record of the log; null without a radar. */
+  fun said(): NowcastLog.RadarSaid? = radar?.let {
+    NowcastLog.RadarSaid(it, view, startAt, if (frameAt > 0) ((at - frameAt) / MINUTE).toInt() else null)
+  }
+
+  fun json(): JSONObject = JSONObject().put("at", at).put("radar", radar).put("view", view.name).put("start", startAt).put("frame", frameAt)
+    .put("learned", learned).put("gap", gap?.name).put("error", error?.name).put("errorAt", errorAt)
+
+  companion object {
+    fun of(o: JSONObject) = RadarNote(o.getLong("at"), if (o.has("radar")) o.getString("radar") else null,
+      View.entries.firstOrNull { it.name == o.optString("view") } ?: View.NONE, o.optLong("start"), o.optLong("frame"), o.optInt("learned"),
+      RadarGap.entries.firstOrNull { it.name == o.optString("gap") }, RadarError.entries.firstOrNull { it.name == o.optString("error") }, o.optLong("errorAt"))
+  }
+}
+
+/**
+ * The public viewer of SINARAME, Argentina's radar network, as a second source of the trial (docs/WEATHER-SMN.md): one
+ * bounded GET per image, six seconds in all, no redirects and no retries. The address names a radar and a time, never
+ * the phone's place. It keeps, in [folder], a mask per radar and the images of the last hour; nothing stays in memory.
+ */
+class SinarameRadar(
+  private val folder: File,
+  /** Runs the block that writes, or returns false when the feature was turned off meanwhile. */
+  private val save: (() -> Unit) -> Boolean = { it(); true },
+  private val downloaded: (Int) -> Unit = {},
+  private val decode: (ByteArray) -> IntArray? = ::pixels,
+  private val transport: Interceptor? = null,
+) {
+  private class Fetched(val slot: Long, val bytes: ByteArray)
+  private sealed interface Answer {
+    class Frame(val bytes: ByteArray) : Answer
+    /** 404: that image does not exist, yet or ever. */
+    data object Missing : Answer
+    class Failed(val error: RadarError) : Answer
+  }
+
+  suspend fun look(point: WeatherPoint, attentive: Boolean, now: Long): RadarNote {
+    val site = RadarSites.nearest(point) ?: return RadarNote(now, null, gap = RadarGap.OUT_OF_REACH)
+    val failed = RadarNote(now, site.id, gap = RadarGap.FAILED, error = RadarError.NETWORK, errorAt = now)
+    return withTimeoutOrNull(TOTAL_MILLIS) { withContext(Dispatchers.Default) { look(site, point, attentive, now) } } ?: failed
+  }
+
+  private suspend fun look(site: RadarSite, point: WeatherPoint, attentive: Boolean, now: Long): RadarNote = coroutineScope {
+    val clutter = clutter(site.id)
+    val slots = RadarSlots.wanted(clutter.read, clutter.learned, attentive, now)
+    var error: RadarError? = null
+    val fetched = ArrayList<Fetched>()
+    fun take(slot: Long, answer: Answer) = synchronized(fetched) {
+      when (answer) {
+        is Answer.Frame -> { fetched += Fetched(slot, answer.bytes); true }
+        is Answer.Failed -> { error = answer.error; false }
+        Answer.Missing -> false
+      }
+    }
+    // What arrived in time is used even when another image did not.
+    withTimeoutOrNull(DOWNLOAD_MILLIS) {
+      if (attentive) slots.map { slot -> async { take(slot, fetch(site.id, slot)) } }.awaitAll()
+      else for (slot in slots) if (take(slot, fetch(site.id, slot))) break
+      true
+    } ?: synchronized(fetched) { error = RadarError.NETWORK }
+    val arrived = synchronized(fetched) { fetched.sortedBy { it.slot } }
+    if (arrived.isNotEmpty()) downloaded(arrived.size)
+
+    val levels = RadarLevels()
+    val good = ArrayList<Fetched>()
+    for (frame in arrived) {
+      ensureActive()
+      val image = decode(frame.bytes)?.let(levels::read)
+      if (image == null) error = RadarError.UNREADABLE
+      val usable = image?.takeUnless(RadarReading::broken)
+      clutter.note(frame.slot, usable)
+      if (usable != null) good += frame
+    }
+    val mask = clutter.mask()
+    val bytes = if (arrived.isEmpty()) null else clutter.encode()
+    ensureActive()
+    val kept = save {
+      good.forEach { DurableFiles.commit(File(frames(), "${site.id}-${it.slot}.png"), it.bytes) }
+      frames().listFiles().orEmpty().filter { file -> slot(file)?.let { now - it !in 0..KEEP_FRAMES } ?: true }.forEach { it.delete() }
+      if (bytes != null) DurableFiles.commit(maskFile(site.id), bytes)
+      maskFile(site.id).setLastModified(now)
+      masks().listFiles().orEmpty().filter { it.name.endsWith(MASK) }.sortedByDescending { it.lastModified() }.drop(MAX_MASKS).forEach { it.delete() }
+    }
+    val note = RadarNote(now, site.id, frameAt = clutter.lastFrameAt, learned = minOf(clutter.dry, RadarClutter.NEEDED), error = error,
+      errorAt = if (error != null) now else 0L)
+    if (!kept) return@coroutineScope note.copy(gap = RadarGap.FAILED)
+    if (mask == null) return@coroutineScope note.copy(gap = RadarGap.LEARNING)
+    val saved = frames().listFiles().orEmpty().filter { it.name.startsWith("${site.id}-") }.mapNotNull { file -> slot(file)?.let { it to file } }.toMap()
+    val latest = saved.keys.maxOrNull()?.takeIf { now - it in 0..RadarReading.FRAME_AGE } ?: return@coroutineScope note.copy(gap = RadarGap.OLD)
+    val earlier = RadarReading.previous(saved.keys, latest) ?: return@coroutineScope note.copy(gap = RadarGap.NO_PREVIOUS)
+    fun image(slot: Long) = decode(saved.getValue(slot).readBytes())?.let { RadarReading.clean(levels.read(it), mask) }
+    val after = image(latest) ?: return@coroutineScope note.copy(gap = RadarGap.FAILED)
+    ensureActive()
+    val before = image(earlier) ?: return@coroutineScope note.copy(gap = RadarGap.FAILED)
+    ensureActive()
+    when (val outlook = RadarReading.outlook(before, earlier, after, latest, site, point, now)) {
+      is RadarOutlook.Arrival -> note.copy(view = RadarNote.View.ARRIVAL, startAt = outlook.startAt)
+      RadarOutlook.Dry -> note.copy(view = RadarNote.View.DRY)
+      RadarOutlook.Unknown -> note.copy(gap = RadarGap.NO_MOTION)
+    }
+  }
+
+  private suspend fun fetch(radar: String, slot: Long): Answer = try {
+    val response = ProviderHttp.bounded("GET", RadarSlots.url(radar, slot), mapOf("Accept" to "image/png"), null, LIMITS, MAX_BYTES, transport,
+      retainErrorStatus = true)
+    when (response.code) {
+      200 -> Answer.Frame(response.body)
+      404 -> Answer.Missing
+      else -> Answer.Failed(RadarError.SERVER)
+    }
+  } catch (error: CancellationException) {
+    throw error
+  } catch (_: ProviderHttp.ResponseTooLarge) {
+    Answer.Failed(RadarError.UNREADABLE)
+  } catch (_: Exception) {
+    Answer.Failed(RadarError.NETWORK)
+  }
+
+  private fun masks() = File(folder, MASKS_DIR).apply { mkdirs() }
+  private fun frames() = File(folder, FRAMES_DIR).apply { mkdirs() }
+  private fun maskFile(radar: String) = File(masks(), radar + MASK)
+  private fun slot(file: File): Long? = file.name.takeIf { it.endsWith(".png") }?.substringAfter('-')?.substringBefore('.')?.toLongOrNull()
+
+  /** A missing or damaged mask is learned again. */
+  private fun clutter(radar: String): RadarClutter {
+    val file = maskFile(radar)
+    if (!file.isFile) return RadarClutter()
+    return runCatching { RadarClutter.decode(file.readBytes()) }.getOrElse { RadarClutter() }
+  }
+
+  companion object {
+    const val NAME = "SINARAME"
+    /** In `noBackupFilesDir`. */
+    const val MASKS_DIR = "rain-radar-masks"
+    const val FRAMES_DIR = "rain-radar-frames"
+    const val MAX_BYTES = 128 * 1024
+    const val MAX_MASKS = 3
+    private const val MASK = ".mask"
+    private const val TOTAL_MILLIS = 6_000L
+    private const val DOWNLOAD_MILLIS = 4_500L
+    /** The newest one used is up to 35 minutes old, and its pair up to 30 more. */
+    private const val KEEP_FRAMES = 70 * MINUTE
+    private val LIMITS = ProviderHttp.Limits(connectMillis = 4_000, writeMillis = 4_000, readMillis = 4_500, callMillis = 4_500)
+
+    /** Turned off: the images go, the masks stay. */
+    fun forgetFrames(folder: File) { File(folder, FRAMES_DIR).deleteRecursively() }
+
+    /** The ARGB of a PNG of the expected size, or null. */
+    private fun pixels(png: ByteArray): IntArray? {
+      val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(png, 0, png.size, size)
+      if (size.outWidth != RadarSite.SIZE || size.outHeight != RadarSite.SIZE) return null
+      val options = BitmapFactory.Options().apply { inScaled = false; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+      val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size, options) ?: return null
+      return IntArray(RadarSite.SIZE * RadarSite.SIZE).also { out ->
+        bitmap.getPixels(out, 0, RadarSite.SIZE, 0, 0, RadarSite.SIZE, RadarSite.SIZE)
+        bitmap.recycle()
+      }
+    }
+  }
+}

@@ -61,6 +61,7 @@ internal fun RainNowcastSettingsSection() {
   var view by remember { mutableStateOf<NowcastView?>(null) }
   var hours by remember { mutableStateOf(settings.hours()) }
   var quiet by remember { mutableStateOf(settings.quietInScene()) }
+  var radarConfirms by remember { mutableStateOf(settings.radarConfirms()) }
   var key by remember { mutableStateOf("") }
   var message by remember { mutableStateOf<String?>(null) }
   var logMessage by remember { mutableStateOf<String?>(null) }
@@ -109,7 +110,7 @@ internal fun RainNowcastSettingsSection() {
     }) { RainNowcastScheduler.setOn(context, on) }
   }, "Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, y un registro de cuántas veces acierta. " +
     "Pronóstico de Rainbow Weather (rainbow.ai): para consultarlo se le envían las coordenadas del teléfono, redondeadas a unos " +
-    "100 metros, o las de tu localidad habitual si no hay ubicación.")
+    "100 metros, o las de tu localidad habitual si no hay ubicación. Lo compara con el radar argentino más cercano, al que no se le envía la ubicación.")
 
   SettingsGroupHeader("Clave de Rainbow Weather")
   SettingsDescription(when (shown?.key) {
@@ -155,11 +156,20 @@ internal fun RainNowcastSettingsSection() {
     SettingsDescription("Fuera de este horario no consulta. Con la misma hora en los dos, consulta todo el día.")
     SettingsSwitch("No avisar durante una escena", quiet, { on -> quiet = on; settings.setQuietInScene(on) },
       "La predicción se registra igual y después se pregunta si llovió.")
+
+    SettingsGroupHeader("Radar")
+    SettingsDescription(NowcastText.radar(shown.state.radar, shown.now, zone))
+    SettingsSwitch("Usar el radar para confirmar", radarConfirms, { on -> radarConfirms = on; settings.setRadarConfirms(on) },
+      "Una lluvia débil se avisa enseguida, sin esperar la segunda consulta, si el radar también la prevé. Apagado, el radar solo registra. " +
+        "Que el radar no vea lluvia nunca frena un aviso.")
+    SettingsDescription("Radar: SINARAME")
   }
 
   if (shown.on || shown.log.records.isNotEmpty()) {
     SettingsGroupHeader("Aciertos")
-    SettingsDescription(shown.log.summary(shown.state.usage.at(LocalDate.now(zone)).monthCount))
+    shown.log.sources().forEach { SettingsDescription(it) }
+    SettingsDescription(shown.log.omissions())
+    SettingsDescription(shown.log.rest(shown.state.usage.at(LocalDate.now(zone)).monthCount))
     shown.log.noticeSummary()?.let { SettingsDescription(it) }
     shown.log.homeSummary()?.let { SettingsDescription(it) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1,0 +1,296 @@
+package com.example.phone.nowcast
+
+import com.example.phone.nowcast.NowcastRules.MINUTE
+import com.example.phone.weather.WeatherPoint
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/*
+ * How an image of SINARAME is read, without Android, clock or network: its colors as dBZ, the fixed echoes it must not
+ * take for rain, how the rain moves and whether it reaches a point. An image is a row-major array of
+ * [RadarSite.SIZE] × [RadarSite.SIZE].
+ */
+
+private const val SIZE = RadarSite.SIZE
+
+/** ARGB to dBZ. Keeps the colors already matched: one per reading. */
+class RadarLevels {
+  private val known = HashMap<Int, Byte>()
+
+  fun read(argb: IntArray): ByteArray {
+    require(argb.size == SIZE * SIZE)
+    var last = 0
+    var level = NO_ECHO
+    return ByteArray(argb.size) { i ->
+      val color = argb[i]
+      if (color != last) { last = color; level = dbz(color) }
+      level
+    }
+  }
+
+  fun dbz(argb: Int): Byte = if (argb ushr 24 == 0) NO_ECHO else known.getOrPut(argb and 0xffffff) {
+    fun part(color: Int, shift: Int) = color shr shift and 0xff
+    (SHADES.indices.minByOrNull { i ->
+      listOf(16, 8, 0).sumOf { shift -> (part(SHADES[i], shift) - part(argb, shift)).let { it * it } }
+    }!! + LOWEST).toByte()
+  }
+
+  companion object {
+    const val NO_ECHO: Byte = -128
+    /** Hidden by a fixed echo: never dry. */
+    const val UNKNOWN: Byte = -127
+    private const val LOWEST = -15
+    private const val STEP = 5
+    val LEGEND = ("3d416b 3b4f78 3d5989 3d6595 3772a6 3189bb 25a1cf 4ce132 3ab027 237219 c9d333 d69818 c50017 c1005f cb00cd " +
+      "e2f5ee a7ecce 88dfbd").split(' ').map { it.toInt(16) }
+    /** One color per dBZ, from -15 to 70. */
+    private val SHADES = IntArray((LEGEND.size - 1) * STEP + 1) { i ->
+      val from = LEGEND[i / STEP]
+      val to = LEGEND[minOf(i / STEP + 1, LEGEND.size - 1)]
+      listOf(16, 8, 0).fold(0) { color, shift ->
+        val a = from shr shift and 0xff
+        val b = to shr shift and 0xff
+        color shl 8 or (a + (b - a) * (i % STEP) / STEP.toDouble()).roundToInt()
+      }
+    }
+  }
+}
+
+/**
+ * Where a radar always shows an echo, rain or not: buildings and hills. Learned only from dry images, one memory per
+ * radar. Each pixel keeps the share of dry images with an echo; past [MEMORY] images the old ones lose weight.
+ * [read]: the images already read, so none is asked for twice.
+ */
+class RadarClutter(dry: Int = 0, private val share: ShortArray = ShortArray(SIZE * SIZE), read: List<Long> = emptyList(), lastFrameAt: Long = 0L) {
+  var dry = dry
+    private set
+  var read = read
+    private set
+  /** The newest image that could be used. */
+  var lastFrameAt = lastFrameAt
+    private set
+  val learned: Boolean get() = dry >= NEEDED
+
+  /** Notes the image of [slot]; [levels] is null when it was no use. False when it had been read already. */
+  fun note(slot: Long, levels: ByteArray?): Boolean {
+    if (slot in read) return false
+    val newest = maxOf(slot, read.maxOrNull() ?: slot)
+    read = (read + slot).filter { newest - it <= KEEP_READ }
+    if (levels == null) return true
+    lastFrameAt = maxOf(lastFrameAt, slot)
+    if (!RadarReading.dry(levels)) return true
+    dry = minOf(dry + 1, MEMORY)
+    for (i in share.indices) {
+      val before = share[i].toInt() and 0xffff
+      val target = if (levels[i] >= RadarReading.ECHO) FULL else 0
+      if (before != target) share[i] = (before + ((target - before) / dry.toDouble()).roundToInt()).toShort()
+    }
+    return true
+  }
+
+  /** The hidden pixels, one wider on each side; null while there are too few dry images. */
+  fun mask(): BooleanArray? {
+    if (!learned) return null
+    // Half, less what rounding may have taken: far under the weight of one image.
+    return RadarReading.grown(BooleanArray(share.size) { (share[it].toInt() and 0xffff) >= FULL / 2 - 100 })
+  }
+
+  fun encode(): ByteArray = ByteArrayOutputStream().also { bytes ->
+    DataOutputStream(GZIPOutputStream(bytes)).use { out ->
+      out.writeInt(FORMAT)
+      out.writeInt(dry)
+      out.writeLong(lastFrameAt)
+      out.writeInt(read.size)
+      read.forEach(out::writeLong)
+      val raw = ByteArray(share.size * 2) { i -> (share[i / 2].toInt() shr (if (i % 2 == 0) 8 else 0)).toByte() }
+      out.write(raw)
+    }
+  }.toByteArray()
+
+  companion object {
+    const val NEEDED = 36
+    /** Up to here every image weighs the same. */
+    const val MEMORY = 72
+    private const val FORMAT = 1
+    private const val FULL = 0xffff
+    private const val KEEP_READ = 2 * 60 * MINUTE
+
+    /** Throws when it is damaged: gzip checks itself. */
+    fun decode(bytes: ByteArray): RadarClutter = DataInputStream(GZIPInputStream(ByteArrayInputStream(bytes))).use { input ->
+      require(input.readInt() == FORMAT)
+      val dry = input.readInt().also { require(it in 0..MEMORY) }
+      val last = input.readLong()
+      val read = List(input.readInt().also { require(it in 0..100) }) { input.readLong() }
+      val raw = ByteArray(SIZE * SIZE * 2).also(input::readFully)
+      require(input.read() == -1)
+      RadarClutter(dry, ShortArray(SIZE * SIZE) { ((raw[it * 2].toInt() shl 8) or (raw[it * 2 + 1].toInt() and 0xff)).toShort() }, read, last)
+    }
+  }
+}
+
+/** What two images say about a point. */
+sealed interface RadarOutlook {
+  /** [startAt] is counted from the time of the image, not from now. */
+  data class Arrival(val startAt: Long) : RadarOutlook
+  data object Dry : RadarOutlook
+  /** There are echoes and their movement could not be measured, or everything on the way is hidden. Never «dry». */
+  data object Unknown : RadarOutlook
+}
+
+object RadarReading {
+  /** From here a pixel is an echo. */
+  const val ECHO = 15
+  private const val DRY_DBZ = 20
+  private const val DRY_PIXELS = 2_621
+  private const val BROKEN_DBZ = 55
+  private const val BROKEN_ACTIVE = 500
+  private const val BROKEN_SHARE = 0.25
+  private const val WINDOW = 256
+  private const val BLOCK = 4
+  private const val FINE = 4
+  private const val WEIGHT_FROM = 20
+  private const val WEIGHT_TOP = 55
+  private const val WEIGHT_PIXELS = 40
+  private const val MAX_KM_H = 130.0
+  private const val MIN_CORRELATION = 0.3
+  private const val RAIN_DBZ = 28
+  private const val RAIN_SHARE = 0.3
+  private const val AROUND = 3
+  private const val KNOWN_PIXELS = 10
+  private const val STEP = 5
+  private const val REACH = 50
+  const val START_MIN = 3 * MINUTE
+  const val START_MAX = 35 * MINUTE
+  const val FRAME_AGE = 35 * MINUTE
+
+  /** A radar gone wrong paints extreme values over most of its image. */
+  fun broken(levels: ByteArray): Boolean {
+    val active = levels.count { it != RadarLevels.NO_ECHO }
+    return active >= BROKEN_ACTIVE && levels.count { it >= BROKEN_DBZ } > active * BROKEN_SHARE
+  }
+
+  /** Without widespread rain: the only images the fixed echoes are learned from. */
+  fun dry(levels: ByteArray): Boolean = levels.count { it >= DRY_DBZ } < DRY_PIXELS
+
+  /** Hides the fixed echoes and then drops the loose ones: an opening of 3 × 3. */
+  fun clean(levels: ByteArray, mask: BooleanArray): ByteArray {
+    val echoes = BooleanArray(levels.size) { !mask[it] && levels[it] >= ECHO }
+    val core = BooleanArray(levels.size)
+    for (y in 1 until SIZE - 1) for (x in 1 until SIZE - 1)
+      if (echoes[y * SIZE + x]) core[y * SIZE + x] = (-1..1).all { dy -> (-1..1).all { dx -> echoes[(y + dy) * SIZE + x + dx] } }
+    val kept = grown(core)
+    return ByteArray(levels.size) { i ->
+      when {
+        mask[i] -> RadarLevels.UNKNOWN
+        echoes[i] && !kept[i] -> RadarLevels.NO_ECHO
+        else -> levels[i]
+      }
+    }
+  }
+
+  /** One pixel wider on each side. */
+  fun grown(from: BooleanArray): BooleanArray {
+    val out = BooleanArray(from.size)
+    for (i in from.indices) if (from[i]) {
+      val x = i % SIZE
+      val y = i / SIZE
+      for (ny in maxOf(0, y - 1)..minOf(SIZE - 1, y + 1)) for (nx in maxOf(0, x - 1)..minOf(SIZE - 1, x + 1)) out[ny * SIZE + nx] = true
+    }
+    return out
+  }
+
+  /** Pixels per minute, to the east and to the south. */
+  data class Motion(val x: Double, val y: Double)
+
+  /** The weights of the window centered on a point; outside the image, nothing. */
+  private class Window(levels: ByteArray, centerX: Int, centerY: Int) {
+    val weights = IntArray(WINDOW * WINDOW) { i ->
+      val x = centerX - WINDOW / 2 + i % WINDOW
+      val y = centerY - WINDOW / 2 + i / WINDOW
+      if (x !in 0 until SIZE || y !in 0 until SIZE) 0
+      else levels[y * SIZE + x].toInt().let { if (it >= WEIGHT_FROM) minOf(it, WEIGHT_TOP) - ECHO else 0 }
+    }
+    val pixels = weights.count { it > 0 }
+    fun blocks(): IntArray = IntArray((WINDOW / BLOCK) * (WINDOW / BLOCK)).also { sums ->
+      weights.forEachIndexed { i, weight -> sums[i / WINDOW / BLOCK * (WINDOW / BLOCK) + i % WINDOW / BLOCK] += weight }
+    }
+  }
+
+  /** The shift of [before] that best covers [after], among [shifts], and its normalized correlation. */
+  private fun best(before: IntArray, after: IntArray, width: Int, shifts: List<Pair<Int, Int>>): Pair<Pair<Int, Int>, Double>? {
+    fun norm(values: IntArray) = sqrt(values.sumOf { it.toDouble() * it })
+    val scale = norm(before) * norm(after)
+    if (scale == 0.0) return null
+    val filled = before.indices.filter { before[it] > 0 }.toIntArray()
+    return shifts.map { shift ->
+      var sum = 0L
+      for (i in filled) {
+        val x = i % width + shift.first
+        val y = i / width + shift.second
+        if (x in 0 until width && y in 0 until width) sum += before[i].toLong() * after[y * width + x]
+      }
+      shift to sum / scale
+    }.maxByOrNull { it.second }
+  }
+
+  private fun shifts(centerX: Int, centerY: Int, reach: Int, longest: Double, unit: Int = 1): List<Pair<Int, Int>> =
+    (centerY - reach..centerY + reach).flatMap { y -> (centerX - reach..centerX + reach).map { x -> x to y } }
+      .filter { (x, y) -> hypot(x.toDouble(), y.toDouble()) * unit <= longest }
+      // Of two shifts that fit the same, the shorter one.
+      .sortedBy { (x, y) -> x * x + y * y }
+
+  private fun motion(before: Window, after: Window, minutes: Double, kmPerPixel: Double): Motion? {
+    val longest = MAX_KM_H * minutes / 60 / kmPerPixel
+    val coarse = best(before.blocks(), after.blocks(), WINDOW / BLOCK, shifts(0, 0, (longest / BLOCK).toInt(), longest, BLOCK)) ?: return null
+    val (x, y) = coarse.first
+    val (shift, score) = best(before.weights, after.weights, WINDOW, shifts(x * BLOCK, y * BLOCK, FINE, longest)) ?: return null
+    return if (score < MIN_CORRELATION) null else Motion(shift.first / minutes, shift.second / minutes)
+  }
+
+  /** Whether there is rain in the 7 × 7 pixels around a place; null when too few of them are known. */
+  private fun rainAt(levels: ByteArray, x: Int, y: Int): Boolean? {
+    var known = 0
+    var wet = 0
+    for (ny in y - AROUND..y + AROUND) for (nx in x - AROUND..x + AROUND) {
+      if (nx !in 0 until SIZE || ny !in 0 until SIZE) continue
+      val level = levels[ny * SIZE + nx]
+      if (level == RadarLevels.UNKNOWN) continue
+      known++
+      if (level >= RAIN_DBZ) wet++
+    }
+    return if (known < KNOWN_PIXELS) null else wet > known * RAIN_SHARE
+  }
+
+  /** [before] and [after] are already [clean]; their times are those of the images. */
+  fun outlook(before: ByteArray, beforeAt: Long, after: ByteArray, afterAt: Long, site: RadarSite, point: WeatherPoint, now: Long): RadarOutlook {
+    val (x, y) = site.pixel(point)
+    val latest = Window(after, x, y)
+    if (latest.pixels < WEIGHT_PIXELS) return RadarOutlook.Dry
+    val previous = Window(before, x, y)
+    if (previous.pixels < WEIGHT_PIXELS) return RadarOutlook.Unknown
+    val motion = motion(previous, latest, (afterAt - beforeAt) / MINUTE.toDouble(), site.kmPerPixel(point.latitude)) ?: return RadarOutlook.Unknown
+    return arrival(after, afterAt, motion, x, y, now)
+  }
+
+  fun arrival(levels: ByteArray, at: Long, motion: Motion, x: Int, y: Int, now: Long): RadarOutlook {
+    var known = false
+    for (ahead in 0..REACH step STEP) {
+      val start = at + ahead * MINUTE
+      if (start - now !in START_MIN..START_MAX) continue
+      val rain = rainAt(levels, (x - motion.x * ahead).roundToInt(), (y - motion.y * ahead).roundToInt()) ?: continue
+      if (rain) return RadarOutlook.Arrival(start)
+      known = true
+    }
+    return if (known) RadarOutlook.Dry else RadarOutlook.Unknown
+  }
+
+  /** The image to compare the one of [latest] with: 15 to 30 minutes older, the nearest one. */
+  fun previous(slots: Collection<Long>, latest: Long): Long? = slots.filter { latest - it in 15 * MINUTE..30 * MINUTE }.maxOrNull()
+}
