@@ -124,13 +124,15 @@ internal class PanelTranscription(
   /** The panel's Live session, bound to the capture's generation; independent of other panel work. */
   val live = com.example.speech.LiveTranscriptionController(
     { geminiLive?.takeIf { livePreferences().effectiveTranscriptionProvider.streams } }, monotonicClock)
-  fun dictation(scope: CoroutineScope, capture: com.example.audio.FloatingAudioCapture, clock: () -> Long):
-    com.example.speech.DictationController {
+  /** [store]: where what is dictated is kept (1.113.0); read here, off the main thread, before the first dictation. */
+  fun dictation(scope: CoroutineScope, capture: com.example.audio.FloatingAudioCapture, clock: () -> Long,
+    store: com.example.speech.DictationStore): com.example.speech.DictationController {
+    store.load()
     val rewriter = com.example.speech.DictationRewriter(
       { GeminiSettings(application).readKey() }, { GroqKeyStore(application).readValue() })
     return com.example.speech.DictationController(scope, capture, transcribe = files::transcribe, io = audioDispatcher,
       rewriter = rewriter::rewrite, destinations = DictationDestinationMemory(application),
-      live = { scope -> geminiLive?.takeIf { livePreferences().effectiveTranscriptionProvider.streams }?.dictation(scope) }, clock = clock)
+      live = { scope -> geminiLive?.takeIf { livePreferences().effectiveTranscriptionProvider.streams }?.dictation(scope) }, clock = clock, store = store)
   }
 
   /** «Recordar cómo se escribe»: the word joins the person's vocabulary, used from the next request. */

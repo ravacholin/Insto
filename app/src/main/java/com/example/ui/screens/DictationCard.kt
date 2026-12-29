@@ -156,6 +156,8 @@ internal fun DictationCard(
   onDestination: (DictationController.Destination) -> Unit = {},
   /** 1.86.0: the person is writing in the card (editing the text or an «IA» instruction), or stopped. */
   onWriting: (Boolean) -> Unit = {},
+  /** 1.113.0: the phrases without text, transcribed again from their kept recordings. */
+  onRetry: () -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
   val done = state.phase == DictationController.Phase.DONE
@@ -238,7 +240,7 @@ internal fun DictationCard(
           .heightIn(min = 120.dp)
           .testTag("overlay_dictation_edit_field"))
     } else DictationText(state, surface, scroll, reduced, textModifier)
-    DictationNotes(state)
+    DictationNotes(state, onRetry.takeIf { mode == DictationMode.SHOW })
     if (surface == DictationSurface.ASK) {
       Column(verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
         Text(stringResource(R.string.dictation_ai_question).uppercase(), style = InstoCarbon.kicker(),
@@ -444,16 +446,28 @@ private fun DictationText(
 
 /** Phrases still on their way, and what could not be transcribed: data, in mono; a failure in Signal, with its text. */
 @Composable
-private fun DictationNotes(state: DictationController.State) {
+private fun DictationNotes(state: DictationController.State, onRetry: (() -> Unit)?) {
   val done = state.phase == DictationController.Phase.DONE
   if (state.pending > 0 && !done) {
     Text(pluralStringResource(R.plurals.dictation_pending, state.pending, state.pending),
       style = InstoCarbon.datum(), color = InstoCarbon.Content.secondary)
   }
+  // 1.113.0: only on screen until it can be written: said by itself, whatever else happened.
+  if (state.unsaved) DictationFault(DictationController.NOT_SAVED, Modifier.testTag("overlay_dictation_unsaved"))
+  val error = state.error?.takeIf { !state.unsaved || it != DictationController.NOT_SAVED }
   if (state.failed > 0) {
-    DictationFault(pluralStringResource(R.plurals.dictation_failed, state.failed, state.failed) +
-      (state.error?.let { " $it" } ?: ""))
-  } else state.error?.let { DictationFault(it) }
+    val missing = pluralStringResource(R.plurals.dictation_failed, state.failed, state.failed)
+    val lost = if (state.lost > 0) pluralStringResource(R.plurals.dictation_lost, state.lost, state.lost) else null
+    DictationFault(listOfNotNull(missing, error, lost).joinToString(" "))
+  } else error?.let { DictationFault(it) }
+  if (state.appended) Text(stringResource(R.string.dictation_appended), style = InstoCarbon.datum(),
+    color = InstoCarbon.Content.secondary, modifier = Modifier.testTag("overlay_dictation_appended"))
+  if (done && state.failed > state.lost && onRetry != null) {
+    TextButton(onClick = onRetry, enabled = state.retryable,
+      modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_retry")) {
+      Text(stringResource(if (state.retrying) R.string.dictation_retrying else R.string.dictation_retry))
+    }
+  }
 }
 
 /** An error, never told by colour alone: a 2 dp Signal bar beside the sentence, which says it. */

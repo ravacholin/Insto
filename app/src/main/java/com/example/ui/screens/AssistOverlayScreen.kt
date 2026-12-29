@@ -266,6 +266,7 @@ fun AssistOverlayScreen(
   onEditDictation: (String) -> Unit = {},
   onRewriteDictation: (String) -> Unit = {},
   onUndoDictation: () -> Unit = {},
+  onRetryDictation: () -> Unit = {},
   /** 1.79.0: a destination chip of the finished dictation. */
   onDictationDestination: (com.example.speech.DictationController.Destination) -> Unit = {},
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) { WithInstoTouch {
@@ -591,6 +592,7 @@ fun AssistOverlayScreen(
           if (dictating) Column(Modifier.fillMaxSize().padding(top = 4.dp)) {
             DictationCard(dictation, onClose = onCloseDictation, onEdit = onEditDictation,
               onRewrite = onRewriteDictation, onUndo = onUndoDictation, onDestination = onDictationDestination,
+              onRetry = onRetryDictation,
               onWriting = { dictationWriting = it }, modifier = Modifier.weight(1f))
           } else Column(Modifier.fillMaxSize()) { fullContent() }
         }

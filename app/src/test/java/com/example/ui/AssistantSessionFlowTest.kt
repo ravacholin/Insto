@@ -80,6 +80,8 @@ class AssistantSessionFlowTest {
 
       assertTrue(vm.toggleDictation())
       vm.dismissHomeRequest()
+      // 1.113.0: closing stops it and would keep what was said; nothing was, so nothing is left.
+      runCurrent()
       assertEquals(com.example.speech.DictationController.Phase.OFF, vm.dictation.value.phase)
       assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       val command = WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY)

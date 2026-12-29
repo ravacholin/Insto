@@ -161,6 +161,13 @@
         <item quantity="one">No se pudo transcribir %1$d parte.</item>
         <item quantity="other">No se pudieron transcribir %1$d partes.</item>
     </plurals>
+    <plurals name="dictation_lost">
+        <item quantity="one">De %1$d parte ya no queda el audio.</item>
+        <item quantity="other">De %1$d partes ya no queda el audio.</item>
+    </plurals>
+    <string name="dictation_retry">Reintentar</string>
+    <string name="dictation_retrying">Reintentando…</string>
+    <string name="dictation_appended">Lo recuperado quedó al final, porque el texto ya había cambiado.</string>
     <string name="dictation_copy">Copiar</string>
     <string name="dictation_copied">Texto copiado</string>
     <string name="dictation_send">Mandar a…</string>

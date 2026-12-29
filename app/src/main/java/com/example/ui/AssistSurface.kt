@@ -300,6 +300,7 @@ fun AssistSurface(
       onEditDictation = { viewModel.editDictation(it) },
       onRewriteDictation = { viewModel.rewriteDictation(it) },
       onUndoDictation = viewModel::undoDictation,
+      onRetryDictation = viewModel::retryDictation,
       onDictationDestination = viewModel::chooseDictationDestination,
     )
   }
