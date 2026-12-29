@@ -1,3 +1,14 @@
+# Insto 1.110.0
+
+Versión Android 146.
+
+- **El dictado tiene sus dos círculos.** Mientras dictás, y también mientras transcribe lo último, abajo quedan solo el botón
+  redondo, grande y al centro, para terminar, y a su lado un círculo de grafito con una cruz para cancelar. Se van el campo
+  de texto, las herramientas y la cruz chica de arriba.
+- **Atrás funciona en el dictado.** Desde «Editar» o «IA» vuelve al texto; desde el texto o mientras dictás, sale del dictado.
+  Antes cerraba Insto o volvía a la pill con el dictado abierto.
+- **No se pierde texto por un toque.** Si ya hay palabras dictadas, la cruz y atrás preguntan antes de descartar.
+
 # Insto 1.109.0
 
 Versión Android 145.

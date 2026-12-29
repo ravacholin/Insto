@@ -311,6 +311,35 @@ internal fun KineticMic(
 }
 
 /**
+ * 1.110.0: a quiet companion of [KineticMic], for the way out of what it is doing: a graphite circle with a fine line of
+ * light all round, brighter above (the light comes from there), and its icon in Paper. It sinks under the finger like it.
+ */
+@Composable
+internal fun CarbonSatellite(
+  label: String, icon: ImageVector, onClick: () -> Unit, tag: String, reducedMotion: Boolean, modifier: Modifier = Modifier,
+) {
+  val interactions = remember { MutableInteractionSource() }
+  val pressed by interactions.collectIsPressedAsState()
+  val press by animateFloatAsState(if (pressed && !reducedMotion) 0.91f else 1f, InstoMotion.settle(stiffness = 1_400f),
+    label = "satellite_press")
+  Box(
+    modifier.size(PillMetrics.CIRCLE_SMALL.dp)
+      .graphicsLayer { scaleX = press; scaleY = press }
+      .clip(CircleShape)
+      .drawBehind {
+        drawCircle(Brush.verticalGradient(listOf(Paper.copy(alpha = if (pressed) 0.2f else 0.12f), Paper.copy(alpha = 0.05f))))
+        val line = 1.dp.toPx()
+        drawCircle(Brush.verticalGradient(listOf(Paper.copy(alpha = 0.5f), Paper.copy(alpha = 0.18f))),
+          radius = (size.minDimension - line) / 2f, style = Stroke(line))
+      }
+      .clickable(interactionSource = interactions, indication = null, onClick = onClick, role = Role.Button)
+      .semantics { text = AnnotatedString(label) }
+      .testTag(tag),
+    contentAlignment = Alignment.Center,
+  ) { Icon(icon, null, tint = Paper, modifier = Modifier.size(22.dp)) }
+}
+
+/**
  * Carbon Alive (1.78.0): the edge outside the circle, one geometry per [CarbonActivity], never clipped by it (the pill's
  * 16 dp margin holds it). One edge at a time, crossfaded over [InstoMotion.Short]; a looping edge owns its clock only
  * while it is composed, so at rest nothing runs. With calm motion ([calm]) each loop holds its still form, which is

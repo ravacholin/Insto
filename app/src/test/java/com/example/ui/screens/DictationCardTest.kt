@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -59,7 +61,7 @@ class DictationCardTest {
     composeRule.runOnIdle { assertEquals(true, writing.last()) }
   }
 
-  /** 1.108.0: while dictating, the composer's round button is the one that ends it; the cross discards it. */
+  /** 1.108.0: while dictating, the composer's round button is the one that ends it; «Cancelar» (1.110.0) discards it. */
   @Test fun theRoundButtonEndsTheDictation() {
     var finished = 0
     var discarded = 0
@@ -75,5 +77,34 @@ class DictationCardTest {
     composeRule.onNodeWithTag("overlay_dictation_finish").assertIsDisplayed().performClick()
     composeRule.onNodeWithTag("overlay_dictation_discard").assertIsDisplayed().performClick()
     composeRule.runOnIdle { assertEquals(listOf(1, 1), listOf(finished, discarded)) }
+  }
+
+  /** 1.110.0: back and «Cancelar» leave the dictation, also while it finishes, asking first when there are words. */
+  @Config(sdk = [36], qualifiers = "w411dp-h891dp-xhdpi")
+  @Test fun backAndCancelLeaveTheDictation() {
+    var discarded = 0
+    var state by androidx.compose.runtime.mutableStateOf(DictationController.State(DictationController.Phase.LISTENING))
+    lateinit var back: androidx.activity.OnBackPressedDispatcher
+    composeRule.setContent {
+      back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+      PingAssistTheme {
+        AssistOverlayScreen(com.example.ui.FloatingAssistantState(), hasAudioPermission = true, autoSendEnabled = true,
+          onTextFocus = {}, onTextChange = {}, onMicrophone = {}, onSend = {}, onDismissOverlay = {},
+          layout = PanelLayout.FULL, fullContent = {}, dictation = state, onCloseDictation = { discarded++ })
+      }
+    }
+    composeRule.runOnIdle { back.onBackPressed() }
+    composeRule.runOnIdle { assertEquals(1, discarded); state = state.copy(phase = DictationController.Phase.FINISHING, text = "hola") }
+    composeRule.onNodeWithTag("overlay_dictation_discard").performClick()
+    composeRule.onNodeWithTag("overlay_dictation_discard_keep").performClick()
+    composeRule.runOnIdle { assertEquals(1, discarded); state = state.copy(phase = DictationController.Phase.DONE) }
+    // Editing, back only returns to the text.
+    composeRule.onNodeWithTag("overlay_dictation_edit").performClick()
+    composeRule.onNodeWithTag("overlay_dictation_edit_field").assertIsDisplayed()
+    composeRule.runOnIdle { back.onBackPressed() }
+    composeRule.onNodeWithTag("overlay_dictation_edit").assertIsDisplayed()
+    composeRule.runOnIdle { back.onBackPressed() }
+    composeRule.onNodeWithTag("overlay_dictation_discard_confirm").performClick()
+    composeRule.runOnIdle { assertEquals(2, discarded) }
   }
 }

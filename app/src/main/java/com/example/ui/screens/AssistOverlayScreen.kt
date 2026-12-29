@@ -53,6 +53,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -344,6 +345,13 @@ fun AssistOverlayScreen(
   // 1.86.0: editing the dictation or writing an «IA» instruction in Insto Main, the composer steps aside: the keyboard
   // then sits under the card, whose head keeps «Guardar» or «Aplicar» in sight (no fixed heights, only the IME inset).
   var dictationWriting by remember { mutableStateOf(false) }
+  // 1.110.0: «Cancelar» and back leave the dictation, whatever it is doing; words already said are never lost in one touch.
+  var confirmDictationDiscard by remember { mutableStateOf(false) }
+  val leaveDictation = {
+    if (dictation.text.isNotBlank() || dictation.interim.isNotBlank()) confirmDictationDiscard = true else onCloseDictation()
+  }
+  LaunchedEffect(dictationShown) { if (!dictationShown) confirmDictationDiscard = false }
+  androidx.activity.compose.BackHandler(enabled = layout == PanelLayout.FULL && dictationShown) { leaveDictation() }
   // 1.78.0, Carbon Alive: the same phase, told apart where it matters: sending to the agent is not executing, and a
   // result is confirmed, unconfirmed or failed by its card's verdict. Read from what the state already says.
   val activity = carbonActivity(state, phase)
@@ -377,6 +385,9 @@ fun AssistOverlayScreen(
   // The panel rises from the bottom edge and settles: one curve, no bounce.
   val full = layout == PanelLayout.FULL
   val composerAside = full && dictationShown && dictationWriting
+  // 1.110.0: while the dictation runs in Insto Main, the composer is only its two circles: no field, no tools.
+  val dictationDock = full && dictation.active
+  LaunchedEffect(dictationDock) { if (dictationDock) textFocused = false }
   // 1.63.0: a handoff continues the stretch in the next window.
   val handoffEntrance = remember { motion?.arrivingFromHandoff == true }
   val arrival = motion?.arrivalTarget
@@ -931,7 +942,7 @@ fun AssistOverlayScreen(
           }) else null
           // Always there: the keyboard is never taken away.
           // 1.42.0: Insto's own field (Material's outlined field, built the same way) whose outline traces itself on focus.
-          run {
+          if (!dictationDock) {
             com.example.ui.components.TracedTextField(
               value = state.text, onValueChange = onTextChange,
               modifier = Modifier.fillMaxWidth().block(2).testTag("overlay_text_input")
@@ -978,7 +989,12 @@ fun AssistOverlayScreen(
           }
 
           // 1.86.0: the pill draws no dictation: its pencil opens Insto Main's transcriber ([AssistSurfaceHost.openDictation]).
-          InputRow(
+          if (dictationDock) DictationControls(
+            canFinish = dictation.phase == com.example.speech.DictationController.Phase.LISTENING,
+            motion = micMotion, activity = com.example.ui.CarbonActivity.ofDictation(dictation), level = voiceLight,
+            reducedMotion = reducedMotion, micAnchor = lightAnchor,
+            onFinish = onDictation, onCancel = leaveDictation,
+          ) else InputRow(
             modifier = Modifier.block(2),
             state = state,
             busy = busy,
@@ -1021,6 +1037,25 @@ fun AssistOverlayScreen(
         }
       })
     }
+  }
+
+  if (confirmDictationDiscard && dictationShown) {
+    CarbonDialog(
+      onDismissRequest = { confirmDictationDiscard = false },
+      title = { Text(stringResource(R.string.dictation_discard_title)) },
+      text = { Text(stringResource(R.string.dictation_discard_text)) },
+      dismissButton = {
+        TextButton(onClick = { confirmDictationDiscard = false }, modifier = Modifier.testTag("overlay_dictation_discard_keep")) {
+          Text(stringResource(R.string.overlay_discard_keep))
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { confirmDictationDiscard = false; onCloseDictation() },
+          modifier = Modifier.testTag("overlay_dictation_discard_confirm")) {
+          Text(stringResource(R.string.dictation_discard), color = MaterialTheme.colorScheme.error)
+        }
+      },
+    )
   }
 
   if (confirmDiscard) {
@@ -2022,6 +2057,45 @@ private fun InputRow(
       modifier = if (talk || finish || role == PrimaryRole.DONE) Modifier.voiceLightOrigin(micAnchor) else Modifier,
       successKey = successKey, errorKey = errorKey,
       activity = micActivity,
+    )
+  }
+}
+
+/**
+ * 1.110.0: the dictation's controls in Insto Main, two circles of one family. The kinetic one in the middle, at its full
+ * size, ends it; its satellite, graphite with a line of light for an edge, discards it. On opening, the circle travels
+ * from the composer's corner to the middle and the satellite comes out from behind it (in place with reduced motion).
+ */
+@Composable
+private fun DictationControls(
+  canFinish: Boolean,
+  motion: MicMotion,
+  activity: com.example.ui.CarbonActivity,
+  level: androidx.compose.runtime.State<Float>?,
+  reducedMotion: Boolean,
+  micAnchor: com.example.ui.theme.VoiceLightAnchor?,
+  onFinish: () -> Unit,
+  onCancel: () -> Unit,
+) {
+  val open = remember { Animatable(if (reducedMotion) 1f else 0f) }
+  LaunchedEffect(reducedMotion) {
+    if (reducedMotion) open.snapTo(1f) else open.animateTo(1f, tween(InstoMotion.Long, easing = InstoMotion.Emphasized))
+  }
+  // The room above and below holds the circle's edge, which is drawn outside it.
+  androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 16.dp),
+    contentAlignment = Alignment.Center) {
+    val corner = (maxWidth - PillMetrics.CIRCLE.dp) / 2
+    val apart = (PillMetrics.CIRCLE + PillMetrics.CIRCLE_SMALL).dp / 2 + 28.dp
+    CarbonSatellite(stringResource(R.string.dictation_cancel), Icons.Filled.Close, onCancel, "overlay_dictation_discard",
+      reducedMotion, Modifier.offset(x = -apart).graphicsLayer {
+        translationX = (corner + apart).toPx() * (1f - open.value)
+        alpha = open.value
+      })
+    KineticMic(
+      label = stringResource(R.string.dictation_finish), icon = Icons.Filled.Check, enabled = canFinish,
+      motion = motion, level = level, diameter = PillMetrics.CIRCLE.dp, reducedMotion = reducedMotion,
+      tag = "overlay_dictation_finish", onClick = onFinish, activity = activity,
+      modifier = Modifier.graphicsLayer { translationX = corner.toPx() * (1f - open.value) }.voiceLightOrigin(micAnchor),
     )
   }
 }
