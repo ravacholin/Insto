@@ -264,6 +264,18 @@ internal class DeviceWeatherQueries(
   fun settings(): Pair<WeatherLocationMode, String> =
     store.get(JSONObject::modeState).effective(clock()).mode to home().label
 
+  /**
+   * 1.106.0: what the cover's kept reading depends on (the mode, the habitual locality and the phone's last weather
+   * place) and that place's name, as the answers write it. From what is saved: neither a location request nor network.
+   */
+  fun coverPlace(): Pair<String, String> {
+    val mode = store.get(JSONObject::modeState).effective(clock()).mode
+    val home = home()
+    val fix = if (mode == WeatherLocationMode.HABITUAL) null else store.get { json ->
+      json.optJSONObject("fix")?.let { fix -> "${fix.optDouble("lat")},${fix.optDouble("lon")}" to PlaceNames.written(json.optString("locationLabel")) } }
+    return "${mode.name}|${home.key}|${fix?.first.orEmpty()}" to (fix?.second ?: home.label)
+  }
+
   /** For Ajustes: changes the mode without a weather query. Viaje stays on until it is turned off. */
   suspend fun setMode(mode: WeatherLocationMode) = withContext(Dispatchers.IO) {
     modes.withLock {

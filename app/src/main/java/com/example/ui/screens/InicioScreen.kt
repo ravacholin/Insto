@@ -716,7 +716,8 @@ private fun MainSection(
   val offered by remember(assistant) { derivedStateOf { assistant.value.proposalsWaiting } }
   val decisions = rememberDecisions(active, resumed, date, decisionsChanged, signals.alarm, offered, unverified)
   val temperature = InicioText.temperature(day.current.reply?.display?.headline)
-  SideEffect { badges.temperature = temperature }
+  // The compact line has no room for an age: a kept reading stays on the cover.
+  SideEffect { badges.temperature = temperature.takeIf { day.current.kept == null } }
   val items by remember(assistant) { derivedStateOf { assistant.value.now } }
   val now = remember(items) { items.filter { it.kind != NowStrip.Kind.PENDING } }
   rows.row("day", cascade = false, gap = false) {
@@ -739,6 +740,8 @@ private fun MainSection(
   SideEffect { badges.running = now.size }
   val status by viewModel.nowLoadState.collectAsStateWithLifecycle()
   rows.onRefresh(viewModel::refreshNowStrip)
+  // 1.106.0: pulling Hoy down also asks the weather again.
+  rows.onRefresh(day.refreshWeather)
   // 1.64.0: AHORA only when something is in progress, its place while loading, a line when it failed.
   // 1.73.0: a line per pass that lists the sources it could not read; their last rows stay, marked «sin actualizar».
   if (status.load != com.example.ui.NowPanel.LoadState.READY || now.isNotEmpty()) rows.section("now") { number ->

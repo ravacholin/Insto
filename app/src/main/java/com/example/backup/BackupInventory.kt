@@ -243,6 +243,7 @@ object BackupInventory {
     f("day-briefing-days.txt", Class.HISTORY, null,
       "días en que se pidió «¿Cómo viene el día?» (últimos 28), para la sugerencia de la mañana; nunca sale del teléfono"),
     f("weather-location.json", Class.DEVICE_BOUND, null, "ubicación meteorológica, modo activo y últimas lecturas privadas de este teléfono"),
+    f("weather-cover.json", Class.DEVICE_BOUND, null, "última lectura buena de la portada de Insto Main, para mostrarla al abrir con su antigüedad"),
     f("phone-workflow.json", Class.TRANSIENT, null, "secuencia en curso del panel"),
     f("autosend-metrics.json", Class.HISTORY, null, "métricas del envío automático"),
     f("local-counters.json", Class.HISTORY, null, "contadores locales por día: eventos de accesibilidad y sondeos del buzón"),

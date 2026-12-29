@@ -6,8 +6,8 @@ import java.io.File
 import org.json.JSONObject
 
 /** One small, private, atomic file. Android cloud backups never include this data. */
-internal class WeatherLocationStore(context: Context) {
-  private val file = AtomicFile(File(context.noBackupFilesDir, "weather-location.json"))
+internal class WeatherLocationStore(context: Context, name: String = "weather-location.json") {
+  private val file = AtomicFile(File(context.noBackupFilesDir, name))
   private var data: JSONObject? = null
 
   private fun read(): JSONObject = data ?: try {
