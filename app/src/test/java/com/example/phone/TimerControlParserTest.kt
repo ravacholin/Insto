@@ -37,9 +37,16 @@ class TimerControlParserTest {
     assertEquals(PhoneRoute.Local(control(TimerOp.ADD, seconds = 180)), parser.parseReply("timer_add", "tres minutos"))
   }
 
-  @Test fun `asking about the stopwatch starts it`() {
-    assertEquals(PhoneCommand.Stopwatch(StopwatchOp.START), local("¿cuánto lleva el cronómetro?"))
-    assertEquals(PhoneCommand.Stopwatch(StopwatchOp.START), local("iniciá el cronómetro"))
+  @Test fun `asking about the stopwatch does not start it`() {
+    for (text in listOf("¿cuánto lleva el cronómetro?", "¿cuánto va el cronómetro?", "¿cuánto marca el cronómetro?", "¿cómo va el cronómetro?",
+      "ver el cronómetro", "ver cronómetro", "mostrame el cronómetro", "mostrá el cronómetro", "decime cuánto lleva el cronómetro", "¿en cuánto está el cronómetro?"))
+      assertEquals(text, PhoneCommand.Stopwatch(StopwatchOp.STATUS), local(text))
+    for (text in listOf("cronómetro", "poné el cronómetro", "abrí el cronómetro", "iniciá el cronómetro", "arrancá el cronómetro"))
+      assertEquals(text, PhoneCommand.Stopwatch(StopwatchOp.START), local(text))
+    // A model that reads a query as an order to start it is not believed.
+    assertTrue(SemanticCommandGuard.check("mostrame el cronómetro", listOf(PhoneCommand.Stopwatch(StopwatchOp.START)),
+      java.util.Calendar.getInstance()) is SemanticCommandGuard.Verdict.Rejected)
+    assertEquals(PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.STATUS)), LocalIntentRegistry.default.resolve("stopwatch_show", "mostrar el cronómetro"))
   }
 
   @Test fun `creating a timer and other requests stay as they were`() {

@@ -9,8 +9,13 @@ class StopwatchCommandsTest {
   private val running = LocalStopwatch(running = true, startedElapsed = 1L, startedWall = 1L, boot = 1)
   private val paused = LocalStopwatch(accumulatedMs = 5_000L)
 
-  @Test fun aQueryStartsIt() {
-    listOf(idle, running, paused).forEach { assertEquals(StopwatchOp.START, StopwatchCommands.effective(StopwatchOp.STATUS, it)) }
+  /** 1.106.0, on purpose the opposite of 1.60.5: asking changes nothing. */
+  @Test fun aQueryOnlyAnswers() {
+    listOf(idle, running, paused).forEach { assertEquals(StopwatchOp.STATUS, StopwatchCommands.effective(StopwatchOp.STATUS, it)) }
+    val now = ClockNow(5_001L, 5_001L, 1)
+    assertEquals("El cronómetro está en cero.", ClockSpeech.stopwatch(idle, now))
+    assertEquals("El cronómetro lleva 5 segundos.", ClockSpeech.stopwatch(running, now))
+    assertEquals("El cronómetro está en pausa: lleva 5 segundos.", ClockSpeech.stopwatch(paused, now))
   }
 
   @Test fun resettingAStopwatchInZeroStartsIt() {

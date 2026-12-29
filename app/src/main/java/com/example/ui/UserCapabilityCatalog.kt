@@ -102,7 +102,10 @@ object UserCapabilityCatalog {
         accepts = { it is PhoneCommand.TimerControl }),
       Capability("Ver y posponer alarmas", listOf("Mostrame las alarmas", "Posponé la alarma"),
         accepts = { it is PhoneCommand.ClockList || it is PhoneCommand.Platform && it.action == PlatformAction.ALARM_SNOOZE }),
-      Capability("Cronómetro", listOf("Iniciá el cronómetro", "¿Cuánto lleva el cronómetro?"), accepts = { it is PhoneCommand.Stopwatch }),
+      Capability("Cronómetro", listOf("Iniciá el cronómetro", "Pausá el cronómetro"),
+        accepts = { it is PhoneCommand.Stopwatch && it.operation != com.example.phone.StopwatchOp.STATUS }),
+      Capability("Consultar el cronómetro", listOf("¿Cuánto lleva el cronómetro?", "Mostrame el cronómetro"),
+        accepts = { it is PhoneCommand.Stopwatch && it.operation == com.example.phone.StopwatchOp.STATUS }),
       Capability("Lo que dejé corriendo", listOf("¿Qué tengo puesto?", "¿Qué está corriendo?"), path = Path.NOW),
       // 1.52.0; 1.60.0: the same things, as ongoing notifications with their buttons.
       Capability("Notificaciones en curso", listOf("Abrí los ajustes de las notificaciones en curso"), path = Path.SETTINGS),

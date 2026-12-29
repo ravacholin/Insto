@@ -379,9 +379,8 @@ object SemanticCommandGuard {
   private fun isDeviceEffect(command: PhoneCommand): Boolean = when (command) {
     is PhoneCommand.Torch, is PhoneCommand.Volume, is PhoneCommand.TemporaryMode, PhoneCommand.EndMode,
     is PhoneCommand.Timer, is PhoneCommand.Alarm -> true
-    // 1.60.5: the stopwatch has no queries; naming it («mostrá el cronómetro», «ver el cronómetro») starts it, and
-    // starting it is never a topic to keep out.
-    is PhoneCommand.Stopwatch -> false
+    // 1.106.0: «mostrame el cronómetro» is a query: it does not start it.
+    is PhoneCommand.Stopwatch -> command.operation != StopwatchOp.STATUS
     is PhoneCommand.Media -> command.operation != MediaOp.STATUS
     is PhoneCommand.Platform -> InstinctCapabilities.isOmniremote(command) || command.action in setOf(PlatformAction.DND_ON, PlatformAction.DND_OFF,
       PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON, PlatformAction.BRIGHTNESS)
