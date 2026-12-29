@@ -256,6 +256,8 @@ data class NowcastState(
 }
 
 object NowcastRules {
+  /** Goes up only when [decide] changes: each record says which rule made it, and each rule is measured apart. 1: up to 1.111.0. */
+  const val VERSION = 2
   const val MINUTE = 60_000L
   /** Below this a minute is dry. */
   const val WET_MM_H = 0.3
@@ -439,9 +441,11 @@ object NowcastRules {
    * second check of a light rain, and in no case does it stop, delay or take back a notice. [snapshot]: the source's
    * data of this check. A check made with the data of an earlier one says nothing new: it neither confirms a rain nor
    * counts to take a notice back (1.112.0). Without it on either side, each check counts. [around]: null until it is asked.
+   * [answered]: the records whose outcome is already known, which another notice must not reuse.
    */
   fun decide(before: NowcastState, reading: Reading, place: NowcastPlace, now: Long, radar: RadarNote? = null,
-    radarConfirms: Boolean = false, snapshot: Long? = null, around: Around? = null): Decision {
+    radarConfirms: Boolean = false, snapshot: Long? = null, around: Around? = null,
+    answered: Set<Long> = emptySet()): Decision {
     val onset = reading.onset?.takeIf { !reading.raining }
     // The phone's position and the habitual locality are two places: each has its rain and its notice, and only a notice
     // in force of the other one counts here, so the same rain is not notified twice.
@@ -477,7 +481,9 @@ object NowcastRules {
       ?.let {
         // The same rain the radar alone had predicted, before asking about it: one record.
         val same = seen?.takeIf { abs(it.startAt - onset!!.at) < NowcastLog.OMISSION_GAP && now < it.startAt + NowcastLog.ASK_AFTER }?.id
-        Notice(same ?: now, onset!!.at, onset.peak, reason, (around as? Around.Points)?.count, onset.heaviest)
+        // The rain of a notice taken back, after all: also one record.
+        val again = given?.takeIf { it.retracted && abs(onset!!.at - it.shownAt) < SAME_RAIN && it.id !in answered }?.id
+        Notice(again ?: same ?: now, onset!!.at, onset.peak, reason, (around as? Around.Points)?.count, onset.heaviest)
       }
     val missed = reading.raining && uncovered && previous?.let {
       it.raining == false && now - it.at in 0..MISSED_AGE && it.point.distanceTo(place.point) <= CONFIRM_KM

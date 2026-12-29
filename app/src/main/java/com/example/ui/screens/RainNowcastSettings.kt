@@ -171,8 +171,8 @@ internal fun RainNowcastSettingsSection() {
     shown.log.sources().forEach { SettingsDescription(it) }
     SettingsDescription(shown.log.omissions())
     SettingsDescription(shown.log.rest(shown.state.usage.at(LocalDate.now(zone)).monthCount))
-    shown.log.noticeSummary()?.let { SettingsDescription(it) }
-    shown.log.homeSummary()?.let { SettingsDescription(it) }
+    listOfNotNull(shown.log.timing(), shown.log.retractedSummary(), shown.log.noticeSummary(), shown.log.homeSummary(), shown.log.earlier())
+      .forEach { SettingsDescription(it) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       if (shown.on) OutlinedButton(onClick = {
         run(show = { added: Boolean? -> logMessage = when (added) {

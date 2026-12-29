@@ -132,6 +132,9 @@ object RainNowcastScheduler {
     SinarameRadar(app.noBackupFilesDir, save, downloaded = { count(app, LocalCounters.Key.NOWCAST_RADAR, it) }).look(place.point, attentive, clock())
   }
 
+  /** Whether it rained at the SMN's station nearest to a point. */
+  internal var stationFor: suspend (Context, WeatherPoint) -> StationRain? = { app, point -> DeviceWeatherQueries.of(app).stationRain(point) }
+
   private val lock = Any()
   private val running = AtomicBoolean(false)
   /** Changes when the feature is turned on or off or its key changes: an answer asked before that is dropped. */
@@ -345,9 +348,10 @@ object RainNowcastScheduler {
         if (due) NowcastRules.paced(ran.copy(checkedAt = now), state.attentive, now) else ran
       }
       arm(app)
-      runCatching { questions(app, now) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
       if (due) runCatchingCancellable { consult(app, asked) }
         .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+      // After the check, whose answer may leave nothing to ask.
+      runCatchingCancellable { questions(app, checked = due) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
       arm(app)
     } finally {
       running.set(false)
@@ -355,10 +359,11 @@ object RainNowcastScheduler {
   }
 
   /** One answer of the source and what is needed to decide with it, as many times as other data arrives. */
-  private class Reply(val place: NowcastPlace, slots: List<NowcastSlot>, val reading: NowcastRules.Reading, val now: Long, val snapshot: Long?, val radarConfirms: Boolean) {
+  private class Reply(val place: NowcastPlace, slots: List<NowcastSlot>, val reading: NowcastRules.Reading, val now: Long, val snapshot: Long?, val radarConfirms: Boolean,
+    private val answered: () -> Set<Long>) {
     val minutes = RainOutlook.Minutes(slots, now)
     fun decide(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?) =
-      NowcastRules.decide(before, reading, place, now, radar, radarConfirms, snapshot, around)
+      NowcastRules.decide(before, reading, place, now, radar, radarConfirms, snapshot, around, answered())
     fun attentive(signals: Signals?) = NowcastRules.attentive(reading, null, signals?.percent, signals?.warning, now)
   }
 
@@ -373,6 +378,7 @@ object RainNowcastScheduler {
     val place = place(app)
     val signals = async { place?.let { signalsFor(it) } ?: Signals() }
     val radar = async { place?.let { radar(app, it, asked) } }
+    val station = async { place?.takeIf { runCatching { log(app).watching(clock()) }.getOrDefault(false) }?.let { station(app, it.point) } }
     val answer = ask(app, place, snapshot = true)
     if (answer == null) {
       coroutineContext.cancelChildren()
@@ -383,9 +389,10 @@ object RainNowcastScheduler {
     val reading = slots?.let { NowcastRules.read(it, now) }
     if (reading == null || place == null) {
       failed(app, asked, answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED), now, signals.await(), radar.await())
+      station.await()?.let { rain -> observe(app, asked, rain, place?.home == true) }
       return@coroutineScope
     }
-    val reply = Reply(place, slots, reading, now, answer.snapshot, RainNowcastSettings(app).radarConfirms())
+    val reply = Reply(place, slots, reading, now, answer.snapshot, RainNowcastSettings(app).radarConfirms()) { log(app).answered() }
     var heard: RadarNote? = null
     var around: NowcastRules.Around? = null
     var decision = reply.decide(state(app), null, null)
@@ -399,7 +406,17 @@ object RainNowcastScheduler {
     }
     if (decision.notice == null) commit(app, asked, reply, radar.await(), around, signals.await())
     else commit(app, asked, reply, heard, around, null)?.let { settle(app, asked, reply, it, radar.await(), around, signals.await()) }
+    station.await()?.let { observe(app, asked, it, place.home) }
   }
+
+  private fun observe(app: Context, asked: Long, rain: StationRain, home: Boolean) = synchronized(lock) {
+    if (wanted(app, asked)) updateLog(app) { it.observed(rain, home, clock()) }
+    Unit
+  }
+
+  /** Null, and then the person is asked, when the SMN does not answer or says nothing of the rain there. */
+  private suspend fun station(app: Context, point: WeatherPoint): StationRain? =
+    runCatchingCancellable { withTimeoutOrNull(SIGNALS_MILLIS) { stationFor(app, point) } }.getOrNull()
 
   private fun failed(app: Context, asked: Long, failure: NowcastReply.Failed, now: Long, signals: Signals, radar: RadarNote?) = synchronized(lock) {
     if (!wanted(app, asked)) return@synchronized
@@ -421,7 +438,7 @@ object RainNowcastScheduler {
     forecasts[reply.place.point] = reply.minutes
     // First the state, which stops a second notice; then the record; the notification last.
     update(app) { NowcastRules.paced(decision.state.answered(now).heard(radar), reply.attentive(signals), now) }
-    record(app, decision, before, reply.place, radar, now, when {
+    record(app, decision, before, reply, radar, when {
       silenced -> NowcastLog.Notice.SILENCED
       visible -> NowcastLog.Notice.SHOWN
       else -> NowcastLog.Notice.NOT_SHOWN
@@ -484,21 +501,25 @@ object RainNowcastScheduler {
     return NowcastRules.around(onset, replies.map { reply -> (reply as? NowcastReply.Forecast)?.let { NowcastRules.read(it.slots, now) } })
   }
 
-  private fun record(app: Context, decision: NowcastRules.Decision, before: NowcastState, place: NowcastPlace, radar: RadarNote?, now: Long,
-    notice: NowcastLog.Notice) {
+  private fun record(app: Context, decision: NowcastRules.Decision, before: NowcastState, reply: Reply, radar: RadarNote?, notice: NowcastLog.Notice) {
     val said = radar?.said()
-    if (listOfNotNull(decision.notice, decision.retract, decision.radarOnly, decision.seconded, decision.moved).isEmpty() && !decision.missed) return
+    val place = reply.place
+    val now = reply.now
+    val previous = before.last?.takeIf { (it.home == null || it.home == place.home) && it.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM }
+    // It was already dry in the check before, so nothing was missed before the notice.
+    val watch = NowcastLog.Watch(previous?.takeIf { it.raining == false && now - it.at in 0..NowcastLog.WATCH_GAP }?.at ?: now, now)
     var detected = false
     updateLog(app) { stored ->
-      var log = stored
+      var log = stored.checked(now, place.home, reply.reading.raining, near = previous != null)
       decision.retract?.let { log = log.retracted(it) }
       decision.moved?.let { log = log.moved(it.id, it.startAt) }
       decision.notice?.let {
         log = log.predicted(NowcastLog.Record(it.id, it.startAt, peak = it.peak, reason = it.reason, home = place.home, notice = notice, radar = said,
-          around = it.around))
+          around = it.around, watch = watch))
       }
       decision.radarOnly?.let {
-        log = log.plus(NowcastLog.Record(it.id ?: now, it.startAt, NowcastLog.Kind.RADAR, home = place.home, notice = NowcastLog.Notice.NOT_SHOWN, radar = said))
+        log = log.plus(NowcastLog.Record(it.id ?: now, it.startAt, NowcastLog.Kind.RADAR, home = place.home, notice = NowcastLog.Notice.NOT_SHOWN, radar = said,
+          watch = watch))
       }
       decision.seconded?.let { id -> if (said != null) log = log.seconded(id, said) }
       if (decision.missed) {
@@ -592,10 +613,14 @@ object RainNowcastScheduler {
 
   // ---- «¿Llovió?» --------------------------------------------------------------------------------------------------------
 
-  private fun questions(app: Context, now: Long) {
+  /** What Rainbow and the SMN settle together is not asked. [checked]: this run asked the source, and the station with it. */
+  private suspend fun questions(app: Context, checked: Boolean) {
+    val now = clock()
+    val last = state(app).last?.takeIf { !checked && it.home != null && now - it.at in 0..NowcastLog.WATCH_GAP && log(app).due(now, zone()).isNotEmpty() }
+    val rain = last?.let { station(app, it.point) }
     var due = emptyList<NowcastLog.Record>()
     updateLog(app) { stored ->
-      val log = stored.expired(now)
+      val log = (if (rain == null) stored else stored.observed(rain, last.home == true, now)).settled(now).expired(now)
       due = log.due(now, zone())
       due.fold(log) { all, record -> all.asked(record.id, now) }
     }

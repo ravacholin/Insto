@@ -34,6 +34,7 @@ class RainNowcastSchedulerTest {
   private val realSource = RainNowcastScheduler.sourceFor
   private val realSignals = RainNowcastScheduler.signalsFor
   private val realRadar = RainNowcastScheduler.radarFor
+  private val realStation = RainNowcastScheduler.stationFor
   private val realKey = RainNowcastSettings.readKey
   private var key: String? = null
   private var time = now
@@ -46,6 +47,7 @@ class RainNowcastSchedulerTest {
     RainNowcastSettings.readKey = { key }
     RainNowcastScheduler.signalsFor = { RainNowcastScheduler.Signals() }
     RainNowcastScheduler.radarFor = { _, _, _, _ -> error("the radar failed") }
+    RainNowcastScheduler.stationFor = { _, _ -> error("the SMN failed") }
     // Dry until a start fixed at 15:20, strong enough to need no confirmation.
     RainNowcastScheduler.sourceFor = { object : RainNowcastSource {
       override val name = "prueba"
@@ -66,6 +68,7 @@ class RainNowcastSchedulerTest {
     RainNowcastScheduler.sourceFor = realSource
     RainNowcastScheduler.signalsFor = realSignals
     RainNowcastScheduler.radarFor = realRadar
+    RainNowcastScheduler.stationFor = realStation
     RainNowcastSettings.readKey = realKey
     ShadowAlarmManager.setCanScheduleExactAlarms(false)
   }

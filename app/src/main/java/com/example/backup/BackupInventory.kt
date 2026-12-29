@@ -42,7 +42,7 @@ object BackupInventory {
     f("rain-nowcast-state.json", Class.DEVICE_BOUND, null,
       "lluvia inminente: última consulta con su punto redondeado, próxima alarma, errores y cuenta de consultas, en noBackupFilesDir"),
     f("rain-nowcast-log.json", Class.HISTORY, null,
-      "lluvia inminente: predicciones, respuestas a «¿Llovió?» y omisiones, sin coordenadas, en noBackupFilesDir; nunca sale del teléfono"),
+      "lluvia inminente: predicciones, respuestas a «¿Llovió?», lo que marcaron Rainbow y el SMN, y omisiones, sin coordenadas, en noBackupFilesDir; nunca sale del teléfono"),
     // 1.109.0: el radar SINARAME.
     Item("rain-radar-masks", Kind.DIRECTORY, Class.DEVICE_BOUND, null,
       "lluvia inminente: ecos fijos aprendidos de hasta 3 radares, en noBackupFilesDir; en otro teléfono se aprenden de nuevo"),

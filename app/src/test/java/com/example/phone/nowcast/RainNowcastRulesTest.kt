@@ -5,6 +5,7 @@ import com.example.phone.nowcast.NowcastRules.MINUTE
 import com.example.phone.weather.SmnAlert
 import com.example.phone.weather.SmnAlertText
 import com.example.phone.weather.WeatherFix
+import com.example.phone.weather.WeatherLocationPolicy
 import com.example.phone.weather.WeatherPoint
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -335,6 +336,44 @@ class RainNowcastRulesTest {
     assertEquals(same.state, NowcastState.decode(same.state.encode()))
     assertEquals(now, check(same.state, now + 20 * MINUTE, null, snapshot = 3).retract)
     assertEquals("without it the control is off", now, check(same.state, now + 20 * MINUTE, null).retract)
+  }
+
+  @Test fun `a rain notified again after a notice taken back is the same record`() {
+    val given = check(NowcastState(), now, now + 25 * MINUTE, mm = 3.0)
+    val gone = check(check(given.state, now + 5 * MINUTE, null).state, now + 15 * MINUTE, null)
+    val back = check(gone.state, now + 25 * MINUTE, now + 45 * MINUTE, mm = 3.0)
+    val again = check(back.state, now + 35 * MINUTE, now + 45 * MINUTE, mm = 3.0).notice!!
+    assertEquals(now, again.id)
+    fun record(notice: NowcastRules.Notice) = NowcastLog.Record(notice.id, notice.startAt, reason = notice.reason)
+    val log = NowcastLog().predicted(record(given.notice!!)).retracted(gone.retract!!).predicted(record(again))
+    val only = log.records.single()
+    assertEquals("measured by its first start", now + 25 * MINUTE to now + 45 * MINUTE, only.startAt to only.expectedAt)
+    assertFalse(only.takenBack)
+    // With its outcome known, or forty minutes away, it is another.
+    val answered = NowcastRules.decide(back.state, reading(slots(now + 35 * MINUTE) { if (it >= 10) 3.0 else 0.0 }, now + 35 * MINUTE), here, now + 35 * MINUTE,
+      answered = setOf(now))
+    assertEquals(now + 35 * MINUTE, answered.notice!!.id)
+    val far = check(check(gone.state, now + 40 * MINUTE, now + 65 * MINUTE).state, now + 50 * MINUTE, now + 65 * MINUTE).notice!!
+    assertEquals(now + 50 * MINUTE, far.id)
+  }
+
+  @Test fun `the state of 1_111_0 is still read`() {
+    val state = NowcastState.decode("""{"last":{"at":$now,"lat":-34.604,"lon":-58.382,"onset":${now + 20 * MINUTE},"raining":false},"rainAt":5,
+      "warned":{"id":$now,"first":${now + 20 * MINUTE},"shown":${now + 22 * MINUTE},"live":true,"retracted":false},"attentive":true,"lastRunAt":$now,
+      "nextCheckAt":${now + 10 * MINUTE},"pausedUntil":0,"keyRejected":false,"answeredAt":$now,"errorAt":0,"day":"2026-12-29","dayCount":3,"month":"2026-12","monthCount":40}""")
+    assertNull("it did not say whose place it was", state.last!!.home)
+    assertEquals(5L to 5L, state.rainAt to state.homeRainAt)
+    assertEquals(NowcastState.Warned(now, now + 20 * MINUTE, now + 22 * MINUTE), state.warned)
+    assertEquals(now, state.checkedAt)
+    assertEquals(state, NowcastState.decode(state.encode()))
+    val once = check(state, now + 5 * MINUTE, null)
+    assertNull(once.retract)
+    assertEquals(now, check(once.state, now + 15 * MINUTE, null).retract)
+  }
+
+  @Test fun `what an alarm waits for fits in its time`() {
+    val waits = WeatherLocationPolicy().fixTimeoutMillis + RainNowcastScheduler.ASK_MILLIS + RainNowcastScheduler.AROUND_MILLIS
+    assertTrue("$waits", waits + 1_500 <= RainNowcastReceiver.WORK_MILLIS)
   }
 
   @Test fun `a forecast that goes away takes the notice back once`() {

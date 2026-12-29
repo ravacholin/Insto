@@ -13,6 +13,7 @@ import com.example.phone.WeatherIntentParser
 import com.example.phone.WeatherLocationCard
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainOutlook
+import com.example.phone.nowcast.StationRain
 import com.example.runCatchingCancellable
 import java.text.DateFormat
 import java.util.Calendar
@@ -284,6 +285,15 @@ internal class DeviceWeatherQueries(
 
   /** 1.107.0: the saved locality's name and coordinates, for «Lluvia inminente» without the phone's position. No network. */
   fun homePlace(): Pair<String, WeatherPoint>? = home().let { home -> home.point?.let { home.label to it } }
+
+  /**
+   * 1.112.0: whether it rained at the SMN station nearest to [point], for the measurements of «Lluvia inminente», from the
+   * same file and cache as the temperature. Null: none near, or its description says nothing of the rain. Throws when the
+   * SMN does not answer.
+   */
+  suspend fun stationRain(point: WeatherPoint): StationRain? =
+    selectStation(bundledStations, point, smn.observations(), { true }, StationRain.REACH_KM)?.second
+      ?.let { row -> StationRain.wet(row.description)?.let { StationRain(row.observedAtMillis, it) } }
 
   /**
    * 1.106.0: what the cover's kept reading depends on (the mode, the habitual locality and the phone's last weather
