@@ -29,4 +29,11 @@ class OverlayPrimaryRoleTest {
     assertEquals(PrimaryRole.SEND,
       primaryRole(FloatingAssistantState(mode = FloatingMode.SENDING), canSend = false))
   }
+
+  @Test fun `a dictation in progress always has the primary button, to end it`() {
+    listOf(FloatingAssistantState(), FloatingAssistantState(mode = FloatingMode.TYPING, text = "Hola"),
+      FloatingAssistantState(screenshotSelected = true)).forEach {
+      assertEquals(PrimaryRole.FINISH_DICTATION, primaryRole(it, canSend = true, dictating = true))
+    }
+  }
 }

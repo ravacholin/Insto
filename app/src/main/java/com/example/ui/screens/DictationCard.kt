@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,8 +36,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -100,7 +101,7 @@ internal enum class DictationMode { SHOW, EDIT, ASK }
  * Carbon Dictation (1.82.0): the composition the transcriber takes, read from the controller's real state and the
  * card's own mode; nothing here is a state of the dictation. Pure, so it is tested without Compose.
  * - [CAPTURE]: listening, writing phrases or finishing: the text is a recording, cut into a well (sunken), the
- *   voice's trace over it and «Terminar» leading.
+ *   voice's trace over it; the composer's kinetic circle ends it.
  * - [REVIEW]: the finished text on the plate itself, editorial, with its destinations and tools.
  * - [EDIT] and [ASK]: the person changes the text, or tells «IA» what to do with it.
  * - [WORKING]: «IA» is rewriting it: the text steps back and a line runs over it.
@@ -135,7 +136,7 @@ internal object DictationReadout {
 
 /**
  * Carbon Dictation (1.82.0): the transcriber as a writing instrument. In Insto Main (1.86.0: only there; the pill's
- * pencil opens it, [com.example.ui.DictationHandoff]) what has been transcribed so far while the person speaks, and once the pencil (or «Terminar») ends it the whole text,
+ * pencil opens it, [com.example.ui.DictationHandoff]) what has been transcribed so far while the person speaks, and once the composer's circle (or the pencil) ends it the whole text,
  * selectable, with «Editar», «IA», «Deshacer» after either, and where it goes.
  *
  * One column whose parts change by [DictationSurface]: a head (Carbon Alive's mark, what it is, the real state in mono
@@ -148,7 +149,6 @@ internal object DictationReadout {
 @Composable
 internal fun DictationCard(
   state: DictationController.State,
-  onFinish: () -> Unit,
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
   onEdit: (String) -> Unit = {},
@@ -201,6 +201,13 @@ internal fun DictationCard(
   ) {
     DictationHead(state, activity, count = surface != DictationSurface.EDIT && surface != DictationSurface.ASK) {
       // Editing or asking «IA», the card's actions stay up here, always in sight: the panel may cut what is below.
+      // 1.108.0: discarding is a quiet mark in the head; what ends the dictation is the composer's circle.
+      if (state.phase == DictationController.Phase.LISTENING) {
+        IconButton(onClick = onClose, modifier = Modifier.size(48.dp).testTag("overlay_dictation_discard")) {
+          Icon(Icons.Filled.Close, stringResource(R.string.dictation_discard), tint = InstoCarbon.Content.secondary,
+            modifier = Modifier.size(20.dp))
+        }
+      }
       if (surface == DictationSurface.EDIT) {
         TextButton(onClick = { mode = DictationMode.SHOW },
           modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_cancel")) {
@@ -276,7 +283,7 @@ internal fun DictationCard(
     }
     // Where the text goes: never while it is edited or «IA» works on it; the last one used leads.
     if (mode == DictationMode.SHOW && state.choosable) DictationDestinations(state, onDestination)
-    DictationFooter(state, mode, onFinish, onClose, onUndo,
+    DictationFooter(state, mode, onClose, onUndo,
       onEdit = { draft = state.text; mode = DictationMode.EDIT },
       onAsk = { mode = DictationMode.ASK })
   }
@@ -494,30 +501,18 @@ private fun DictationDestinations(
 }
 
 /**
- * The foot: while listening, «Descartar» and «Terminar» (the one action that leads); finishing, nothing; once read, the
+ * The foot: while capturing, nothing (1.108.0: the composer's circle ends it, the head discards it); once read, the
  * tools in a ruled bar (close on the left, then undo, edit, «IA» on the right). Editing or asking, the head has them.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColumnScope.DictationFooter(
-  state: DictationController.State, mode: DictationMode, onFinish: () -> Unit, onClose: () -> Unit, onUndo: () -> Unit,
+  state: DictationController.State, mode: DictationMode, onClose: () -> Unit, onUndo: () -> Unit,
   onEdit: () -> Unit, onAsk: () -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
   when (state.phase) {
-    DictationController.Phase.LISTENING -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_discard")) {
-        Text(stringResource(R.string.dictation_discard), color = colors.onSurfaceVariant)
-      }
-      Spacer(Modifier.weight(1f))
-      // 1.81.0: the one action that leads while listening; 1.82.0: wide, with the stop mark.
-      Button(onClick = onFinish, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 148.dp).testTag("overlay_dictation_finish")) {
-        Box(Modifier.size(10.dp).drawBehind { drawRect(com.example.ui.theme.Ink) })
-        Spacer(Modifier.width(InstoCarbon.Space.s))
-        Text(stringResource(R.string.dictation_finish))
-      }
-    }
-    DictationController.Phase.FINISHING -> Unit
+    DictationController.Phase.LISTENING, DictationController.Phase.FINISHING -> Unit
     else -> if (mode == DictationMode.SHOW) FlowRow(Modifier.fillMaxWidth().carbonRule(top = true)
       .padding(top = InstoCarbon.Space.xs), verticalArrangement = Arrangement.Center,
       itemVerticalAlignment = Alignment.CenterVertically) {

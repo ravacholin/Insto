@@ -229,7 +229,7 @@ internal class PanelDictationDelivery(
       return Reply.HANDLED
     }
     floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null,
-      status = "Dictá la respuesta a ${request.contact}. Tocá el lápiz para terminar.")
+      status = "Dictá la respuesta a ${request.contact}. Tocá el botón redondo para terminar.")
     return Reply.RECORDING
   }
 

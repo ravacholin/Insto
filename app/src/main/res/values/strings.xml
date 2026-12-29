@@ -151,7 +151,7 @@
     <string name="dictation_recovering">Recuperando fragmento…</string>
     <string name="dictation_switching">Cambiando de motor…</string>
     <string name="dictation_incomplete">Dictado incompleto</string>
-    <string name="dictation_empty_listening">Lo que digas aparece acá. Tocá el lápiz para terminar.</string>
+    <string name="dictation_empty_listening">Lo que digas aparece acá. Tocá el botón redondo para terminar.</string>
     <string name="dictation_empty_done">No se transcribió nada.</string>
     <plurals name="dictation_pending">
         <item quantity="one">Transcribiendo %1$d parte…</item>

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.speech.DictationController
 import com.example.ui.AssistPhase
 
 /**
@@ -22,6 +23,13 @@ internal enum class MicMotion {
       AssistPhase.RECORDING -> RECORDING
       AssistPhase.TRANSCRIBING, AssistPhase.THINKING, AssistPhase.EXECUTING -> PROCESSING
       AssistPhase.AWAITING_CONFIRMATION, AssistPhase.DONE, AssistPhase.ERROR, null -> REST
+    }
+
+    /** 1.108.0: a dictation in progress moves the circle; otherwise the panel's [phase] does. */
+    fun of(phase: AssistPhase?, dictation: DictationController.Phase): MicMotion = when (dictation) {
+      DictationController.Phase.LISTENING -> LISTENING
+      DictationController.Phase.FINISHING -> PROCESSING
+      DictationController.Phase.OFF, DictationController.Phase.DONE -> of(phase)
     }
   }
 }
