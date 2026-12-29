@@ -68,7 +68,7 @@ class VoiceRequestProcessorTest {
     val state = MutableStateFlow(FloatingAssistantState(voiceLatency = VoiceLatency()))
     val observed = mutableListOf<HealthCode>()
     val processor = VoiceRequestProcessor(session, live,
-      FallbackAudioTranscriber(remote, NoLocal, enabled = { false }, online = { true }),
+      FallbackAudioTranscriber(remote, NoLocal, enabled = { false }, network = { com.example.phone.NetworkAccess.VALIDATED }),
       PanelLatencies({ error("the store is not read while transcribing") }, state), state,
       { scope.testScheduler.currentTime }, { false }, { { code: HealthCode -> observed += code } })
 

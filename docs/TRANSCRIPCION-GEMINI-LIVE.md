@@ -13,7 +13,8 @@ cadena de [`TRANSCRIPCION-GEMINI.md`](TRANSCRIPCION-GEMINI.md).
 | Micrófono del panel | Gemini Transcribe Live 1 |
 | Falla técnica de Live (conexión, corte, demora, saturación, audio incompleto) | Gemini Transcribe 1 → Groq → Vosk, con la grabación |
 | Clave de Gemini rechazada o cuota agotada en Live | Directo a Groq (Transcribe 1 se saltea en ese pedido) → Vosk |
-| Sin conexión | Vosk, si está instalado y activado; Live ni se conecta |
+| Sin red | Vosk, si está instalado y activado; Live ni se conecta |
+| Red todavía sin validar por Android (1.113.1) | Live lo intenta; si falla, la cadena remota con lo que quede de 4 s y después Vosk |
 | Reintentos, audios guardados o compartidos, segunda escucha de música | Gemini Transcribe 1 → Groq → Vosk |
 | Captura con captura de pantalla adjunta | Live como siempre (1.75.0); el texto definitivo queda en la caja para editarlo y nunca se ejecuta como orden |
 

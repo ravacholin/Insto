@@ -72,7 +72,7 @@ class InstinctChoiceAfterRejectionFlowTest {
       learnedPhrases = emptyLearnedPhrasesForTest())
     else MainViewModel(app, capture, UnconfinedTestDispatcher(testScheduler), AudioTranscriber { transcript }, router,
       groqFallback = fallback, learnedPhrases = emptyLearnedPhrasesForTest())
-    vm.networkAvailable = { true }
+    vm.network = { com.example.phone.NetworkAccess.VALIDATED }
     return vm
   }
 

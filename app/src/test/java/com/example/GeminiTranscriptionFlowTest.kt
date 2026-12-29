@@ -100,7 +100,7 @@ class GeminiTranscriptionFlowTest {
       learnedPhrases = emptyLearnedPhrasesForTest(), transcriptionBreaker = TranscriptionCircuitBreaker(),
       geminiTranscriber = gemini, geminiTranscriptionBreaker = TranscriptionCircuitBreaker()).also {
       it.localTranscriber = local
-      it.networkAvailable = { true }
+      it.network = { com.example.phone.NetworkAccess.VALIDATED }
       it.geminiTranscriptionConfigured = { true }
       it.transcriptionHealthObserver = { code -> health += code }
     }

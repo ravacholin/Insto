@@ -2,6 +2,7 @@ package com.example.speech
 
 import com.example.phone.DecisionsCircuitBreaker
 import com.example.phone.HealthCode
+import com.example.phone.NetworkAccess
 import com.example.phone.ProviderHttp
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -39,12 +40,12 @@ class FallbackAudioTranscriberTest {
 
   private inner class Setup(scope: TestScope, val remote: Remote = Remote { "hola Groq" }, val local: Local = Local()) {
     var enabled = true
-    var online = true
+    var network = NetworkAccess.VALIDATED
     var key = 1
     val reasons = mutableListOf<FallbackReason>()
     var openings = 0
     val breaker = TranscriptionCircuitBreaker(clock = { scope.testScheduler.currentTime })
-    val transcriber = FallbackAudioTranscriber(remote, local, { enabled }, { online }, { key }, breaker,
+    val transcriber = FallbackAudioTranscriber(remote, local, { enabled }, { network }, { key }, breaker,
       clock = { scope.testScheduler.currentTime }, onLocal = { reasons += it }, onCircuitOpened = { openings++ })
     suspend fun run() = transcriber.transcribeDetailed(audio)
   }
@@ -65,7 +66,7 @@ class FallbackAudioTranscriberTest {
     val error = failure(ProviderHttp.FailureKind.SERVER)
     val setup = Setup(this, Remote { throw error })
     setup.enabled = false
-    setup.online = false
+    setup.network = NetworkAccess.NONE
     val thrown = runCatching { setup.run() }.exceptionOrNull()
     assertSame("Same error, same message", error, thrown)
     assertEquals("Groq is called even offline, as before", 1, setup.remote.calls)
@@ -74,14 +75,14 @@ class FallbackAudioTranscriberTest {
 
   @Test fun withoutTheModelNothingChangesNotEvenTheTimeout() = runTest {
     val setup = Setup(this, Remote { delay(30_000); "lento pero llega" }, Local(ready = false))
-    setup.online = false
+    setup.network = NetworkAccess.NONE
     assertEquals("The usual limit, not the bounded budget", "lento pero llega", setup.run().text)
     assertEquals(0, setup.local.calls)
   }
 
   @Test fun withoutInternetGroqIsNotCalled() = runTest {
     val setup = Setup(this)
-    setup.online = false
+    setup.network = NetworkAccess.NONE
     val result = setup.run()
     assertEquals(TranscriptionSource.LOCAL, result.source)
     assertEquals(FallbackReason.OFFLINE, result.fallbackReason)
@@ -171,7 +172,7 @@ class FallbackAudioTranscriberTest {
 
   @Test fun theLocalConfidenceTravelsWithTheResult() = runTest {
     val setup = Setup(this, local = Local(answer = { LocalTranscription("llamá a jua", WordConfidence.of(listOf(0.9, 0.3))) }))
-    setup.online = false
+    setup.network = NetworkAccess.NONE
     val result = setup.run()
     assertEquals(0.3, result.confidence!!.min!!, 1e-9)
     assertEquals(0.6, result.confidence!!.mean!!, 1e-9)
@@ -188,7 +189,7 @@ class FallbackAudioTranscriberTest {
 
   @Test fun aBlankLocalTextIsAFailureNotATranscription() = runTest {
     val setup = Setup(this, local = Local(answer = { LocalTranscription("  ", WordConfidence.NONE) }))
-    setup.online = false
+    setup.network = NetworkAccess.NONE
     val thrown = runCatching { setup.run() }.exceptionOrNull() as TranscriptionException
     assertTrue(thrown.remoteSkipped)
     assertEquals(HealthCode.OFFLINE, thrown.healthCode)
@@ -256,7 +257,7 @@ class FallbackAudioTranscriberTest {
   @Test fun aSpeculationNeverRunsLocallyAndIsNotUploadedWhenGroqWouldBeSkipped() = runTest {
     val setup = Setup(this)
     assertEquals("hola Groq", setup.transcriber.transcribeSpeculation(audio))
-    setup.online = false
+    setup.network = NetworkAccess.NONE
     assertTrue(runCatching { setup.transcriber.transcribeSpeculation(audio) }.exceptionOrNull() is TranscriptionException)
     assertEquals(1, setup.remote.calls)
     assertEquals(0, setup.local.calls)

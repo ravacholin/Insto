@@ -65,8 +65,9 @@ object OkHttpLiveSockets : LiveSocketFactory {
   }
 
   override fun open(url: String, listener: LiveSocketListener): LiveSocket {
+    val answered = java.util.concurrent.atomic.AtomicBoolean()
     val socket = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
-      override fun onOpen(webSocket: WebSocket, response: Response) = listener.onOpen()
+      override fun onOpen(webSocket: WebSocket, response: Response) { answered.set(true); listener.onOpen() }
       override fun onMessage(webSocket: WebSocket, text: String) = listener.onMessage(text)
       // The server may send JSON in binary frames: it is read the same way.
       override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = listener.onMessage(bytes.utf8())
@@ -76,6 +77,7 @@ object OkHttpLiveSockets : LiveSocketFactory {
       }
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = listener.onClosed(code, reason)
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        if (response != null) answered.set(true)
         val body = response?.let { runCatching { it.peekBody(4_096).string() }.getOrNull() }
         listener.onFailure(t, response?.code, body)
       }
@@ -84,7 +86,11 @@ object OkHttpLiveSockets : LiveSocketFactory {
       override fun send(text: String) = socket.send(text)
       override fun queueSize() = socket.queueSize()
       override fun close(code: Int, reason: String?) { socket.close(code, reason) }
-      override fun cancel() = socket.cancel()
+      override fun cancel() {
+        // OkHttp runs a WebSocket without the client's event listener: an abandoned connection is reported here.
+        if (!answered.get()) ProviderHttp.suspectConnections()
+        socket.cancel()
+      }
     }
   }
 }

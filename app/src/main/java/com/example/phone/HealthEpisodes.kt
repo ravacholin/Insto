@@ -6,7 +6,8 @@ internal enum class HealthOrigin(val label: String) {
 }
 
 internal val HealthCode.origin: HealthOrigin get() = when (this) {
-  HealthCode.OFFLINE, HealthCode.NETWORK, HealthCode.DNS, HealthCode.CONNECT, HealthCode.TLS, HealthCode.HTTP_RESPONSE ->
+  HealthCode.OFFLINE, HealthCode.NETWORK, HealthCode.DNS, HealthCode.CONNECT, HealthCode.TLS, HealthCode.HTTP_RESPONSE,
+  HealthCode.STALE_CONNECTION ->
     HealthOrigin.CONNECTIVITY
   HealthCode.PROVIDER_DOWN, HealthCode.RATE_LIMIT, HealthCode.QUOTA, HealthCode.MODEL, HealthCode.GENERATION,
   HealthCode.CREDENTIAL_REJECTED, HealthCode.HTTP_REQUEST_REJECTED, HealthCode.PROVIDER_UNTRUSTED -> HealthOrigin.PROVIDER

@@ -134,7 +134,8 @@ contexto e imágenes y la transcripción.
 
 **Categorías.** Cada error de un proveedor cae en una sola (`AiFailure`): clave o acceso, cuota, conexión, tiempo de
 espera, modelo inexistente, formato inválido, generación interrumpida, rechazo semántico, solicitud rechazada,
-problema del servicio, pedido inválido, desactivado, suspendido por el circuito, presupuesto agotado y cancelado.
+problema del servicio, pedido inválido, desactivado, suspendido por el circuito, presupuesto agotado, cancelado y
+conexión anterior caída.
 
 **Cuándo responde el respaldo** (`AiRecoveryPolicy.allowsNext`):
 
@@ -164,6 +165,22 @@ servicio:
 - El de Groq se abre ante una clave rechazada (5 min) y un modelo que no sirve (1 min). Las fallas de red, tiempo y
   5xx cuentan para abrirlo después de dos seguidas, o lo abren por el `Retry-After` que mandó el proveedor.
 - Transcripción mantiene abierta una clave rechazada hasta que cambia la clave, y no cuenta una solicitud rechazada.
+
+- Ninguno cuenta una **conexión anterior caída** (`STALE_CONNECTION`, 1.113.1): un tiempo agotado sobre una conexión
+  reutilizada que no devolvió ningún encabezado. No dice nada del proveedor. El pedido siguiente sale por una conexión
+  nueva, y ahí un proveedor lento sí cuenta. El otro proveedor responde igual.
+
+**Conexiones que mueren en silencio** (`ConnectionFreshness`, 1.113.1). Una conexión guardada puede dejar de funcionar
+sin aviso, por ejemplo mientras el teléfono duerme. Hay tres defensas, para todos los clientes HTTP de la app:
+
+- Antes de cada llamada se cierran las conexiones ociosas si ese servidor no responde nada desde hace más de 30 s. El
+  reloj cuenta el tiempo de suspensión.
+- Después de un tiempo agotado, o de una cancelación sin respuesta, la llamada siguiente también las cierra. Así Groq
+  sale por una conexión nueva en el mismo pedido en que falló Gemini.
+- La lectura de una respuesta vence 250 ms antes que el presupuesto (menos en los plazos de menos de 1,25 s). Entonces
+  OkHttp comprueba la conexión y la descarta si no contesta, sin cortar una sana que otra llamada esté usando.
+
+No se cortan llamadas en curso y ningún pedido se envía dos veces. Los plazos totales no cambian.
 
 **Presupuesto de extremo a extremo** (`AiDeadline`, `AiBudgets`). Cada pedido tiene un plazo total que viaja en su
 corrutina. Todos los modelos de todas las etapas lo comparten: el respaldo usa **lo que queda**, nunca una ventana
@@ -222,7 +239,7 @@ muestra con el motivo para que la persona lo reformule. No abre ni cierra circui
 ## Clases de error
 
 `AiFailure.kind` agrupa cada falla en una clase que el diagnóstico muestra por separado: **transporte** (clave, cuota,
-conexión, tiempo, modelo rechazado, solicitud rechazada, servidor, circuito), **respuesta inválida** (formato,
+conexión, tiempo, conexión anterior caída, modelo rechazado, solicitud rechazada, servidor, circuito), **respuesta inválida** (formato,
 generación interrumpida), **rechazo semántico**, **rechazo de seguridad del proveedor** y **detenido por Insto**
 (pedido inválido, desactivado, presupuesto agotado, cancelado).
 

@@ -109,7 +109,7 @@ class LocalTranscriptionFallbackFlowTest {
     val vm = MainViewModel(app, capture, StandardTestDispatcher(scope.testScheduler), remote, hybridRouter = router,
       learnedPhrases = emptyLearnedPhrasesForTest(), transcriptionBreaker = TranscriptionCircuitBreaker()).also {
       it.localTranscriber = local
-      it.networkAvailable = { online }
+      it.network = { if (online) com.example.phone.NetworkAccess.VALIDATED else com.example.phone.NetworkAccess.NONE }
       it.transcriptionHealthObserver = { code -> health += code }
     }
     fun send(scope: TestScope) {

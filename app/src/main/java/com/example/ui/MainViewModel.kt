@@ -87,7 +87,9 @@ class MainViewModel @JvmOverloads constructor(
     if (transcribingAudio) floatingState.value = floatingState.value.copy(status = status)
   }
   internal var localTranscriber by transcription::localTranscriber
-  internal var networkAvailable by transcription::networkAvailable
+  internal var network by transcription::network
+  /** Validated Internet now. */
+  private fun networkAvailable() = network() == com.example.phone.NetworkAccess.VALIDATED
   internal var geminiTranscriptionConfigured by transcription::geminiTranscriptionConfigured
   private val vocabularyHints get() = transcription.vocabularyHints
   private val liveTranscription get() = transcription.live
@@ -2031,7 +2033,7 @@ class MainViewModel @JvmOverloads constructor(
           retainOrSendFailedVoice(outcome, ready.audio, attachingScreenshot, onDispatched)
         is VoiceRequestProcessor.Outcome.Text -> {
           localRequest = outcome.local
-          offlinePipeline = outcome.local != null && !networkAvailable()
+          offlinePipeline = outcome.local != null && network() == com.example.phone.NetworkAccess.NONE
           if (attachingScreenshot) {
             floatingSession.release(ready.audio)
             if (!screenshots.hasScreenshot()) clearScreenshot()

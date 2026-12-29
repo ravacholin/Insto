@@ -121,7 +121,7 @@ object ActionAssurance {
   }
 
   private val connectionCodes = setOf(HealthCode.TIMEOUT, HealthCode.NETWORK, HealthCode.OFFLINE, HealthCode.CONNECT, HealthCode.DNS,
-    HealthCode.TLS).map { it.name }.toSet()
+    HealthCode.TLS, HealthCode.STALE_CONNECTION).map { it.name }.toSet()
   private val unavailableCodes = setOf(HealthCode.PROVIDER_DOWN, HealthCode.UNSUPPORTED, HealthCode.DISABLED, HealthCode.CIRCUIT_OPEN)
     .map { it.name }.toSet()
 

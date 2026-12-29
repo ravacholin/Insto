@@ -1,6 +1,7 @@
 package com.example.speech
 
 import com.example.phone.HealthCode
+import com.example.phone.NetworkAccess
 import com.example.phone.ProviderHttp
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -47,7 +48,7 @@ class TranscriptionChainTest {
     var provider = TranscriptionProvider.GEMINI
     var geminiConfigured = true
     var fallback = true
-    var online = true
+    var network = NetworkAccess.VALIDATED
     val geminiBreaker = TranscriptionCircuitBreaker(clock = { scope.testScheduler.currentTime }, unavailableMillis = 600_000)
     val groqBreaker = TranscriptionCircuitBreaker(clock = { scope.testScheduler.currentTime })
     val next = mutableListOf<Pair<TranscriptionSource, FallbackReason>>()
@@ -60,7 +61,7 @@ class TranscriptionChainTest {
     )
     val transcriber = FallbackAudioTranscriber(
       chain = { provider.remoteChain.map(providers::getValue) },
-      local = local, enabled = { fallback }, online = { online }, clock = { scope.testScheduler.currentTime },
+      local = local, enabled = { fallback }, network = { network }, clock = { scope.testScheduler.currentTime },
       onLocal = { localReasons += it }, onCircuitOpened = { opened += it },
       onNextRemote = { source, reason -> next += source to reason },
       localOnly = { provider == TranscriptionProvider.LOCAL },
@@ -109,7 +110,7 @@ class TranscriptionChainTest {
     assertEquals(listOf(TranscriptionSource.GEMINI_LIVE to null, TranscriptionSource.GEMINI to FallbackReason.AUTH),
       viaGroq.attempts.map { it.source to it.skipped })
     // Without Internet and with the phone's model, Vosk: nothing remote is tried after Live.
-    val offline = Chain(this).apply { online = false }
+    val offline = Chain(this).apply { network = NetworkAccess.NONE }
     assertEquals(TranscriptionSource.LOCAL, offline.transcriber.transcribeDetailed(audio, prior = listOf(liveFailure)).source)
   }
 
@@ -221,14 +222,14 @@ class TranscriptionChainTest {
 
   @Test fun offlineGoesStraightToThePhoneAndWithoutItCallsOnlyGroqOnce() = runTest {
     val chain = Chain(this)
-    chain.online = false
+    chain.network = NetworkAccess.NONE
     val result = chain.run()
     assertEquals(TranscriptionSource.LOCAL, result.source)
     assertEquals(FallbackReason.OFFLINE, result.fallbackReason)
     assertEquals(0, chain.gemini.calls + chain.groq.calls)
 
     val noPhone = Chain(this)
-    noPhone.online = false
+    noPhone.network = NetworkAccess.NONE
     noPhone.local.ready = false
     noPhone.groq.answer = { throw failure(ProviderHttp.FailureKind.NETWORK) }
     runCatching { noPhone.run() }
@@ -346,7 +347,7 @@ class TranscriptionChainTest {
     assertEquals("hola Gemini", chain.transcriber.transcribeSpeculation(audio))
     chain.geminiConfigured = false
     assertEquals("hola Groq", chain.transcriber.transcribeSpeculation(audio))
-    chain.online = false
+    chain.network = NetworkAccess.NONE
     assertTrue(runCatching { chain.transcriber.transcribeSpeculation(audio) }.exceptionOrNull() is TranscriptionException)
     assertEquals(1, chain.gemini.calls)
     assertEquals(1, chain.groq.calls)
@@ -364,5 +365,44 @@ class TranscriptionChainTest {
       TranscriptionFallbackPolicy.chainBudgetMillis(40_000, providers = 1, localReady = true))
     assertEquals(TranscriptionFallbackPolicy.USUAL_LIMIT_MILLIS,
       TranscriptionFallbackPolicy.chainBudgetMillis(40_000, providers = 2, localReady = false))
+  }
+
+  @Test fun onANetworkNotValidatedYetTheRemoteChainAnswersIfItCan() = runTest {
+    val chain = Chain(this).apply { network = NetworkAccess.UNVALIDATED }
+    assertEquals(TranscriptionSource.GEMINI, chain.run().source)
+    assertTrue(chain.local.files.isEmpty())
+  }
+
+  @Test fun onANetworkNotValidatedYetEveryProviderIsTriedBrieflyAndThenThePhoneWithTheSameRecording() = runTest {
+    val chain = Chain(this).apply { network = NetworkAccess.UNVALIDATED }
+    chain.gemini.answer = { awaitCancellation() }
+    chain.groq.answer = { awaitCancellation() }
+    repeat(3) { round ->
+      val started = testScheduler.currentTime
+      assertEquals(TranscriptionSource.LOCAL, chain.run().source)
+      assertEquals(TranscriptionFallbackPolicy.UNVALIDATED_MILLIS, testScheduler.currentTime - started)
+      // Not suspended: when the network works, the providers are there.
+      assertEquals(round + 1, chain.gemini.calls)
+      assertEquals(round + 1, chain.groq.calls)
+    }
+    assertTrue(chain.opened.isEmpty())
+    assertTrue(chain.local.files.all { it == audio } && audio.exists())
+  }
+
+  @Test fun withoutNetworkOrWithLocalOnlyNobodyRemoteIsCalled() = runTest {
+    val offline = Chain(this).apply { network = NetworkAccess.NONE }
+    assertEquals(TranscriptionSource.LOCAL, offline.run().source)
+    assertEquals(0, offline.gemini.calls + offline.groq.calls)
+    for (access in NetworkAccess.entries) {
+      val local = Chain(this).apply { provider = TranscriptionProvider.LOCAL; network = access }
+      assertEquals(TranscriptionSource.LOCAL, local.run().source)
+      assertEquals("$access", 0, local.gemini.calls + local.groq.calls)
+    }
+  }
+
+  @Test fun aNetworkIsUnvalidatedOnlyWhenItOffersInternet() {
+    assertEquals(NetworkAccess.NONE, NetworkAccess.of(internet = false, validated = false))
+    assertEquals(NetworkAccess.UNVALIDATED, NetworkAccess.of(internet = true, validated = false))
+    assertEquals(NetworkAccess.VALIDATED, NetworkAccess.of(internet = true, validated = true))
   }
 }

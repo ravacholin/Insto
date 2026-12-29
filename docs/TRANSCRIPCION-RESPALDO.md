@@ -18,7 +18,8 @@ Ajuste: **Voz e IA → Transcripción → Transcripción de respaldo → «Usar 
 MainViewModel.sendFloatingAudio
   └─ FallbackAudioTranscriber (speech/)
        ├─ apagado o sin modelo ─────────────► GroqTranscriber, idéntico a antes (mismos plazos y errores)
-       ├─ sin red validada ─────────────────► LocalTranscriber (Groq no se llama)
+       ├─ sin red ──────────────────────────► LocalTranscriber (Groq no se llama)
+       ├─ red todavía sin validar ──────────► cadena remota, 4 s en total; después LocalTranscriber
        ├─ circuito de transcripción abierto ► LocalTranscriber (Groq no se llama)
        └─ GroqTranscriber con presupuesto acotado
             ├─ OK ─────────────────────────► texto de Groq; el circuito se cierra
@@ -44,7 +45,9 @@ MainViewModel.sendFloatingAudio
 
 | Falla de Groq | ¿Vosk? | Circuito |
 | --- | --- | --- |
-| Sin red validada (`internetValidated() == false`, incluye Wi-Fi sin salida) | sí, sin llamar a Groq | no se toca |
+| Sin red (`NetworkAccess.NONE`) | sí, sin llamar a Groq | no se toca |
+| Red sin validar (`NetworkAccess.UNVALIDATED`, incluye Wi-Fi sin salida): vence o falla la red | sí, después de probar la cadena remota 4 s en total | no se toca |
+| Tiempo agotado sobre una conexión reutilizada, sin ningún encabezado (`STALE_CONNECTION`) | sí, después de los demás proveedores | no cuenta |
 | Circuito abierto | sí, sin llamar a Groq | — |
 | Timeout (presupuesto acotado o `408`) | sí | cuenta como falla |
 | Red / DNS / transporte | sí | cuenta como falla |
@@ -75,6 +78,20 @@ el límite habitual: una orden de 5 s espera como mucho 10,5 s antes del respald
 **No medido.** En esta sesión no había clave de Groq ni teléfono: no se midió cuánto tarda Groq en un audio normal.
 El piso de 8 s es una estimación conservadora para que una respuesta lenta pero válida de Groq no se corte; hay que
 medirlo con el Centro de salud (ver protocolo) y ajustar `TranscriptionFallbackPolicy.FLOOR_MILLIS` si hace falta.
+
+### Red sin validar (1.113.1)
+
+Android valida cada red con una comprobación propia, que puede tardar o fallar aunque haya Internet. Antes Insto la
+trataba como «sin red» y transcribía en el teléfono. Ahora hay tres casos (`NetworkAccess`):
+
+- **Sin red:** directo al reconocimiento local.
+- **Con red, sin validar:** prueba la cadena remota con `UNVALIDATED_MILLIS` (4 s) para todos los proveedores juntos,
+  repartidos en partes iguales, y después el local con la misma grabación. Lo que ya gastó Live sale de esos 4 s. Un
+  tiempo agotado o una falla de red en este caso no suspende al proveedor. La transcripción anticipada no se sube.
+- **Validada:** como siempre.
+
+Gemini Live se conecta también en una red sin validar. Sin modelo local no hay plazo corto, porque no hay a quién
+pasarle el audio. «Solo local» no llama a nadie en ningún caso.
 
 ## Circuito de transcripción
 
@@ -125,8 +142,8 @@ sobre `SharedModel`):
 
 ## Pipeline sin Internet
 
-La transcripción local entra al mismo `routeFloatingRequest`. Si es local **y** no hay red validada
-(`offlinePipeline`):
+La transcripción local entra al mismo `routeFloatingRequest`. Si es local **y** no hay red
+(`offlinePipeline`; una red sin validar no cuenta como sin red desde 1.113.1):
 
 - `GeminiCoordinator` saltea Decisions, extracción, Groq chat, la verificación y el resolvedor de accesos directos;
   resuelve solo lo local (parser, frases y estructuras aprendidas, contexto operativo).
@@ -196,7 +213,8 @@ salud la latencia de voz y los contadores del día.
 2. **Modo avión.** «Prendé la linterna», «iniciá el cronómetro», «poné el volumen al 30». Esperado: «Reconocimiento
    local…», se ejecutan (el del volumen puede pedir confirmación); contador «sin Internet». «Contame un chiste»:
    «Para eso hace falta Internet», audio conservado, nada en WhatsApp. Al volver la red, reintentar: va a Instinct.
-3. **Wi-Fi sin salida** (router sin Internet o portal cautivo). Igual que modo avión: la red no está validada.
+3. **Wi-Fi sin salida** (router sin Internet o portal cautivo). Desde 1.113.1 prueba la
+   cadena remota hasta 4 s y después transcribe en el teléfono. El audio se conserva.
 4. **Clave de Groq inválida** (cambiarla por una incorrecta). Primer comando: Groq rechaza, Vosk transcribe,
    contador «clave»; los siguientes van directo a Vosk («circuito abierto»). Corregir la clave: el siguiente vuelve
    a Groq. Decisions y la extracción (si Gemini está activo) siguen funcionando.

@@ -83,7 +83,7 @@ internal object HealthFixes {
     if (!state.isProblem && state != HealthState.LIMITED) return null
     if (code.transient && repairable) return HealthFix.Repair
     return when (code) {
-      HealthCode.UNLOCK, HealthCode.CONSENT, HealthCode.UNSUPPORTED -> null
+      HealthCode.UNLOCK, HealthCode.CONSENT, HealthCode.UNSUPPORTED, HealthCode.STALE_CONNECTION -> null
       HealthCode.OFFLINE, HealthCode.NETWORK, HealthCode.DNS, HealthCode.CONNECT ->
         HealthFix.Android(NETWORK, "Abrir ajustes de red")
       HealthCode.PERMISSION, HealthCode.LIMITED, HealthCode.SYSTEM -> permission(id, code, sdk)
