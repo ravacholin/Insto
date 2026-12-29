@@ -30,6 +30,7 @@ import com.example.phone.weather.SmnAlerts
 import com.example.phone.weather.SmnWeatherService
 import com.example.phone.weather.WeatherFixResolver
 import com.example.phone.weather.WeatherLocationPolicy
+import com.example.phone.weather.WeatherPoint
 import com.example.runCatchingCancellable
 import com.example.speech.GroqKeyStore
 import com.example.speech.StoredKey
@@ -38,6 +39,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
@@ -104,6 +106,11 @@ object RainNowcastScheduler {
   private const val REQUEST_ANSWER = 4_721
   /** The other two sources only set the pace: they never hold the check. */
   private const val SIGNALS_MILLIS = 6_000L
+  /** A question waits this long for the source, and its answer serves the next one for this long. */
+  private const val QUESTION_MILLIS = 6_000L
+  private const val QUESTION_KEPT = 5 * NowcastRules.MINUTE
+  /** With fewer answers a percentage says nothing. */
+  private const val SCORE_MIN = 10
 
   /** Tests replace these. */
   internal var clock: () -> Long = System::currentTimeMillis
@@ -180,6 +187,7 @@ object RainNowcastScheduler {
     synchronized(lock) {
       RainNowcastSettings(app).saveKey(value)
       generation.incrementAndGet()
+      forecasts.clear()
       update(app) { it.copy(keyRejected = false, pausedUntil = 0L, pausedBy = null, error = null, errorAt = 0L) }
     }
     rearm(app)
@@ -188,6 +196,7 @@ object RainNowcastScheduler {
   fun clearKey(context: Context) {
     val app = context.applicationContext
     RainNowcastSettings(app).clearKey()
+    synchronized(lock) { forecasts.clear() }
     setOn(app, false)
   }
 
@@ -249,6 +258,51 @@ object RainNowcastScheduler {
       is NowcastReply.Forecast -> "Rainbow respondió: ${reply.slots.size} tramos de pronóstico."
       is NowcastReply.Failed -> reply.error.text
     }
+  }
+
+  // ---- «¿Cuándo llueve?» ---------------------------------------------------------------------------------------------
+
+  /** The last forecasts asked by a question, by rounded point: only for the next question, never for the alarm. */
+  private val forecasts = HashMap<WeatherPoint, RainOutlook.Minutes>()
+
+  /**
+   * 1.111.0: Rainbow's next four hours at [point], for the question, with the notice on or off. Null when there is no
+   * key, it was rejected, requests are paused or over the own limit, or nothing arrived in [QUESTION_MILLIS]. The
+   * request counts like any other and its failures stay as in [probe]; the last check, the notices, the log and the
+   * pace are not touched. [own]: the person's place, where the score of the notice says something.
+   */
+  suspend fun minutes(context: Context, point: WeatherPoint, own: Boolean): RainOutlook.Minutes? {
+    val app = context.applicationContext
+    if (RainNowcastSettings(app).key() == null) return null
+    val place = NowcastPlace.of(point, home = false)
+    val now = clock()
+    val state = state(app)
+    val kept = synchronized(lock) {
+      forecasts.values.removeAll { now - it.fetchedAt !in 0..QUESTION_KEPT }
+      forecasts[place.point]
+    }
+    val forecast = kept ?: run {
+      if (state.keyRejected || state.pausedUntil > now || state.usage.at(today(now)).blockedUntil(zone()) != null) return null
+      val asked = generation.get()
+      var uncounted = false
+      val reply = withTimeoutOrNull(QUESTION_MILLIS) { ask(app, place)?.first.also { uncounted = it == null } }
+        ?: if (uncounted) return null else NowcastReply.Failed(NowcastError.NETWORK)
+      val at = clock()
+      val read = (reply as? NowcastReply.Forecast)?.let { RainOutlook.Minutes(it.slots, at) }
+      synchronized(lock) {
+        if (generation.get() != asked) return null
+        // A city the source does not cover says nothing about the notice's own place.
+        val elsewhere = !own && (reply as? NowcastReply.Failed)?.error == NowcastError.NO_COVERAGE
+        if (!elsewhere) runCatching {
+          update(app) { if (reply is NowcastReply.Failed) it.failed(reply, at) else it.answered(at) }
+        }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
+        read?.let { forecasts[place.point] = it }
+      }
+      if (read == null) rearm(app)
+      read ?: return null
+    }
+    val score = if (own) log(app).rainbow() else null
+    return forecast.copy(radar = NowcastText.seen(state, place, now, zone()), record = score?.takeIf { it.answered >= SCORE_MIN }?.hits())
   }
 
   // ---- The work of an alarm --------------------------------------------------------------------------------------------
@@ -580,6 +634,16 @@ object NowcastText {
     NowcastLog.Kind.RADAR -> "El radar ${SinarameRadar.NAME} preveía lluvia ${moment(record.expectedAt, now, zone, "cerca de")}."
     else -> "${RainbowNowcast.NAME} preveía lluvia ${moment(record.expectedAt, now, zone, "cerca de")}."
   }
+
+  /** What the radar said in the last check, for a question asked about there and soon after; null otherwise. */
+  fun seen(state: NowcastState, place: NowcastPlace, now: Long, zone: ZoneId): String? {
+    val note = state.radar?.takeIf { it.view != RadarNote.View.NONE && now - it.at in 0..SEEN_AGE } ?: return null
+    val last = state.last?.takeIf { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM }
+    if (last == null) return null
+    return "${moment(note.at, now, zone)} " + if (note.view == RadarNote.View.DRY) "no veía lluvia en camino"
+      else "veía llegar lluvia ${moment(note.startAt, now, zone, "cerca de")}"
+  }
+  private const val SEEN_AGE = 15 * NowcastRules.MINUTE
 
   /** The radar in use, its last image and whether it is still learning. */
   fun radar(note: RadarNote?, now: Long, zone: ZoneId): String {

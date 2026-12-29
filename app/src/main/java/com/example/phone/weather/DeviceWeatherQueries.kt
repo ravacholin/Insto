@@ -11,6 +11,8 @@ import com.example.phone.PlatformAction
 import com.example.phone.WeatherDays
 import com.example.phone.WeatherIntentParser
 import com.example.phone.WeatherLocationCard
+import com.example.phone.nowcast.RainNowcastScheduler
+import com.example.phone.nowcast.RainOutlook
 import com.example.runCatchingCancellable
 import java.text.DateFormat
 import java.util.Calendar
@@ -45,6 +47,8 @@ internal class DeviceWeatherQueries(
   private val clock: () -> Long = System::currentTimeMillis,
   private val policy: WeatherLocationPolicy = WeatherLocationPolicy(),
   fixResolver: WeatherFixResolver? = null,
+  /** 1.111.0: Rainbow's next hours at a point, for «¿Cuándo llueve?»; whether it is the person's own place. */
+  private val minutes: suspend (WeatherPoint, Boolean) -> RainOutlook.Minutes? = { point, own -> RainNowcastScheduler.minutes(context, point, own) },
   private val online: () -> Boolean = { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null },
 ) : WeatherQueries {
   private val store by lazy { WeatherLocationStore(context) }
@@ -83,6 +87,8 @@ internal class DeviceWeatherQueries(
     val place: String? = null,
     /** 1.106.0: the ISO country of a named city found by Open-Meteo; null for the phone's position and the SMN's places. */
     val country: String? = null,
+    /** 1.111.0: where the phone really is, when it was verified; [point] is the saved one the cards share. */
+    val exact: WeatherPoint? = null,
   ) {
     val device get() = key == "device"
     val foreign get() = country != null && country != WeatherCities.ARGENTINA
@@ -195,12 +201,15 @@ internal class DeviceWeatherQueries(
     }
     val query = if (control) PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE) else command
     val force = operation == "refresh"
+    val here = query.action == PlatformAction.WEATHER_RAIN && WeatherIntentParser.rainHere(query.argument)
     val target = when {
       query.content != null -> when (val named = named(query.content)) {
         is Named.Place -> named.target
         is Named.Unknown -> return@withContext decorate(SmnWeatherReply(named.message, false, error = named.error), state,
           Target("unresolved", query.content))
       }
+      // From the rain notice: where it was given for, whatever the mode.
+      here -> deviceTarget(force, keep = state.mode != WeatherLocationMode.HABITUAL).takeIf { it.exact != null } ?: home()
       state.mode == WeatherLocationMode.HABITUAL -> home()
       else -> deviceTarget(force)
     }
@@ -218,7 +227,9 @@ internal class DeviceWeatherQueries(
     val result = when {
       !online -> unavailable("Sin conexión para consultar el clima.", SmnErrorKind.NETWORK)
       ask == HourlyAsk.Alerts || ask == HourlyAsk.Storms -> smn.alertReply(place(target, abroad), ask == HourlyAsk.Storms, refresh)
-      ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh)
+      ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh, named = query.content != null) {
+        (target.exact ?: target.point)?.let { minutes(it, query.content == null) }
+      }
       // A command kept from another day (the history, «otra vez»).
       asked != null && asked !in today..lastDay ->
         unavailable(if (asked < today) "Ese día ya pasó. ${WeatherIntentParser.FORECAST_SCOPE}" else WeatherDays.TOO_FAR)
@@ -244,7 +255,7 @@ internal class DeviceWeatherQueries(
     )
     decorate(display, state, target).also {
       // Only the person's own place, and only if it is still the same one.
-      if (query.content == null && WeatherCard.usable(it) && location == locationChanges.value) readings.tryEmit(query to it)
+      if (query.content == null && !here && WeatherCard.usable(it) && location == locationChanges.value) readings.tryEmit(query to it)
     }
   }
 
@@ -323,9 +334,10 @@ internal class DeviceWeatherQueries(
   /**
    * The phone's place, one for every reading (1.105.0): the position, its name and the point the sources are asked for
    * are the saved ones until the phone moves [WeatherLocationPolicy.placeMoveKm] away. Then they change together and
-   * Insto Main asks everything again ([locationUpdates]). Before, each reading resolved and named its own.
+   * Insto Main asks everything again ([locationUpdates]). Before, each reading resolved and named its own. Without
+   * [keep] nothing is saved: a question in Habitual does not change the place of the others.
    */
-  private suspend fun deviceTarget(force: Boolean): Target = devicePlace.withLock {
+  private suspend fun deviceTarget(force: Boolean, keep: Boolean = true): Target = devicePlace.withLock {
     val resolution = fixes.resolve(force)
     val current = resolution.fix.takeIf { resolution.verified }
     val previous = store.get { json -> json.optJSONObject("fix")?.let { runCatching { it.weatherFix() }.getOrNull() } }
@@ -340,14 +352,14 @@ internal class DeviceWeatherQueries(
       ?: bundledStations.minByOrNull { it.point.distanceTo(anchor.point) }
         ?.takeIf { it.point.distanceTo(anchor.point) <= policy.maxStationDistanceKm }?.let { "Zona de ${localityName(it)}" }
       ?: "Ubicación del teléfono"
-    if (anchor != previous) store.update { it.put("fix", anchor.json()).put("locationLabel", label) }
-    if (moved) locationChanges.update { it + 1 }
+    if (keep && anchor != previous) store.update { it.put("fix", anchor.json()).put("locationLabel", label) }
+    if (keep && moved) locationChanges.update { it + 1 }
     val note = when {
       current != null -> null
       fix == previous -> "Ubicación actual sin verificar. Uso la última ubicación meteorológica guardada."
       else -> "Ubicación actual sin verificar. Uso la última ubicación conocida de Android."
     }
-    Target("device", label, anchor.point, anchor, note)
+    Target("device", label, anchor.point, anchor, note, exact = resolution.position)
   }
 
   /** A place in the bundled station catalog only: never a network request. */

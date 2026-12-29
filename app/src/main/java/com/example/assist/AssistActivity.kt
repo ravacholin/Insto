@@ -579,7 +579,8 @@ class AssistActivity : ComponentActivity() {
       ACTION_NOWCAST_RAIN -> {
         incoming.action = null
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.example.phone.nowcast.RainNowcastScheduler.opened(applicationContext) }
-        viewModel.runProactive(com.example.phone.PhoneCommand.Platform(com.example.phone.PlatformAction.WEATHER_RAIN))
+        viewModel.runProactive(com.example.phone.PhoneCommand.Platform(com.example.phone.PlatformAction.WEATHER_RAIN,
+          com.example.phone.WeatherIntentParser.START_HERE))
         return true
       }
       else -> return false

@@ -114,7 +114,8 @@ internal fun RainNowcastSettingsSection() {
 
   SettingsGroupHeader("Clave de Rainbow Weather")
   SettingsDescription(when (shown?.key) {
-    StoredKey.Status.PRESENT -> "Guardada, cifrada en el teléfono."
+    StoredKey.Status.PRESENT -> "Guardada, cifrada en el teléfono. Mientras esté, «¿Cuándo llueve?» y «¿Cuándo para?» también consultan a Rainbow, " +
+      "aunque el aviso esté apagado: le envían las coordenadas del lugar, redondeadas a unos 100 metros."
     StoredKey.Status.UNREADABLE -> GroqKeyStore.UNREADABLE_MESSAGE
     StoredKey.Status.MISSING -> "Sin clave. Sin ella no se puede encender."
     null -> "…"

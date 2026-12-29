@@ -126,8 +126,8 @@ internal object ExtendedLocalIntents {
       Triple(PlatformAction.WEATHER_TEMPERATURE, "Consultar la temperatura y la sensación térmica medidas por el SMN en la estación más cercana al lugar",
         listOf("qué temperatura hace", "cuál es la sensación térmica")),
       Triple(PlatformAction.WEATHER_RAIN, "Consultar la probabilidad de precipitaciones del SMN para la localidad seleccionada en las próximas horas, " +
-        "la lluvia hora por hora de Open-Meteo (inicio, fin, milímetros, tender la ropa) y los avisos a corto plazo del SMN",
-        listOf("va a llover", "qué probabilidad de lluvia hay", "a qué hora empieza a llover", "hay alerta")),
+        "cuándo empieza y cuándo para (Rainbow Weather, si hay clave, y Open-Meteo), la lluvia hora por hora de Open-Meteo (milímetros, tender la ropa) y los avisos a corto plazo del SMN",
+        listOf("va a llover", "qué probabilidad de lluvia hay", "a qué hora empieza a llover", "está por llover", "falta mucho para que pare de llover", "hay alerta")),
     )) {
       val temperature = action == PlatformAction.WEATHER_TEMPERATURE
       add(LocalIntentDefinition(action.name.lowercase(java.util.Locale.ROOT), IntentCategory.WEATHER, description, examples,

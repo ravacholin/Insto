@@ -80,7 +80,7 @@ sealed interface FollowUp {
 
 /**
  * Short follow-ups with context (pure): «¿y mañana?», «¿y el finde?», «¿y en Rosario?» after the weather; «¿y mañana?»,
- * «¿y el lunes?» after the agenda; «agregá también café» after a list. A correction of an alarm, a timer or a temporary
+ * «¿y el lunes?» after the agenda; «¿falta mucho para que pare?» after an answer about the rain; «agregá también café» after a list. A correction of an alarm, a timer or a temporary
  * mode («mejor a las 8», «que sean veinte») is read by [ActionCorrectionParser] on the usual path. Without a valid
  * context, or for anything else, null: the phrase follows the usual path.
  */
@@ -88,6 +88,8 @@ object FollowUpResolver {
   const val CONTEXT_MILLIS = 120_000L
 
   private val lead = Regex("^(?:y que tal|y como (?:va a estar|esta|viene)|y el tiempo|y el clima|y|e)\\b\\s*")
+  /** Arguments of the rain query whose answer is about something else. */
+  private val notRain = setOf("alerts", "storms", "laundry")
   private val days = Regex("^(?:para |el |la )?(hoy|manana|pasado manana|finde|fin de semana|lunes|martes|miercoles|jueves|viernes|sabado|domingo)$")
   private val place = Regex("^(?:en|para) ([a-z][a-z ]{1,40})$")
 
@@ -97,6 +99,9 @@ object FollowUpResolver {
     val s = PhoneCommandParser.normalize(text)
     // «Agregá también café» after a list is read by the notes themselves ([NotesCommandParser] with the list's context).
     if (context.kind == FollowUpContext.Kind.LIST) return null
+    context.weather?.takeIf { it.action == PlatformAction.WEATHER_RAIN && it.argument !in notRain && WeatherIntentParser.asksWhenItStops(text) }?.let {
+      return FollowUp.Weather(it.copy(argument = if (WeatherIntentParser.rainHere(it.argument)) WeatherIntentParser.STOP_HERE else "stop"))
+    }
     val leadMatch = lead.find(s) ?: return null
     if (leadMatch.value.isBlank()) return null
     val rest = s.substring(leadMatch.range.last + 1).trim()
@@ -122,7 +127,8 @@ object FollowUpResolver {
     if (!WeatherIntentParser.validPlace(named)) return null
     return FollowUp.Weather(when (last.action) {
       PlatformAction.WEATHER_FORECAST -> WeatherIntentParser.forecastCommand(last.argument ?: WeatherIntentParser.TODAY, named)
-      PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN -> last.copy(content = named)
+      PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN ->
+        last.copy(content = named, argument = if (WeatherIntentParser.rainHere(last.argument)) last.argument?.removeSuffix("_here") else last.argument)
       else -> return null
     })
   }

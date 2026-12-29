@@ -108,7 +108,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
 
   /** [hits] of [answered] predictions, and [foreseen] of [rains]. */
   data class Score(val hits: Int, val answered: Int, val foreseen: Int, val rains: Int) {
-    fun text(): String = listOfNotNull(if (answered == 0) "todavía sin respuestas" else "acertó ${share(hits, answered)}",
+    fun hits(): String = "acertó ${share(hits, answered)}"
+    fun text(): String = listOfNotNull(if (answered == 0) "todavía sin respuestas" else hits(),
       if (rains == 0) null else "previó $foreseen de $rains ${if (rains == 1) "lluvia" else "lluvias"}${percent(foreseen, rains)}").joinToString(" · ")
   }
 

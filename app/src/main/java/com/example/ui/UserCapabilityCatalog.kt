@@ -159,6 +159,9 @@ object UserCapabilityCatalog {
       // 1.50.0: rain hour by hour (Open-Meteo), the laundry and the SMN's short-term warnings.
       Capability("Lluvia hora por hora", listOf("¿A qué hora empieza a llover?", "¿Cuándo para de llover?",
         "¿Va a llover en las próximas dos horas?"), Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
+      // 1.111.0: minute by minute with Rainbow's key, and Open-Meteo after that.
+      Capability("Si está por llover", listOf("¿Está por llover?", "¿Falta mucho para que llueva?", "¿En cuánto para de llover?"),
+        Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
       Capability("Cuánto y cuándo llueve", listOf("¿Llueve esta noche?", "¿Cuánto va a llover?", "Mostrame el pronóstico por hora"),
         Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
       Capability("¿Puedo tender la ropa?", listOf("¿Puedo tender la ropa?"), Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),

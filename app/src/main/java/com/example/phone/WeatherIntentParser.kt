@@ -203,14 +203,29 @@ object WeatherIntentParser {
   /** Arguments of [PlatformAction.WEATHER_RAIN] beyond the classic six-hour question. */
   private val hourlyArguments = setOf("start", "stop", "amount", "laundry", "hourly", "alerts", "storms") +
     listOf("morning", "afternoon", "night").flatMap { listOf(it, "tomorrow_$it") }
+  /** 1.111.0: «start» and «stop» where the phone is, whatever the weather mode: only the rain notice asks them. */
+  const val START_HERE = "start_here"
+  const val STOP_HERE = "stop_here"
+  fun rainHere(argument: String?): Boolean = argument == START_HERE || argument == STOP_HERE
   private val nextHours = Regex("next:([0-9]{1,2})")
 
-  internal fun validRainArgument(argument: String?): Boolean = argument == null || argument in hourlyArguments ||
+  internal fun validRainArgument(argument: String?): Boolean = argument == null || argument in hourlyArguments || rainHere(argument) ||
     nextHours.matchEntire(argument)?.groupValues?.get(1)?.toInt()?.let { it in 1..12 } == true
 
   private const val RAIN_VERB = "(?:va a llover|llueve|llovera|hay lluvia|vamos a tener lluvia|hay probabilidad de lluvia|hay chances de lluvia)"
   private const val PLACE_TAIL = "(?: (?:en|para) ($PLACE_WORDS?))?"
   private val startRain = Regex("^(?:a que hora|cuando|para cuando) (?:(?:empieza|comienza|arranca|se larga|va a empezar|va a comenzar|va a arrancar) a llover|va a llover|llueve|llovera|se larga la lluvia|empieza la lluvia|llega la lluvia)$PLACE_TAIL(?: hoy)?$")
+  // 1.111.0. «Para» ends one of these questions, so here a place only comes after «en».
+  private const val IN_PLACE = "(?: en ($PLACE_WORDS?))?"
+  private const val HOW_LONG = "(?:(?:cuanto|cuanto tiempo) falta|falta mucho|falta poco)"
+  private val soonRain = Regex("^(?:esta por llover|en cuanto(?: tiempo)? (?:llueve|(?:empieza|comienza|arranca) (?:a llover|la lluvia)|va a (?:llover|empezar a llover))|" +
+    "$HOW_LONG para (?:que (?:llueva|empiece a llover|empiece la lluvia)|la lluvia))$IN_PLACE$")
+  private val soonDry = Regex("^(?:en cuanto(?: tiempo)? (?:para|deja|va a parar|va a dejar) de llover|" +
+    "$HOW_LONG para que (?:(?:pare|deje|termine) de llover|(?:pare|termine|se vaya) la lluvia))$IN_PLACE$")
+  private val untilDry = Regex("^(?:y )?$HOW_LONG para que (?:pare|termine)$")
+
+  /** «¿Falta mucho para que pare?»: about the rain only after an answer about it ([FollowUpResolver]). */
+  internal fun asksWhenItStops(text: String): Boolean = body(text)?.let(untilDry::matches) == true
   private val stopRain = Regex("^(?:(?:a que hora|cuando|para cuando) (?:para|deja|va a parar|va a dejar|termina|va a terminar) de llover|" +
     "(?:a que hora|cuando) (?:para|termina|se va) la lluvia|hasta (?:que hora|cuando) (?:llueve|va a llover|sigue lloviendo|sigue la lluvia|dura la lluvia))$PLACE_TAIL$")
   private val amountRain = Regex("^(?:cuanto (?:va a llover|llueve|llovera)|cuantos milimetros (?:van a caer|va a llover|caen|se esperan|llueve)|" +
@@ -231,7 +246,7 @@ object WeatherIntentParser {
       val content = place?.takeIf { it.isNotEmpty() }?.let { content(it, text) ?: return null }
       return PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument, content = content))
     }
-    for ((grammar, argument) in listOf(startRain to "start", stopRain to "stop", amountRain to "amount", laundry to "laundry",
+    for ((grammar, argument) in listOf(startRain to "start", stopRain to "stop", soonRain to "start", soonDry to "stop", amountRain to "amount", laundry to "laundry",
       table to "hourly", storms to "storms", alerts to "alerts")) {
       grammar.matchEntire(s)?.let { return local(argument, it.groupValues[1]) }
     }

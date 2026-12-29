@@ -5,6 +5,7 @@ import com.example.phone.PhoneCommandParser
 import com.example.phone.PercentRange
 import com.example.phone.WeatherConditions
 import com.example.phone.WeatherReadings
+import com.example.phone.nowcast.RainOutlook
 import com.example.runCatchingCancellable
 import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
@@ -237,7 +238,7 @@ class SmnWeatherService(
       }
       if (chosen == null && place.point != null && fallback != null) {
         val result = withTimeoutOrNull(remaining()) {
-          runCatchingCancellable { cached("daily:${pointKey(place.point)}", { it + FALLBACK_TTL_MILLIS }, refresh) { fallback.daily(place.point) } }
+          runCatchingCancellable { daily(place.point, refresh) }
         }
         if (result == null) errors[WeatherSource.OPEN_METEO] = SmnErrorKind.TIMEOUT
         else result.exceptionOrNull()?.let { errors[WeatherSource.OPEN_METEO] = kindOf(it) }
@@ -266,15 +267,50 @@ class SmnWeatherService(
   /** Open-Meteo's hours at [point]: the same request and the same cache entry as the backup reading. */
   suspend fun hourly(point: WeatherPoint, refresh: Boolean = false): FallbackWeather? = backupResult(point, refresh).getOrNull()
 
-  /** «¿A qué hora empieza a llover?» and the rest of [HourlyAsk] but the warnings. Always Open-Meteo, always named. */
-  suspend fun hourlyRain(place: WeatherPlace, ask: HourlyAsk, refresh: Boolean = false): SmnWeatherReply {
+  /**
+   * «¿A qué hora empieza a llover?» and the rest of [HourlyAsk] but the warnings. Open-Meteo, always named. 1.111.0: the
+   * start and the end also ask [minutes], Rainbow's next four hours, at the same time ([RainOutlook]); null when it has
+   * nothing to say. [named]: a place said by name.
+   */
+  suspend fun hourlyRain(place: WeatherPlace, ask: HourlyAsk, refresh: Boolean = false, named: Boolean = false,
+    minutes: (suspend () -> RainOutlook.Minutes?)? = null): SmnWeatherReply {
     val point = place.point ?: return failure(SmnWeatherText.noCoordinates(place.label), null)
+    if (ask == HourlyAsk.Start || ask == HourlyAsk.Stop) return rainMoment(place, point, ask == HourlyAsk.Stop, refresh, named, minutes)
     val result = backupResult(point, refresh)
     val weather = result.getOrElse { return failure(SmnWeatherText.openMeteoFailure, kindOf(it)) }
     val answer = HourlyRain.answer(ask, weather, place.label, clock())
     return SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = weather.fetchedAtMillis,
       source = WeatherSource.OPEN_METEO, hours = weather.hours)
   }
+
+  private suspend fun rainMoment(place: WeatherPlace, point: WeatherPoint, stop: Boolean, refresh: Boolean, named: Boolean,
+    minutes: (suspend () -> RainOutlook.Minutes?)?): SmnWeatherReply = coroutineScope {
+    val started = System.nanoTime()
+    val hours = async { backupResult(point, refresh) }
+    val near = minutes?.let { runCatchingCancellable { it() }.getOrNull() }
+    val ahead = near?.let { RainOutlook.read(it.slots, clock()) }
+    // With Rainbow's answer in hand, a slow Open-Meteo is not waited for longer than a forecast is.
+    val result = if (ahead == null) hours.await() else {
+      val left = (timing.totalMillis - (System.nanoTime() - started) / 1_000_000).coerceAtLeast(1)
+      withTimeoutOrNull(left) { hours.await() } ?: Result.failure(SmnException(SmnErrorKind.TIMEOUT, "Open-Meteo tardó demasiado."))
+    }
+    hours.cancel()
+    val weather = result.getOrNull()
+    // Abroad, only Open-Meteo says what time it is there.
+    if (weather == null && (ahead == null || place.abroad))
+      return@coroutineScope failure(SmnWeatherText.openMeteoFailure, result.exceptionOrNull()?.let(::kindOf))
+    val now = clock()
+    val days = if (weather == null || !RainOutlook.needsDays(ahead, weather, now)) null
+      else withTimeoutOrNull(EXTRAS_MILLIS) { runCatchingCancellable { daily(point, refresh) }.getOrNull() }
+    val answer = if (ahead != null) RainOutlook.answer(stop, near!!, ahead, weather, days, place.label, named, now)
+      else RainOutlook.answer(stop, weather!!, days, place.label, now)
+    SmnWeatherReply(answer.spoken, answered = true, display = answer,
+      observedAtMillis = if (ahead != null) near!!.fetchedAt else weather!!.fetchedAtMillis,
+      source = WeatherSource.OPEN_METEO.takeIf { weather != null }, hours = weather?.hours.orEmpty())
+  }
+
+  private suspend fun daily(point: WeatherPoint, refresh: Boolean): List<OpenMeteoDay>? =
+    cached("daily:${pointKey(point)}", { it + FALLBACK_TTL_MILLIS }, refresh) { fallback?.daily(point) }
 
   /** The SMN warnings in force at [point]; a failure stays a failure, never «none». Cached ten minutes. */
   suspend fun alerts(point: WeatherPoint, refresh: Boolean = false): AlertCheck = try {

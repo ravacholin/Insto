@@ -47,7 +47,7 @@ se retiraron en 1.91.0: ya habían dado su respuesta. Quedan los casos guardados
 
 El corpus versionado está en `app/src/main/assets/lab/interpretation-corpus.json`: las 130 frases de
 `gemini-es-corpus.json`, los 6 casos de `lab-cases.json`, 21 frases que fallaban y, desde la 1.102.0, 30 de destino (13
-tareas para el Dot, 13 consultas para ChatGPT y 4 que deben preguntar) y, desde la 1.106.0, 17 de clima, horas y eventos: 204 en total. Cada una trae su reloj, su zona y los
+tareas para el Dot, 13 consultas para ChatGPT y 4 que deben preguntar) y, desde la 1.106.0, 17 de clima, horas y eventos, y 3 de lluvia desde la 1.111.0: 207 en total. Cada una trae su reloj, su zona y los
 resultados correctos (`act` con sus comandos, `ask`, `reject` o `external`; vale cualquiera de los listados).
 
 **«Evaluar el corpus con IA real»** cuenta primero cuántas frases no cierra el teléfono, muestra cuántas llamadas hará como
