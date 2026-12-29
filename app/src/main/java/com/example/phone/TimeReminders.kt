@@ -37,7 +37,7 @@ internal object TimeReminders {
 
   /** For the restoration itself ([com.example.backup.AndroidCopies]). */
   internal fun rawBook(app: Context) = TimeReminderBook(File(app.noBackupFilesDir, TimeReminderBook.FILE), Notices(app),
-    { at -> arm(app, at) }, clock, ZoneId::systemDefault) { com.example.backup.AndroidCopies.changed(app) }
+    { at -> arm(app, at) }, clock, ZoneId::systemDefault, { com.example.backup.AndroidCopies.changed(app) }, { EventReminderCalendar.locate(app, it) })
 
   /** Those still to be told, the next one first. Empty when they cannot be read. */
   fun all(context: Context): List<TimeReminder> = runCatching { book(context.applicationContext).all() }
@@ -49,7 +49,7 @@ internal object TimeReminders {
     val local = reminder.local(zone.toZoneId())
     val time = "a las " + ClockTime.Exact(local.hour, local.minute).canonical()
     return "${reminder.text} · " + if (reminder.repeats) "${TimeReminderText.repetition(reminder.days)} $time"
-      else "${TimeReminderText.day(local.toLocalDate(), now, zone)} $time"
+      else "${TimeReminderText.day(local.toLocalDate(), now, zone)} $time" + reminder.event?.let { " (${EventReminders.describe(it)})" }.orEmpty()
   }
 
   /** What keeps every reminder from being shown, and how to fix it. */
@@ -68,14 +68,22 @@ internal object TimeReminders {
   fun problem(app: Context): String? = blocker(app) ?: warning(app)
 
   /** Saves [draft] once the person confirmed it. Null when saved; else why not. */
-  fun save(context: Context, draft: TimeReminderDraft): String? {
+  fun save(context: Context, draft: TimeReminderDraft): String? =
+    save(context, TimeReminder(UUID.randomUUID().toString(), draft.text, draft.date, draft.time, draft.days))
+
+  /** 1.106.0: one that hangs from an event of the calendar. */
+  fun save(context: Context, draft: EventReminderDraft): String? =
+    save(context, draft.reminder(UUID.randomUUID().toString(), ZoneId.systemDefault()))
+
+  private fun save(context: Context, reminder: TimeReminder): String? {
     val app = context.applicationContext
     blocker(app)?.let { return it }
-    val reminder = TimeReminder(UUID.randomUUID().toString(), draft.text, draft.date, draft.time, draft.days)
     if (!reminder.repeats && reminder.instant(ZoneId.systemDefault()) <= clock()) return "Esa hora ya pasó. No guardé el recordatorio."
     val saved = runCatching { book(app).add(reminder) }.onFailure(::storage).getOrElse { return NOT_SAVED }
     if (!saved) return "$NOT_SAVED El máximo es ${TimeReminderBook.MAX} recordatorios con hora."
     counted(app)
+    // The event may have moved while the person looked at the card.
+    if (reminder.event != null) refreshSoon(app)
     return null
   }
 
@@ -87,7 +95,7 @@ internal object TimeReminders {
   /** From a backup. False when they do not fit; throws when they could not be written. */
   fun put(context: Context, items: List<TimeReminder>, replace: Boolean): Boolean {
     val app = context.applicationContext
-    return book(app).put(items, replace).also { if (it) counted(app) }
+    return book(app).put(items, replace).also { if (it) { counted(app); if (items.any { item -> item.event != null }) refreshSoon(app) } }
   }
 
   /** Tells what is due and arms the next one. Off the main thread. */
@@ -95,6 +103,7 @@ internal object TimeReminders {
     val app = context.applicationContext
     val told = runCatching { book(app).refresh() }.onFailure(::storage).getOrDefault(0)
     if (told > 0) counted(app)
+    runCatching { EventReminderCalendar.watch(app, all(app).any { it.event != null }) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
   }
 
   fun refreshSoon(context: Context) {
@@ -148,10 +157,15 @@ internal object TimeReminders {
   private class Notices(private val app: Context) : TimeReminderBook.Notices {
     override fun showing(reminder: TimeReminder, due: Long): Boolean = runCatching {
       app.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
-        .any { it.tag == tag(reminder.id) && it.notification.extras.getLong(EXTRA_DUE) == due }
+        .any { it.tag == tag(reminder.id) && (reminder.event != null || it.notification.extras.getLong(EXTRA_DUE) == due) }
     }.getOrDefault(false)
 
-    override fun show(reminder: TimeReminder, due: Long): Boolean {
+    override fun show(reminder: TimeReminder, due: Long): Boolean = show(reminder, due, reminder.event?.let { EventReminders.describe(it).replaceFirstChar(Char::uppercase) })
+
+    override fun showWithoutEvent(reminder: TimeReminder, due: Long): Boolean =
+      show(reminder, due, "El evento «${reminder.event?.title}» ya no está en tu calendario. Te aviso a la hora que tenía.")
+
+    private fun show(reminder: TimeReminder, due: Long, about: String?): Boolean {
       if (blocker(app) != null) return false
       fun action(action: String, slot: String) = PendingIntent.getBroadcast(app, 0,
         Intent(app, UserReminderReceiver::class.java).setAction(action).setData(Uri.fromParts("insto-reminder", "${reminder.id}/$due", slot))
@@ -161,7 +175,7 @@ internal object TimeReminders {
       val title = if (now - due < LATE_MILLIS) "Recordatorio" else reminder.local(ZoneId.systemDefault()).let {
         "Era para ${TimeReminderText.day(it.toLocalDate(), now, TimeZone.getDefault())} a las ${ClockTime.Exact(it.hour, it.minute).canonical()}"
       }
-      return UserReminders.post(app, tag(reminder.id), NOTIFICATION, reminder.text, title, action(ACTION_DONE, "done"), action(ACTION_SNOOZE, "snooze")) {
+      return UserReminders.post(app, tag(reminder.id), NOTIFICATION, listOfNotNull(reminder.text, about).joinToString("\n"), title, action(ACTION_DONE, "done"), action(ACTION_SNOOZE, "snooze")) {
         setWhen(due); setShowWhen(true)
         addExtras(android.os.Bundle().apply { putLong(EXTRA_DUE, due) })
         // Swiped away is seen, as «Hecho».

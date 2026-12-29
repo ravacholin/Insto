@@ -38,6 +38,13 @@ object ClockSpeech {
     }
   }
 
+  /** What a query about the stopwatch answers (1.106.0). */
+  fun stopwatch(stopwatch: LocalStopwatch, now: ClockNow): String = when {
+    stopwatch.idle -> "El cronómetro está en cero."
+    stopwatch.running -> "El cronómetro lleva ${duration(stopwatch.elapsed(now))}."
+    else -> "El cronómetro está en pausa: lleva ${duration(stopwatch.elapsed(now))}."
+  }
+
   /** «¿Cuál? «pasta», «huevos» o el de 10 minutos.» */
   fun which(timers: List<LocalTimer>): String {
     val names = timers.map { t -> t.label.ifBlank { null }?.let { "«$it»" } ?: "el de ${duration(t.durationMs)}" }

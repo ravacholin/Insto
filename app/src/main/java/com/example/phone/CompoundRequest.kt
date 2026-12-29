@@ -205,7 +205,7 @@ object CompoundChainPolicy {
     PlatformAction.WEATHER_FORECAST -> when (command.argument) {
       "today" -> "Pronóstico de hoy"
       "tomorrow" -> "Pronóstico de mañana"
-      else -> "Pronóstico"
+      else -> com.example.phone.weather.ForecastDay.of(command.argument)?.let { "Pronóstico ${it.of}" } ?: "Pronóstico"
     }
     PlatformAction.WEATHER_TEMPERATURE -> if (command.argument == "feels_like") "Sensación térmica" else "Temperatura"
     PlatformAction.WEATHER_RAIN -> when (command.argument) {

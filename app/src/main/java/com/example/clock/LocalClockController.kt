@@ -144,8 +144,9 @@ object LocalClockController {
    * [changed], the same path as a timer's; nothing publishes it at once any more.
    */
   fun stopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult {
-    // 1.60.5: the stopwatch has no queries. «Ver», «mostrar», «abrí el cronómetro», whatever path it came by (grammar,
-    // AI, a learned phrase), starts it; so does «ponelo en cero» when it already is ([StopwatchCommands]).
+    // 1.106.0: a query changes nothing, not even the notification.
+    if (operation == StopwatchOp.STATUS) return done(ClockSpeech.stopwatch(stopwatch(context), now(context)))
+    // «Ponelo en cero» when it already is starts it ([StopwatchCommands]).
     val effective = StopwatchCommands.effective(operation, stopwatch(context))
     val result = changeStopwatch(context, effective, confirmed)
     if ((effective != StopwatchOp.START && effective != StopwatchOp.RESUME) || !result.verifiedLocally) return result
@@ -180,7 +181,7 @@ object LocalClockController {
           outcome = PhoneActionOutcome.NEEDS_INPUT)
         else -> { store.saveStopwatch(current.reset()); done("Cronómetro en cero.") }
       }
-      StopwatchOp.STATUS -> done("El cronómetro lleva $shown.")
+      StopwatchOp.STATUS -> done(ClockSpeech.stopwatch(current, now))
     }
   }.also { changed(context) }
 

@@ -71,7 +71,7 @@ internal object CompleteReading {
     is PhoneCommand.MusicSearch -> listOf(command.query)
     is PhoneCommand.MapSearch -> listOf(command.query)
     is PhoneCommand.Reminder -> when (val order = command.order) {
-      is ReminderOrder.At -> listOf(order.text); is ReminderOrder.When -> listOf(order.text); else -> emptyList()
+      is ReminderOrder.At -> listOf(order.text); is ReminderOrder.When -> listOf(order.text); is ReminderOrder.Event -> listOf(order.text, order.event); else -> emptyList()
     }
     else -> emptyList()
   }

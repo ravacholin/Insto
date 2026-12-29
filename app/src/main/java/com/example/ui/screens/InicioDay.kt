@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -65,10 +68,12 @@ import com.example.phone.DayBriefing
 import com.example.phone.DayBriefingSources
 import com.example.phone.InfoAnswer
 import com.example.phone.LiveUpdates
+import com.example.phone.NetworkMoves
 import com.example.phone.WeatherIntentParser
 import com.example.phone.weather.DeviceWeatherQueries
 import com.example.phone.weather.SmnWeatherReply
 import com.example.phone.weather.WeatherCard
+import com.example.phone.weather.WeatherLocationStore
 import com.example.phone.weather.WeatherSource
 import com.example.ui.DayBriefingPanel
 import com.example.ui.MainViewModel
@@ -79,7 +84,8 @@ import com.example.ui.theme.rememberReducedMotion
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 internal data class InicioSignals(val alarm: Int, val calendar: Int, val time: Int)
@@ -119,12 +125,14 @@ internal data class InicioForecast(
   val reply: SmnWeatherReply? = null,
   val completedAt: Long? = null,
   val error: String? = null,
+  /** 1.106.0: when [reply] was read, for one kept from another opening ([CoverWeather]); null for this opening's. */
+  val kept: Long? = null,
 ) {
   fun received(result: SmnWeatherReply?, at: Long): InicioForecast {
     if (result?.answered == true && result.source != WeatherSource.SAVED) return InicioForecast(result, at)
     val previous = reply ?: result?.takeIf { it.answered }
     val failure = result?.text?.takeUnless { result.answered } ?: "No se pudo actualizar el pronóstico."
-    return InicioForecast(previous, at, failure)
+    return InicioForecast(previous, at, failure, kept)
   }
 
   /** 1.64.0: nothing arrived yet (no reply, no failure): its place is kept with a [InicioPlaceholder]. */
@@ -146,6 +154,8 @@ internal data class DayView(
   /** 1.65.0: today's rain hour by hour (Open-Meteo, the same cached hours as the forecasts' rain line). */
   val rain: InicioForecast,
   val refreshLocal: () -> Unit,
+  /** 1.106.0: pulling Hoy down asks the weather again, past the caches. */
+  val refreshWeather: () -> Unit = {},
 )
 
 private const val WEATHER_INTERVAL = 30 * 60_000L
@@ -184,22 +194,74 @@ internal fun rememberDay(
     result.onSuccess { local = it }
     localError = result.isFailure
   }
-  val today = rememberForecast(weather, active, date, location,
-    WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY))
-  val tomorrow = rememberForecast(weather, active, date, location,
-    WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
-  val current = rememberForecast(weather, active, date, location, CURRENT_TEMPERATURE, TEMPERATURE_INTERVAL)
-  val rain = rememberForecast(weather, active, date, location, HOURLY_RAIN)
-  val answer = remember(local, today.reply, parts) {
-    local?.let { DayBriefingPanel.build(BriefingDay.TODAY, it.first, today.reply, parts) }
+  // 1.106.0: the last good cover, read before anything is asked and only for the place still in use.
+  val store = remember(context) { WeatherLocationStore(context, CoverWeather.FILE) }
+  var kept by remember(date, location) { mutableStateOf<CoverWeather?>(null) }
+  LaunchedEffect(store, active, date, location) {
+    if (active) kept = withContext(Dispatchers.IO) { runCatching { CoverWeather.load(store, weather.coverPlace().first) }.getOrNull() }
   }
-  return DayView(answer, local?.second, localError, today, tomorrow, current, local?.first, rain, { refreshLocal++ })
+  val asks = rememberWeatherSignals(context, active)
+  val today = rememberForecast(weather, active, date, location, asks,
+    WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), kept?.forecast(date))
+  val tomorrow = rememberForecast(weather, active, date, location, asks,
+    WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), kept?.forecast(date.plusDays(1)))
+  val current = rememberForecast(weather, active, date, location, asks, CURRENT_TEMPERATURE,
+    remember(kept) { kept?.current(System.currentTimeMillis()) }, TEMPERATURE_INTERVAL)
+  val rain = rememberForecast(weather, active, date, location, asks, HOURLY_RAIN)
+  LaunchedEffect(store, current, today, tomorrow) {
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val (key, label) = weather.coverPlace()
+        // A place that has just changed does not take the readings of the one before.
+        if (weather.locationUpdates.value == location)
+          CoverWeather.of(key, label, current, listOf(today, tomorrow), System.currentTimeMillis(), CoverWeather.load(store, key))?.let { CoverWeather.save(store, it) }
+      }
+    }
+  }
+  // «Tu día» is a card: a kept reading stays on the cover.
+  val briefed = today.reply.takeIf { today.kept == null }
+  val answer = remember(local, briefed, parts) {
+    local?.let { DayBriefingPanel.build(BriefingDay.TODAY, it.first, briefed, parts) }
+  }
+  return DayView(answer, local?.second, localError, today, tomorrow, current, local?.first, rain, { refreshLocal++ },
+    { asks.pulls.update { it + 1 } })
 }
+
+/** What makes the cover ask its weather before its time: a validated network that came back, and pulling Hoy down. */
+private class WeatherSignals(val online: () -> Boolean) {
+  val back = MutableStateFlow(0)
+  val pulls = MutableStateFlow(0)
+}
+
+/** The network callback is registered only while Insto Main is visible. */
+@Composable
+private fun rememberWeatherSignals(context: Context, active: Boolean): WeatherSignals {
+  val manager = remember(context) { context.getSystemService(ConnectivityManager::class.java) }
+  val signals = remember(manager) { WeatherSignals { manager.validated(manager?.activeNetwork) } }
+  DisposableEffect(manager, active) {
+    if (!active || manager == null) return@DisposableEffect onDispose {}
+    val moves = NetworkMoves(null, signals.online())
+    val callback = object : ConnectivityManager.NetworkCallback() {
+      override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+        if (moves.seen(null, capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))?.backOnline == true)
+          signals.back.update { it + 1 }
+      }
+
+      override fun onLost(network: Network) { moves.lost() }
+    }
+    val registered = runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess
+    onDispose { if (registered) runCatching { manager.unregisterNetworkCallback(callback) } }
+  }
+  return signals
+}
+
+private fun ConnectivityManager?.validated(network: Network?): Boolean =
+  runCatching { this?.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }.getOrNull() == true
 
 @Composable
 private fun rememberForecast(
-  weather: DeviceWeatherQueries, active: Boolean, date: LocalDate, location: Long,
-  command: com.example.phone.PhoneCommand.Platform, interval: Long = WEATHER_INTERVAL,
+  weather: DeviceWeatherQueries, active: Boolean, date: LocalDate, location: Long, signals: WeatherSignals,
+  command: com.example.phone.PhoneCommand.Platform, kept: InicioForecast? = null, interval: Long = WEATHER_INTERVAL,
 ): InicioForecast {
   var forecast by remember(date, location) { mutableStateOf(InicioForecast()) }
   // 1.105.0: whatever the weather card or «Mi día» just read for this place is what the cover shows.
@@ -210,27 +272,20 @@ private fun rememberForecast(
   }
   LaunchedEffect(weather, active, date, location, command) {
     if (!active) return@LaunchedEffect
-    var wait = RETURN_INTERVAL
-    while (true) {
-      // A reading taken from the card meanwhile moves the next one.
-      while (true) {
-        val left = forecast.completedAt?.let { it + wait - SystemClock.elapsedRealtime() } ?: 0
-        if (left <= 0) break
-        delay(left)
-        wait = interval
-      }
-      wait = interval
+    keepReading(interval, RETURN_INTERVAL, { forecast }, signals.online, signals.back, signals.pulls, SystemClock::elapsedRealtime) { refresh ->
       val result = try {
-        weather.answer(command)
+        if (refresh) weather.refresh(command) else weather.answer(command)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
         null
       }
-      forecast = forecast.received(result, SystemClock.elapsedRealtime())
+      forecast.received(result, SystemClock.elapsedRealtime()).also { forecast = it }
     }
   }
-  return forecast
+  // Until this opening's first reading arrives; a failure keeps it, still marked as kept.
+  return if (kept != null && forecast.reply?.takeIf { it.source != WeatherSource.SAVED } == null) kept.copy(completedAt = forecast.completedAt, error = forecast.error)
+    else forecast
 }
 
 /**
@@ -247,7 +302,7 @@ private fun rememberForecast(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DayHeader(
-  viewModel: MainViewModel, shown: DayView, date: LocalDate, temperature: String?, clock: State<Long>,
+  viewModel: MainViewModel, shown: DayView, date: LocalDate, reading: String?, clock: State<Long>,
   running: List<com.example.ui.NowStrip.Item>,
   /** 1.66.0: what touching a part of the day opens ([InicioLinks]); Inicio runs it through the session. */
   onAction: (com.example.phone.InfoAction) -> Unit = viewModel::runInicioAction,
@@ -276,6 +331,9 @@ internal fun DayHeader(
   val agenda = remember(shown.sources, date, now, agendaMax) { InicioAgenda.build(shown.sources, date, zone, now, agendaMax) }
   val more = remember(shown.sources, date, now, agendaMax) { InicioAgenda.hidden(shown.sources, date, zone, now, agendaMax) }
   val todayForecast = shown.todayForecast.reply?.forecast
+  // 1.106.0: a kept reading is drawn in grey with its age, and not at all once it is too old.
+  val temperature = reading.takeUnless { shown.current.kept?.let { now - it > CoverWeather.MAX_AGE } == true }
+  val keptAt = shown.current.kept?.takeIf { temperature != null } ?: shown.todayForecast.kept
   val range = remember(todayForecast) { InicioCover.range(todayForecast?.minCelsius, todayForecast?.maxCelsius) }
   // The place asked, as the weather card names it (not the forecast's or the station's own name).
   val placeName = shown.current.reply?.place ?: shown.todayForecast.reply?.place ?: todayForecast?.place
@@ -312,7 +370,7 @@ internal fun DayHeader(
       if (shows(com.example.ui.InicioLayout.Part.COVER_WEATHER)) Column(Modifier.heightIn(min = 48.dp).padding(bottom = 12.dp)
         .clickable(role = Role.Button, onClickLabel = InicioLinks.weather.label) { onAction(InicioLinks.weather) }
         .testTag("inicio_weather_open"), horizontalAlignment = Alignment.End) {
-        CurrentTemperature(temperature, stale = shown.current.error != null, loading = shown.current.loading,
+        CurrentTemperature(temperature, stale = shown.current.error != null || shown.current.kept != null, loading = shown.current.loading,
           size = numberSize * TEMPERATURE_RATIO)
         place?.let {
           Text(it.uppercase(java.util.Locale.forLanguageTag("es")), style = type.labelMedium.copy(letterSpacing = KICKER_SPACING),
@@ -322,6 +380,10 @@ internal fun DayHeader(
         range?.let {
           Text(it, style = type.labelMedium, color = InicioInk.meta, maxLines = 1,
             modifier = Modifier.padding(top = 2.dp).testTag("inicio_weather_range"))
+        }
+        keptAt?.let {
+          Text(CoverWeather.age(it, now), style = type.labelMedium, color = InicioInk.meta, maxLines = 1,
+            modifier = Modifier.padding(top = 2.dp).testTag("inicio_weather_age"))
         }
       }
     }
@@ -434,7 +496,7 @@ private fun ForecastLine(
 ) {
   val type = MaterialTheme.typography
   InicioReveal(ready = !forecast.loading, placeholder = { InicioPlaceholder(1, listOf(0.7f), type.bodySmall) }) {
-    Text((prefix ?: "") + forecast.line(), style = type.bodySmall, color = InicioInk.secondary,
+    Text((prefix ?: "") + forecast.line(), style = type.bodySmall, color = if (forecast.kept == null) InicioInk.secondary else InicioInk.meta,
       maxLines = 1, overflow = TextOverflow.Ellipsis,
       modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen))
   }
@@ -480,9 +542,9 @@ private fun ForecastSource(current: InicioForecast, today: InicioForecast, tomor
     InicioPlaceholder(1, listOf(0.5f), MaterialTheme.typography.labelSmall, Modifier.padding(top = InicioSpacing.inline))
     return
   }
-  val reply = today.reply
+  val reply = today.reply?.takeIf { today.kept == null }
   // The weather card's own foot, word for word: the cover and the card never name different sources.
-  val line = remember(current.reply, reply) { WeatherCard.source(current.reply, reply) }
+  val line = remember(current.reply, current.kept, reply) { WeatherCard.source(current.reply?.takeIf { current.kept == null }, reply) }
   line?.let {
     Text(it, modifier = Modifier.padding(top = InicioSpacing.inline).testTag("inicio_forecast_source"),
       style = MaterialTheme.typography.labelSmall, color = InicioInk.meta)

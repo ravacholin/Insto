@@ -71,7 +71,7 @@ class LabCorpusTest {
   }
 
   @Test fun theCorpusIsWholeAndItsIdsAreUnique() {
-    assertEquals(187, cases.size)
+    assertEquals(204, cases.size)
     assertEquals(cases.size, cases.map { it.id }.toSet().size)
     assertEquals(cases.filter { it.id.startsWith("pedido") }.map { it.id }.toSet(), answers.keys)
   }

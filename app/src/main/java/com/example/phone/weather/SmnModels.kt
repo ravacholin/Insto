@@ -21,6 +21,9 @@ data class SmnDate(val year: Int, val month: Int, val day: Int) : Comparable<Smn
   override fun compareTo(other: SmnDate): Int = compareValuesBy(this, other, SmnDate::year, SmnDate::month, SmnDate::day)
   override fun toString(): String = "%04d-%02d-%02d".format(Locale.ROOT, year, month, day)
 
+  /** [Calendar.DAY_OF_WEEK] of this date. */
+  fun weekday(): Int = atHour(12)?.let { smnCalendar(it).get(Calendar.DAY_OF_WEEK) } ?: Calendar.SUNDAY
+
   /** Epoch millis of [hour]:00 on this date, or null if the calendar rejects it (for example 31 of a short month). */
   fun atHour(hour: Int): Long? = try {
     smnCalendar().apply {
@@ -125,16 +128,55 @@ enum class WeatherSource(val id: String, val label: String) {
   }
 }
 
-/** Today or tomorrow, in the SMN zone. */
-enum class ForecastDay(val argument: String, val label: String) {
-  TODAY("today", "hoy"), TOMORROW("tomorrow", "mañana");
+/**
+ * The day a forecast is asked for: today, tomorrow or, since 1.106.0, a date or the weekend. [argument] is what the
+ * command carries and what was stored before: «today», «tomorrow», «weekend» or the date as yyyy-MM-dd.
+ */
+@ConsistentCopyVisibility
+data class ForecastDay private constructor(val argument: String) {
+  /** The day itself when it was asked by its date; null for today, tomorrow and the weekend, which depend on when. */
+  val fixed: SmnDate? = iso.matchEntire(argument)?.destructured?.let { (year, month, day) -> SmnDate(year.toInt(), month.toInt(), day.toInt()) }
 
-  fun date(now: Long): SmnDate = SmnDate.of(smnCalendar(now).apply {
-    if (this@ForecastDay == TOMORROW) add(Calendar.DAY_OF_MONTH, 1)
-  }.timeInMillis)
+  /** «hoy», «mañana», «el sábado 2/1», «el fin de semana». */
+  val label: String get() = when {
+    this == TODAY -> "hoy"
+    this == TOMORROW -> "mañana"
+    fixed != null -> "el ${SmnWeatherText.dayName(fixed, long = true)}"
+    else -> "el fin de semana"
+  }
+
+  /** [label] after «pronóstico»: «de hoy», «del sábado 2/1». */
+  val of: String get() = if (label.startsWith("el ")) "d$label" else "de $label"
+
+  /** The days it covers, seen from the place's own [clock]. The weekend said on Saturday includes today; on Sunday it is today alone. */
+  fun dates(now: Long, clock: PlaceClock = PlaceClock(null)): List<SmnDate> {
+    fun ahead(days: Int) = clock.date(clock.midnight(now, days) + 12 * 3_600_000L)
+    return when {
+      fixed != null -> listOf(fixed)
+      this == TODAY -> listOf(ahead(0))
+      this == TOMORROW -> listOf(ahead(1))
+      else -> (0..6).map(::ahead).filter { it.weekday() == Calendar.SATURDAY || it.weekday() == Calendar.SUNDAY }
+        .let { days -> if (days.first().weekday() == Calendar.SUNDAY) days.take(1) else days }
+    }
+  }
+
+  fun date(now: Long, clock: PlaceClock = PlaceClock(null)): SmnDate = dates(now, clock).first()
 
   companion object {
-    fun of(argument: String?): ForecastDay? = entries.firstOrNull { it.argument == argument }
+    private val iso = Regex("([0-9]{4})-([0-9]{2})-([0-9]{2})")
+    /** How many days after today a forecast is asked for: what Open-Meteo's daily request brings. */
+    const val AHEAD = 7
+    val TODAY = ForecastDay("today")
+    val TOMORROW = ForecastDay("tomorrow")
+    val WEEKEND = ForecastDay("weekend")
+
+    fun of(date: SmnDate) = ForecastDay(date.toString())
+    fun of(argument: String?): ForecastDay? = when (argument) {
+      TODAY.argument -> TODAY
+      TOMORROW.argument -> TOMORROW
+      WEEKEND.argument -> WEEKEND
+      else -> argument?.takeIf(iso::matches)?.let { runCatching { ForecastDay(it) }.getOrNull() }?.takeIf { it.fixed!!.atHour(0) != null }
+    }
   }
 }
 

@@ -8,6 +8,7 @@ import com.example.phone.PercentRange
 import com.example.phone.PhoneCommand
 import com.example.phone.PhoneCommandParser
 import com.example.phone.PlatformAction
+import com.example.phone.WeatherDays
 import com.example.phone.WeatherIntentParser
 import com.example.phone.WeatherLocationCard
 import com.example.runCatchingCancellable
@@ -16,6 +17,7 @@ import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -79,8 +81,11 @@ internal class DeviceWeatherQueries(
     val note: String? = null,
     val locality: SmnLocality? = null,
     val place: String? = null,
+    /** 1.106.0: the ISO country of a named city found by Open-Meteo; null for the phone's position and the SMN's places. */
+    val country: String? = null,
   ) {
     val device get() = key == "device"
+    val foreign get() = country != null && country != WeatherCities.ARGENTINA
   }
 
   override fun supportsOffline() = true
@@ -95,7 +100,8 @@ internal class DeviceWeatherQueries(
 
   /**
    * Today's and tomorrow's card. The day's readings are asked together and share the service's downloads and caches. The
-   * first card waits for what was asked and the current temperature; the rest completes it when it arrives.
+   * first card waits for what was asked and the current temperature; the rest completes it when it arrives. Another
+   * day's card (1.106.0) waits only for that day.
    */
   @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
   override fun cards(command: PhoneCommand.Platform, refresh: Boolean): Flow<SmnWeatherReply> = flow {
@@ -112,6 +118,7 @@ internal class DeviceWeatherQueries(
     }
     // A location order's content is a duration or a day, never a place.
     val place = command.content.takeUnless { control }
+    val otherDay = command.action == PlatformAction.WEATHER_FORECAST && command.argument != WeatherIntentParser.TODAY
     coroutineScope {
       fun part(asked: PhoneCommand.Platform, again: Boolean = refresh) = async { runCatchingCancellable { answer(asked, again) }.getOrNull() }
       val temperature = PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = place)
@@ -119,7 +126,8 @@ internal class DeviceWeatherQueries(
       val tomorrows = WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW, place)
       val now = if (control) null else part(temperature)
       val today = part(todays)
-      val tomorrow = part(tomorrows)
+      // Another day's card has no row for tomorrow.
+      val tomorrow = if (otherDay && command != tomorrows) null else part(tomorrows)
       val asked = when (command) {
         temperature -> now
         todays -> today
@@ -127,14 +135,15 @@ internal class DeviceWeatherQueries(
         else -> if (control) null else part(command)
       }
       val reply = changed ?: asked?.await() ?: unavailable("No pude consultar el clima. Probá de nuevo en unos minutos.")
-      val current = changed ?: now?.await()
+      if (!otherDay) now?.await()
       suspend fun rest() {
+        now?.await()
         today.await()
-        tomorrow.await()
+        tomorrow?.await()
       }
-      val whole = withTimeoutOrNull(CARD_GRACE_MILLIS) { rest() } != null
+      val whole = !otherDay && withTimeoutOrNull(CARD_GRACE_MILLIS) { rest() } != null
       fun <T> kotlinx.coroutines.Deferred<T>.arrived(): T? = takeIf { it.isCompleted }?.getCompleted()
-      val early = WeatherCard.Parts(current, today.arrived(), tomorrow.arrived())
+      val early = WeatherCard.Parts(changed ?: now?.arrived(), today.arrived(), tomorrow?.arrived())
       emit(WeatherCard.build(command, reply, early))
       if (!WeatherCard.usable(reply)) {
         listOf(now, today, tomorrow).forEach { it?.cancel() }
@@ -142,9 +151,9 @@ internal class DeviceWeatherQueries(
       }
       if (!whole) rest()
       // The rain is asked apart only when today's forecast does not carry it, from what the service already has.
-      val rain = if (!WeatherCard.needsRain(today.await())) null
+      val rain = if (otherDay || !WeatherCard.needsRain(today.await())) null
         else part(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = place), again = false).await()
-      val complete = WeatherCard.Parts(current, today.await(), tomorrow.await(), rain)
+      val complete = WeatherCard.Parts(changed ?: now?.await(), today.await(), tomorrow?.await(), rain)
       if (complete != early) emit(WeatherCard.build(command, reply, complete))
     }
   }
@@ -178,7 +187,7 @@ internal class DeviceWeatherQueries(
     if (operation == "status") return@withContext status(state)
     if (operation == "save_home") {
       val selected = storeHome(requireNotNull(command.content)) ?: return@withContext decorate(
-        unavailable("No encontré esa localidad del SMN para guardarla como habitual."), state, home(),
+        unavailable("No encontré esa localidad del SMN para guardarla como habitual. Tiene que ser de Argentina."), state, home(),
       )
       return@withContext decorate(
         SmnWeatherReply("Guardé ${selected.label} como ubicación habitual.", true), state, selected,
@@ -187,30 +196,40 @@ internal class DeviceWeatherQueries(
     val query = if (control) PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE) else command
     val force = operation == "refresh"
     val target = when {
-      query.content != null -> explicitTarget(query.content)
+      query.content != null -> when (val named = named(query.content)) {
+        is Named.Place -> named.target
+        is Named.Unknown -> return@withContext decorate(SmnWeatherReply(named.message, false, error = named.error), state,
+          Target("unresolved", query.content))
+      }
       state.mode == WeatherLocationMode.HABITUAL -> home()
       else -> deviceTarget(force)
-    } ?: return@withContext decorate(
-      SmnWeatherReply("No pude identificar «${query.content}» como una localidad única del SMN. Probá agregar la provincia.", false),
-      state, Target("unresolved", query.content.orEmpty()),
-    )
+    }
     val location = locationChanges.value
     val day = ForecastDay.of(query.argument).takeIf { query.action == PlatformAction.WEATHER_FORECAST }
     // 1.50.0: rain hour by hour and the SMN warnings, by the argument of the rain query.
     val ask = HourlyAsk.of(query.argument).takeIf { query.action == PlatformAction.WEATHER_RAIN }
     val online = online()
     val abroad = online && abroad(target)
+    val asked = day?.fixed
+    // Which day is «today» depends on the place: in Tokyo it may already be tomorrow.
+    val places = PlaceClock(if (abroad && target.point != null && day != null) smn.hourly(target.point)?.utcOffsetSeconds else null)
+    val today = ForecastDay.TODAY.date(clock(), places)
+    val lastDay = places.let { it.date(it.midnight(clock(), ForecastDay.AHEAD) + 12 * 3_600_000L) }
     val result = when {
       !online -> unavailable("Sin conexión para consultar el clima.", SmnErrorKind.NETWORK)
       ask == HourlyAsk.Alerts || ask == HourlyAsk.Storms -> smn.alertReply(place(target, abroad), ask == HourlyAsk.Storms, refresh)
       ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh)
+      // A command kept from another day (the history, «otra vez»).
+      asked != null && asked !in today..lastDay ->
+        unavailable(if (asked < today) "Ese día ya pasó. ${WeatherIntentParser.FORECAST_SCOPE}" else WeatherDays.TOO_FAR)
+      day == ForecastDay.WEEKEND -> weekend(target, refresh, abroad)
       day != null -> withExtras(forecast(target, day, refresh, abroad), target, abroad, day)
       query.action == PlatformAction.WEATHER_RAIN -> withExtras(rain(target, refresh, abroad), target, abroad, null)
       else -> temperature(target, state, query.argument == WeatherIntentParser.FEELS_LIKE, refresh, abroad)
     }
     // A forecast is saved per date: tomorrow's saved forecast is never shown as today's. Hourly answers and warnings
     // are never saved: an old one could show a rain already past or a warning no longer in force.
-    val key = "${query.action.name}:${day?.date(clock()) ?: query.argument.orEmpty()}:${target.key}"
+    val key = "${query.action.name}:${day?.date(clock(), places) ?: query.argument.orEmpty()}:${target.key}"
     if (ask == null && result.observedAtMillis != null && result.display?.headline != null) saveReading(key, target, result)
     val reply = if (ask == null && result.observedAtMillis == null) savedReading(key, target)?.copy(error = result.error) ?: result else result
     recordSource(query, reply)
@@ -236,7 +255,8 @@ internal class DeviceWeatherQueries(
   suspend fun saveHome(name: String): String? = storeHome(name)?.label
 
   private suspend fun storeHome(name: String): Target? = withContext(Dispatchers.IO) {
-    val selected = explicitTarget(name)?.takeIf { it.point != null || it.locality != null } ?: return@withContext null
+    if (name == WeatherIntentParser.HOME) return@withContext null
+    val selected = explicitTarget(name, localities(name))?.takeIf { it.point != null || it.locality != null } ?: return@withContext null
     store.update {
       it.put("homeName", name).put("homeLabel", selected.label).put("homePoint", selected.point?.json())
       it.put("homeLocalityId", selected.locality?.id)
@@ -249,6 +269,18 @@ internal class DeviceWeatherQueries(
   /** For Ajustes: the current mode (after any expired Viaje) and the saved locality's name. No network. */
   fun settings(): Pair<WeatherLocationMode, String> =
     store.get(JSONObject::modeState).effective(clock()).mode to home().label
+
+  /**
+   * 1.106.0: what the cover's kept reading depends on (the mode, the habitual locality and the phone's last weather
+   * place) and that place's name, as the answers write it. From what is saved: neither a location request nor network.
+   */
+  fun coverPlace(): Pair<String, String> {
+    val mode = store.get(JSONObject::modeState).effective(clock()).mode
+    val home = home()
+    val fix = if (mode == WeatherLocationMode.HABITUAL) null else store.get { json ->
+      json.optJSONObject("fix")?.let { fix -> "${fix.optDouble("lat")},${fix.optDouble("lon")}" to PlaceNames.written(json.optString("locationLabel")) } }
+    return "${mode.name}|${home.key}|${fix?.first.orEmpty()}" to (fix?.second ?: home.label)
+  }
 
   /** For Ajustes: changes the mode without a weather query. Viaje stays on until it is turned off. */
   suspend fun setMode(mode: WeatherLocationMode) = withContext(Dispatchers.IO) {
@@ -334,11 +366,81 @@ internal class DeviceWeatherQueries(
   private fun catalogTarget(name: String): Target? =
     catalogStation(name)?.let { Target("explicit:$name", localityName(it), it.point, place = name) }
 
-  private suspend fun explicitTarget(name: String): Target? {
-    val city = localityKey(name.substringBefore(',').trim())
-    val province = name.substringAfter(',', "").trim()
+  /** 1.106.0: what a place said by name turned out to be. */
+  private sealed interface Named {
+    class Place(val target: Target) : Named
+    class Unknown(val message: String, val error: SmnErrorKind? = null) : Named
+  }
+
+  /**
+   * 1.106.0: the SMN's places first, as always; a name it does not have is looked for abroad, once: the city found is
+   * kept with its coordinates. «Córdoba» is Argentina's and «Córdoba, España» never is.
+   */
+  private suspend fun named(name: String): Named {
+    // «En casa», in any mode, is the saved locality.
+    if (name == WeatherIntentParser.HOME) return Named.Place(home())
+    val said = WeatherCities.said(name)
+    // «Rosario, Argentina» says no province.
+    val local = if (said.country == WeatherCities.ARGENTINA) said.city else name
+    val matches = if (said.abroad) emptyList() else localities(local)
+    if (!said.abroad) {
+      explicitTarget(local, matches)?.let { return Named.Place(it) }
+      if (matches.orEmpty().size > 1)
+        return Named.Unknown("No pude identificar «${PlaceNames.written(name)}» como una localidad única del SMN. Probá agregar la provincia.")
+    }
+    savedCity(name)?.let { return Named.Place(it) }
+    if (!online()) return Named.Unknown("No hay conexión para buscar «${PlaceNames.written(name)}».", SmnErrorKind.NETWORK)
+    return try {
+      var asked = said
+      var pick = city(asked)
+      if (pick == WeatherCities.Pick.None && said.country == null && said.region == null) WeatherCities.withoutComma(name)?.let {
+        asked = it
+        pick = city(it)
+      }
+      when (val found = pick) {
+        is WeatherCities.Pick.One -> {
+          val target = Target("explicit:$name", found.city.label, found.city.point, place = name, country = found.city.countryCode)
+          // Without the SMN's answer this may be one of its places: not kept, so it is asked again.
+          if (matches != null) saveCity(name, target)
+          Named.Place(target)
+        }
+        is WeatherCities.Pick.Several -> Named.Unknown(if (found.sameCountry)
+          "Hay más de una ciudad llamada ${found.example.name} en ${found.example.country}. Decime también la provincia o el estado" +
+            (found.example.region?.let { ", por ejemplo «${found.example.name}, ${it.substringAfter(" de ")}»" } ?: "") + "."
+          else "Hay más de una ciudad llamada ${found.example.name}. Decime también el país, por ejemplo «${found.example.name}, ${found.example.country}».")
+        WeatherCities.Pick.None -> Named.Unknown(if (WeatherCities.country(asked.city) != null && asked.country == null)
+          "Decime una ciudad de ${WeatherCities.countryName(WeatherCities.country(asked.city)!!)}."
+          else "No encontré «${PlaceNames.written(name)}». Fijate cómo se escribe o agregá la provincia o el país.")
+      }
+    } catch (error: SmnException) {
+      if (error.kind == SmnErrorKind.NETWORK) Named.Unknown("No hay conexión para buscar «${PlaceNames.written(name)}».", error.kind)
+      else Named.Unknown("No pude buscar «${PlaceNames.written(name)}» en este momento. Probá de nuevo en unos minutos.", error.kind)
+    }
+  }
+
+  private suspend fun city(said: WeatherCities.Said): WeatherCities.Pick =
+    WeatherCities.pick(said, smn.cities(WeatherCities.query(said), said.country))
+
+  private fun savedCity(name: String): Target? = store.get { json ->
+    json.optJSONObject("cities")?.optJSONObject(name)?.let {
+      Target("explicit:$name", it.optString("label"), it.weatherPoint(), place = name, country = it.optString("country"))
+    }
+  }
+
+  private fun saveCity(name: String, target: Target) = store.update { json ->
+    val cities = json.optJSONObject("cities") ?: JSONObject()
+    if (cities.length() >= MAX_CITIES) cities.keys().asSequence().minByOrNull { cities.optJSONObject(it)?.optLong("time") ?: 0L }?.let(cities::remove)
+    cities.put(name, target.point!!.json().put("label", target.label).put("country", target.country).put("time", clock()))
+    json.put("cities", cities)
+  }
+
+  /** The SMN's localities called [name], unless its station catalog has it; null when the SMN could not be asked. */
+  private suspend fun localities(name: String): List<SmnLocality>? = if (catalogStation(name) != null) emptyList()
+    else localityMatches(localityKey(name.substringBefore(',').trim()), name.substringAfter(',', "").trim())
+
+  private suspend fun explicitTarget(name: String, matches: List<SmnLocality>?): Target? {
     val station = catalogStation(name)
-    val locality = if (station == null) findLocality(city, province) else null
+    val locality = matches?.singleOrNull()
     val key = "explicit:$name"
     val saved = if (locality == null && station == null) store.get { it.optJSONObject("explicit") } else null
     return Target(key, locality?.name ?: station?.let(::localityName)
@@ -372,19 +474,22 @@ internal class DeviceWeatherQueries(
   private fun localityName(station: SmnStation): String = PlaceNames.written(listOfNotNull(localityKey(station),
     station.province.takeIf { it.isNotEmpty() && PhoneCommandParser.normalize(it) != localityKey(station) }).joinToString(", "))
 
-  private suspend fun findLocality(city: String, province: String): SmnLocality? =
+  private suspend fun findLocality(city: String, province: String): SmnLocality? = localityMatches(city, province)?.singleOrNull()
+
+  private suspend fun localityMatches(city: String, province: String): List<SmnLocality>? =
     lookup { smn.localities(city) }?.filter {
       localityKey(it.name) == city &&
         matchesProvince(it.province, province)
-    }?.distinctBy { it.id }?.singleOrNull()
+    }?.distinctBy { it.id }
 
   /**
    * 1.50.0: the phone's position outside Argentina makes Open-Meteo the main source. A place near an SMN station is
    * Argentina; one outside Argentina's bounding box is not; in between (borders, remote areas) Open-Meteo's own zone
-   * decides, from the same cached request. Saved and named places are SMN localities: always Argentina.
+   * decides, from the same cached request. Saved places are always Argentina; a named one
+   * is where it was found (1.106.0).
    */
   private suspend fun abroad(target: Target): Boolean {
-    if (!target.device) return false
+    if (!target.device) return target.foreign
     val point = target.point ?: return false
     if (bundledStations.any { it.point.distanceTo(point) <= WeatherRegion.NEAR_STATION_KM }) return false
     if (!WeatherRegion.inBox(point)) return true
@@ -398,14 +503,16 @@ internal class DeviceWeatherQueries(
   /**
    * The rain and forecast cards with what 1.50.0 adds: an SMN warning in force first, then Open-Meteo's rain hour by
    * hour («Lluvia probable desde ~16 h · 4 mm») and, for the forecast, its gusts. Only for an answer with data.
+   * Beyond tomorrow (1.106.0) neither says anything: the hours reach two days and a warning is for the next hours.
    */
   private suspend fun withExtras(reply: SmnWeatherReply, target: Target, abroad: Boolean, day: ForecastDay?): SmnWeatherReply {
     if (!reply.answered || reply.source == WeatherSource.NONE) return reply
     val now = clock()
     val offset = if (abroad && target.point != null) smn.hourly(target.point)?.utcOffsetSeconds else null
     val places = PlaceClock(offset)
-    val from = if (day == ForecastDay.TOMORROW) places.midnight(now, 1) else now
-    val until = if (day == null) now + 6 * 3_600_000L else places.midnight(now, if (day == ForecastDay.TOMORROW) 2 else 1)
+    val ahead = when (day?.date(now, places)) { null, ForecastDay.TODAY.date(now, places) -> 0; ForecastDay.TOMORROW.date(now, places) -> 1; else -> return reply }
+    val from = if (ahead == 1) places.midnight(now, 1) else now
+    val until = if (day == null) now + 6 * 3_600_000L else places.midnight(now, ahead + 1)
     val extras = smn.extras(place(target, abroad), from, until, rain = true, gusts = day != null)
     if (extras.alerts.isEmpty() && extras.rain == null && extras.gusts == null) return reply
     val warning = extras.alerts.firstOrNull()
@@ -476,6 +583,19 @@ internal class DeviceWeatherQueries(
     val place = place(target, abroad)
     if (abroad) return smn.forecastDay(place, day, bundledStations, refresh)
     return smn.forecastDay(place, day, bundledStations, refresh) { forecastLocality(target)?.id }
+  }
+
+  /** 1.106.0: Saturday and Sunday, each from the first source that covers it, on the downloads and caches of any day. */
+  private suspend fun weekend(target: Target, refresh: Boolean, abroad: Boolean): SmnWeatherReply = coroutineScope {
+    val offset = if (abroad && target.point != null) smn.hourly(target.point)?.utcOffsetSeconds else null
+    val dates = ForecastDay.WEEKEND.dates(clock(), PlaceClock(offset))
+    val replies = dates.map { date -> async { forecast(target, ForecastDay.of(date), refresh, abroad) } }.awaitAll()
+    val days = dates.zip(replies.map { it.forecast })
+    val shown = replies.firstOrNull { it.forecast != null }
+      ?: return@coroutineScope unavailable(SmnWeatherText.forecastFailure(ForecastDay.WEEKEND), replies.firstNotNullOfOrNull { it.error })
+    val answer = SmnWeatherText.weekendAnswer(target.label, days)
+    SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = days.mapNotNull { it.second?.issuedAtMillis }.min(),
+      source = shown.source, error = replies.firstNotNullOfOrNull { it.error }, weekend = days)
   }
 
   private suspend fun forecastLocality(target: Target): SmnLocality? {
@@ -556,7 +676,7 @@ internal class DeviceWeatherQueries(
     val display = (reply.display ?: InfoAnswer.text("Clima", reply.text)).copy(
       spoken = text,
       weatherLocation = WeatherLocationCard(mode, location, reply.station, observation, expires, target.note,
-        target.key.takeIf { it.startsWith("explicit:") && reply.answered }?.substringAfter(':')),
+        target.key.takeIf { it.startsWith("explicit:") && reply.answered && target.country == null }?.substringAfter(':')),
     )
     return reply.copy(text = text, display = display, place = target.label)
   }
@@ -620,6 +740,9 @@ internal class DeviceWeatherQueries(
 
     /** The first card waits this much for the rest of the day, so what is already in memory comes in a single card. */
     private const val CARD_GRACE_MILLIS = 300L
+
+    /** Cities abroad kept with their coordinates. */
+    private const val MAX_CITIES = 12
 
     /**
      * `smn_id_interno` of localities the ws1 search does not return by name (catalog data, not a separate path):

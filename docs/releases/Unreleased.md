@@ -1,3 +1,24 @@
+# Insto 1.106.0
+
+Versión Android 142.
+
+- **Un día ya no se toma por una ciudad.** «Clima para el sábado», «para el finde» o «para año nuevo» buscaban una localidad
+  con ese nombre. «Clima en casa» usa tu localidad habitual.
+- **Pronóstico de cualquier día hasta 7 días y del fin de semana.** «Clima el sábado», «para el jueves 31», «el viernes en Mar
+  del Plata», «¿va a llover el domingo?». Si no hay datos de ese día, lo dice: nunca muestra otro.
+- **La tarjeta de otro día no espera la temperatura de ahora.** Aparece con lo pedido y se completa después.
+- **Insto Main muestra el último clima apenas se abre,** en gris y con su antigüedad. Si el teléfono estaba sin red, vuelve a
+  consultar cuando la red regresa; si falló la fuente, a los 2, 5 y 10 minutos. Deslizar Hoy hacia abajo también lo actualiza.
+- **Preguntar por el cronómetro no lo arranca.** «¿Cuánto lleva?», «¿cómo va?» y «mostrame el cronómetro» solo responden.
+  «Cronómetro», «poné» y «abrí el cronómetro» lo siguen iniciando.
+- **«¿De la mañana o de la tarde?» se pregunta en el teléfono,** sin consultar a la IA, cuando es lo único que falta en un
+  evento, una alarma o un recordatorio. En un recordatorio con día, también si falta la hora.
+- **Clima de ciudades de otros países.** «Clima en Madrid», «en Córdoba, España». Usa Open-Meteo y la fecha de ese lugar. Si
+  hay varias ciudades parecidas, pide el país. La localidad habitual sigue siendo argentina.
+- **Recordatorios antes o después de un evento.** «Recordame mandar la tarea 15 minutos antes de la clase con Juliana»,
+  «cuando termine la reunión con Juan». Muestra el evento y la hora exacta antes de guardar. Si el evento cambia de hora, el
+  aviso también; si se borra, avisa a la hora que tenía y lo aclara. Son para una sola vez.
+
 # Insto 1.105.0
 
 Versión Android 141.

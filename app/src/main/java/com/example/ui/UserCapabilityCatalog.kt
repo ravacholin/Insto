@@ -102,7 +102,10 @@ object UserCapabilityCatalog {
         accepts = { it is PhoneCommand.TimerControl }),
       Capability("Ver y posponer alarmas", listOf("Mostrame las alarmas", "Posponé la alarma"),
         accepts = { it is PhoneCommand.ClockList || it is PhoneCommand.Platform && it.action == PlatformAction.ALARM_SNOOZE }),
-      Capability("Cronómetro", listOf("Iniciá el cronómetro", "¿Cuánto lleva el cronómetro?"), accepts = { it is PhoneCommand.Stopwatch }),
+      Capability("Cronómetro", listOf("Iniciá el cronómetro", "Pausá el cronómetro"),
+        accepts = { it is PhoneCommand.Stopwatch && it.operation != com.example.phone.StopwatchOp.STATUS }),
+      Capability("Consultar el cronómetro", listOf("¿Cuánto lleva el cronómetro?", "Mostrame el cronómetro"),
+        accepts = { it is PhoneCommand.Stopwatch && it.operation == com.example.phone.StopwatchOp.STATUS }),
       Capability("Lo que dejé corriendo", listOf("¿Qué tengo puesto?", "¿Qué está corriendo?"), path = Path.NOW),
       // 1.52.0; 1.60.0: the same things, as ongoing notifications with their buttons.
       Capability("Notificaciones en curso", listOf("Abrí los ajustes de las notificaciones en curso"), path = Path.SETTINGS),
@@ -173,6 +176,9 @@ object UserCapabilityCatalog {
       // 1.94.0
       Capability("A una hora", listOf("Recordame a las 8 de la noche sacar la basura", "Recordame el lunes a las 9 de la mañana pagar el alquiler",
         "Recordame todos los días a las 9 de la mañana tomar agua"), path = Path.REMINDER),
+      // 1.106.0
+      Capability("Antes o después de un evento", listOf("Recordame mandar la tarea 15 minutos antes de la clase con Juliana",
+        "Avisame cuando termine la reunión con Juan"), Requirement.CALENDAR, Path.REMINDER),
       Capability("Cuando pasa algo en el teléfono", listOf("Recordame sacar la ropa cuando desbloquee el teléfono",
         "Recordame llamar a Juan cuando enchufe el cargador"), Requirement.NOTIFICATION_ACCESS, Path.REMINDER),
       Capability("Ver y borrar", listOf("¿Qué recordatorios tengo?"), path = Path.REMINDER),

@@ -1,4 +1,4 @@
-# Clima del SMN: temperatura, lluvia y pronóstico de hoy y de mañana
+# Clima del SMN: temperatura, lluvia y pronóstico
 
 Insto resuelve las consultas meteorológicas en el teléfono. Usa el Servicio Meteorológico Nacional (SMN)
 y, como respaldo nombrado, Open-Meteo.
@@ -7,7 +7,7 @@ y, como respaldo nombrado, Open-Meteo.
 | --- | --- | --- |
 | `weather_temperature` | `PlatformAction.WEATHER_TEMPERATURE` (con `argument = "feels_like"` si se pregunta por la sensación térmica) | Datos abiertos «Estado del tiempo presente» (`tiepre`) |
 | `weather_rain` | `PlatformAction.WEATHER_RAIN` | API `ws1` del SMN, pronóstico por localidad |
-| `weather_forecast` | `PlatformAction.WEATHER_FORECAST` con `argument = "today"` o `"tomorrow"` | `ws1`, el modelo numérico del SMN (`pron5d`) y Open-Meteo, en ese orden de preferencia |
+| `weather_forecast` | `PlatformAction.WEATHER_FORECAST` con `argument = "today"`, `"tomorrow"`, `"weekend"` o una fecha `yyyy-MM-dd` | `ws1`, el modelo numérico del SMN (`pron5d`) y Open-Meteo, en ese orden de preferencia |
 
 **Tres tarjetas y un solo lugar (1.105.0).** Hoy («Clima»), mañana y lluvia. `WeatherQueries.cards` responde temperatura,
 sensación y pronóstico con `WeatherCard`, con los números enteros de la portada; la pregunta decide solo `spoken`. La primera
@@ -21,6 +21,18 @@ preguntas particulares conservan su respuesta, con un botón «Clima» para volv
   `WeatherCard.dayText` dice un día en una línea y `WeatherCard.source` nombra las fuentes, en la portada y en la tarjeta.
 - **Fuente estable:** si `ws1` no contesta, el pronóstico y la lluvia conservan el último oficial del lugar durante 6 horas
   antes de pasar al modelo o a Open-Meteo.
+
+**Otros días y el fin de semana (1.106.0).** `ForecastDay` suma una fecha de hasta `AHEAD` (7) días desde hoy y el fin de
+semana (sábado y domingo, un renglón por día; dicho un sábado incluye hoy, dicho un domingo es solo hoy). `today` y `tomorrow`
+guardados se leen igual. El orden de fuentes, las descargas y las cachés son los mismos; Open-Meteo pide 8 días. Más lejos, o si
+ninguna fuente tiene ese día, se dice. Para otro día la tarjeta sale con lo pedido y la temperatura de ahora la completa
+después, sin cambiar lo que se dijo. Más allá de mañana no se agregan los avisos ni la lluvia por hora.
+
+**Último dato de Insto Main (1.106.0).** `weather-cover.json` guarda la última lectura buena de la portada, para mostrarla en
+gris y con su antigüedad al abrir: la temperatura hasta 12 horas, el pronóstico solo si es de la misma fecha, y nada si cambió
+el modo o la localidad habitual. No pasa por `DeviceWeatherQueries.answers`: no llega a avisos, reglas, tarjetas ni voz. Con la
+portada visible se reintenta una vez cuando vuelve una red validada y, si falló la fuente, a los 2, 5 y 10 minutos; `SmnCooldown`
+manda. Fuera de pantalla no hay reintentos ni callbacks de red.
 
 Las tres aceptan un `content` opcional con el lugar («rosario, santa fe»). Las consultas y el
 manejo de modos se interpretan de forma local. Instinct puede proponerlas por su canal habitual.
@@ -90,13 +102,16 @@ hace» (es una exclamación).
 - **Localidad habitual:** «guardá Córdoba, Córdoba como localidad habitual del clima» o «usá Rosario
   como mi ubicación habitual» (operación `save_home`).
 
+- **Otros días (1.106.0):** «clima el sábado», «para el jueves 31», «pasado mañana», «el finde», «el viernes en Mar del
+  Plata», «¿va a llover el sábado?». Un día, una fecha, una parte del día o un feriado nunca queda como lugar; «en casa» es la
+  localidad habitual.
+
 **Localidades explícitas.** «¿Qué temperatura hace en Córdoba?» y «¿Va a llover en Rosario,
-Santa Fe?» se resuelven para la localidad nombrada. El pasado, otros días que no sean hoy o
-mañana y partes del día fuera de la ventana de seis horas siguen fuera de alcance. Para la
+Santa Fe?» se resuelven para la localidad nombrada. El pasado, un día a más
+de 7 días y partes del día fuera de la ventana de seis horas siguen fuera de alcance. Para la
 temperatura y la lluvia sueltas, «mañana» da el aviso de alcance, que ahora remite al pronóstico:
-«La probabilidad de lluvia del SMN es para las próximas horas. Para el día completo, pedí el
-pronóstico de hoy o de mañana.» «¿Qué tiempo hace el sábado?» responde «Puedo consultar el
-pronóstico del SMN de hoy o de mañana.»
+«La probabilidad de lluvia del SMN es para las próximas horas. Para un día completo, pedí el
+pronóstico de ese día.»
 
 **No activan** el pronóstico: «mañana a las 8 poneme una alarma», «lluvia de ideas», «qué tiempo
 hace» sin día (va a la ruta general), «recordame mañana el pronóstico», «el tiempo pasa volando».
@@ -329,11 +344,17 @@ no se muestra.
 
 - `timezone=auto` en las dos consultas de Open-Meteo; las horas se muestran en la zona del lugar
   (`PlaceClock`), y «hoy»/«mañana» del pronóstico de respaldo es la fecha local del lugar.
-- **Fuera de Argentina** (solo la posición del teléfono; las localidades guardadas o nombradas son
-  del SMN): a menos de 60 km de una estación del catálogo es Argentina; fuera del rectángulo de
+- **Fuera de Argentina** (la posición del teléfono; para una ciudad nombrada, ver abajo): a menos de 60 km de una estación del catálogo es Argentina; fuera del rectángulo de
   Argentina no lo es; en el medio decide la zona IANA que devuelve Open-Meteo (`WeatherRegion`). Fuera
   de Argentina Open-Meteo es la fuente principal: no se intenta el SMN ni se lo menciona, y no queda
   como «degradado».
+- **Ciudades del exterior (1.106.0).** Un lugar nombrado se busca primero en el SMN. Si no está, o si se dijo otro país
+  («Córdoba, España»), `OpenMeteoGeocoder` pregunta a `geocoding-api.open-meteo.com/v1/search` (`name`, `count`, `language=es`,
+  `countryCode`; sin clave; datos de GeoNames). `WeatherCities.pick` elige solo si el nombre coincide y hay un único resultado
+  o uno con al menos 5 veces más habitantes que el segundo; si no, pide el país. Sin resultados dice que no encontró la ciudad, y
+  sin conexión, que no pudo buscarla. La respuesta nombra siempre «Madrid, España» y usa Open-Meteo y la fecha de ese lugar. Las
+  12 últimas ciudades encontradas quedan guardadas con sus coordenadas. No pueden ser la localidad habitual. Un nombre que el
+  SMN también tiene se toma como argentino si no se dice el país.
 - Una consulta por otra localidad («¿cómo va a estar mañana en Basavilbaso?») no cambia la
   ubicación habitual: solo «guardá X como localidad habitual» la cambia.
 
@@ -360,7 +381,8 @@ Código en `app/src/main/java/com/example/phone/weather/`.
 - **User-Agent honesto:** `Insto/1.12 (Android)`. Sin cookies, sin WebView, sin cloudscraper,
   sin resolver desafíos, sin rotar IP y sin reintentos masivos.
 - **Hosts admitidos:** solo `ssl.smn.gob.ar`, `www.smn.gob.ar` y `ws1.smn.gob.ar`, por HTTPS,
-  sin usuario ni puerto (`SmnHosts`). `ws2` no se usa. El respaldo pide a `api.open-meteo.com`.
+  sin usuario ni puerto (`SmnHosts`). `ws2` no se usa. El respaldo pide a `api.open-meteo.com` y la búsqueda de
+  ciudades del exterior a `geocoding-api.open-meteo.com`, sin datos de la persona.
 - **`tiepre`:** máximo 64 KB comprimido; se rechaza HTML o lo que no empiece con la firma ZIP;
   un único `.txt` sin rutas; máximo 256 KB descomprimido contando los bytes realmente
   inflados (protección contra zip bombs); decodificación `windows-1252`; filas ilegibles se

@@ -271,7 +271,7 @@ object SmnWeatherText {
   private val weekdaysLong = listOf("domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado")
 
   private fun weekday(date: SmnDate, names: List<String>): String =
-    names[(date.atHour(12)?.let { smnCalendar(it).get(Calendar.DAY_OF_WEEK) } ?: Calendar.SUNDAY) - 1]
+    names[date.weekday() - 1]
 
   /** «sáb 5/12» or «sábado 5/12». */
   internal fun dayName(date: SmnDate, long: Boolean = false) =
@@ -323,7 +323,7 @@ object SmnWeatherText {
   ).joinToString(" · ").ifEmpty { "sin datos publicados" }
 
   fun forecastAnswer(day: DayForecast, which: ForecastDay, now: Long): InfoAnswer {
-    val caption = "${which.label}, ${dayName(day.date)} · ${day.place}"
+    val caption = "${if (which.fixed == null) "${which.label}, " else ""}${dayName(day.date)} · ${day.place}"
     val rows = buildList {
       if (day.source == WeatherSource.OPEN_METEO) {
         day.description?.let { add(InfoAnswer.Row("Estado del tiempo", it)) }
@@ -332,7 +332,7 @@ object SmnWeatherText {
       if (day.source == WeatherSource.SMN_MODEL) day.rainMillimetres?.let { add(InfoAnswer.Row("Precipitación del día", millimetres(it))) }
       day.slots.forEach { add(InfoAnswer.Row(partName(it.period), slotText(it), it.note)) }
     }
-    return InfoAnswer(InfoAnswer.Kind.FORECAST, "Pronóstico de ${which.label}", headline(day), caption, rows,
+    return InfoAnswer(InfoAnswer.Kind.FORECAST, "Pronóstico ${which.of}", headline(day), caption, rows,
       forecastSource(day), forecastSpoken(day, which), weatherCondition = weatherCondition(day.description))
   }
 
@@ -343,7 +343,7 @@ object SmnWeatherText {
       day.minCelsius != null -> "mínima de ${number(day.minCelsius)} grados"
       else -> null
     }
-    val head = "${opening(day)}, en ${day.place}, ${which.label} ${dayName(day.date, long = true)}" +
+    val head = "${opening(day)}, en ${day.place}, ${if (which.fixed == null) "${which.label} ${dayName(day.date, long = true)}" else which.label}" +
       (extremes?.let { ": $it" } ?: "") + (day.description?.let { ", ${it.lowercase(Locale.ROOT).trimEnd('.')}" } ?: "") + "."
     val extra = buildList {
       day.rainPercent?.let { add("La probabilidad de lluvia llega a ${percent(it)} por ciento.") }
@@ -367,6 +367,45 @@ object SmnWeatherText {
     return (listOf(head) + extra).joinToString(" ")
   }
 
+  /**
+   * 1.106.0: Saturday and Sunday in one answer, a row and a sentence for each. A day no source published says so: the
+   * other one never stands for it.
+   */
+  internal fun weekendAnswer(place: String, days: List<Pair<SmnDate, DayForecast?>>): InfoAnswer {
+    val rows = days.map { (date, day) -> InfoAnswer.Row(dayName(date, long = true).replaceFirstChar(Char::uppercase),
+      day?.let { WeatherCard.dayText(it, rain = maxRain(it)) } ?: NO_DATA) }
+    val sources = days.mapNotNull { it.second }.distinctBy { it.source }
+    val spoken = sources.first().let { first ->
+      // One source for both days is named once; when they differ, each day names its own.
+      val shared = sources.size == 1
+      days.joinToString(" ", prefix = if (shared) "${opening(first)}, en $place: " else "") { (date, day) ->
+        val name = "el ${dayName(date, long = true)}"
+        if (day == null) "$name, $NO_DATA."
+        else (if (shared) "$name, " else "${opening(day)}, en $place, $name: ") + daySpoken(day)
+      }
+    }
+    return InfoAnswer(InfoAnswer.Kind.FORECAST, "Pronóstico del fin de semana", null, place, rows,
+      sources.joinToString(" · ") { forecastSource(it) }, spoken,
+      weatherCondition = days.firstNotNullOfOrNull { (_, day) -> weatherCondition(day?.description) })
+  }
+
+  private const val NO_DATA = "sin datos publicados"
+
+  /** The highest probability published for a part of the day, or the day's own. */
+  internal fun maxRain(day: DayForecast): Int? = day.rainPercent ?: day.slots.mapNotNull { slot -> when (val p = slot.probability) {
+    is RainProbability.Range -> p.max
+    is RainProbability.Exact -> p.value
+    RainProbability.Missing -> null
+  } }.maxOrNull()
+
+  private fun daySpoken(day: DayForecast): String = listOfNotNull(
+    day.minCelsius?.let { "mínima de ${number(it)} grados" },
+    day.maxCelsius?.let { "máxima de ${number(it)} grados" },
+    day.description?.lowercase(Locale.ROOT)?.trimEnd('.'),
+    maxRain(day)?.let { "probabilidad de lluvia de hasta ${percent(it)} por ciento" }
+      ?: day.rainMillimetres?.takeIf { it.signum() > 0 }?.let { "${number(it)} milímetros de precipitación" },
+  ).joinToString(", ").ifEmpty { NO_DATA } + "."
+
   fun forecastFailure(which: ForecastDay) =
-    "No pude consultar el pronóstico de ${which.label}: ni el SMN ni Open-Meteo respondieron. Probá de nuevo en unos minutos."
+    "No pude consultar el pronóstico ${which.of}: ni el SMN ni Open-Meteo respondieron. Probá de nuevo en unos minutos."
 }

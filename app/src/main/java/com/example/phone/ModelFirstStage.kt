@@ -175,6 +175,7 @@ internal object ModelActionPolicy {
     is PhoneCommand.Timer, is PhoneCommand.Volume, is PhoneCommand.Torch, is PhoneCommand.Media, is PhoneCommand.MusicSearch,
     is PhoneCommand.SpotifySearch, is PhoneCommand.YouTubeSearch, is PhoneCommand.MapSearch, is PhoneCommand.OpenApp, is PhoneCommand.ClockList -> true
     is PhoneCommand.TimerControl -> command.operation == TimerOp.STATUS
+    is PhoneCommand.Stopwatch -> command.operation == StopwatchOp.STATUS
     is PhoneCommand.Platform -> command.action in queries || command.action in ownCard || command.action == PlatformAction.BRIGHTNESS
     // Their own cards ask before anything is saved.
     is PhoneCommand.CalendarEvent, is PhoneCommand.Arrival -> true

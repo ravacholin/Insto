@@ -118,7 +118,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     TimedNoticeParser.countdown(s)?.let { return PhoneRoute.Local(it) }
     // SMN queries are questions with an anchored grammar (no negations, explanations or extra actions);
     // resolve them before the generic «qué/cómo/contame» rules below send them to Instinct.
-    WeatherIntentParser.parse(text)?.let { return it }
+    WeatherIntentParser.parse(text, calendarNow())?.let { return it }
     if (s.isBlank() || (!RequestSafetyPolicy.isDoNotDisturbRequest(s) &&
         PhoneCommandParserPatterns.r3.containsMatchIn(s))) return PhoneRoute.Instinct
     val request = FoldedRequest.of(text)
@@ -162,7 +162,8 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
       "pausa", "pausar", "para", "parar", "detene" -> StopwatchOp.PAUSE
       "continua", "continuar", "reanuda" -> StopwatchOp.RESUME
       "reinicia", "reiniciar", "resetea" -> StopwatchOp.RESET
-      // 1.60.5: no queries: «cronómetro», «abrí el cronómetro» or «ver el cronómetro» start it.
+      // 1.106.0: looking at it is a query; «cronómetro», «poné» and «abrí el cronómetro» start it.
+      "ver", "mostra", "consulta" -> StopwatchOp.STATUS
       else -> StopwatchOp.START
     }))
     val torch = PhoneCommandParserPatterns.r8.matchEntire(s)

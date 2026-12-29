@@ -61,6 +61,13 @@ Siguen preguntando lo ambiguo, el texto compartido, las mezclas («Bajá el volu
 el respaldo. «Lo sugirió el intérprete de respaldo» aparece solo en ese último caso; los demás no muestran un motivo.
 Después decide `ExternalDelivery`, sin cambios: ajustes de envío automático, dictado, transcripción local y ChatGPT sin instalar.
 
+### Lo que se pregunta sin modelo (1.106.0)
+
+Si «¿de la mañana o de la tarde?» es lo único que falta en un evento o una alarma, pregunta el teléfono (`PeriodQuestion`): lee
+el pedido con las dos horas posibles y solo pregunta si las dos lecturas pasan `CompleteReading` y difieren en esas 12 horas. En
+un recordatorio, también cuando dijo el día y falta la hora. Un pedido doble, una condición, una corrección o un texto dudoso
+sigue yendo al modelo. Nunca supone una de las dos.
+
 ### Validación
 
 El código compara **valores**, no ortografía: «el 28», «en dos semanas» o «esta noche a las 9» pueden volver como fecha
@@ -119,8 +126,8 @@ cantidad.
 ### Pruebas
 
 `ModelFirstTest` (llamadas, validación, confirmaciones, respaldo, cancelación), `ModelFirstDestinationTest` (qué destino
-sale solo y cuál pregunta) y `LabCorpusTest` (las 187 frases del corpus
-versionado, 157 hasta la 1.101.0) usan respuestas simuladas: prueban lo que hace el código, **no** cuánto acierta un modelo. Eso se mide en
+sale solo y cuál pregunta) y `LabCorpusTest` (las 204 frases del corpus
+versionado, 157 hasta la 1.101.0 y 187 hasta la 1.105.0) usan respuestas simuladas: prueban lo que hace el código, **no** cuánto acierta un modelo. Eso se mide en
 **Laboratorio › Evaluar el corpus con IA real**. La corrida
 del 23/12/2026 en el teléfono del dueño, con la 1.99.1 y una sola pasada, dio 150 de 157 bien en «IA primero» (p50 22 ms, p95
 3036 ms) y 131 de 157 en «Clásica» (p50 15 ms, p95 542 ms). Los tiempos incluyen lo que cierra el teléfono. Con la 1.99.2,

@@ -59,6 +59,8 @@ Reglas comunes:
   `local-counters.json` (`phone/LocalCountersStore.kt`) y `request-outcomes.json` (`phone/RequestOutcomes.kt`).
 - Recordatorios a una hora: `time-reminders.json` (`phone/TimeReminder.kt`, 1.94.0), con `DurableFiles` y `DurableRecords`:
   un registro dañado no borra los demás. Viaja en la copia de Insto, dentro de «Recordatorios».
+  1.106.0: `event` es optativo (el evento del calendario del que depende); un registro sin ese campo se lee igual.
+- Última lectura del clima de la portada: `weather-cover.json` (1.106.0). No viaja en ninguna copia.
 - Estado operativo: `phone-workflow.json` (`phone/WorkflowStore.kt`), `temporary-phone-mode.json`
   (`phone/TemporaryModeManager.kt`), `app-shortcuts.json` (`phone/AndroidShortcutEngine.kt`), rutinas
   configuradas, alias de Omniremote y los archivos de «Callar alarma con la voz».

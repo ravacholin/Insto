@@ -31,14 +31,15 @@ internal object TimerControlParser {
   /** 1.90.0: «cuánto falta para que suene el timer», «…para que termine el temporizador de la pasta». */
   private val statusUntil = Regex("^cuanto (?:tiempo )?(?:(?:le|me) )?(?:falta|queda) para que (?:suene|se termine|termine|acabe|finalice) " +
     "$ARTICLE$NOUN$TAIL$")
-  private val stopwatch = Regex("^(?:cuanto (?:tiempo )?(?:lleva|va|marca|tiene)|que marca|como va|por donde va) (?:el )?cronometro$")
+  private val stopwatch = Regex("^(?:cuanto (?:tiempo )?(?:lleva|va|marca|tiene)|que marca|como va|por donde va) (?:el )?cronometro$|" +
+    "^(?:ver|mira|mirar|mostra|mostrar|mostrame|muestra|muestrame|consulta|consultar|decime) (?:(?:cuanto (?:tiempo )?)?(?:lleva|va|marca) )?(?:el |mi )?cronometro$|" +
+    "^(?:en )?cuanto (?:esta|anda) (?:el )?cronometro$|^cuanto (?:tiempo )?(?:lleva|va|marca) (?:contado|corriendo) (?:el )?cronometro$")
   /** A tail with these words is not a name: a condition, a time or another action. */
   private val notAName = Regex("\\b(?:cuando|si|hasta|despues|antes|luego|mientras|apenas|y (?:despues|luego|tambien|pone|manda|abri|llama))\\b")
 
   fun parse(s: String): PhoneRoute? {
-    // 1.60.5: the stopwatch has no queries: «¿cuánto lleva el cronómetro?» starts it if it is in zero, and if it runs the
-    // reply says how long.
-    stopwatch.matchEntire(s)?.let { return PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.START)) }
+    // 1.106.0: asking about the stopwatch answers and never starts it (1.60.5 had no queries).
+    stopwatch.matchEntire(s)?.let { return PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.STATUS)) }
     pause.matchEntire(s)?.let { m -> return control(TimerOp.PAUSE, m.groupValues[1]) }
     resume.matchEntire(s)?.let { m -> return control(TimerOp.RESUME, m.groupValues[1]) }
     cancel.matchEntire(s)?.let { m -> return control(TimerOp.CANCEL, m.groupValues[1]) }

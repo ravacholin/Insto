@@ -55,6 +55,8 @@ data class SmnWeatherReply(
   val place: String? = null,
   /** 1.105.0: the rows a warning, Open-Meteo's hours and its gusts add to a rain or forecast answer. */
   val extras: List<InfoAnswer.Row> = emptyList(),
+  /** 1.106.0: the days of a weekend answer; null where no source published that day. Empty for every other answer. */
+  val weekend: List<Pair<SmnDate, DayForecast?>> = emptyList(),
 )
 
 /** A current reading as published. [feelsCelsius] and [description] are null when the source gives none. */
@@ -117,6 +119,7 @@ class SmnWeatherService(
   private val openData = SmnOpenDataClient(transport, cooldown)
   private val forecasts = SmnForecastClient(transport, SmnTokenProvider(transport, cooldown, clock), cooldown)
   private val model = SmnModelForecastClient(transport, cooldown)
+  private val geocoder = OpenMeteoGeocoder(transport)
   private val alertFeed = SmnAlertClient(transport, cooldown)
   private val scope = CoroutineScope(SupervisorJob() + io)
   private val lock = Mutex()
@@ -178,7 +181,7 @@ class SmnWeatherService(
   }
 
   /**
-   * Today's or tomorrow's forecast. ws1 and the model file are requested together (ws1 not at all while its cooldown
+   * The forecast of one [day] (today, tomorrow or, 1.106.0, a date up to [ForecastDay.AHEAD] days ahead). ws1 and the model file are requested together (ws1 not at all while its cooldown
    * is active); ws1 is preferred if it answers within [ForecastTiming.officialMillis], else its request is cancelled
    * and the model is shown. Open-Meteo is asked only if neither covers the day. Nothing is waited for past
    * [ForecastTiming.totalMillis]. [catalog] maps model stations to coordinates.
@@ -240,9 +243,7 @@ class SmnWeatherService(
         else result.exceptionOrNull()?.let { errors[WeatherSource.OPEN_METEO] = kindOf(it) }
         // 1.50.0: «today» is the place's own date (Open-Meteo's offset), not Buenos Aires's.
         val days = result?.getOrNull()
-        val local = days?.firstOrNull()?.utcOffsetSeconds?.let { offset ->
-          PlaceClock(offset).let { it.date(it.midnight(now, if (day == ForecastDay.TOMORROW) 1 else 0) + 12 * 3_600_000L) }
-        } ?: date
+        val local = days?.firstOrNull()?.utcOffsetSeconds?.let { day.date(now, PlaceClock(it)) } ?: date
         chosen = days?.firstOrNull { it.date == local }?.let { openMeteo ->
           DayForecast(local, WeatherSource.OPEN_METEO, place.label,
             minCelsius = openMeteo.minCelsius, maxCelsius = openMeteo.maxCelsius, description = openMeteo.description,
@@ -359,6 +360,8 @@ class SmnWeatherService(
     if (issued != null && now - issued > MAX_MODEL_AGE_MILLIS) return null
     val (name, station) = SmnModelForecastParser.nearest(forecast, catalog, point, MAX_MODEL_STATION_KM) ?: return null
     val samples = forecast.stations[name] ?: return null
+    // The file's last day may be cut short: a few hours are not that day's minimum and maximum.
+    if (date > ForecastDay.TOMORROW.date(now) && samples.count { SmnDate.of(it.atMillis) == date } < FULL_DAY_SAMPLES) return null
     return SmnModelForecastParser.day(samples, date, now, place.label, issued ?: now)?.copy(station = displayName(station.name))
   }
 
@@ -418,6 +421,10 @@ class SmnWeatherService(
       val encoded = java.net.URLEncoder.encode(name, "UTF-8")
       SmnDirectory.localities(forecasts.json("https://${SmnHosts.API}/v1/georef/location/search?name=$encoded"))
     }
+
+  /** 1.106.0: Open-Meteo's places with that name, for a city the SMN does not have. */
+  internal suspend fun cities(name: String, country: String?): List<WeatherCity> =
+    cached("cities:$name|${country.orEmpty()}", { it + DIRECTORY_TTL_MILLIS }) { geocoder.search(name, country) }
 
   /**
    * A locality response contains several days. Inicio, the pill and overlapping refreshes share one download.
@@ -576,6 +583,8 @@ class SmnWeatherService(
     /** The model file is daily; one older than two days is not shown. */
     internal const val MAX_MODEL_AGE_MILLIS = 48 * 60 * 60_000L
     internal const val MAX_MODEL_STATION_KM = 150.0
+    /** Of the eight three-hour samples of a day, how many make it a whole one. */
+    private const val FULL_DAY_SAMPLES = 7
     internal const val RAIN_WINDOW_MILLIS = WeatherConditions.RAIN_WINDOW_MILLIS
     /** 1.105.0: how long an official forecast is preferred to the model while ws1 does not answer (it is issued twice a day). */
     internal const val OFFICIAL_KEPT_MILLIS = 6 * 60 * 60_000L

@@ -45,6 +45,8 @@ internal class PanelLocalExtras(private val host: Host) {
     fun offerReminder(draft: ReminderDraft, done: String? = null)
     /** 1.94.0: what [TimeReminderParser] read, answered on the panel. */
     fun timeReminder(request: TimeReminderRequest)
+    /** 1.106.0: looks for the event of the calendar and shows the exact hour to confirm. */
+    fun eventReminder(order: ReminderOrder.Event)
     val interpreter: PanelInterpreter
     /** Shows [plan] to confirm. */
     fun review(plan: InterpretationResult.Plan)
@@ -124,6 +126,14 @@ internal class PanelLocalExtras(private val host: Host) {
       if (CompleteReading.notes(note) || !waits && !host.interpreter.prefersModel) { host.notes.run(note); return Result.Handled }
       if (!waits) return confirm(listOf(PhoneCommand.Notes(note)))
     }
+    // «Recordame mandar la tarea 15 minutos antes de la clase con Juliana» (1.106.0): before those by state.
+    when (val event = com.example.phone.EventReminderParser.parse(text)) {
+      null -> Unit
+      is com.example.phone.EventReminderRequest.Unavailable -> { host.retainDecisionRequest(event.message); return Result.Handled }
+      is com.example.phone.EventReminderRequest.Create -> if (!waits || com.example.phone.EventReminderParser.whole(event.order)) {
+        host.eventReminder(event.order); return Result.Handled
+      }
+    }
     when (val reminder = UserReminderParser.parse(text)) {
       null -> Unit
       is UserReminderRequest.Create -> CompleteReading.reminder(reminder.draft).let { whole ->
@@ -143,7 +153,8 @@ internal class PanelLocalExtras(private val host: Host) {
     TimeReminderParser().parse(text)?.let { reminder ->
       val aboutTheEvent = reminder is TimeReminderRequest.Ask && reminder.question.moment.isEmpty && host.eventInView()
       val whole = reminder is TimeReminderRequest.Create && CompleteReading.reminder(reminder.draft)
-      val final = whole || reminder is TimeReminderRequest.Refused && reminder.reason in FINAL
+      val final = whole || reminder is TimeReminderRequest.Refused && reminder.reason in FINAL ||
+        reminder is TimeReminderRequest.Ask && com.example.phone.PeriodQuestion.only(text, reminder.question)
       if (!aboutTheEvent && (final || !waits)) {
         if (reminder is TimeReminderRequest.Create) host.offerReminder(reminder.draft, notice(whole)) else host.timeReminder(reminder)
         return Result.Handled
@@ -168,6 +179,7 @@ internal class PanelLocalExtras(private val host: Host) {
       is PhoneCommand.Reminder -> when (val order = command.order) {
         is ReminderOrder.At -> host.offerReminder(StoreCommands.timeDraft(order, Calendar.getInstance()))
         is ReminderOrder.When -> host.offerReminder(StoreCommands.stateDraft(order) ?: return false)
+        is ReminderOrder.Event -> host.eventReminder(order)
         ReminderOrder.Show -> host.answerReminders { UserReminders.list(it) }
         is ReminderOrder.Delete -> return false
       }

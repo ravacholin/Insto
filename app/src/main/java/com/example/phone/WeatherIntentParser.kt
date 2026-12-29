@@ -1,18 +1,22 @@
 package com.example.phone
 
+import java.util.Calendar
+
 /**
- * Anchored grammar for the SMN queries: current temperature, rain in the next hours and the forecast for today or
- * tomorrow. A sentence that only mentions rain, temperature or tomorrow is not a query: «lluvia de ideas», «escribí un
+ * Anchored grammar for the SMN queries: current temperature, rain in the next hours and the forecast for today,
+ * tomorrow, one of the next seven days or the weekend ([WeatherDays]). A sentence that only mentions rain, temperature or tomorrow is not a query: «lluvia de ideas», «escribí un
  * cuento sobre la lluvia» or «mañana a las 8 poneme una alarma» return null. Place names are resolved by the weather
- * service. The past and other days are out of scope.
+ * service. The past and days further away are out of scope.
  */
 object WeatherIntentParser {
   const val FEELS_LIKE = "feels_like"
   const val TODAY = "today"
   const val TOMORROW = "tomorrow"
-  const val TEMPERATURE_SCOPE = "La temperatura es la medición actual del SMN. Para otro momento, pedí el pronóstico de hoy o de mañana."
-  const val RAIN_SCOPE = "La probabilidad de lluvia del SMN es para las próximas horas. Para el día completo, pedí el pronóstico de hoy o de mañana."
-  const val FORECAST_SCOPE = "Puedo consultar el pronóstico del SMN de hoy o de mañana."
+  /** «En casa»: the habitual locality, whatever the location mode says. */
+  const val HOME = "casa"
+  const val TEMPERATURE_SCOPE = "La temperatura es la medición actual del SMN. Para otro momento, pedí el pronóstico de ese día."
+  const val RAIN_SCOPE = "La probabilidad de lluvia del SMN es para las próximas horas. Para un día completo, pedí el pronóstico de ese día."
+  const val FORECAST_SCOPE = "Puedo consultar el pronóstico de hoy, el de los próximos 7 días y el del fin de semana."
 
   // «si» only after a reporting verb: «decime si va a llover» asks; «si llueve» is a condition.
   private const val HEAD = "(?:(?:decime|decirme|me decis|decis|contame|sabes|saber|fijate|consulta|consultar|averigua|averiguame|mostra|mostrame|ver)\\s+(?:si\\s+)?)?"
@@ -39,7 +43,10 @@ object WeatherIntentParser {
   private val capitalTail = Regex(
     "^(?:$PLACE|$PLACE $NOW|$NOW $PLACE|$PLACE (?:en|para) las proximas horas|en las proximas horas $PLACE)$"
   )
-  private val named = Regex("^(?:en|para) ([a-z][a-z ,'-]{0,99})$")
+  /** A place's words. «25 de Mayo» and «9 de Julio» are towns too. */
+  private const val PLACE_WORDS = "(?:[0-9]{1,2} de )?[a-z][a-z ,'-]{0,99}"
+  private val placeWords = Regex("^$PLACE_WORDS$")
+  private val house = Regex("^(?:mi )?casa$")
   // Forecast: «pronóstico de mañana», «qué tiempo hace hoy en Rosario», «cómo va a estar el tiempo mañana».
   // 1.105.0: «clima», «el clima de mañana», «clima en Rosario» and «¿cómo está el clima?»: the same card, on the phone.
   private val forecastHead = Regex("^(?:(?:el )?(?:pronostico(?: del (?:tiempo|clima))?|clima)|" +
@@ -49,11 +56,12 @@ object WeatherIntentParser {
   private val clima = Regex("^(?:(?:el )?clima|como (?:esta|viene) el clima)\\b")
   private val climaNow = Regex("^(?:de )?(?:ahora|ahora mismo|actual|en este momento)$")
   private val otherDayAlone = Regex("^(?:(?:de|del|para|para el|el|este) )?(?:pasado manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|finde|fin de semana|semana)$")
-  // «¿Va a llover mañana?» is tomorrow's forecast; other days and parts of the day keep the rain scope.
+  // «¿Va a llover mañana?» or «el sábado» is that day's forecast; the parts of the day keep the rain scope.
   private val rainTomorrowHead = Regex("^(?:va a llover|llueve|llovera|hay lluvia|vamos a tener lluvia) (.+)$")
-  private const val DAY = "(?:(?:de|para) )?(hoy|manana)"
-  private val forecastTail = Regex("^(?:$DAY(?: (?:en|para) ([a-z][a-z ,'-]{0,99}?))?|(?:en|para) ([a-z][a-z ,'-]{0,99}?)(?: $DAY)?)$")
-  private val saveHome = Regex("^(?:guarda|guardar|usa|usar|pone|poner|configura|configurar|defini|definir) (?:a )?([a-z][a-z ,'-]{0,99}?) " +
+  private val dayFirst = Regex("^${WeatherDays.LINKED}(?: (.+))?$")
+  private val dayLast = Regex("^(.+?) ${WeatherDays.LINKED}$")
+  private val placed = Regex("^(en|para) (.+)$")
+  private val saveHome = Regex("^(?:guarda|guardar|usa|usar|pone|poner|configura|configurar|defini|definir) (?:a )?($PLACE_WORDS?) " +
     "como (?:mi |la )?(?:localidad|ubicacion) habitual(?: (?:del|para el) clima)?$")
   private val travel = Regex("^(?:activa|activar|prende|inicia) (?:el )?modo viaje(?: (?:hasta (?:el )?([a-z]+)|durante (.+)))?$")
   internal val weekdays = listOf("domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado")
@@ -104,7 +112,34 @@ object WeatherIntentParser {
       (duration in weekdays || duration.toIntOrNull()?.let { it in 60..2_592_000 } == true))
   }
 
-  internal fun validPlace(place: String): Boolean = named.matches("en $place")
+  /** A day or a part of it is never a place, whoever proposes it: the grammar, a follow-up, the model or a saved command. */
+  internal fun validPlace(place: String): Boolean = placeWords.matches(place) && !WeatherMoments.isMoment(place)
+
+  /** The content for the place in [said] («en Rosario, Santa Fe»); null when what follows is not a place. */
+  private fun placeIn(said: String, text: String): String? {
+    val (preposition, words) = placed.matchEntire(said)?.destructured ?: return null
+    if (preposition == "para" && WeatherMoments.isDate(words)) return null
+    return content(words, text)
+  }
+
+  private fun content(words: String, text: String): String? = when {
+    !validPlace(words) || units.containsMatchIn(words) -> null
+    house.matches(words) -> HOME
+    else -> qualify(words, text).let { if (capitalTail.matches("en $it")) "capital federal" else it }
+  }
+
+  /** What follows a forecast head: a day as it was said, a place, or both in any order. */
+  private class Tail(val day: String?, val place: String?)
+
+  private fun tail(said: String, text: String): Tail? {
+    dayFirst.matchEntire(said)?.destructured?.let { (day, rest) ->
+      if (rest.isEmpty()) return Tail(day, null)
+      return placeIn(rest, text)?.let { Tail(day, it) }
+    }
+    placeIn(said, text)?.let { return Tail(null, it) }
+    val (before, day) = dayLast.matchEntire(said)?.destructured ?: return null
+    return placeIn(before, text)?.let { Tail(day, it) }
+  }
 
   /**
    * Puts back the comma the normalization removed: «rosario santa fe» from «Rosario, Santa Fe» is «rosario, santa fe».
@@ -122,40 +157,35 @@ object WeatherIntentParser {
   // 1.50.0: «¿cómo va a estar mañana en Basavilbaso?»: without «el tiempo», only a day (and a place) may follow.
   private val bareHead = Regex("^como (?:va a estar|estara) (.+)$")
 
-  /** Today's or tomorrow's forecast, with or without a place; null when the sentence is not one. */
-  private fun forecast(s: String, text: String): PhoneRoute? {
-    bareHead.matchEntire(s)?.let { bare -> forecastTail.matchEntire(bare.groupValues[1]) }?.let { m ->
-      val (dayFirst, placeAfter, placeFirst, dayAfter) = m.destructured
-      val day = dayFirst.ifEmpty { dayAfter }.takeIf { it.isNotEmpty() } ?: return null
-      val place = placeAfter.ifEmpty { placeFirst }.takeIf { it.isNotEmpty() }?.let { qualify(it, text) }
-      if (place != null && (!validPlace(place) || units.containsMatchIn(place))) return null
-      val content = place?.let { if (capitalTail.matches("en $it")) "capital federal" else it }
-      return PhoneRoute.Local(forecastCommand(if (day == "manana") TOMORROW else TODAY, content))
-    }
+  /** The forecast of one day or of the weekend, with or without a place; null when the sentence is not one. */
+  private fun forecast(s: String, text: String, now: Calendar): PhoneRoute? {
+    // Without «el tiempo» it may be about anything: a day the forecast does not reach is not even answered.
+    bareHead.matchEntire(s)?.let { tail(it.groupValues[1], text) }
+      ?.let { return PhoneRoute.Local(forecastCommand((WeatherDays.resolve(it.day ?: return null, now) as? WeatherDays.Day.At ?: return null).argument, it.place)) }
     val head = forecastHead.matchEntire(s)
     val rainy = if (head == null) rainTomorrowHead.matchEntire(s) else null
-    val tail = head?.groupValues?.get(1) ?: rainy?.groupValues?.get(1) ?: return null
-    if (head != null && tail.isEmpty()) {
+    val said = head?.groupValues?.get(1) ?: rainy?.groupValues?.get(1) ?: return null
+    if (head != null && said.isEmpty()) {
       // «Pronóstico» alone is today's; «qué tiempo hace» alone is left to the general route.
       return if (s.contains("pronostico") || clima.matches(s)) PhoneRoute.Local(forecastCommand(TODAY)) else null
     }
-    val match = forecastTail.matchEntire(tail)
-    if (match == null) {
+    val tail = tail(said, text)
+    if (tail == null) {
       if (rainy != null) return null
       // «clima laboral de mañana» is not about the weather: after «clima», only a day alone keeps the scope notice.
-      if (clima.containsMatchIn(s) && climaNow.matches(tail)) return PhoneRoute.Local(forecastCommand(TODAY))
-      if (bareClima.containsMatchIn(s) && !otherDayAlone.matches(tail)) return null
-      return if (otherDay.containsMatchIn(tail)) PhoneRoute.Unsupported(FORECAST_SCOPE, reason = RejectionReason.OUT_OF_SCOPE) else null
+      if (clima.containsMatchIn(s) && climaNow.matches(said)) return PhoneRoute.Local(forecastCommand(TODAY))
+      if (bareClima.containsMatchIn(s) && !otherDayAlone.matches(said)) return null
+      return if (otherDay.containsMatchIn(said)) PhoneRoute.Unsupported(FORECAST_SCOPE, reason = RejectionReason.OUT_OF_SCOPE) else null
     }
-    val (dayFirst, placeAfter, placeFirst, dayAfter) = match.destructured
-    val day = dayFirst.ifEmpty { dayAfter }
-    // Rain alone keeps its six-hour window today; only «mañana» makes it a forecast.
-    if (rainy != null && day != "manana") return null
-    if (head != null && day.isEmpty() && !s.startsWith("pronostico") && !s.startsWith("el pronostico") && !clima.containsMatchIn(s)) return null
-    val place = placeAfter.ifEmpty { placeFirst }.takeIf { it.isNotEmpty() }?.let { qualify(it, text) }
-    if (place != null && (!validPlace(place) || units.containsMatchIn(place))) return null
-    val content = place?.let { if (capitalTail.matches("en $it")) "capital federal" else it }
-    return PhoneRoute.Local(forecastCommand(if (day == "manana") TOMORROW else TODAY, content))
+    val day = tail.day?.let { WeatherDays.resolve(it, now) }
+    // Rain alone keeps its six-hour window today; only another day makes it a forecast.
+    if (rainy != null && (day == null || day == WeatherDays.Day.At(TODAY))) return null
+    if (head != null && tail.day == null && !s.startsWith("pronostico") && !s.startsWith("el pronostico") && !clima.containsMatchIn(s)) return null
+    return when (day) {
+      null -> PhoneRoute.Local(forecastCommand(TODAY, tail.place))
+      is WeatherDays.Day.At -> PhoneRoute.Local(forecastCommand(day.argument, tail.place))
+      is WeatherDays.Day.Not -> PhoneRoute.Unsupported(day.message, reason = RejectionReason.OUT_OF_SCOPE)
+    }
   }
 
   fun forecastCommand(day: String, place: String? = null) =
@@ -179,7 +209,7 @@ object WeatherIntentParser {
     nextHours.matchEntire(argument)?.groupValues?.get(1)?.toInt()?.let { it in 1..12 } == true
 
   private const val RAIN_VERB = "(?:va a llover|llueve|llovera|hay lluvia|vamos a tener lluvia|hay probabilidad de lluvia|hay chances de lluvia)"
-  private const val PLACE_TAIL = "(?: (?:en|para) ([a-z][a-z ,'-]{0,99}?))?"
+  private const val PLACE_TAIL = "(?: (?:en|para) ($PLACE_WORDS?))?"
   private val startRain = Regex("^(?:a que hora|cuando|para cuando) (?:(?:empieza|comienza|arranca|se larga|va a empezar|va a comenzar|va a arrancar) a llover|va a llover|llueve|llovera|se larga la lluvia|empieza la lluvia|llega la lluvia)$PLACE_TAIL(?: hoy)?$")
   private val stopRain = Regex("^(?:(?:a que hora|cuando|para cuando) (?:para|deja|va a parar|va a dejar|termina|va a terminar) de llover|" +
     "(?:a que hora|cuando) (?:para|termina|se va) la lluvia|hasta (?:que hora|cuando) (?:llueve|va a llover|sigue lloviendo|sigue la lluvia|dura la lluvia))$PLACE_TAIL$")
@@ -198,9 +228,7 @@ object WeatherIntentParser {
   /** «¿A qué hora empieza a llover?», «¿llueve esta tarde?», «¿hay alerta?»…; null when the sentence is none of them. */
   private fun hourly(s: String, text: String): PhoneRoute? {
     fun local(argument: String, place: String?): PhoneRoute? {
-      val named = place?.takeIf { it.isNotEmpty() }?.let { qualify(it, text) }
-      if (named != null && (!validPlace(named) || units.containsMatchIn(named))) return null
-      val content = named?.let { if (capitalTail.matches("en $it")) "capital federal" else it }
+      val content = place?.takeIf { it.isNotEmpty() }?.let { content(it, text) ?: return null }
       return PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument, content = content))
     }
     for ((grammar, argument) in listOf(startRain to "start", stopRain to "stop", amountRain to "amount", laundry to "laundry",
@@ -225,13 +253,13 @@ object WeatherIntentParser {
     return null
   }
 
-  /** Null when the sentence is not an SMN query. */
-  fun parse(text: String): PhoneRoute? {
+  /** Null when the sentence is not an SMN query. [now] is what «el sábado» is counted from. */
+  fun parse(text: String, now: Calendar = Calendar.getInstance()): PhoneRoute? {
     val raw = body(text) ?: return null
     control(raw, text)?.let { return it }
     val s = here.replace(raw, "").replace(spaces, " ").trim()
     hourly(s, text)?.let { return it }
-    forecast(s, text)?.let { return it }
+    forecast(s, text, now)?.let { return it }
     if (past.containsMatchIn(s)) return PhoneRoute.Unsupported(TEMPERATURE_SCOPE, reason = RejectionReason.OUT_OF_SCOPE)
     if (extremes.matches(s)) return PhoneRoute.Unsupported(TEMPERATURE_SCOPE, reason = RejectionReason.OUT_OF_SCOPE)
     for ((grammar, command) in listOf(
@@ -250,14 +278,13 @@ object WeatherIntentParser {
         return when {
           capitalTail.matches(tail) -> PhoneRoute.Local(command.copy(content = "capital federal"))
           allowedTail.matches(tail) -> PhoneRoute.Local(command)
-          otherDay.containsMatchIn(tail) -> PhoneRoute.Unsupported(scope, reason = RejectionReason.OUT_OF_SCOPE)
-          otherPlace.matches(tail.replace(leadingNow, "")) && !units.containsMatchIn(tail) -> {
-            val place = named.matchEntire(tail.replace(leadingNow, "").replace(trailingNow, "").replace(nearFuture, ""))
-              ?.groupValues?.get(1)
-            if (place == null) PhoneRoute.Unsupported(scope, reason = RejectionReason.OUT_OF_SCOPE)
-            else PhoneRoute.Local(command.copy(content = qualify(place, text)))
+          else -> {
+            val said = tail.replace(leadingNow, "")
+            // A place first: «25 de Mayo» and «Villa Mayo» carry a month's name and are not another day.
+            placeIn(said.replace(trailingNow, "").replace(nearFuture, ""), text)?.let { return PhoneRoute.Local(command.copy(content = it)) }
+            if (otherDay.containsMatchIn(tail) || otherPlace.matches(said) && !units.containsMatchIn(tail))
+              PhoneRoute.Unsupported(scope, reason = RejectionReason.OUT_OF_SCOPE) else null
           }
-          else -> null
         }
       }
     }

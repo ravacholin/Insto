@@ -118,7 +118,7 @@
     "expected": [
       {
         "type": "stopwatch",
-        "operation": "START"
+        "operation": "STATUS"
       }
     ]
   },
@@ -586,7 +586,7 @@
     "expected": [
       {
         "type": "stopwatch",
-        "operation": "START"
+        "operation": "STATUS"
       }
     ],
     "choice": "stopwatch_show"

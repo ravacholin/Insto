@@ -345,6 +345,8 @@ class MainViewModel @JvmOverloads constructor(
     override fun offerReminder(draft: com.example.phone.ReminderDraft, done: String?) = reminders.offerReminder(draft, done)
     override fun timeReminder(request: com.example.phone.TimeReminderRequest) =
       reminders.timeReminder(request, this@MainViewModel::retainDecisionRequest)
+    override fun eventReminder(order: com.example.phone.ReminderOrder.Event) =
+      info.withCalendar { reminders.eventReminder(order, this@MainViewModel::retainDecisionRequest) }
     override val interpreter get() = this@MainViewModel.interpreter
     override fun review(plan: InterpretationResult.Plan) { showInterpretation(plan, "") }
     override fun eventInView() = contextPanel.eventInView()

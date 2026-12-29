@@ -152,6 +152,10 @@ como consulta y el cronómetro nunca arrancaba. Desde la 1.60.5 el cronómetro n
 pausar, seguir o poner en cero (con tiempo) lo inicia (`StopwatchCommands`), venga por la gramática, la IA o una frase
 aprendida.
 
+**Desde la 1.106.0** preguntar vuelve a ser una consulta, a propósito: «¿cuánto lleva el cronómetro?», «¿cómo va?», «ver»
+y «mostrame el cronómetro» responden (corriendo, en pausa o en cero) sin iniciarlo ni tocar la notificación. «Cronómetro»,
+«poné» y «abrí el cronómetro» lo siguen iniciando.
+
 **Desde la 1.62.0** la sonda no está: ni la lectura a los 2,5 s, ni la espera en la respuesta, ni «Probar variantes».
 Queda un registro pasivo y barato: cada `LiveUpdatePublisher.publish` anota, para la 53, hora, hilo, el plan (o por qué
 no hay) y el resultado de `notify()` (`StopwatchNotificationDiagnostics`, puro y probado; `StopwatchNotificationLog`

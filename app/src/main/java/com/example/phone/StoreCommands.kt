@@ -12,6 +12,8 @@ sealed interface ReminderOrder {
   data class At(val text: String, val date: String?, val hour: Int, val minute: Int, val days: List<Int> = emptyList()) : ReminderOrder
   /** By place or state: [condition] as [UserReminderParser.condition] reads it («llegue a casa»). */
   data class When(val text: String, val condition: String, val repeat: Boolean = false, val forDays: Int = UserReminderParser.DEFAULT_DAYS) : ReminderOrder
+  /** 1.106.0: on an event of the calendar named by the person: [minutes] from its beginning or, [fromEnd], its end; negative before. */
+  data class Event(val text: String, val event: String, val fromEnd: Boolean = false, val minutes: Int = 0, val date: String? = null) : ReminderOrder
   data object Show : ReminderOrder
   data class Delete(val query: String) : ReminderOrder
 }
@@ -44,6 +46,8 @@ internal object StoreCommands {
         put("hour", c.hour); put("minute", c.minute); if (c.days.isNotEmpty()) put("days", JSONArray(c.days)) }
       is ReminderOrder.When -> { put("operation", "when"); put("text", c.text); put("condition", c.condition)
         put("repeat", c.repeat); put("forDays", c.forDays) }
+      is ReminderOrder.Event -> { put("operation", "event"); put("text", c.text); put("event", c.event); put("fromEnd", c.fromEnd)
+        put("minutes", c.minutes); c.date?.let { put("date", it) } }
       ReminderOrder.Show -> put("operation", "show")
       is ReminderOrder.Delete -> { put("operation", "delete"); put("query", c.query) }
     }
@@ -70,7 +74,7 @@ internal object StoreCommands {
   }
 
   fun decodeReminder(o: JSONObject): PhoneCommand.Reminder {
-    only(o, "operation", "text", "date", "hour", "minute", "days", "condition", "repeat", "forDays", "query")
+    only(o, "operation", "text", "date", "hour", "minute", "days", "condition", "repeat", "forDays", "query", "event", "fromEnd", "minutes")
     return PhoneCommand.Reminder(when (o.getString("operation")) {
       "at" -> {
         val days = o.optJSONArray("days")?.let { a -> List(a.length()) { a.getInt(it) } }.orEmpty().distinct()
@@ -83,6 +87,9 @@ internal object StoreCommands {
       }
       "when" -> ReminderOrder.When(text(o, "text", UserReminderParser.MAX_TEXT), text(o, "condition", 200), o.optBoolean("repeat"),
         o.optInt("forDays", UserReminderParser.DEFAULT_DAYS).also { require(it in 1..ContextRuleSpec.MAX_DAYS) }).also { requireNotNull(stateDraft(it)) }
+      "event" -> ReminderOrder.Event(o.getString("text").also { require(it.length <= UserReminderParser.MAX_TEXT) }, text(o, "event", EventAnchor.MAX_TITLE),
+        o.getBoolean("fromEnd"), o.getInt("minutes").also { require(it in -EventAnchor.MAX_MINUTES..EventAnchor.MAX_MINUTES) },
+        if (o.has("date")) LocalDate.parse(o.getString("date")).toString() else null)
       "show" -> ReminderOrder.Show
       "delete" -> ReminderOrder.Delete(text(o, "query", UserReminderParser.MAX_TEXT))
       else -> throw IllegalArgumentException("Operación no admitida")
@@ -138,6 +145,7 @@ internal object StoreCommands {
     is PhoneCommand.Reminder -> when (val c = command.order) {
       is ReminderOrder.At -> listOf(c.text)
       is ReminderOrder.When -> listOf(c.text, c.condition)
+      is ReminderOrder.Event -> listOf(c.text, c.event).filter(String::isNotEmpty)
       is ReminderOrder.Delete -> listOf(c.query)
       ReminderOrder.Show -> emptyList()
     }
@@ -164,6 +172,7 @@ internal object StoreCommands {
       " a las ${ClockTime.Exact(c.hour, c.minute).canonical()}"
     is ReminderOrder.When -> "Recordatorio: ${c.text} · ${if (c.repeat) "cada vez que" else "la próxima vez que"} " +
       (stateDraft(c)?.let { UserReminderParser.describe(it.conditions) } ?: c.condition)
+    is ReminderOrder.Event -> "Recordatorio: ${c.text.ifEmpty { c.event }} · " + EventReminders.describe(EventAnchor(0, 0, 0, 0, c.event, fromEnd = c.fromEnd, minutes = c.minutes))
     ReminderOrder.Show -> "Mostrar tus recordatorios"
     is ReminderOrder.Delete -> "Borrar el recordatorio de ${c.query}"
   }
@@ -210,6 +219,8 @@ internal object StoreCommands {
     val failure = when (val c = command.order) {
       is ReminderOrder.At -> TimeReminders.save(app, timeDraft(c, Calendar.getInstance()))
       is ReminderOrder.When -> stateDraft(c)?.let { UserReminders.save(app, it) } ?: if (stateDraft(c) == null) UserReminderParser.UNCLEAR else null
+      // Its card shows the event and the exact hour before anything is saved; a plan cannot.
+      is ReminderOrder.Event -> EventReminders.ALONE
       ReminderOrder.Show -> return PhoneActionResult(UserReminders.list(app))
       is ReminderOrder.Delete -> return UserReminders.delete(app, c.query).let { said ->
         PhoneActionResult(said, outcome = if (said.startsWith("Borré")) PhoneActionOutcome.COMPLETED else PhoneActionOutcome.REJECTED) }
