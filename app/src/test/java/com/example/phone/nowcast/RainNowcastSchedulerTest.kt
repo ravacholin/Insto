@@ -1,14 +1,18 @@
 package com.example.phone.nowcast
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.Application
+import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import com.example.phone.nowcast.NowcastRules.MINUTE
 import com.example.phone.weather.WeatherPoint
 import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +39,7 @@ class RainNowcastSchedulerTest {
   private var time = now
   private var requests = 0
   private var failure: NowcastReply.Failed? = null
+  private var rate = 3.0
 
   @Before fun setUp() {
     RainNowcastScheduler.clock = { time }
@@ -49,7 +54,7 @@ class RainNowcastSchedulerTest {
         failure?.let { return it }
         return NowcastReply.Forecast(List(240) {
           val begin = time + it * MINUTE
-          NowcastSlot(begin, begin + MINUTE, if (begin >= now + 20 * MINUTE) 3.0 else 0.0, "rain")
+          NowcastSlot(begin, begin + MINUTE, if (begin >= now + 20 * MINUTE) rate else 0.0, "rain")
         })
       }
     } }
@@ -90,6 +95,36 @@ class RainNowcastSchedulerTest {
     assertEquals(emptyList<Long>(), alarms())
     assertEquals(1, requests)
     assertEquals(NowcastLog.Answer.NONE, RainNowcastScheduler.log(app).records.single().answer)
+  }
+
+  @Test fun `a notice does not wait for the other sources and its own forecast answers whoever taps it`() = runBlocking<Unit> {
+    val manager = app.getSystemService(NotificationManager::class.java)
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    key = "clave"
+    rate = 1.5
+    // The SMN and Open-Meteo answer only once the notice is on screen.
+    RainNowcastScheduler.signalsFor = {
+      withTimeout(5_000) { while (manager.activeNotifications.isEmpty()) delay(5) }
+      RainNowcastScheduler.Signals()
+    }
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.tick(app)
+    val state = RainNowcastScheduler.state(app)
+    assertEquals("the place and the four around, all counted", 5 to 5, requests to state.usage.dayCount)
+    assertEquals(NowcastLog.Reason.AROUND to 5, RainNowcastScheduler.log(app).records.single().let { it.reason to it.around })
+    assertEquals(1, manager.activeNotifications.size)
+
+    val place = state.last!!.point
+    suspend fun ask(minute: Int, tapped: Boolean): Int {
+      time = now + minute * MINUTE
+      RainNowcastScheduler.minutes(app, place, own = true, tapped = tapped)
+      return requests
+    }
+    assertEquals("the alarm's own, for five minutes", 5, ask(5, tapped = false))
+    assertEquals("the notice's, for ten", 5, ask(10, tapped = true))
+    assertEquals(6, ask(10, tapped = false))
+    assertEquals(7, ask(16, tapped = true))
+    RainNowcastScheduler.setOn(app, false)
   }
 
   @Test fun `a question counts its request and leaves the rule as it was`() = runBlocking<Unit> {

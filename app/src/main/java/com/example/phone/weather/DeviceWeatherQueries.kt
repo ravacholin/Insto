@@ -47,8 +47,9 @@ internal class DeviceWeatherQueries(
   private val clock: () -> Long = System::currentTimeMillis,
   private val policy: WeatherLocationPolicy = WeatherLocationPolicy(),
   fixResolver: WeatherFixResolver? = null,
-  /** 1.111.0: Rainbow's next hours at a point, for «¿Cuándo llueve?»; whether it is the person's own place. */
-  private val minutes: suspend (WeatherPoint, Boolean) -> RainOutlook.Minutes? = { point, own -> RainNowcastScheduler.minutes(context, point, own) },
+  /** 1.111.0: Rainbow's next hours at a point, for «¿Cuándo llueve?»; whether it is the person's own place, and whether the rain notice was tapped (1.112.0). */
+  private val minutes: suspend (WeatherPoint, own: Boolean, tapped: Boolean) -> RainOutlook.Minutes? =
+    { point, own, tapped -> RainNowcastScheduler.minutes(context, point, own, tapped) },
   private val online: () -> Boolean = { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null },
 ) : WeatherQueries {
   private val store by lazy { WeatherLocationStore(context) }
@@ -228,7 +229,7 @@ internal class DeviceWeatherQueries(
       !online -> unavailable("Sin conexión para consultar el clima.", SmnErrorKind.NETWORK)
       ask == HourlyAsk.Alerts || ask == HourlyAsk.Storms -> smn.alertReply(place(target, abroad), ask == HourlyAsk.Storms, refresh)
       ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh, named = query.content != null) {
-        (target.exact ?: target.point)?.let { minutes(it, query.content == null) }
+        (target.exact ?: target.point)?.let { minutes(it, query.content == null, query.argument == WeatherIntentParser.START_HERE) }
       }
       // A command kept from another day (the history, «otra vez»).
       asked != null && asked !in today..lastDay ->

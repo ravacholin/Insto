@@ -117,6 +117,8 @@ object RainNowcastScheduler {
   /** A question waits this long for the source, and its answer serves the next one for this long. */
   private const val QUESTION_MILLIS = 6_000L
   private const val QUESTION_KEPT = 5 * NowcastRules.MINUTE
+  /** The forecast of a notice serves whoever taps it for this long. */
+  private const val NOTICE_KEPT = 10 * NowcastRules.MINUTE
   /** With fewer answers a percentage says nothing. */
   private const val SCORE_MIN = 10
 
@@ -195,7 +197,7 @@ object RainNowcastScheduler {
     synchronized(lock) {
       RainNowcastSettings(app).saveKey(value)
       generation.incrementAndGet()
-      forecasts.clear()
+      forget()
       update(app) { it.copy(keyRejected = false, pausedUntil = 0L, pausedBy = null, error = null, errorAt = 0L) }
     }
     rearm(app)
@@ -204,7 +206,7 @@ object RainNowcastScheduler {
   fun clearKey(context: Context) {
     val app = context.applicationContext
     RainNowcastSettings(app).clearKey()
-    synchronized(lock) { forecasts.clear() }
+    synchronized(lock) { forget() }
     setOn(app, false)
   }
 
@@ -270,26 +272,36 @@ object RainNowcastScheduler {
 
   // ---- «¿Cuándo llueve?» ---------------------------------------------------------------------------------------------
 
-  /** The last forecasts asked by a question, by rounded point: only for the next question, never for the alarm. */
+  /** The last forecasts, of a question or of the alarm (1.112.0), by rounded point: only for the next question, never for the alarm. */
   private val forecasts = HashMap<WeatherPoint, RainOutlook.Minutes>()
+  /** The one the notice on screen was given or last changed with, and where: what tapping it must show. */
+  private var noticed: Pair<WeatherPoint, RainOutlook.Minutes>? = null
+
+  private fun kept(point: WeatherPoint, tapped: Boolean, now: Long): RainOutlook.Minutes? = synchronized(lock) {
+    forecasts.values.removeAll { now - it.fetchedAt !in 0..QUESTION_KEPT }
+    noticed?.takeIf { (at, forecast) -> tapped && now - forecast.fetchedAt in 0..NOTICE_KEPT && at.distanceTo(point) <= NowcastRules.CONFIRM_KM }?.second
+      ?: forecasts[point]
+  }
+
+  private fun forget() {
+    forecasts.clear()
+    noticed = null
+  }
 
   /**
    * 1.111.0: Rainbow's next four hours at [point], for the question, with the notice on or off. Null when there is no
    * key, it was rejected, requests are paused or over the own limit, or nothing arrived in [QUESTION_MILLIS]. The
    * request counts like any other and its failures stay as in [probe]; the last check, the notices, the log and the
-   * pace are not touched. [own]: the person's place, where the score of the notice says something.
+   * pace are not touched. [own]: the person's place, where the score of the notice says something. [tapped]: from the
+   * notice, which must be answered with its own forecast.
    */
-  suspend fun minutes(context: Context, point: WeatherPoint, own: Boolean): RainOutlook.Minutes? {
+  suspend fun minutes(context: Context, point: WeatherPoint, own: Boolean, tapped: Boolean = false): RainOutlook.Minutes? {
     val app = context.applicationContext
     if (RainNowcastSettings(app).key() == null) return null
     val place = NowcastPlace.of(point, home = false)
     val now = clock()
     val state = state(app)
-    val kept = synchronized(lock) {
-      forecasts.values.removeAll { now - it.fetchedAt !in 0..QUESTION_KEPT }
-      forecasts[place.point]
-    }
-    val forecast = kept ?: run {
+    val forecast = kept(place.point, tapped, now) ?: run {
       if (state.keyRejected || state.pausedUntil > now || state.usage.at(today(now)).blockedUntil(zone()) != null) return null
       val asked = generation.get()
       var uncounted = false
@@ -343,7 +355,8 @@ object RainNowcastScheduler {
   }
 
   /** One answer of the source and what is needed to decide with it, as many times as other data arrives. */
-  private class Reply(val place: NowcastPlace, val reading: NowcastRules.Reading, val now: Long, val snapshot: Long?, val radarConfirms: Boolean) {
+  private class Reply(val place: NowcastPlace, slots: List<NowcastSlot>, val reading: NowcastRules.Reading, val now: Long, val snapshot: Long?, val radarConfirms: Boolean) {
+    val minutes = RainOutlook.Minutes(slots, now)
     fun decide(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?) =
       NowcastRules.decide(before, reading, place, now, radar, radarConfirms, snapshot, around)
     fun attentive(signals: Signals?) = NowcastRules.attentive(reading, null, signals?.percent, signals?.warning, now)
@@ -366,12 +379,13 @@ object RainNowcastScheduler {
       return@coroutineScope
     }
     val now = clock()
-    val reading = (answer.reply as? NowcastReply.Forecast)?.let { NowcastRules.read(it.slots, now) }
+    val slots = (answer.reply as? NowcastReply.Forecast)?.slots
+    val reading = slots?.let { NowcastRules.read(it, now) }
     if (reading == null || place == null) {
       failed(app, asked, answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED), now, signals.await(), radar.await())
       return@coroutineScope
     }
-    val reply = Reply(place, reading, now, answer.snapshot, RainNowcastSettings(app).radarConfirms())
+    val reply = Reply(place, slots, reading, now, answer.snapshot, RainNowcastSettings(app).radarConfirms())
     var heard: RadarNote? = null
     var around: NowcastRules.Around? = null
     var decision = reply.decide(state(app), null, null)
@@ -404,6 +418,7 @@ object RainNowcastScheduler {
     val decision = reply.decide(before, radar, around)
     val silenced = decision.notice != null && RainNowcastSettings(app).quietInScene() && SceneRunner(app).active() != null
     val visible = decision.notice != null && !silenced && allowed(app)
+    forecasts[reply.place.point] = reply.minutes
     // First the state, which stops a second notice; then the record; the notification last.
     update(app) { NowcastRules.paced(decision.state.answered(now).heard(radar), reply.attentive(signals), now) }
     record(app, decision, before, reply.place, radar, now, when {
@@ -417,9 +432,15 @@ object RainNowcastScheduler {
     }
     val alert = signals?.alert(now)
     // Only the one still on screen: whoever dismissed it does not get it again.
-    decision.moved?.let { if (shown(app, it.id)) notifyRain(app, it.id, it.startAt, it.heaviest, reply.place, alert, now, update = true) }
+    decision.moved?.let {
+      if (shown(app, it.id)) {
+        noticed = reply.place.point to reply.minutes
+        notifyRain(app, it.id, it.startAt, it.heaviest, reply.place, alert, now, update = true)
+      }
+    }
     decision.notice?.let {
       if (visible) {
+        noticed = reply.place.point to reply.minutes
         notifyRain(app, it.id, it.startAt, it.heaviest, reply.place, alert, now)
         count(app, LocalCounters.Key.NOWCAST_SHOWN)
       } else if (silenced) count(app, LocalCounters.Key.NOWCAST_SILENCED)
@@ -634,6 +655,7 @@ object RainNowcastScheduler {
     disarm(app)
     val open = log(app).records.filter { it.answer == NowcastLog.Answer.PENDING }.map { it.id }
     runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
+    noticed = null
     cancelQuestions(app, open)
     update(app) { it.stopped() }
     SinarameRadar.forgetFrames(app.noBackupFilesDir)
