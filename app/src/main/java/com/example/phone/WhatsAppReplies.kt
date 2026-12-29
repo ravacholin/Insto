@@ -291,6 +291,7 @@ object WhatsAppReplyParser {
 object WhatsAppReplyExecution {
   const val DIRECT = "Respuesta directa"
   const val WHATSAPP = "WhatsApp"
+  const val MAX_DIRECT_CHARS = 2000
 
   /** The usual send to the same person with the same text. */
   fun fallback(command: PhoneCommand.Platform): PhoneCommand.Platform = command.copy(action = PlatformAction.MESSAGE_SEND)
@@ -303,6 +304,8 @@ object WhatsAppReplyExecution {
   fun prepare(command: PhoneCommand.Platform, entry: WhatsAppReplyStore.Entry?,
     bind: (ReplyRecipient) -> Unit = {}): PhoneActionResult? {
     entry ?: return null
+    // A direct reply gives no way to check that the whole text got there; the usual send checks WhatsApp's box.
+    if (command.content.orEmpty().length > MAX_DIRECT_CHARS) return null
     bind(entry.recipient)
     return PhoneActionResult("$DIRECT a ${entry.recipient.shown()}:\n${command.content}", confirmation = command,
       outcome = PhoneActionOutcome.NEEDS_INPUT)

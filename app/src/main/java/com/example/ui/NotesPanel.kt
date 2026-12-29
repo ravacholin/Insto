@@ -242,7 +242,7 @@ internal class NotesPanel(
   }
 
   /** «Nota» on a finished dictation (1.79.0): the text as a note, with the notes card and its «Deshacer». */
-  fun saveNote(text: String) = run(NotesCommand.AddNote(NotesBook.clean(text, NotesBook.MAX_NOTE_CHARS)))
+  fun saveNote(text: String) = run(NotesCommand.AddNote(text))
 
   /** A new request: what waited goes. */
   fun forget() {
@@ -307,7 +307,7 @@ internal class NotesPanel(
     val (key, name) = resolve(before, (command as? NotesCommand.Add)?.list ?: (command as? NotesCommand.Remove)?.list
       ?: (command as? NotesCommand.Check)?.list)
     val (_, change) = store.update { book -> book.apply(command, key, name, clock()).let { it.book to it } }
-    if (change.full) return Applied(NotesSpeech.NOTES_FULL, saved = false)
+    change.refusal?.let { return Applied(it, saved = false) }
     LocalCounters.add(LocalCounters.Key.NOTES_CHANGED)
     ActionRepeatMemory.markOther()
     return Applied(NotesSpeech.change(command, change, change.list?.let { k -> change.book.list(k)?.name } ?: name))
@@ -345,7 +345,7 @@ internal class NotesPanel(
       }
       is NotesCommand.AddNote -> {
         val (book, change) = store.update { it.addNote(command.text, clock()).let { c -> c.book to c } }
-        if (change.full) return Applied(NotesSpeech.NOTES_FULL, saved = false)
+        change.refusal?.let { return Applied(it, saved = false) }
         LocalCounters.add(LocalCounters.Key.NOTES_CHANGED)
         ActionRepeatMemory.markOther()
         val card = notesCard(book, undoFrom = before.takeIf { change.done.isNotEmpty() })

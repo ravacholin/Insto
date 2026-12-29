@@ -1802,13 +1802,18 @@ private fun StatusSpace(
           else Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
         }
         shown.detail?.let {
-          Text(it, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
+          // 1.113.0: a long message to confirm is read whole, scrolling here, with its buttons still on screen.
+          Text(it, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium,
+            modifier = if (it.length > LONG_DETAIL) Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())
+              .testTag("overlay_long_detail") else Modifier)
         }
         if (shown.wave) Waveform(state, waveClock)
       }
     }
   }
 }
+
+private const val LONG_DETAIL = 400
 
 private fun destinationDetailsLabel(label: String) =
   if (label == com.example.ui.DestinationStatus.CHATGPT) "Ver última consulta" else "Por qué fue ahí"

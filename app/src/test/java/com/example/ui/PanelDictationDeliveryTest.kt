@@ -66,5 +66,13 @@ class PanelDictationDeliveryTest {
     assertTrue(presenter.rejectsConfirmation(true, pending))
     assertFalse(state.value.needsConfirmation)
     assertEquals(1, commands.size)
+
+    // 1.113.0: over WhatsApp's limit it is said, with the other ways out, and the dictation stays whole.
+    val long = "a".repeat(20_001)
+    dictation.edit(long)
+    presenter.choose(DictationController.Destination.SEND)
+    assertEquals(PanelDictationDelivery.MESSAGE_TOO_LONG, state.value.error)
+    assertEquals(1, commands.size)
+    assertEquals(long, dictation.state.value.text)
   }
 }

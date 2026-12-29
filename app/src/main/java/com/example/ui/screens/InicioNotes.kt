@@ -38,8 +38,12 @@ import com.example.phone.NotePosition
 import com.example.phone.NotesBook
 import com.example.phone.NotesSpeech
 import com.example.phone.NotesStore
+import com.example.ui.components.FOLDED_NOTE_LINES
+import com.example.ui.components.NoteFold
 import com.example.ui.components.StrikeText
 import com.example.ui.components.TracedTextField
+import com.example.ui.components.foldsNote
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.theme.TextButton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,10 +73,10 @@ internal class InicioNotes(private val store: NotesStore, private val scope: Cor
 
   /** [onKept]: the note is in the book, now or from before. Without room, or if it could not be written, [error] says so. */
   fun addNote(text: String, onKept: () -> Unit = {}) {
-    var full = false
-    change({ if (full) NotesSpeech.NOTES_FULL else { onKept(); null } }) { book ->
+    var refusal: String? = null
+    change({ refusal ?: run { onKept(); null } }) { book ->
       val change = book.addNote(text, System.currentTimeMillis())
-      full = change.full
+      refusal = change.refusal
       val note = change.book.notes.firstOrNull { it.id == book.nextId } ?: return@change book to null
       change.book to Undo("Guardé la nota.") { current ->
         if (current.notes.firstOrNull { it.id == note.id } != note) current else current.deleteNote(note.id)
@@ -96,14 +100,20 @@ internal class InicioNotes(private val store: NotesStore, private val scope: Cor
     }
   }
 
-  fun editNote(id: Long, text: String) = change { book ->
+  /** [onKept]: the new text is in the book. When it does not fit, [error] says so and the note stays as it was. */
+  fun editNote(id: Long, text: String, onKept: () -> Unit = {}) {
+   var refusal: String? = null
+   change({ refusal ?: run { onKept(); null } }) { book ->
     val old = book.notes.firstOrNull { it.id == id } ?: return@change book to null
+    refusal = book.noteRefusal(text, replacing = id)
     val updated = book.editNote(id, text)
     val saved = updated.notes.firstOrNull { it.id == id } ?: return@change book to null
     if (saved == old) return@change book to null
     updated to Undo("Edité la nota.") { current ->
-      if (current.notes.firstOrNull { it.id == id } == saved) current.editNote(id, old.text) else current
+      if (current.notes.firstOrNull { it.id == id } == saved) current.copy(notes = current.notes.map { if (it.id == id) old else it })
+      else current
     }
+   }
   }
 
   fun editItem(key: String, id: Long, text: String) = change { book ->
@@ -281,8 +291,8 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
     rows.row(key) {
       NoteLine(note.text, struck = false, editing = editing == key, onToggle = null, onEdit = { editing = key },
         onSave = { text ->
-          editing = null
-          if (text.isNotBlank()) notes.editNote(note.id, text)
+          // A text that does not fit stays in the field, with the reason above.
+          if (text.isBlank()) editing = null else notes.editNote(note.id, text) { if (editing == key) editing = null }
         },
         onDelete = { notes.deleteNote(note.id) },
         onOptions = { title, list -> options = title to list })
@@ -315,7 +325,7 @@ private fun NoteLine(
   if (editing) {
     var value by rememberSaveable(text) { mutableStateOf(text) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-      TracedTextField(value, { value = it }, Modifier.weight(1f).testTag("inicio_note_edit"), maxLines = 3,
+      TracedTextField(value, { value = it }, Modifier.weight(1f).testTag("inicio_note_edit"), maxLines = if (onToggle == null) 10 else 3,
         shape = InicioShape.hair)
       TextButton(onClick = { onSave(value) }) { Text("Listo") }
     }
@@ -337,11 +347,17 @@ private fun NoteLine(
     }, verticalAlignment = Alignment.CenterVertically) {
     if (onToggle != null) Text(if (struck) "■" else "□", style = MaterialTheme.typography.labelMedium,
       color = InicioInk.meta, modifier = Modifier.padding(end = InicioSpacing.compact).clearAndSetSemantics {})
+    val folds = onToggle == null && foldsNote(text)
+    var open by rememberSaveable(text) { mutableStateOf(false) }
+    Column(Modifier.weight(1f)) {
     StrikeText(text, struck = struck, style = MaterialTheme.typography.bodyLarge,
-      modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+      maxLines = if (folds && !open) FOLDED_NOTE_LINES else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .clickable(onClickLabel = if (onToggle != null) (if (struck) "Destachar" else "Tachar") else "Editar",
           onClick = onToggle ?: onEdit)
         .wrapContentHeight(Alignment.CenterVertically))
+    if (folds) NoteFold(open) { open = !open }
+    }
     NoteMore("Opciones de $title", menu)
   }
 }

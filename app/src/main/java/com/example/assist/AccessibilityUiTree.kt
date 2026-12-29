@@ -4,10 +4,12 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
+ * [textLimit]: how much of each text is copied ([AccessibilityUiTree.TEXT_LIMIT], or more to compare a long message whole).
+ *
  * [UiTree] over a live accessibility window. Every node is copied into a [UiNode] and recycled immediately, so the
  * selectors never hold framework nodes. The traversal limits are those the service always used.
  */
-class AccessibilityUiTree(private val root: AccessibilityNodeInfo) : UiTree {
+class AccessibilityUiTree(private val root: AccessibilityNodeInfo, private val textLimit: Int = TEXT_LIMIT) : UiTree {
   private var walked: List<UiNode>? = null
   /**
    * One tree is one check of one screen: the same id is asked several times in it (headers for the recipient and the
@@ -17,7 +19,7 @@ class AccessibilityUiTree(private val root: AccessibilityNodeInfo) : UiTree {
 
   override fun byId(fullId: String): List<UiNode> = lookups.getOrPut(fullId) {
     val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(fullId) }.getOrNull().orEmpty()
-    if (nodes.isNotEmpty()) nodes.map { node -> snapshot(node).also { node.recycle() } }
+    if (nodes.isNotEmpty()) nodes.map { node -> snapshot(node, textLimit).also { node.recycle() } }
     // The framework searches the whole window; when it finds nothing, the bounded walk (shared per check) cannot
     // find more in practice. It does matter for detached snapshots, such as the synthetic trees of the tests.
     else walk().filter { it.id == fullId }.toList()
@@ -31,7 +33,7 @@ class AccessibilityUiTree(private val root: AccessibilityNodeInfo) : UiTree {
     var visited = 0
     fun visit(node: AccessibilityNodeInfo, depth: Int) {
       if (visited++ >= MAX_NODES || depth > MAX_DEPTH) return
-      result += snapshot(node)
+      result += snapshot(node, textLimit)
       for (i in 0 until node.childCount) {
         val child = node.getChild(i) ?: continue
         try { visit(child, depth + 1) } finally { child.recycle() }
@@ -46,6 +48,9 @@ class AccessibilityUiTree(private val root: AccessibilityNodeInfo) : UiTree {
     const val MAX_DEPTH = 28
     /** What a node's text and description keep in a snapshot: enough for labels and WhatsApp's checks. */
     const val TEXT_LIMIT = 512
+
+    /** Enough to compare [expected] whole, and to notice that the screen has more than it. */
+    fun limitFor(expected: String): Int = maxOf(TEXT_LIMIT, expected.length + 1)
 
     /**
      * [textLimit] bounds the copied text and description. Only a caller that must compare a whole message (ChatGPT's

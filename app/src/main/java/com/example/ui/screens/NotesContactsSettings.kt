@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import com.example.ui.theme.CarbonDialog
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.components.CarbonTextField
@@ -74,13 +75,18 @@ internal fun NotesSettingsSection() {
   }
   editing?.let { edit ->
     var text by remember(edit) { mutableStateOf(edit.text) }
+    val refusal = if (edit.listKey == null) remember(text, current) { current.noteRefusal(text, replacing = edit.id) } else null
     CarbonDialog(
       onDismissRequest = { editing = null },
       title = { Text("Editar") },
-      text = { CarbonTextField(value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+      text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CarbonTextField(value = text, onValueChange = { text = it }, singleLine = edit.listKey != null,
+          modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp))
+        refusal?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+      } },
       dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancelar") } },
       confirmButton = {
-        TextButton(enabled = text.isNotBlank(), onClick = {
+        TextButton(enabled = text.isNotBlank() && refusal == null, onClick = {
           editing = null
           change { b -> if (edit.listKey == null) b.editNote(edit.id, text) else b.editItem(edit.listKey, edit.id, text) }
         }) { Text("Guardar") }
@@ -93,7 +99,8 @@ internal fun NotesSettingsSection() {
 private fun NoteRow(text: String, crossed: Boolean, onEdit: () -> Unit, onDelete: () -> Unit) {
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     // The same drawn strike as the panel's card (1.42.0); nothing toggles here, so it is always drawn still.
-    com.example.ui.components.StrikeText(text, struck = crossed, style = MaterialTheme.typography.bodyMedium,
+    if (!crossed) com.example.ui.components.FoldedNote(text, MaterialTheme.typography.bodyMedium, Modifier.weight(1f))
+    else com.example.ui.components.StrikeText(text, struck = crossed, style = MaterialTheme.typography.bodyMedium,
       modifier = Modifier.weight(1f))
     TextButton(onClick = onEdit) { Text("Editar") }
     TextButton(onClick = onDelete) { Text("Borrar") }

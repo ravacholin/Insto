@@ -52,6 +52,8 @@ object WhatsAppDispatcher {
         // Before any touch the content is still in WhatsApp; after one, it may have been sent: never repeat it.
         val advice = when {
           touched -> " No se confirmó el envío: revisá el chat antes de volver a enviarlo."
+          AutoSendCoordinator.textWaitReason == com.example.assist.AutoSendGuard.CUT ->
+            " No se envió nada: copiá el texto desde Insto y mandalo en partes."
           image -> " Revisá el destinatario y el texto de la imagen para completar el envío en WhatsApp."
           else -> " No se envió nada: el contenido quedó listo en WhatsApp para que toques Enviar."
         }
