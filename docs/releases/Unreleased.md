@@ -1,3 +1,11 @@
+# Insto 1.108.0
+
+Versión Android 144.
+
+- **El dictado se termina con el botón redondo.** El círculo animado de la pill y de Insto Main ya no queda gris mientras
+  dictás: sigue tu voz, termina el dictado al tocarlo y muestra cuando transcribe lo último. Se va el botón rectangular
+  «Terminar», «Descartar» pasa a ser una cruz arriba a la derecha y el texto gana ese lugar.
+
 # Insto 1.107.0
 
 Versión Android 143.

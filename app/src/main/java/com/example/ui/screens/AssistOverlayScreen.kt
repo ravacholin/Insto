@@ -414,11 +414,11 @@ fun AssistOverlayScreen(
     state.repeatOptions.isEmpty() && state.routineDraft == null && state.attachment == null
   // Insto Carbon (1.74.0): who leads the pill, and what its microphone shows, from the states that already exist.
   val pillFocus = PillFocus.of(
-    capturing = listening || recording,
+    capturing = listening || recording || dictation.active,
     showingResult = showsResult(state) || shownAnswer(state) != null || shownNotes(state) != null,
     writing = textFocused || state.text.isNotBlank() || state.screenshotSelected,
   )
-  val micMotion = MicMotion.of(phase)
+  val micMotion = MicMotion.of(phase, dictation.phase)
   val successKey = state.resultCard?.takeIf { showsResult(state) }?.let {
     confirmedSuccessKey(it.id, it.verdict == com.example.phone.OutcomeVerdict.VERIFIED, it.verifying)
   }
@@ -505,7 +505,8 @@ fun AssistOverlayScreen(
       // «Luz de voz» (1.49.0): a faint light under the microphone follows the voice; a still grain over the panel.
       val lightAnchor = remember(reducedMotion) { if (reducedMotion) null else com.example.ui.theme.VoiceLightAnchor() }
       val floatingLevel = LocalFloatingLevel.current
-      val voiceLight = com.example.ui.theme.rememberVoiceLight(capturing = listening || recording, reduced = reducedMotion,
+      val voiceLight = com.example.ui.theme.rememberVoiceLight(capturing = listening || recording ||
+        dictation.phase == com.example.speech.DictationController.Phase.LISTENING, reduced = reducedMotion,
         level = { floatingLevel?.value ?: state.amplitude })
       androidx.compose.runtime.CompositionLocalProvider(com.example.ui.components.LocalWordFlight provides wordFlight,
         com.example.ui.components.LocalBareCards provides !full) {
@@ -577,7 +578,7 @@ fun AssistOverlayScreen(
           label = "inicio_dictation_page",
         ) { dictating ->
           if (dictating) Column(Modifier.fillMaxSize().padding(top = 4.dp)) {
-            DictationCard(dictation, onFinish = onDictation, onClose = onCloseDictation, onEdit = onEditDictation,
+            DictationCard(dictation, onClose = onCloseDictation, onEdit = onEditDictation,
               onRewrite = onRewriteDictation, onUndo = onUndoDictation, onDestination = onDictationDestination,
               onWriting = { dictationWriting = it }, modifier = Modifier.weight(1f))
           } else Column(Modifier.fillMaxSize()) { fullContent() }
@@ -992,13 +993,15 @@ fun AssistOverlayScreen(
             onCancelBusy = onCancelBusy,
             onDiscardAudio = onDiscardAudio,
             dictating = dictation.active,
+            canFinishDictation = dictation.phase == com.example.speech.DictationController.Phase.LISTENING,
             onDictation = { focus.clearFocus(); keyboard?.hide(); onDictation() },
             micAnchor = lightAnchor,
             // 1.77.0: Inicio takes the pill's input row and kinetic microphone, a size smaller.
             compactCircle = full,
             pillFocus = pillFocus,
             micMotion = micMotion,
-            micActivity = activity,
+            // 1.108.0: while dictating, the circle's edge is the dictation's own (the voice, then transcribing).
+            micActivity = if (dictation.active) com.example.ui.CarbonActivity.ofDictation(dictation) else activity,
             micLevel = voiceLight,
             successKey = successKey,
             errorKey = errorKey,
@@ -1893,8 +1896,10 @@ private fun InputRow(
   modifier: Modifier = Modifier,
   onCancelBusy: () -> Unit = {},
   onDiscardAudio: () -> Unit = {},
-  /** A dictation holds the microphone: the pencil ends it and the other ways to capture wait. */
+  /** A dictation holds the microphone: the circle (or the pencil) ends it and the other ways to capture wait. */
   dictating: Boolean = false,
+  /** 1.108.0: it is still listening, so it can be ended; false while the last words are transcribed. */
+  canFinishDictation: Boolean = false,
   onDictation: () -> Unit = {},
   /** 1.49.0: the microphone, wherever it is, is where the voice light rises from. */
   micAnchor: com.example.ui.theme.VoiceLightAnchor? = null,
@@ -1922,7 +1927,7 @@ private fun InputRow(
   val micEnabled = !busy && !recording && !listening && state.attachment == null && !dictating
   // The microphone becomes «Enviar» once there is written text.
   val showMic = state.text.isBlank() || state.screenshotSelected
-  val role = primaryRole(state, canSend)
+  val role = primaryRole(state, canSend, dictating)
   val tools by animateFloatAsState(if (pillFocus == PillFocus.RESULT) 0.55f else 1f,
     tween(PillMotion.RESIZE), label = "pill_tools")
   Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1982,7 +1987,7 @@ private fun InputRow(
           }
         }
         // 1.74.0: while capturing, the circle is the microphone (its ring or wave), so no small one beside it.
-        if (showMic && role != PrimaryRole.TALK && role != PrimaryRole.DONE) {
+        if (showMic && role != PrimaryRole.TALK && role != PrimaryRole.DONE && role != PrimaryRole.FINISH_DICTATION) {
           IconButton(onClick = onMicrophone, enabled = micEnabled,
             modifier = Modifier.size(48.dp).voiceLightOrigin(micAnchor).testTag("overlay_microphone")) {
             Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone))
@@ -1992,16 +1997,29 @@ private fun InputRow(
     }
     val (label, icon) = primaryButton(role)
     val talk = role == PrimaryRole.TALK
+    val finish = role == PrimaryRole.FINISH_DICTATION
     KineticMic(
       label = label, icon = icon,
-      enabled = if (talk) micEnabled else canSend && !busy,
+      enabled = when {
+        finish -> canFinishDictation
+        talk -> micEnabled
+        else -> canSend && !busy
+      },
       motion = micMotion, level = micLevel,
       diameter = (if (compactCircle) minOf(pillFocus.circle, PillMetrics.CIRCLE_DOCKED) else pillFocus.circle).dp,
       reducedMotion = reducedMotion,
-      tag = if (talk) "overlay_microphone" else "overlay_send_button",
-      onClick = if (talk) onMicrophone else onSend,
+      tag = when {
+        finish -> "overlay_dictation_finish"
+        talk -> "overlay_microphone"
+        else -> "overlay_send_button"
+      },
+      onClick = when {
+        finish -> onDictation
+        talk -> onMicrophone
+        else -> onSend
+      },
       // The light rises from the circle while it is the microphone: to talk, or «Listo» while capturing.
-      modifier = if (talk || role == PrimaryRole.DONE) Modifier.voiceLightOrigin(micAnchor) else Modifier,
+      modifier = if (talk || finish || role == PrimaryRole.DONE) Modifier.voiceLightOrigin(micAnchor) else Modifier,
       successKey = successKey, errorKey = errorKey,
       activity = micActivity,
     )
@@ -2009,15 +2027,16 @@ private fun InputRow(
 }
 
 /** What the panel's white button does right now. [TALK] is the microphone, when there is nothing to send yet. */
-internal enum class PrimaryRole { TALK, DONE, RETRY, SEND_SCREENSHOT, SEND }
+internal enum class PrimaryRole { TALK, DONE, FINISH_DICTATION, RETRY, SEND_SCREENSHOT, SEND }
 
 /**
  * The primary button's job. The microphone takes it only with nothing to send, nothing being captured or worked on,
- * and no capture selected.
+ * and no capture selected. 1.108.0: a dictation in progress ([dictating]) always has it, to end it.
  */
-internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean): PrimaryRole {
+internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean, dictating: Boolean = false): PrimaryRole {
   val capturing = state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING
   return when {
+    dictating -> PrimaryRole.FINISH_DICTATION
     capturing -> PrimaryRole.DONE
     state.mode == FloatingMode.AUDIO_READY -> PrimaryRole.RETRY
     state.screenshotSelected -> PrimaryRole.SEND_SCREENSHOT
@@ -2030,6 +2049,7 @@ internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean): Prima
 private fun primaryButton(role: PrimaryRole): Pair<String, ImageVector> = when (role) {
   PrimaryRole.TALK -> stringResource(R.string.overlay_button_talk) to Icons.Filled.Mic
   PrimaryRole.DONE -> stringResource(R.string.overlay_button_done) to Icons.Filled.Check
+  PrimaryRole.FINISH_DICTATION -> stringResource(R.string.dictation_finish) to Icons.Filled.Check
   PrimaryRole.RETRY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
   PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send) to Icons.AutoMirrored.Filled.Send
   PrimaryRole.SEND -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send

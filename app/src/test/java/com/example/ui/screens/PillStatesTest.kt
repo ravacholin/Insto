@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.speech.DictationController
 import com.example.ui.AssistPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -35,5 +36,12 @@ class PillStatesTest {
     assertNull(confirmedSuccessKey(7L, verified = true, verifying = true))
     assertNull(confirmedSuccessKey(7L, verified = false, verifying = false))
     assertNull(confirmedSuccessKey(null, verified = true, verifying = false))
+  }
+
+  @Test fun `a dictation moves the circle while it listens and while it transcribes the last words`() {
+    assertEquals(MicMotion.LISTENING, MicMotion.of(null, DictationController.Phase.LISTENING))
+    assertEquals(MicMotion.PROCESSING, MicMotion.of(null, DictationController.Phase.FINISHING))
+    assertEquals(MicMotion.REST, MicMotion.of(null, DictationController.Phase.DONE))
+    assertEquals(MicMotion.RECORDING, MicMotion.of(AssistPhase.RECORDING, DictationController.Phase.OFF))
   }
 }

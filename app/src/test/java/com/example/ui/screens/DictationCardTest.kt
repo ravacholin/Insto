@@ -25,7 +25,7 @@ class DictationCardTest {
     val asked = mutableListOf<String>()
     composeRule.setContent {
       PingAssistTheme {
-        DictationCard(DictationController.State(DictationController.Phase.DONE, "eh hola este mundo"), {}, {},
+        DictationCard(DictationController.State(DictationController.Phase.DONE, "eh hola este mundo"), {},
           onRewrite = { asked += it })
       }
     }
@@ -42,7 +42,7 @@ class DictationCardTest {
     val edits = mutableListOf<String>()
     composeRule.setContent {
       PingAssistTheme {
-        DictationCard(DictationController.State(DictationController.Phase.DONE, "un texto largo dictado"), {}, {},
+        DictationCard(DictationController.State(DictationController.Phase.DONE, "un texto largo dictado"), {},
           onEdit = { edits += it }, onWriting = { writing += it })
       }
     }
@@ -57,5 +57,23 @@ class DictationCardTest {
     }
     composeRule.onNodeWithTag("overlay_dictation_ai").performClick()
     composeRule.runOnIdle { assertEquals(true, writing.last()) }
+  }
+
+  /** 1.108.0: while dictating, the composer's round button is the one that ends it; the cross discards it. */
+  @Test fun theRoundButtonEndsTheDictation() {
+    var finished = 0
+    var discarded = 0
+    composeRule.setContent {
+      PingAssistTheme {
+        AssistOverlayScreen(com.example.ui.FloatingAssistantState(), hasAudioPermission = true, autoSendEnabled = true,
+          onTextFocus = {}, onTextChange = {}, onMicrophone = {}, onSend = {}, onDismissOverlay = {},
+          layout = PanelLayout.FULL, fullContent = {},
+          dictation = DictationController.State(DictationController.Phase.LISTENING),
+          onDictation = { finished++ }, onCloseDictation = { discarded++ })
+      }
+    }
+    composeRule.onNodeWithTag("overlay_dictation_finish").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("overlay_dictation_discard").assertIsDisplayed().performClick()
+    composeRule.runOnIdle { assertEquals(listOf(1, 1), listOf(finished, discarded)) }
   }
 }
