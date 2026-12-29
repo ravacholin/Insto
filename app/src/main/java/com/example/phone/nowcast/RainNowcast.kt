@@ -6,6 +6,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.round
 import org.json.JSONObject
 
@@ -98,7 +99,10 @@ data class NowcastUsage(val day: String = "", val dayCount: Int = 0, val month: 
     return NowcastUsage(today, if (day == today) dayCount else 0, thisMonth, if (month == thisMonth) monthCount else 0)
   }
 
-  fun plusOne() = copy(dayCount = dayCount + 1, monthCount = monthCount + 1)
+  fun plus(requests: Int) = copy(dayCount = dayCount + requests, monthCount = monthCount + requests)
+
+  /** The points around are a luxury: with this many requests made, what is left is for the checks. */
+  fun roomAround() = dayCount <= NowcastRules.AROUND_DAY_MAX && monthCount <= NowcastRules.AROUND_MONTH_MAX
 
   /** When requests are allowed again; null while they are. For usage already brought to its date with [at]. */
   fun blockedUntil(zone: ZoneId): Long? {
@@ -252,10 +256,12 @@ object NowcastRules {
   /** The notice is given when the rain begins between these. */
   const val LEAD_MIN = 3 * MINUTE
   const val LEAD_MAX = 25 * MINUTE
-  /** From this rate a notice needs no confirmation. */
-  const val STRONG_MM_H = 1.0
+  /** From this rate a notice needs no confirmation: what the app no longer calls light (1.112.0; it was 1.0). */
+  const val STRONG_MM_H = 2.5
+  /** From this one, without a confirmation, the points around decide ([around]). */
+  const val MIDDLE_MM_H = 1.0
   /** The previous check confirms when it is this recent, said about the same start and was made about here. */
-  const val CONFIRM_AGE = 15 * MINUTE
+  const val CONFIRM_AGE = 25 * MINUTE
   const val CONFIRM_DRIFT = 15 * MINUTE
   const val CONFIRM_KM = 2.0
   /**
@@ -264,6 +270,14 @@ object NowcastRules {
    */
   const val LONG_SPAN_WET = 12
   const val LONG_SPAN = 20
+  /** The points around: this far north, south, east and west. They agree when this many of the five begin about the same time. */
+  const val AROUND_KM = 2.5
+  const val AROUND_AGREE = 3
+  /** With fewer answers of the four, it is as if nobody had been asked. */
+  const val AROUND_ANSWERS = 3
+  const val AROUND_DRIFT = 15 * MINUTE
+  const val AROUND_DAY_MAX = 160
+  const val AROUND_MONTH_MAX = 8_000
   /** The radar and Rainbow speak of the same rain, enough to confirm it. */
   const val RADAR_DRIFT = 20 * MINUTE
   /** The previous check must be this recent, and about here, to say the rain began without a notice. */
@@ -344,31 +358,68 @@ object NowcastRules {
    * [notice]: a prediction that met the rule. [moved]: the notice in force, with its new start. [retract]: the notice in
    * force to take back. [missed]: it
    * began to rain and nothing had been predicted. [radarOnly]: a rain only the radar sees, to record and never to
-   * notify. [seconded]: the prediction whose rain the radar now sees too.
+   * notify. [seconded]: the prediction whose rain the radar now sees too. [askAround]: there is no notice yet, and what
+   * the points around say decides it.
    */
   data class Decision(val state: NowcastState, val notice: Notice? = null, val retract: Long? = null, val missed: Boolean = false,
-    val radarOnly: NowcastState.RadarRain? = null, val seconded: Long? = null, val moved: Moved? = null)
+    val radarOnly: NowcastState.RadarRain? = null, val seconded: Long? = null, val moved: Moved? = null, val askAround: Boolean = false)
   data class Moved(val id: Long, val startAt: Long, val peak: Double)
-  data class Notice(val id: Long, val startAt: Long, val peak: Double, val reason: NowcastLog.Reason)
+  /** [around]: how many of the five points agreed; null when they were not asked or did not answer. */
+  data class Notice(val id: Long, val startAt: Long, val peak: Double, val reason: NowcastLog.Reason, val around: Int? = null)
 
-  /** Why the rain that begins at [onset] can be notified now; null when it must wait for the next check. */
-  private fun reason(previous: NowcastState.Check?, onset: Onset, place: NowcastPlace, now: Long, radarStart: Long?): NowcastLog.Reason? = when {
-    onset.at - now !in LEAD_MIN..LEAD_MAX -> null
-    confirmed(previous, onset, place, now) -> NowcastLog.Reason.CONFIRMED
-    onset.peak >= STRONG_MM_H -> NowcastLog.Reason.STRONG
-    onset.at - now < ATTENTIVE + LEAD_MIN -> NowcastLog.Reason.LATE.takeIf { onset.wetMinutes >= LONG_SPAN_WET }
-    radarStart != null && abs(radarStart - onset.at) <= RADAR_DRIFT -> NowcastLog.Reason.RADAR
-    else -> null
+  /** What the four points around said of a rain. */
+  sealed interface Around {
+    /** How many of the five, with the place itself, begin about the same time. */
+    data class Points(val count: Int) : Around
+    /** Too few answered, or there were no requests to spend: it never costs a notice. */
+    data object Failed : Around
+  }
+
+  fun surroundings(point: WeatherPoint): List<WeatherPoint> {
+    val north = AROUND_KM / 111.2
+    val east = north / cos(Math.toRadians(point.latitude)).coerceAtLeast(0.01)
+    return listOf(north to 0.0, -north to 0.0, 0.0 to east, 0.0 to -east).map { (lat, lon) ->
+      NowcastPlace.of(WeatherPoint(point.latitude + lat, point.longitude + lon), home = false).point }
+  }
+
+  /** [readings]: one per point asked, null for the ones that did not answer. A point where it already rains began by now. */
+  fun around(onset: Onset, readings: List<Reading?>): Around {
+    val answered = readings.filterNotNull()
+    if (answered.size < AROUND_ANSWERS) return Around.Failed
+    return Around.Points(1 + answered.count { it.onset != null && abs(it.onset.at - onset.at) <= AROUND_DRIFT })
+  }
+
+  /**
+   * Why the rain that begins at [onset] can be notified now; null when it must wait for the next check. [quiet]: soon
+   * after a notice taken back.
+   */
+  private fun reason(previous: NowcastState.Check?, onset: Onset, place: NowcastPlace, now: Long, quiet: Boolean, radarStart: Long?,
+    around: Around?): NowcastLog.Reason? {
+    val late = onset.at - now < ATTENTIVE + LEAD_MIN
+    val middle = onset.peak >= MIDDLE_MM_H
+    return when {
+      onset.at - now !in LEAD_MIN..LEAD_MAX -> null
+      confirmed(previous, onset, place, now) -> NowcastLog.Reason.CONFIRMED
+      quiet -> null
+      onset.peak >= STRONG_MM_H -> NowcastLog.Reason.STRONG
+      radarStart != null && (middle || !late) && abs(radarStart - onset.at) <= RADAR_DRIFT -> NowcastLog.Reason.RADAR
+      // It would go out whatever the points around said.
+      late && onset.wetMinutes >= LONG_SPAN_WET -> NowcastLog.Reason.LATE
+      !middle -> null
+      around == Around.Failed -> NowcastLog.Reason.STRONG
+      around is Around.Points && around.count >= AROUND_AGREE -> NowcastLog.Reason.AROUND
+      else -> null
+    }
   }
 
   /**
    * [radar] is what it said in this same check. It works in the shadow: with [radarConfirms] it can stand in for the
    * second check of a light rain, and in no case does it stop, delay or take back a notice. [snapshot]: the source's
    * data of this check. A check made with the data of an earlier one says nothing new: it neither confirms a rain nor
-   * counts to take a notice back (1.112.0). Without it on either side, each check counts.
+   * counts to take a notice back (1.112.0). Without it on either side, each check counts. [around]: null until it is asked.
    */
   fun decide(before: NowcastState, reading: Reading, place: NowcastPlace, now: Long, radar: RadarNote? = null,
-    radarConfirms: Boolean = false, snapshot: Long? = null): Decision {
+    radarConfirms: Boolean = false, snapshot: Long? = null, around: Around? = null): Decision {
     val onset = reading.onset?.takeIf { !reading.raining }
     // The phone's position and the habitual locality are two places: each has its rain and its notice, and only a notice
     // in force of the other one counts here, so the same rain is not notified twice.
@@ -397,13 +448,13 @@ object NowcastRules {
     val quiet = warned != null && warned.retracted && now < warned.firstAt + RETRACTED_QUIET
     val arrival = radar?.takeIf { it.view == RadarNote.View.ARRIVAL }?.startAt
     val seen = before.radarRain?.takeIf { now - it.seenAt < RADAR_GAP }
-    val notice = onset?.takeIf { !known }
-      ?.let { reason(previous.takeUnless { repeated }, it, place, now, arrival.takeIf { radarConfirms }) }
-      ?.takeIf { !quiet || it == NowcastLog.Reason.CONFIRMED }
-      ?.let { reason ->
+    val reason = onset?.takeIf { !known }?.let { reason(previous.takeUnless { repeated }, it, place, now, quiet, arrival.takeIf { radarConfirms }, around) }
+    val askAround = onset != null && !known && reason == null && around == null && !quiet && onset.peak >= MIDDLE_MM_H && onset.at - now in LEAD_MIN..LEAD_MAX
+    val notice = reason
+      ?.let {
         // The same rain the radar alone had predicted, before asking about it: one record.
-        val same = seen?.takeIf { abs(it.startAt - onset.at) < NowcastLog.OMISSION_GAP && now < it.startAt + NowcastLog.ASK_AFTER }?.id
-        Notice(same ?: now, onset.at, onset.peak, reason)
+        val same = seen?.takeIf { abs(it.startAt - onset!!.at) < NowcastLog.OMISSION_GAP && now < it.startAt + NowcastLog.ASK_AFTER }?.id
+        Notice(same ?: now, onset!!.at, onset.peak, reason, (around as? Around.Points)?.count)
       }
     val missed = reading.raining && uncovered && previous?.let {
       it.raining == false && now - it.at in 0..MISSED_AGE && it.point.distanceTo(place.point) <= CONFIRM_KM
@@ -421,7 +472,7 @@ object NowcastRules {
     return Decision(if (place.home) checked.copy(homeRainAt = rained, homeWarned = left) else checked.copy(rainAt = rained, warned = left),
       notice, retract?.id, missed, radarOnly,
       warned?.takeIf { it.live && arrival != null && notice == null && abs(it.shownAt - arrival) < NowcastLog.OMISSION_GAP }?.id,
-      if (moved && notice == null && onset!!.at != live!!.shownAt) Moved(live.id, onset.at, onset.peak) else null)
+      if (moved && notice == null && onset!!.at != live!!.shownAt) Moved(live.id, onset.at, onset.peak) else null, askAround)
   }
 
   /**

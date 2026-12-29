@@ -22,8 +22,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
    */
   enum class Kind { PREDICTION, RADAR, MANUAL, DETECTED }
 
-  /** What let Rainbow's notice out: the second check, a strong rate, no time left for a second check, or the radar. */
-  enum class Reason { CONFIRMED, STRONG, LATE, RADAR }
+  /** What let Rainbow's notice out: the second check, a strong rate, no time left for a second check, the radar, or the points around (1.112.0). */
+  enum class Reason { CONFIRMED, STRONG, LATE, RADAR, AROUND }
 
   /** What the radar said of this rain, and how old its image was. [startAt] only counts for an arrival. */
   data class RadarSaid(val radar: String, val view: RadarNote.View, val startAt: Long = 0L, val ageMinutes: Int? = null)
@@ -45,6 +45,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     val radar: RadarSaid? = null,
     /** The start its notice came to show, when it moved. */
     val correctedAt: Long? = null,
+    /** How many of the five points, this one and the four around, agreed; null when it was not asked. */
+    val around: Int? = null,
   ) {
     /** When the rain was last expected: «¿Llovió?» is about this. */
     val expectedAt: Long get() = correctedAt ?: startAt
@@ -166,6 +168,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   fun encode(): String = JSONObject().put("records", JSONArray(records.map {
     JSONObject().put("id", it.id).put("start", it.startAt).put("kind", it.kind.name).put("peak", it.peak).put("reason", it.reason?.name)
       .put("home", it.home).put("notice", it.notice.name).put("askedAt", it.askedAt).put("answer", it.answer.name).put("corrected", it.correctedAt)
+      .put("around", it.around)
       .put("radar", it.radar?.let { said ->
         JSONObject().put("id", said.radar).put("view", said.view.name).put("start", said.startAt).put("age", said.ageMinutes)
       })
@@ -207,7 +210,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
           it.optBoolean("home"), Notice.valueOf(it.getString("notice")), it.optLong("askedAt"), Answer.valueOf(it.getString("answer")),
           it.optJSONObject("radar")?.let { said ->
             RadarSaid(said.getString("id"), RadarNote.View.valueOf(said.getString("view")), said.optLong("start"), if (said.has("age")) said.getInt("age") else null)
-          }, if (it.has("corrected")) it.getLong("corrected") else null)
+          }, if (it.has("corrected")) it.getLong("corrected") else null,
+          if (it.has("around")) it.getInt("around") else null)
       })
     }
 

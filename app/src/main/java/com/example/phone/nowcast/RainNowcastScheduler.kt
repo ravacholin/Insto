@@ -41,6 +41,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -106,6 +108,12 @@ object RainNowcastScheduler {
   private const val REQUEST_ANSWER = 4_721
   /** The other two sources only set the pace: they never hold the check. */
   private const val SIGNALS_MILLIS = 6_000L
+  /**
+   * The parts of an alarm that wait for each other, within [RainNowcastReceiver.WORK_MILLIS]: the position (the limit of
+   * [WeatherLocationPolicy]), Rainbow's answer and the points around.
+   */
+  internal const val ASK_MILLIS = 7_000L
+  internal const val AROUND_MILLIS = 3_000L
   /** A question waits this long for the source, and its answer serves the next one for this long. */
   private const val QUESTION_MILLIS = 6_000L
   private const val QUESTION_KEPT = 5 * NowcastRules.MINUTE
@@ -333,60 +341,125 @@ object RainNowcastScheduler {
     }
   }
 
-  private class Answers(val asked: Asked?, val place: NowcastPlace?, val signals: Signals, val radar: RadarNote?)
+  /** One answer of the source and what is needed to decide with it, as many times as other data arrives. */
+  private class Reply(val place: NowcastPlace, val reading: NowcastRules.Reading, val now: Long, val snapshot: Long?, val radarConfirms: Boolean) {
+    fun decide(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?) =
+      NowcastRules.decide(before, reading, place, now, radar, radarConfirms, snapshot, around)
+    fun attentive(signals: Signals?) = NowcastRules.attentive(reading, null, signals?.percent, signals?.warning, now)
+  }
 
-  private suspend fun consult(app: Context, asked: Long) {
-    val answers = coroutineScope {
-      val where = place(app)
-      val signals = async { where?.let { signalsFor(it) } ?: Signals() }
-      val radar = async { where?.let { radar(app, it, asked) } }
-      Answers(ask(app, where, snapshot = true), where, signals.await(), radar.await())
+  /** The state a decision was made from, for what arrives after it. */
+  private class Done(val before: NowcastState, val decision: NowcastRules.Decision, val visible: Boolean)
+
+  /**
+   * A notice that meets the rule goes out with Rainbow's answer: Open-Meteo, the SMN and the radar are not waited for,
+   * unless the radar is what confirms it, and what they say is added after (1.112.0).
+   */
+  private suspend fun consult(app: Context, asked: Long): Unit = coroutineScope {
+    val place = place(app)
+    val signals = async { place?.let { signalsFor(it) } ?: Signals() }
+    val radar = async { place?.let { radar(app, it, asked) } }
+    val answer = ask(app, place, snapshot = true)
+    if (answer == null) {
+      coroutineContext.cancelChildren()
+      return@coroutineScope
     }
-    val reply = answers.asked?.reply ?: return
-    val snapshot = answers.asked.snapshot
-    val place = answers.place
-    val signals = answers.signals
-    val radar = answers.radar
-    synchronized(lock) {
-      // Turned off, or with another key, while the answer was on its way: it no longer counts.
-      if (!wanted(app, asked)) return
-      val now = clock()
-      val reading = (reply as? NowcastReply.Forecast)?.let { NowcastRules.read(it.slots, now) }
-      val before = state(app)
-      if (reading == null || place == null) {
-        // Without Rainbow there is nothing to compare: what the radar said is kept, and no prediction of its own.
-        val failure = reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED)
-        count(app, LocalCounters.Key.NOWCAST_FAILED)
-        val attentive = NowcastRules.attentive(null, before.last, signals.percent, signals.warning, now)
-        update(app) { NowcastRules.paced(it.failed(failure, now).heard(radar), attentive, now) }
-        return
-      }
-      val settings = RainNowcastSettings(app)
-      val decision = NowcastRules.decide(before, reading, place, now, radar, settings.radarConfirms(), snapshot)
-      val attentive = NowcastRules.attentive(reading, null, signals.percent, signals.warning, now)
-      val silenced = decision.notice != null && settings.quietInScene() && SceneRunner(app).active() != null
-      val visible = decision.notice != null && !silenced && allowed(app)
-      // First the state, which stops a second notice; then the record; the notification last.
-      update(app) { NowcastRules.paced(decision.state.answered(now).heard(radar), attentive, now) }
-      record(app, decision, before, place, radar, now, when {
-        silenced -> NowcastLog.Notice.SILENCED
-        visible -> NowcastLog.Notice.SHOWN
-        else -> NowcastLog.Notice.NOT_SHOWN
-      })
-      if (decision.retract != null) {
-        if (shown(app, decision.retract)) runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
-        count(app, LocalCounters.Key.NOWCAST_RETRACTED)
-      }
-      val alert = signals.alerts?.firstOrNull { SmnAlerts.current(it, now) }
-      // Only the one still on screen: whoever dismissed it does not get it again.
-      decision.moved?.let { if (shown(app, it.id)) notifyRain(app, it.id, it.startAt, it.peak, place, alert, now, update = true) }
-      decision.notice?.let {
-        if (visible) {
-          notifyRain(app, it.id, it.startAt, it.peak, place, alert, now)
-          count(app, LocalCounters.Key.NOWCAST_SHOWN)
-        } else if (silenced) count(app, LocalCounters.Key.NOWCAST_SILENCED)
-      }
+    val now = clock()
+    val reading = (answer.reply as? NowcastReply.Forecast)?.let { NowcastRules.read(it.slots, now) }
+    if (reading == null || place == null) {
+      failed(app, asked, answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED), now, signals.await(), radar.await())
+      return@coroutineScope
     }
+    val reply = Reply(place, reading, now, answer.snapshot, RainNowcastSettings(app).radarConfirms())
+    var heard: RadarNote? = null
+    var around: NowcastRules.Around? = null
+    var decision = reply.decide(state(app), null, null)
+    if (decision.notice == null && reply.radarConfirms) {
+      heard = radar.await()
+      decision = reply.decide(state(app), heard, null)
+    }
+    if (decision.askAround && reading.onset != null) {
+      around = around(app, asked, place, reading.onset, now)
+      decision = reply.decide(state(app), heard, around)
+    }
+    if (decision.notice == null) commit(app, asked, reply, radar.await(), around, signals.await())
+    else commit(app, asked, reply, heard, around, null)?.let { settle(app, asked, reply, it, radar.await(), around, signals.await()) }
+  }
+
+  private fun failed(app: Context, asked: Long, failure: NowcastReply.Failed, now: Long, signals: Signals, radar: RadarNote?) = synchronized(lock) {
+    if (!wanted(app, asked)) return@synchronized
+    // Without Rainbow there is nothing to compare: what the radar said is kept, and no prediction of its own.
+    count(app, LocalCounters.Key.NOWCAST_FAILED)
+    val attentive = NowcastRules.attentive(null, state(app).last, signals.percent, signals.warning, now)
+    update(app) { NowcastRules.paced(it.failed(failure, now).heard(radar), attentive, now) }
+    Unit
+  }
+
+  /** Decides on what is on disk now and does it. Null when the feature was turned off, or its key changed, while the answers were on their way. */
+  private fun commit(app: Context, asked: Long, reply: Reply, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?): Done? = synchronized(lock) {
+    if (!wanted(app, asked)) return@synchronized null
+    val now = reply.now
+    val before = state(app)
+    val decision = reply.decide(before, radar, around)
+    val silenced = decision.notice != null && RainNowcastSettings(app).quietInScene() && SceneRunner(app).active() != null
+    val visible = decision.notice != null && !silenced && allowed(app)
+    // First the state, which stops a second notice; then the record; the notification last.
+    update(app) { NowcastRules.paced(decision.state.answered(now).heard(radar), reply.attentive(signals), now) }
+    record(app, decision, before, reply.place, radar, now, when {
+      silenced -> NowcastLog.Notice.SILENCED
+      visible -> NowcastLog.Notice.SHOWN
+      else -> NowcastLog.Notice.NOT_SHOWN
+    })
+    if (decision.retract != null) {
+      if (shown(app, decision.retract)) runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
+      count(app, LocalCounters.Key.NOWCAST_RETRACTED)
+    }
+    val alert = signals?.alert(now)
+    // Only the one still on screen: whoever dismissed it does not get it again.
+    decision.moved?.let { if (shown(app, it.id)) notifyRain(app, it.id, it.startAt, it.peak, reply.place, alert, now, update = true) }
+    decision.notice?.let {
+      if (visible) {
+        notifyRain(app, it.id, it.startAt, it.peak, reply.place, alert, now)
+        count(app, LocalCounters.Key.NOWCAST_SHOWN)
+      } else if (silenced) count(app, LocalCounters.Key.NOWCAST_SILENCED)
+    }
+    Done(before, decision, visible)
+  }
+
+  /** What arrived after a notice was given: the pace, what the radar said of that rain and the SMN's warning, without a sound. */
+  private fun settle(app: Context, asked: Long, reply: Reply, done: Done, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals) = synchronized(lock) {
+    val notice = done.decision.notice ?: return@synchronized
+    if (!wanted(app, asked)) return@synchronized
+    val now = reply.now
+    val radarRain = reply.decide(done.before, radar, around).state.radarRain
+    update(app) { NowcastRules.paced(it.copy(radarRain = radarRain).heard(radar), reply.attentive(signals), now) }
+    radar?.said()?.let { said -> updateLog(app) { it.seconded(notice.id, said) } }
+    val alert = signals.alert(now)
+    if (alert != null && done.visible && shown(app, notice.id)) notifyRain(app, notice.id, notice.startAt, notice.peak, reply.place, alert, now, update = true)
+  }
+
+  /** The four points around, at the same time and counted before they leave. Whatever goes wrong, the notice goes out as without them. */
+  private suspend fun around(app: Context, asked: Long, place: NowcastPlace, onset: NowcastRules.Onset, now: Long): NowcastRules.Around {
+    val points = NowcastRules.surroundings(place.point)
+    val counted = runCatching {
+      synchronized(lock) {
+        if (!wanted(app, asked)) return@synchronized false
+        var room = false
+        update(app) { state ->
+          val usage = state.usage.at(today(now))
+          room = usage.roomAround()
+          state.copy(usage = if (room) usage.plus(points.size) else usage)
+        }
+        room
+      }
+    }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }.getOrDefault(false)
+    if (!counted) return NowcastRules.Around.Failed
+    count(app, LocalCounters.Key.NOWCAST_QUERY, points.size)
+    val source = sourceFor(app)
+    val replies = coroutineScope {
+      points.map { point -> async { runCatchingCancellable { withTimeoutOrNull(AROUND_MILLIS) { source.forecast(point) } }.getOrNull() } }.awaitAll()
+    }
+    return NowcastRules.around(onset, replies.map { reply -> (reply as? NowcastReply.Forecast)?.let { NowcastRules.read(it.slots, now) } })
   }
 
   private fun record(app: Context, decision: NowcastRules.Decision, before: NowcastState, place: NowcastPlace, radar: RadarNote?, now: Long,
@@ -399,7 +472,8 @@ object RainNowcastScheduler {
       decision.retract?.let { log = log.retracted(it) }
       decision.moved?.let { log = log.moved(it.id, it.startAt) }
       decision.notice?.let {
-        log = log.predicted(NowcastLog.Record(it.id, it.startAt, peak = it.peak, reason = it.reason, home = place.home, notice = notice, radar = said))
+        log = log.predicted(NowcastLog.Record(it.id, it.startAt, peak = it.peak, reason = it.reason, home = place.home, notice = notice, radar = said,
+          around = it.around))
       }
       decision.radarOnly?.let {
         log = log.plus(NowcastLog.Record(it.id ?: now, it.startAt, NowcastLog.Kind.RADAR, home = place.home, notice = NowcastLog.Notice.NOT_SHOWN, radar = said))
@@ -439,7 +513,7 @@ object RainNowcastScheduler {
       update(app) { state ->
         val usage = state.usage.at(today(now))
         blocked = usage.blockedUntil(zone())
-        state.copy(usage = if (blocked == null) usage.plusOne() else usage)
+        state.copy(usage = if (blocked == null) usage.plus(1) else usage)
       }
     }
     if (counted.isFailure) {
@@ -452,7 +526,8 @@ object RainNowcastScheduler {
     if (!snapshot) return Asked(source.forecast(place.point))
     return coroutineScope {
       val renewed = async { runCatchingCancellable { withTimeoutOrNull(RainbowNowcast.SNAPSHOT_MILLIS) { source.snapshot() } }.getOrNull() }
-      Asked(source.forecast(place.point), renewed.await())
+      val reply = withTimeoutOrNull(ASK_MILLIS) { source.forecast(place.point) } ?: NowcastReply.Failed(NowcastError.NETWORK)
+      Asked(reply, renewed.await())
     }
   }
 
@@ -472,6 +547,7 @@ object RainNowcastScheduler {
   /** [alerts]: the SMN's short-term warnings in force at the place, newest first; null when they could not be read. */
   internal class Signals(val percent: Int? = null, val alerts: List<SmnAlert>? = null) {
     val warning: Boolean? get() = alerts?.isNotEmpty()
+    fun alert(now: Long): SmnAlert? = alerts?.firstOrNull { SmnAlerts.current(it, now) }
   }
 
   /** Open-Meteo's hours and the SMN's warnings, from the caches of the weather answers. Null for what failed. */
@@ -703,8 +779,8 @@ class RainNowcastReceiver : BroadcastReceiver() {
     }
   }
 
-  private companion object {
-    /** 3 s for the position and 8 s for the source (the radar, at the same time, 6 s), with room to save; the broadcast ends before 20 s in any case. */
+  internal companion object {
+    /** 3 s for the position, 7 s for the source (the radar and the rest, at the same time, 6 s) and 3 s for the points around, with room to save; the broadcast ends before 20 s in any case. */
     const val WORK_MILLIS = 15_000L
     const val BROADCAST_MILLIS = 18_000L
   }
