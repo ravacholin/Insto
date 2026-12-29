@@ -235,10 +235,31 @@ class RainNowcastRulesTest {
     assertNotNull(check(night, at(7), at(7, 15), mm = 2.0).notice)
   }
 
+  @Test fun `one dry check does not take a notice back and two in a row do`() {
+    val warned = check(NowcastState(), now, now + 25 * MINUTE, mm = 3.0)
+    val once = check(warned.state, now + 5 * MINUTE, null)
+    assertNull(once.retract)
+    assertNull(once.moved)
+    assertTrue(once.state.warned!!.live)
+    assertEquals(once.state, NowcastState.decode(once.state.encode()))
+    assertEquals(warned.notice!!.id, check(once.state, now + 15 * MINUTE, null).retract)
+    assertEquals("put off for long is the same", warned.notice!!.id, check(once.state, now + 15 * MINUTE, now + 60 * MINUTE).retract)
+    // A failure in between is no check: it neither counts nor clears the doubt.
+    val failed = once.state.failed(NowcastReply.Failed(NowcastError.NETWORK), now + 10 * MINUTE)
+    assertEquals(warned.notice!!.id, check(failed, now + 20 * MINUTE, null).retract)
+    // The rain comes back: the doubt is over.
+    val back = check(once.state, now + 10 * MINUTE, now + 25 * MINUTE, mm = 3.0)
+    assertNull(back.state.warned!!.doubt)
+    assertNull(check(back.state, now + 20 * MINUTE, null).retract)
+    // Two that are far apart are not in a row.
+    val far = warned.state.copy(warned = warned.state.warned!!.copy(shownAt = now + 50 * MINUTE))
+    assertNull(check(check(far, now + 5 * MINUTE, null).state, now + 31 * MINUTE, null).retract)
+  }
+
   @Test fun `a forecast that goes away takes the notice back once`() {
     val warned = check(NowcastState(), now, now + 20 * MINUTE, mm = 2.0)
     assertNull("it only moved", check(warned.state, now + 10 * MINUTE, now + 50 * MINUTE).retract)
-    val gone = check(warned.state, now + 10 * MINUTE, null)
+    val gone = check(check(warned.state, now + 5 * MINUTE, null).state, now + 10 * MINUTE, null)
     assertEquals(warned.notice!!.id, gone.retract)
     assertTrue(gone.state.warned!!.retracted)
     assertNull(check(gone.state, now + 15 * MINUTE, null).retract)
@@ -254,9 +275,9 @@ class RainNowcastRulesTest {
   @Test fun `rain put off for more than half an hour is taken back and notified again`() {
     var state = NowcastState()
     val decisions = listOf(0, 10, 20, 30, 40).map { minute ->
-      check(state, now + minute * MINUTE, now + (if (minute == 0) 20 else 60) * MINUTE, mm = 2.0).also { state = it.state }
+      check(state, now + minute * MINUTE, now + (if (minute == 0) 25 else 65) * MINUTE, mm = 2.0).also { state = it.state }
     }
-    assertEquals(now, decisions[1].retract)
+    assertEquals("the second check without it", listOf(null, null, now), decisions.take(3).map { it.retract })
     assertEquals(listOf(0, 4), decisions.indices.filter { decisions[it].notice != null })
     assertEquals(Reason.CONFIRMED, decisions[4].notice!!.reason)
   }
@@ -270,7 +291,7 @@ class RainNowcastRulesTest {
   }
 
   @Test fun `rain at the time of a notice taken back is no omission`() {
-    val gone = check(check(NowcastState(), now, now + 20 * MINUTE, mm = 2.0).state, now + 10 * MINUTE, null).state
+    val gone = check(check(check(NowcastState(), now, now + 20 * MINUTE, mm = 2.0).state, now + 5 * MINUTE, null).state, now + 10 * MINUTE, null).state
     assertFalse(check(gone, now + 20 * MINUTE, now + 20 * MINUTE).missed)
     assertTrue("an hour later it is", check(check(gone, now + 50 * MINUTE, null).state, now + 60 * MINUTE, now + 60 * MINUTE).missed)
   }

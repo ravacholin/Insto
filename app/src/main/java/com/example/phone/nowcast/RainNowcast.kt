@@ -148,12 +148,13 @@ data class NowcastState(
   /**
    * [firstAt]: the start it was given for; [shownAt]: the one it shows now. [live]: it can still move or be taken back.
    * [id] is the time of the check that gave it, or of the radar's prediction it joined. [home]: given for the habitual
-   * locality.
+   * locality. [doubt]: the check that found it without its rain; a second one in a row takes it back (1.112.0).
    */
   data class Warned(val id: Long, val firstAt: Long, val shownAt: Long = firstAt, val live: Boolean = true, val retracted: Boolean = false,
-    val home: Boolean = false) {
+    val home: Boolean = false, val doubt: Doubt? = null) {
     fun alive(now: Long) = live && now < shownAt + NowcastRules.NOTICE_LIFE
   }
+  data class Doubt(val at: Long)
   /** [id]: its record when only the radar predicted it. [seenAt]: the last check that saw this rain. */
   data class RadarRain(val id: Long?, val startAt: Long, val seenAt: Long)
 
@@ -208,11 +209,11 @@ data class NowcastState(
     .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount).toString()
 
   private fun Warned.json() = JSONObject().put("id", id).put("first", firstAt).put("shown", shownAt).put("live", live).put("retracted", retracted)
-    .put("home", home)
+    .put("home", home).put("doubt", doubt?.let { JSONObject().put("at", it.at) })
 
   companion object {
     private fun warned(o: JSONObject) = Warned(o.getLong("id"), o.getLong("first"), o.getLong("shown"), o.getBoolean("live"), o.getBoolean("retracted"),
-      o.optBoolean("home"))
+      o.optBoolean("home"), o.optJSONObject("doubt")?.let { Doubt(it.getLong("at")) })
 
     fun decode(text: String): NowcastState {
       val o = JSONObject(text)
@@ -269,6 +270,8 @@ object NowcastRules {
   const val SAME_RAIN = 40 * MINUTE
   /** A start that moves up to this keeps its notice; farther, for whoever read it, the rain did not come. */
   const val MOVED = 30 * MINUTE
+  /** Two checks in a row without the rain of a notice, this close, take it back: one alone may be a hole in the data. */
+  const val DOUBT_AGE = 25 * MINUTE
   /** A notice ends, and leaves the screen, this long after the start it shows. */
   const val NOTICE_LIFE = 15 * MINUTE
   /** Until this long after the first start of a notice taken back, only a confirmed one goes out. */
@@ -371,8 +374,10 @@ object NowcastRules {
     // Up to half an hour later it is a rain that is late; sooner, the same one unless it is far enough to be another.
     val moved = live != null && onset != null && onset.at - live.shownAt <= MOVED && live.shownAt - onset.at < SAME_RAIN
     val gone = live?.takeIf { now < it.shownAt && (onset == null || onset.at > it.shownAt + MOVED) }
-    val warned = given?.copy(live = live != null && gone == null, retracted = given.retracted || gone != null,
-      shownAt = if (moved) onset!!.at else given.shownAt)
+    // The first check without it leaves the notice as it was; a failure never gets here, so the doubt survives it.
+    val retract = gone?.takeIf { it.doubt != null && now - it.doubt.at in 0..DOUBT_AGE }
+    val warned = given?.copy(live = live != null && retract == null, retracted = given.retracted || retract != null,
+      shownAt = if (moved) onset!!.at else given.shownAt, doubt = if (gone != null && retract == null) NowcastState.Doubt(now) else null)
     val known = onset != null && (abs(onset.at - rainAt) < SAME_RAIN || warned != null && !warned.retracted && abs(onset.at - warned.shownAt) < SAME_RAIN ||
       other != null && other.alive(now) && abs(onset.at - other.shownAt) < SAME_RAIN)
     // Neither rain nor a notice, taken back or not, about now.
@@ -402,7 +407,7 @@ object NowcastRules {
     val left = notice?.let { NowcastState.Warned(it.id, it.startAt, home = place.home) } ?: warned
     val checked = before.copy(last = NowcastState.Check(now, place.point, onset?.at, reading.raining, place.home, place.positionedAt ?: now), radarRain = radarRain)
     return Decision(if (place.home) checked.copy(homeRainAt = rained, homeWarned = left) else checked.copy(rainAt = rained, warned = left),
-      notice, gone?.id, missed, radarOnly,
+      notice, retract?.id, missed, radarOnly,
       warned?.takeIf { it.live && arrival != null && notice == null && abs(it.shownAt - arrival) < NowcastLog.OMISSION_GAP }?.id,
       if (moved && notice == null && onset!!.at != live!!.shownAt) Moved(live.id, onset.at, onset.peak) else null)
   }
