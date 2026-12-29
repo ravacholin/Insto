@@ -236,6 +236,7 @@ internal class DeviceWeatherQueries(
   suspend fun saveHome(name: String): String? = storeHome(name)?.label
 
   private suspend fun storeHome(name: String): Target? = withContext(Dispatchers.IO) {
+    if (name == WeatherIntentParser.HOME) return@withContext null
     val selected = explicitTarget(name)?.takeIf { it.point != null || it.locality != null } ?: return@withContext null
     store.update {
       it.put("homeName", name).put("homeLabel", selected.label).put("homePoint", selected.point?.json())
@@ -335,6 +336,8 @@ internal class DeviceWeatherQueries(
     catalogStation(name)?.let { Target("explicit:$name", localityName(it), it.point, place = name) }
 
   private suspend fun explicitTarget(name: String): Target? {
+    // 1.106.0: «en casa», in any mode, is the saved locality.
+    if (name == WeatherIntentParser.HOME) return home()
     val city = localityKey(name.substringBefore(',').trim())
     val province = name.substringAfter(',', "").trim()
     val station = catalogStation(name)

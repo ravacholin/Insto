@@ -107,6 +107,41 @@ class WeatherIntentTest {
     }
   }
 
+  @Test fun unDiaOUnMomentoNuncaEsUnaLocalidad() {
+    val weather = setOf(PlatformAction.WEATHER_FORECAST, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_TEMPERATURE)
+    for (text in listOf("clima para el sábado", "pronóstico para el finde", "clima para esta noche", "clima en la noche",
+      "clima para año nuevo", "clima para pasado mañana", "clima en la mañana", "clima para la semana que viene", "clima para mañana a la noche",
+      "clima mañana en la noche", "clima en Rosario esta mañana", "clima para navidad", "clima en enero", "clima para el feriado",
+      "clima para las próximas horas", "clima para dentro de tres días", "clima en Rosario el sábado", "clima en Rosario pasado mañana",
+      "¿cómo va a estar mañana en la tarde?", "qué temperatura hace en la noche", "temperatura para la tarde", "¿llueve para navidad?",
+      "¿va a llover en la semana?", "¿cuándo llueve en la semana?", "¿cuánto va a llover en el finde?", "¿hay tormentas en la noche?")) {
+      val command = (parser.parse(text) as? PhoneRoute.Local)?.command as? PhoneCommand.Platform
+      if (command?.action in weather) assertNull("$text -> $command", command?.content)
+    }
+    for (moment in listOf("el sabado", "la noche", "ano nuevo", "pasado", "rosario el sabado", "rosario esta")) assertFalse(moment, WeatherIntentParser.validPlace(moment))
+  }
+
+  @Test fun losPueblosConNombreDeFechaSiguenSiendoLugares() {
+    fun forecast(day: String, place: String) = PhoneRoute.Local(WeatherIntentParser.forecastCommand(day, place))
+    for ((text, expected) in listOf(
+      "Clima en Mar del Plata mañana" to forecast(WeatherIntentParser.TOMORROW, "mar del plata"),
+      "clima en 25 de Mayo" to forecast(WeatherIntentParser.TODAY, "25 de mayo"),
+      "clima en 9 de Julio, Buenos Aires" to forecast(WeatherIntentParser.TODAY, "9 de julio, buenos aires"),
+      "clima en Santo Domingo" to forecast(WeatherIntentParser.TODAY, "santo domingo"),
+      "clima en Villa Mayo mañana" to forecast(WeatherIntentParser.TOMORROW, "villa mayo"),
+      "clima en Rosario, Santa Fe" to forecast(WeatherIntentParser.TODAY, "rosario, santa fe"),
+      "¿Qué temperatura hace en 25 de Mayo?" to PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = "25 de mayo")),
+      "¿va a llover en Villa Mayo?" to PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = "villa mayo")),
+      // The habitual locality, whatever the mode.
+      "clima en casa" to forecast(WeatherIntentParser.TODAY, WeatherIntentParser.HOME),
+      "clima en mi casa mañana" to forecast(WeatherIntentParser.TOMORROW, WeatherIntentParser.HOME),
+      "¿qué temperatura hace en casa?" to PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = WeatherIntentParser.HOME)),
+    )) {
+      assertEquals(text, expected, parser.parse(text))
+      assertEquals(text, expected.command, PhoneCommandCodec.decode(PhoneCommandCodec.encode(expected.command)))
+    }
+  }
+
   @Test fun mananaSueltoNoEsUnaConsultaDelClima() {
     for (text in listOf("mañana a las 8 poneme una alarma", "lluvia de ideas", "mañana", "poneme una alarma mañana a las 8",
       "clima laboral de mañana", "el clima es lindo", "qué tiempo hace", "recordame mañana el pronóstico", "el tiempo pasa volando", "¿cuánto tiempo falta para mañana?")) {
