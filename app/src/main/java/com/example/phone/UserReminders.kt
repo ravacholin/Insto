@@ -140,7 +140,7 @@ internal object UserReminders {
   fun delete(app: Context, query: String): String {
     val now = InstinctExecutionJournal.clock()
     val found = UserReminderParser.matching(rules(app).filter { !it.completed && it.expiresAt > now }, query)
-    val timed = UserReminderParser.matching(TimeReminders.all(app), query, TimeReminder::text)
+    val timed = UserReminderParser.matching(TimeReminders.all(app), query) { listOfNotNull(it.text, it.event?.title).joinToString(" ") }
     if (found.isEmpty() && timed.size == 1) return timed.single().let {
       if (TimeReminders.delete(app, it.id)) "Borré el recordatorio «${it.text}»." else TimeReminders.NOT_DELETED
     }

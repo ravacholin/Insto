@@ -54,7 +54,36 @@ internal class PanelInfoQueries(
 
   var calendarQuery: Pair<PhoneCommand.Platform, Long>? = null
 
+  /** 1.106.0: a reminder on an event, waiting for the permission to read the calendar. */
+  private var calendarUse: Pair<() -> Unit, Long>? = null
+
+  /** Runs [use] when the calendar may be read, with the same permission and lock rules as a query to the agenda. */
+  fun withCalendar(use: () -> Unit) {
+    if (application.checkSelfPermission(Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      calendarQuery = null
+      calendarUse = use to floatingGeneration
+      retainLocalAudio = true
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsCalendarRead = true,
+        status = "Permití el acceso al calendario para buscar el evento.", error = null)
+      return
+    }
+    if (application.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) {
+      retainDecisionRequest("Desbloqueá el teléfono para consultar tu calendario.")
+      holdForUnlock("Desbloqueá el teléfono para consultar tu calendario.") { withCalendar(use) }
+      return
+    }
+    use()
+  }
+
   fun onFloatingCalendarPermission(granted: Boolean) {
+    calendarUse?.let { (use, generation) ->
+      calendarUse = null
+      if (generation == floatingGeneration) {
+        floatingState.value = floatingState.value.copy(needsCalendarRead = false)
+        if (granted) withCalendar(use) else retainDecisionRequest("Sin el permiso de lectura no pude buscar el evento. No guardé el recordatorio.")
+        return
+      }
+    }
     val (command, generation) = calendarQuery ?: return
     calendarQuery = null
     if (generation != floatingGeneration) return
@@ -67,6 +96,7 @@ internal class PanelInfoQueries(
     val app = application
     val generation = floatingGeneration
     if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      calendarUse = null
       calendarQuery = command to generation
       retainLocalAudio = true
       floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsCalendarRead = true,

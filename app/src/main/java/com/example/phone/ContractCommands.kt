@@ -24,7 +24,7 @@ internal object ContractCommands {
     "notification_open" to ("name" to PlatformAction.NOTIFICATION_OPEN), "notification_dismiss" to ("name" to PlatformAction.NOTIFICATION_DISMISS),
     "weather_location" to ("operation" to PlatformAction.WEATHER_LOCATION))
 
-  val types: Set<String> = named.keys + setOf("brightness", "message", "message_reply", "reminder", "reminder_when", "reminder_list",
+  val types: Set<String> = named.keys + setOf("brightness", "message", "message_reply", "reminder", "reminder_when", "reminder_event", "reminder_list",
     "reminder_delete", "note", "notes_read", "list_add", "list_check", "list_remove", "list_read", "list_clear", "lists_show", "weather",
     "route_time", "arrival", "scene", "save_place", "text_share", "file", "file_rename")
 
@@ -57,6 +57,8 @@ internal object ContractCommands {
         usable(StoreCommands.stateDraft(order) != null, UserReminderParser.UNCLEAR)
         PhoneCommand.Reminder(order)
       }
+      "reminder_event" -> PhoneCommand.Reminder(ReminderOrder.Event(text("text")?.let(::clean).orEmpty(), text("event")!!.take(EventAnchor.MAX_TITLE),
+        text("kind") == "END", o.optInt("minutes").let { if (text("operation") == "AFTER") it else -it }, text("date")?.let { ContractDates.date(it).toString() }))
       "reminder_list" -> PhoneCommand.Reminder(ReminderOrder.Show)
       "reminder_delete" -> PhoneCommand.Reminder(ReminderOrder.Delete(text("query")!!))
       "note" -> PhoneCommand.Notes(NotesCommand.AddNote(NotesBook.clean(text("text")!!, NotesBook.MAX_NOTE_CHARS)))

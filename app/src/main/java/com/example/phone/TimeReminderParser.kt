@@ -31,6 +31,8 @@ internal data class TimeReminderQuestion(val text: String, val moment: TimeRemin
 internal sealed interface TimeReminderRequest {
   /** A reminder to confirm before saving. */
   data class Create(val draft: TimeReminderDraft) : TimeReminderRequest
+  /** 1.106.0: one on an event, whole, to confirm: the answer to which event it is. */
+  data class Offer(val draft: ReminderDraft) : TimeReminderRequest
   /** Only the missing part is asked. */
   data class Ask(val question: TimeReminderQuestion) : TimeReminderRequest
   /** It is a reminder with a moment Insto cannot keep. Nothing is saved nor sent to a model. */

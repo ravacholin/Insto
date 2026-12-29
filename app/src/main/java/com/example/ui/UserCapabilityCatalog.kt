@@ -176,6 +176,9 @@ object UserCapabilityCatalog {
       // 1.94.0
       Capability("A una hora", listOf("Recordame a las 8 de la noche sacar la basura", "Recordame el lunes a las 9 de la mañana pagar el alquiler",
         "Recordame todos los días a las 9 de la mañana tomar agua"), path = Path.REMINDER),
+      // 1.106.0
+      Capability("Antes o después de un evento", listOf("Recordame mandar la tarea 15 minutos antes de la clase con Juliana",
+        "Avisame cuando termine la reunión con Juan"), Requirement.CALENDAR, Path.REMINDER),
       Capability("Cuando pasa algo en el teléfono", listOf("Recordame sacar la ropa cuando desbloquee el teléfono",
         "Recordame llamar a Juan cuando enchufe el cargador"), Requirement.NOTIFICATION_ACCESS, Path.REMINDER),
       Capability("Ver y borrar", listOf("¿Qué recordatorios tengo?"), path = Path.REMINDER),

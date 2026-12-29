@@ -59,6 +59,8 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
         SemanticCommandGuard.Verdict.Accepted -> Unit
       }
     }
+    if (commands.size > 1 && commands.any { (it as? PhoneCommand.Reminder)?.order is ReminderOrder.Event })
+      return Verdict.Refused("${EventReminders.ALONE} No hice nada.")
     return if (commands.all { it != null }) Verdict.Holds(plan, commands.filterNotNull()) else Verdict.Asks(plan)
   }
 
@@ -112,6 +114,8 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     val previous = request.draft?.steps?.firstOrNull { it.id == step.id }?.json()
     fun mine(name: String) = o.has(name) && previous?.opt(name)?.toString() != o.get(name).toString()
     if (mine("seconds") && !(o.optString("type") == "scene" && o.optInt("seconds") == 0) && !saidSeconds(o.getInt("seconds"))) o.remove("seconds")
+    if (o.optString("type") == "reminder_event" && mine("minutes") && o.getInt("minutes") > 0 && !saidSeconds(o.getInt("minutes") * 60))
+      throw UnusableDatum("La interpretación cambió cuánto antes avisarte. No hice nada.")
     if (mine("durationSeconds") && !saidSeconds(o.getInt("durationSeconds"))) {
       val span = endsSaid(o)
       if (span == null) o.remove("durationSeconds")
@@ -332,7 +336,7 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     // A step that still asks its hour or length has not lost it.
     val asks = steps.flatMap { it.missing() }.toSet()
     for (duration in SemanticCommandGuard.durations(said)) {
-      if (literal(duration.phrase) || temporal || fields.any { o -> o.optInt("seconds") == duration.seconds || o.optInt("durationSeconds") == duration.seconds }) continue
+      if (literal(duration.phrase) || temporal || fields.any { o -> o.optInt("seconds") == duration.seconds || o.optInt("durationSeconds") == duration.seconds || o.optInt("minutes") * 60 == duration.seconds }) continue
       val at = java.time.Instant.ofEpochMilli(now.timeInMillis + duration.seconds * 1000L).atZone(zone)
       if (clocks.any { (h, m) -> kotlin.math.abs((h * 60 + m) - (at.hour * 60 + at.minute)) <= 1 }) continue
       // «Dos horas y media» may be read in pieces; a longer said length covers it.

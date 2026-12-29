@@ -37,7 +37,8 @@ class UserCapabilityCatalogTest {
     UserCapabilityCatalog.Path.NOTES_AFTER_LIST -> NotesCommandParser.parse(example, listContext = true) != null
     UserCapabilityCatalog.Path.REMINDER -> UserReminderParser.parse(example).let {
       it is UserReminderRequest.Create || it == UserReminderRequest.List ||
-        it == null && com.example.phone.TimeReminderParser().parse(example) is com.example.phone.TimeReminderRequest.Create
+        it == null && com.example.phone.TimeReminderParser().parse(example) is com.example.phone.TimeReminderRequest.Create ||
+        com.example.phone.EventReminderParser.parse(example) is com.example.phone.EventReminderRequest.Create
     }
     UserCapabilityCatalog.Path.BRIEFING -> DayBriefingParser.parse(example) != null
     UserCapabilityCatalog.Path.NICKNAME -> ContactMemory.parseNickname(example) != null
@@ -85,7 +86,7 @@ class UserCapabilityCatalogTest {
       SettingsIndex.voiceTarget(example, route) { false }?.sectionKey != null -> UserCapabilityCatalog.Path.SETTINGS
       ContactMemory.parseNickname(example) != null -> UserCapabilityCatalog.Path.NICKNAME
       NotesCommandParser.parse(example) != null -> UserCapabilityCatalog.Path.NOTES
-      UserReminderParser.parse(example) != null || com.example.phone.TimeReminderParser().parse(example) != null -> UserCapabilityCatalog.Path.REMINDER
+      com.example.phone.EventReminderParser.parse(example) != null || UserReminderParser.parse(example) != null || com.example.phone.TimeReminderParser().parse(example) != null -> UserCapabilityCatalog.Path.REMINDER
       CompoundRequestParser.split(example)?.all { parser.parse(it) is PhoneRoute.Local } == true -> UserCapabilityCatalog.Path.CHAIN
       PhraseVoiceCommands.parse(example, parser) != null -> UserCapabilityCatalog.Path.PHRASES
       com.example.phone.RequestSafetyPolicy.refusal(example) != null -> null

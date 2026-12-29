@@ -1,12 +1,19 @@
 package com.example.ui
 
 import android.app.Application
+import com.example.phone.AndroidCalendarRows
+import com.example.phone.DeviceCalendar
+import com.example.phone.EventLocator
+import com.example.phone.EventReminderDraft
+import com.example.phone.EventReminders
 import com.example.phone.ReminderDraft
+import com.example.phone.ReminderOrder
 import com.example.phone.TimeReminderDraft
 import com.example.phone.TimeReminderParser
 import com.example.phone.TimeReminderQuestion
 import com.example.phone.TimeReminderRequest
 import com.example.phone.TimeReminders
+import java.util.Calendar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +40,9 @@ internal class ReminderPanel(
 
   /** «¿A qué hora te lo recuerdo?» (1.94.0): what was said so far, for the next turn only; in memory. */
   private var question: TimeReminderQuestion? = null
-  val asking: Boolean get() = question != null
+  /** «¿Cuál?» (1.106.0): the events that fit the order, for the next turn only; in memory. */
+  private var events: Pair<ReminderOrder.Event, List<DeviceCalendar.Occurrence>>? = null
+  val asking: Boolean get() = question != null || events != null
 
   /**
    * Shows the reminder to confirm: what it will say, when, until when; and what blocks it, with how to fix it. [done]:
@@ -78,6 +87,7 @@ internal class ReminderPanel(
         when (draft) {
           is com.example.phone.UserReminderDraft -> com.example.phone.UserReminders.save(app, draft)
           is TimeReminderDraft -> TimeReminders.save(app, draft)
+          is EventReminderDraft -> TimeReminders.save(app, draft)
           else -> error("unknown reminder")
         }
       }.getOrElse { "No se pudo guardar el recordatorio." } }
@@ -91,7 +101,9 @@ internal class ReminderPanel(
   /** Shows what [TimeReminderParser] read: the confirmation, the question for what is missing or why it cannot be. */
   fun timeReminder(request: TimeReminderRequest, retain: (String) -> Unit) {
     question = null
+    events = null
     when (request) {
+      is TimeReminderRequest.Offer -> offerReminder(request.draft)
       is TimeReminderRequest.Create -> offerReminder(request.draft)
       is TimeReminderRequest.Ask -> {
         question = request.question
@@ -110,10 +122,56 @@ internal class ReminderPanel(
   }
 
   /**
+   * 1.106.0: looks for the event [order] names and shows its reminder to confirm, asks which one it is, or says why not.
+   * The calendar may already be read here.
+   */
+  fun eventReminder(order: ReminderOrder.Event, retain: (String) -> Unit) {
+    question = null
+    events = null
+    val generation = floatingGeneration
+    val app = application
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Buscando el evento…", error = null)
+    viewModelScope.launch {
+      val now = Calendar.getInstance()
+      val choice = withContext(Dispatchers.IO) { com.example.runCatchingCancellable {
+        EventReminders.choose(order, DeviceCalendar(app.contentResolver, now).find(EventReminders.selection(order, now), limit = 500), now.timeInMillis, now.timeZone).let {
+          if (it is EventReminders.Choice.One) it to draft(app, order, it.event) else it to null
+        }
+      }.getOrNull() }
+      if (generation != floatingGeneration || floatingPaused) return@launch
+      when (val found = choice?.first) {
+        null -> retain("No pude consultar el calendario. Revisá el permiso y volvé a intentarlo. No guardé nada.")
+        is EventReminders.Choice.None -> retain(found.message)
+        is EventReminders.Choice.One -> offerReminder(choice.second!!)
+        is EventReminders.Choice.Several -> {
+          events = order to found.events
+          sessions.transition(generation, com.example.session.SessionState.AWAITING_CLARIFICATION)
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null,
+            status = EventReminders.question(found.events, now.timeInMillis, now.timeZone), error = null)
+        }
+      }
+    }
+  }
+
+  private fun draft(app: Application, order: ReminderOrder.Event, event: DeviceCalendar.Occurrence) =
+    EventReminderDraft(order.text.ifEmpty { event.title.trim().take(com.example.phone.UserReminderParser.MAX_TEXT).ifEmpty { "Evento" } },
+      EventLocator.anchor(event, order.fromEnd, order.minutes, AndroidCalendarRows(app.contentResolver)))
+
+  /**
    * [text] as the answer to the question that waits. Null when nothing waits or it answers something else: then it is a
    * new request and the question is gone. [TimeReminderRequest.Reroute] carries the words to route instead.
    */
-  fun answer(text: String, normalized: String): TimeReminderRequest? {
+  suspend fun answer(text: String, normalized: String): TimeReminderRequest? {
+    events?.let { (order, options) ->
+      events = null
+      if (com.example.phone.ReplyLexicon.classify(normalized) == com.example.phone.ReplyLexicon.Reply.NO)
+        return TimeReminderRequest.Unclear("No guardé el recordatorio.")
+      val event = EventReminders.reply(options, text, java.util.TimeZone.getDefault()) ?: return null
+      return when (val choice = EventReminders.one(event, order, System.currentTimeMillis(), java.util.TimeZone.getDefault())) {
+        is EventReminders.Choice.None -> TimeReminderRequest.Unclear(choice.message)
+        else -> TimeReminderRequest.Offer(withContext(Dispatchers.IO) { draft(application, order, event) })
+      }
+    }
     val waiting = question ?: return null
     question = null
     if (com.example.phone.ReplyLexicon.classify(normalized) == com.example.phone.ReplyLexicon.Reply.NO)
@@ -123,6 +181,7 @@ internal class ReminderPanel(
 
   fun dropReminder() {
     question = null
+    events = null
     if (pendingReminder == null && !floatingState.value.reminderPreview) return
     pendingReminder = null
     floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, reminderPreview = false, reminderBlocked = false)

@@ -1,6 +1,8 @@
 package com.example.lab
 
 import com.example.phone.CompleteReading
+import com.example.phone.EventReminderParser
+import com.example.phone.EventReminderRequest
 import com.example.phone.InterpretationResult
 import com.example.phone.NotesCommandParser
 import com.example.phone.PeriodQuestion
@@ -24,6 +26,11 @@ internal object LabPanelGrammars {
 
   fun read(text: String, now: Calendar, waits: Boolean): InterpretationResult? {
     NotesCommandParser.parse(text)?.let { if (!waits || CompleteReading.notes(it)) return InterpretationResult.Direct(PhoneCommand.Notes(it)) }
+    when (val event = EventReminderParser.parse(text, now)) {
+      null -> Unit
+      is EventReminderRequest.Unavailable -> return InterpretationResult.Rejected(event.message, RejectionReason.UNAVAILABLE)
+      is EventReminderRequest.Create -> if (!waits || EventReminderParser.whole(event.order)) return InterpretationResult.Direct(PhoneCommand.Reminder(event.order))
+    }
     when (val state = UserReminderParser.parse(text)) {
       is UserReminderRequest.Unclear -> if (!waits) return InterpretationResult.Clarification(state.message, "reminder")
       is UserReminderRequest.Refused -> if (!waits || state.reason in final) return InterpretationResult.Rejected(state.message, state.reason)

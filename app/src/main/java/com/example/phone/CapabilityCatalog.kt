@@ -82,6 +82,8 @@ object CapabilityCatalog {
     spec("reminder", "text time", "text" to text(), "date" to text(), "time" to text(), "days" to Field("array")),
     spec("reminder_when", "text condition", "text" to text(), "condition" to text(), "repeat" to Field("boolean"),
       "forDays" to integer(1, ContextRuleSpec.MAX_DAYS.toLong())),
+    spec("reminder_event", "event", "text" to text(), "event" to text(), "minutes" to integer(0, EventAnchor.MAX_MINUTES.toLong()),
+      "operation" to text("BEFORE", "AFTER"), "kind" to text("START", "END"), "date" to text()),
     spec("reminder_list", ""),
     spec("reminder_delete", "query", "query" to text()),
     spec("note", "text", "text" to text()),
