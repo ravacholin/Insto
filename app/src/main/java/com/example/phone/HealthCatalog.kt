@@ -70,7 +70,7 @@ internal object HealthCatalog {
     id in clock || id.startsWith("alarm.") || id.startsWith("clock.") -> HealthArea.CLOCK
     id.startsWith("microphone") || id.startsWith("voice.") || id.startsWith("vosk.") -> HealthArea.VOICE
     id in phone -> HealthArea.PHONE
-    id in apps || id.startsWith("spotify.") || id.startsWith("routes.") -> HealthArea.APPS
+    id in apps || id.startsWith("spotify.") || id.startsWith("routes.") || id.startsWith("rainbow.") -> HealthArea.APPS
     id in activation || id.startsWith("assistant.") || id.startsWith("system.") || id.startsWith("notifications.") ->
       HealthArea.ACTIVATION
     else -> HealthArea.OTHER

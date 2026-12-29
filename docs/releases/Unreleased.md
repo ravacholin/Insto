@@ -1,3 +1,16 @@
+# Insto 1.107.0
+
+Versión Android 143.
+
+- **Lluvia inminente (prueba).** Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, con el
+  pronóstico de Rainbow Weather. Está en Ajustes › Sugerencias proactivas, apagado, y necesita una clave propia de Rainbow.
+  Al encenderlo, las coordenadas del teléfono se envían a Rainbow, redondeadas a unos 100 metros.
+- **Mide si acierta.** Después de cada lluvia prevista pregunta «¿Llovió?», sin sonido y nunca entre las 23:00 y las 7:00. En
+  Ajustes está el resumen, «Está lloviendo y no me avisó» y el botón para borrar el registro.
+- **Un aviso por lluvia.** Si el pronóstico cambia antes de empezar, el aviso se retira solo. Durante una escena no avisa, pero
+  registra el caso.
+- El «Aviso de lluvia» de la mañana y las tarjetas del clima no cambian.
+
 # Insto 1.106.0
 
 Versión Android 142.

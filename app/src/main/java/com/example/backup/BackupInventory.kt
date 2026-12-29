@@ -36,6 +36,13 @@ object BackupInventory {
     f("routes-key.enc", Class.NOT_EXPORTABLE, null, "clave de Google Routes, cifrada con el Keystore; se vuelve a cargar en Ajustes › Cómo llegar"),
     Item("insto.routes.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Google Routes"),
     Item("routes", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "modo por defecto de Cómo llegar y destinos elegidos"),
+    // 1.107.0: «Lluvia inminente (prueba)», docs/WEATHER-SMN.md.
+    f("rainbow-key.enc", Class.NOT_EXPORTABLE, null, "clave de Rainbow Weather, cifrada con el Keystore; se vuelve a cargar en Ajustes › Sugerencias proactivas"),
+    Item("insto.rainbow.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Rainbow Weather"),
+    f("rain-nowcast-state.json", Class.DEVICE_BOUND, null,
+      "lluvia inminente: última consulta con su punto redondeado, próxima alarma, errores y cuenta de consultas, en noBackupFilesDir"),
+    f("rain-nowcast-log.json", Class.HISTORY, null,
+      "lluvia inminente: predicciones, respuestas a «¿Llovió?» y omisiones, sin coordenadas, en noBackupFilesDir; nunca sale del teléfono"),
     // 1.50.1: la cuenta de Spotify, solo para encontrar qué reproducir (Ajustes › Spotify).
     f("spotify-key.enc", Class.NOT_EXPORTABLE, null, "permiso de Spotify (refresh token), cifrado con el Keystore; se vuelve a conectar en Ajustes › Spotify"),
     Item("insto.spotify.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra el permiso de Spotify"),

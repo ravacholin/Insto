@@ -141,7 +141,10 @@ object AndroidBackup {
         ScenesSection(StoreScenesAccess(app)),
         RewritesSection(StoreRewritesAccess(app)),
         RoutingSection(AndroidPreferencesAccess(app, "assistant_routing")),
-        SuggestionsSection(AndroidPreferencesAccess(app, "proactive") { com.example.phone.ProactiveScheduler.signal(app) }),
+        SuggestionsSection(AndroidPreferencesAccess(app, "proactive") {
+          com.example.phone.ProactiveScheduler.signal(app)
+          com.example.phone.nowcast.RainNowcastScheduler.restored(app)
+        }),
       ),
       appVersionName = info?.versionName ?: "",
       appVersionCode = code,

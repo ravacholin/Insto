@@ -576,6 +576,12 @@ class AssistActivity : ComponentActivity() {
         viewModel.runProactive(com.example.phone.PhoneCommand.Platform(com.example.phone.PlatformAction.WEATHER_FORECAST, argument = "today"))
         return true
       }
+      ACTION_NOWCAST_RAIN -> {
+        incoming.action = null
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.example.phone.nowcast.RainNowcastScheduler.opened(applicationContext) }
+        viewModel.runProactive(com.example.phone.PhoneCommand.Platform(com.example.phone.PlatformAction.WEATHER_RAIN))
+        return true
+      }
       else -> return false
     }
   }
@@ -764,6 +770,8 @@ class AssistActivity : ComponentActivity() {
     const val ACTION_PROACTIVE_SCENE = "com.example.assist.ACTION_PROACTIVE_SCENE"
     /** 1.46.0: «Ver pronóstico» on the rain notice. */
     const val ACTION_PROACTIVE_FORECAST = "com.example.assist.ACTION_PROACTIVE_FORECAST"
+    /** 1.107.0: a tap on «Lluvia probable en unos 15 minutos»: the existing rain answer. */
+    const val ACTION_NOWCAST_RAIN = "com.example.assist.ACTION_NOWCAST_RAIN"
     internal const val EXTRA_SCREEN_INTERACTIVE_AT_LAUNCH = "extra_screen_interactive_at_launch"
     const val EXTRA_SCREEN_INVOCATION = "extra_screen_invocation"
     const val EXTRA_RECENT_ACTIONS = "extra_recent_actions"

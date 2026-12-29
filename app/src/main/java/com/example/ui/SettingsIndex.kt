@@ -130,6 +130,7 @@ object SettingsIndex {
     Setting("context", "Entender lo que compartís", "compartir seleccionar texto imagen"),
     Setting("proactive", "Sugerir escenas", "llegar casa trabajo evento clase"),
     Setting("proactive", "Aviso de lluvia", "paraguas pronostico umbral afuera"),
+    Setting("proactive", "Lluvia inminente (prueba)", "lluvia ya empieza a llover minutos rainbow clave aciertos llovio registro nowcast"),
     Setting("proactive", "Feriados", "feriado feriados no laborable puente alarma vispera argentinadatos"),
     Setting("proactive", "Día laborable sin alarma", "laborable habil alarma despertador olvide sin alarma manana trabajo"),
     Setting("proactive", "Hora del aviso de feriados", "feriado hora aviso noche 21"),

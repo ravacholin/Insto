@@ -185,6 +185,7 @@ class InstinctEntryPointsTest {
   private fun internalOrders() = listOf(
     Intent(AssistActivity.ACTION_PROACTIVE_SCENE).putExtra(com.example.phone.ProactiveScheduler.EXTRA_SCENE, "noche"),
     Intent(AssistActivity.ACTION_PROACTIVE_FORECAST),
+    Intent(AssistActivity.ACTION_NOWCAST_RAIN),
     Intent(AssistActivity.ACTION_OPEN_CHAT),
     Intent(com.example.phone.PendingRequestNotice.ACTION_RUN).putExtra(com.example.phone.PendingRequestNotice.EXTRA_ID, "x"),
     Intent().withInternalExtras(),

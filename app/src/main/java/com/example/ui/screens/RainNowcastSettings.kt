@@ -1,0 +1,179 @@
+package com.example.ui.screens
+
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.phone.nowcast.NowcastHours
+import com.example.phone.nowcast.NowcastLog
+import com.example.phone.nowcast.NowcastState
+import com.example.phone.nowcast.NowcastText
+import com.example.phone.nowcast.RainNowcastScheduler
+import com.example.phone.nowcast.RainNowcastSettings
+import com.example.runCatchingCancellable
+import com.example.speech.GroqKeyStore
+import com.example.speech.StoredKey
+import com.example.ui.PanelErrors
+import com.example.ui.PanelFix
+import com.example.ui.PhoneReadiness
+import com.example.ui.components.CarbonTextField
+import com.example.ui.components.SettingsDescription
+import com.example.ui.components.SettingsGroupHeader
+import com.example.ui.components.SettingsSwitch
+import com.example.ui.theme.OutlinedButton
+import com.example.ui.theme.TextButton
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What the section shows, read from disk at once. */
+private data class NowcastView(val key: StoredKey.Status, val on: Boolean, val state: NowcastState, val log: NowcastLog, val now: Long)
+
+/**
+ * Ajustes › Sugerencias proactivas › Lluvia inminente (1.107.0): a trial, off by default and impossible to turn on
+ * without a key. Turning it on asks, one tap at a time, only for the permissions still missing.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RainNowcastSettingsSection() {
+  val context = LocalContext.current.applicationContext
+  val settings = remember { RainNowcastSettings(context) }
+  val scope = rememberCoroutineScope()
+  var view by remember { mutableStateOf<NowcastView?>(null) }
+  var hours by remember { mutableStateOf(settings.hours()) }
+  var quiet by remember { mutableStateOf(settings.quietInScene()) }
+  var key by remember { mutableStateOf("") }
+  var message by remember { mutableStateOf<String?>(null) }
+  var logMessage by remember { mutableStateOf<String?>(null) }
+  var busy by remember { mutableStateOf(false) }
+  var revision by remember { mutableIntStateOf(0) }
+  var asking by remember { mutableStateOf<List<PanelFix>>(emptyList()) }
+  val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+    asking = asking.drop(1)
+    revision++
+  }
+  fun ask(fix: PanelFix) {
+    if (fix is PanelFix.Permission) permission.launch(fix.permission) else PhoneReadiness.open(context, fix)
+  }
+  fun missing() = listOf(PanelFix.Permission(Manifest.permission.POST_NOTIFICATIONS, "notificaciones"),
+    PanelFix.Permission(PanelErrors.LOCATION, "ubicación"), PanelFix.LocationAlways).filter { !PhoneReadiness.met(context, it) }
+  LaunchedEffect(revision) { if (revision > 0) asking.firstOrNull()?.let(::ask) }
+
+  suspend fun load() {
+    view = withContext(Dispatchers.IO) {
+      val now = System.currentTimeMillis()
+      NowcastView(settings.keyStatus(), settings.on(), RainNowcastScheduler.state(context), RainNowcastScheduler.log(context).expired(now), now)
+    }
+  }
+  LaunchedEffect(Unit) { load() }
+  /** Runs [work] off the main thread and shows what it left. Null when it failed. */
+  fun <T> run(show: (T?) -> Unit = {}, work: suspend () -> T) {
+    if (busy) return
+    busy = true
+    scope.launch {
+      try {
+        show(withContext(Dispatchers.IO) { runCatchingCancellable { work() }.getOrNull() })
+        load()
+      } finally { busy = false }
+    }
+  }
+
+  val shown = view
+  val hasKey = shown?.key == StoredKey.Status.PRESENT
+  SettingsSwitch("Lluvia inminente (prueba)", shown?.on == true, { on ->
+    if (!hasKey) message = "Primero guardá la clave de Rainbow Weather."
+    else run(show = { done: Boolean? ->
+      if (done == true && on) {
+        asking = missing().filterIsInstance<PanelFix.Permission>()
+        asking.firstOrNull()?.let(::ask)
+      }
+    }) { RainNowcastScheduler.setOn(context, on) }
+  }, "Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, y un registro de cuántas veces acierta. " +
+    "Pronóstico de Rainbow Weather (rainbow.ai): para consultarlo se le envían las coordenadas del teléfono, redondeadas a unos " +
+    "100 metros, o las de tu localidad habitual si no hay ubicación.")
+
+  SettingsGroupHeader("Clave de Rainbow Weather")
+  SettingsDescription(when (shown?.key) {
+    StoredKey.Status.PRESENT -> "Guardada, cifrada en el teléfono."
+    StoredKey.Status.UNREADABLE -> GroqKeyStore.UNREADABLE_MESSAGE
+    StoredKey.Status.MISSING -> "Sin clave. Sin ella no se puede encender."
+    null -> "…"
+  })
+  CarbonTextField(key, { key = it.trim().take(200) }, Modifier.fillMaxWidth().testTag("rainbow_key"), singleLine = true,
+    label = { Text("Pegá la clave") })
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    OutlinedButton(onClick = {
+      val value = key
+      run(show = { done: Unit? -> message = if (done != null) "Clave guardada." else "No se pudo guardar."; if (done != null) key = "" }) {
+        RainNowcastScheduler.saveKey(context, value)
+      }
+    }, enabled = key.length >= 16 && !busy) { Text("Guardar") }
+    if (hasKey) OutlinedButton(onClick = {
+      message = "Consultando…"
+      run(show = { answer: String? -> message = answer ?: "No se pudo probar." }) { RainNowcastScheduler.probe(context) }
+    }, enabled = !busy) { Text("Probar") }
+    if (shown != null && shown.key != StoredKey.Status.MISSING) TextButton(onClick = {
+      run(show = { done: Unit? -> message = if (done != null) "Clave borrada." else "No se pudo borrar." }) { RainNowcastScheduler.clearKey(context) }
+    }) { Text("Borrar") }
+  }
+  message?.let { SettingsDescription(it) }
+  if (shown == null) return
+  val zone = ZoneId.systemDefault()
+  if (hasKey) SettingsDescription(listOfNotNull(
+    if (shown.state.answeredAt > 0) "Última consulta con respuesta: ${NowcastText.moment(shown.state.answeredAt, shown.now, zone)}."
+      else "Todavía no hubo una consulta con respuesta.",
+    shown.state.error?.let { "Último error, ${NowcastText.moment(shown.state.errorAt, shown.now, zone)}: ${it.text}" },
+    shown.state.pausedUntil.takeIf { it > shown.now }?.let { "Vuelve a consultar ${NowcastText.moment(it, shown.now, zone)}." }).joinToString(" "))
+
+  if (shown.on) {
+    Fixes(remember(revision, shown) { missing() }, ::ask)
+    SettingsGroupHeader("Horario")
+    fun save(next: NowcastHours) { hours = next; scope.launch(Dispatchers.IO) { RainNowcastScheduler.setHours(context, next) } }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      ClockField(hours.from, "Desde", "nowcast_from", Modifier.weight(1f)) { save(hours.copy(from = it)) }
+      ClockField(hours.until, "Hasta", "nowcast_until", Modifier.weight(1f)) { save(hours.copy(until = it)) }
+    }
+    SettingsDescription("Fuera de este horario no consulta. Con la misma hora en los dos, consulta todo el día.")
+    SettingsSwitch("No avisar durante una escena", quiet, { on -> quiet = on; settings.setQuietInScene(on) },
+      "La predicción se registra igual y después se pregunta si llovió.")
+  }
+
+  if (shown.on || shown.log.records.isNotEmpty()) {
+    SettingsGroupHeader("Aciertos")
+    SettingsDescription(shown.log.summary(shown.state.usage.at(LocalDate.now(zone)).monthCount))
+    shown.log.noticeSummary()?.let { SettingsDescription(it) }
+    shown.log.homeSummary()?.let { SettingsDescription(it) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (shown.on) OutlinedButton(onClick = {
+        run(show = { added: Boolean? -> logMessage = when (added) {
+          true -> "Anotado."
+          false -> "Ya lo habías anotado hace menos de media hora."
+          null -> "No se pudo anotar."
+        } }) { RainNowcastScheduler.omission(context) }
+      }, enabled = !busy) { Text("Está lloviendo y no me avisó") }
+      if (shown.log.records.isNotEmpty()) TextButton(onClick = {
+        run(show = { done: Unit? -> logMessage = if (done != null) "Registro borrado." else "No se pudo borrar." }) { RainNowcastScheduler.clearLog(context) }
+      }) { Text("Borrar el registro") }
+    }
+    logMessage?.let { SettingsDescription(it) }
+  }
+}

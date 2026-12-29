@@ -1,0 +1,535 @@
+package com.example.phone.nowcast
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.content.edit
+import com.example.assist.AssistActivity
+import com.example.phone.DurableFiles
+import com.example.phone.LocalCounters
+import com.example.phone.LocalCountersStore
+import com.example.phone.SceneRunner
+import com.example.phone.SwallowedFailures
+import com.example.phone.WorkerThreadAwait
+import com.example.phone.weather.AlertCheck
+import com.example.phone.weather.AndroidWeatherLocation
+import com.example.phone.weather.DeviceWeatherQueries
+import com.example.phone.weather.HourlyRain
+import com.example.phone.weather.SmnWeatherService
+import com.example.phone.weather.WeatherFixResolver
+import com.example.phone.weather.WeatherLocationPolicy
+import com.example.runCatchingCancellable
+import com.example.speech.GroqKeyStore
+import com.example.speech.StoredKey
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** «Lluvia inminente (prueba)» (1.107.0): its switches, in the preferences of the proactive suggestions, and its key. */
+class RainNowcastSettings(context: Context) {
+  private val app = context.applicationContext
+  private val prefs = app.getSharedPreferences("proactive", Context.MODE_PRIVATE)
+  private val keys = GroqKeyStore(app, "rainbow")
+
+  fun keyStatus(): StoredKey.Status = keys.read().status
+  internal fun key(): String? = readKey(keys)?.takeIf { it.isNotBlank() }
+  internal fun saveKey(value: String) = keys.save(value.trim())
+  internal fun clearKey() = keys.clear()
+
+  internal fun switched(): Boolean = prefs.getBoolean(ON, false)
+  /** On only with a key. Reads the key from disk: off the main thread. */
+  fun on(): Boolean = switched() && key() != null
+  internal fun setOn(on: Boolean) = prefs.edit { putBoolean(ON, on) }
+
+  fun hours(): NowcastHours = NowcastHours().let { default ->
+    NowcastHours(prefs.getInt(FROM, default.from).coerceIn(0, 24 * 60 - 1), prefs.getInt(UNTIL, default.until).coerceIn(0, 24 * 60 - 1))
+  }
+  internal fun setHours(hours: NowcastHours) = prefs.edit { putInt(FROM, hours.from).putInt(UNTIL, hours.until) }
+
+  /** «No avisar durante una escena», on by default. */
+  fun quietInScene(): Boolean = prefs.getBoolean(SCENE, true)
+  fun setQuietInScene(on: Boolean) = prefs.edit { putBoolean(SCENE, on) }
+
+  companion object {
+    /** Tests replace it: there is no Android Keystore there. */
+    internal var readKey: (GroqKeyStore) -> String? = GroqKeyStore::readValue
+    const val ON = "nowcast"
+    const val FROM = "nowcast.from"
+    const val UNTIL = "nowcast.until"
+    const val SCENE = "nowcast.quiet_in_scene"
+  }
+}
+
+/**
+ * The Android side of «Lluvia inminente (prueba)» (1.107.0), apart from [com.example.phone.ProactiveScheduler]: one
+ * alarm, one receiver and two files of its own. Each alarm asks [RainNowcastSource] where the phone is, applies
+ * [NowcastRules] and arms the next one; nothing stays running in between. What is decided is on disk before anything is
+ * notified: a process that dies there loses a notice, never repeats it.
+ */
+object RainNowcastScheduler {
+  const val ACTION_TICK = "com.example.phone.RAIN_NOWCAST_TICK"
+  const val ACTION_ANSWER = "com.example.phone.RAIN_NOWCAST_ANSWER"
+  const val EXTRA_ID = "nowcast.id"
+  const val EXTRA_ANSWER = "nowcast.answer"
+  const val STATE_FILE = "rain-nowcast-state.json"
+  const val LOG_FILE = "rain-nowcast-log.json"
+  const val NOTICE_CHANNEL = "insto_rain_nowcast"
+  const val QUESTION_CHANNEL = "insto_rain_nowcast_question"
+  const val NOTICE_NOTIFICATION = 47_001
+  const val QUESTION_NOTIFICATION = 47_002
+  private const val REQUEST_TICK = 4_701
+  private const val REQUEST_OPEN = 4_711
+  private const val REQUEST_ANSWER = 4_721
+  /** The other two sources only set the pace: they never hold the check. */
+  private const val SIGNALS_MILLIS = 6_000L
+
+  /** Tests replace these. */
+  internal var clock: () -> Long = System::currentTimeMillis
+  internal var sourceFor: (Context) -> RainNowcastSource = { app -> RainbowNowcast(RainNowcastSettings(app)::key) }
+
+  internal var signalsFor: suspend (NowcastPlace) -> Signals = ::signals
+
+  private val lock = Any()
+  private val running = AtomicBoolean(false)
+  /** Changes when the feature is turned on or off or its key changes: an answer asked before that is dropped. */
+  private val generation = AtomicLong()
+
+  // ---- State -------------------------------------------------------------------------------------------------------
+
+  private fun stateFile(app: Context) = File(app.noBackupFilesDir, STATE_FILE)
+  private fun logFile(app: Context) = File(app.noBackupFilesDir, LOG_FILE)
+
+  fun state(context: Context): NowcastState = synchronized(lock) {
+    DurableFiles.readOrSetAside(stateFile(context), NowcastState()) { NowcastState.decode(it) }
+  }
+
+  fun log(context: Context): NowcastLog = synchronized(lock) {
+    DurableFiles.readOrSetAside(logFile(context), NowcastLog()) { NowcastLog.decode(it) }
+  }
+
+  /** Throws when it cannot be saved: whoever asks then neither spends a request nor notifies. */
+  private fun update(app: Context, change: (NowcastState) -> NowcastState): NowcastState = synchronized(lock) {
+    val before = DurableFiles.readForUpdate(stateFile(app), NowcastState()) { NowcastState.decode(it) }
+    change(before).also { if (it != before) DurableFiles.writeAtomically(stateFile(app), it.encode()) }
+  }
+
+  private fun updateLog(app: Context, change: (NowcastLog) -> NowcastLog): NowcastLog = synchronized(lock) {
+    val before = DurableFiles.readForUpdate(logFile(app), NowcastLog()) { NowcastLog.decode(it) }
+    change(before).also { if (it != before) DurableFiles.writeAtomically(logFile(app), it.encode()) }
+  }
+
+  private fun zone(): ZoneId = ZoneId.systemDefault()
+  private fun today(now: Long) = Instant.ofEpochMilli(now).atZone(zone()).toLocalDate()
+
+  private fun count(app: Context, key: LocalCounters.Key) {
+    LocalCounters.add(key)
+    runCatching { LocalCountersStore(app).flush() }
+  }
+
+  // ---- What the settings do (off the main thread) --------------------------------------------------------------------
+
+  /** Turns it on or off. False when it cannot be on: there is no key. Off cancels the alarm and what is on screen. */
+  fun setOn(context: Context, on: Boolean): Boolean {
+    val app = context.applicationContext
+    val settings = RainNowcastSettings(app)
+    if (on && settings.key() == null) return false
+    synchronized(lock) {
+      generation.incrementAndGet()
+      settings.setOn(on)
+      if (!on) stop(app)
+    }
+    if (on) rearm(app)
+    return true
+  }
+
+  fun setHours(context: Context, hours: NowcastHours) {
+    val app = context.applicationContext
+    RainNowcastSettings(app).setHours(hours)
+    rearm(app)
+  }
+
+  /** Another key may work where the last one was rejected or had no requests left. */
+  fun saveKey(context: Context, value: String) {
+    val app = context.applicationContext
+    synchronized(lock) {
+      RainNowcastSettings(app).saveKey(value)
+      generation.incrementAndGet()
+      update(app) { it.copy(keyRejected = false, pausedUntil = 0L, pausedBy = null, error = null, errorAt = 0L) }
+    }
+    rearm(app)
+  }
+
+  fun clearKey(context: Context) {
+    val app = context.applicationContext
+    RainNowcastSettings(app).clearKey()
+    setOn(app, false)
+  }
+
+  /** A restored backup may say «on» on a phone without the key, which never travels: it stays off. */
+  fun restored(context: Context) {
+    val app = context.applicationContext
+    val settings = RainNowcastSettings(app)
+    if (settings.switched() && settings.key() == null) setOn(app, false) else rearm(app)
+  }
+
+  /** «Está lloviendo y no me avisó». False when the same rain was just noted. */
+  fun omission(context: Context): Boolean {
+    val app = context.applicationContext
+    var added = false
+    updateLog(app) { log -> log.omission(clock())?.also { added = true } ?: log }
+    if (added) count(app, LocalCounters.Key.NOWCAST_OMISSION)
+    return added
+  }
+
+  fun clearLog(context: Context) {
+    val app = context.applicationContext
+    val ids = log(app).records.map { it.id }
+    synchronized(lock) { check(DurableFiles.delete(logFile(app))) }
+    cancelQuestions(app, ids)
+    rearm(app)
+  }
+
+  /** «Probar»: one request, counted like any other, that says whether the source answered. It never gives a notice. */
+  suspend fun probe(context: Context): String {
+    val app = context.applicationContext
+    val now = clock()
+    val before = state(app)
+    if (before.pausedBy == NowcastError.QUOTA && before.pausedUntil > now)
+      return "${NowcastError.QUOTA.text} Se puede volver a consultar ${NowcastText.moment(before.pausedUntil, now, zone())}."
+    val asked = generation.get()
+    val (reply, _) = ask(app) ?: return "No se pudo guardar la cuenta de consultas. No se consultó."
+    synchronized(lock) {
+      if (generation.get() == asked) update(app) { state ->
+        when (reply) {
+          is NowcastReply.Forecast -> state.answered(clock())
+          is NowcastReply.Failed -> state.failed(reply, clock())
+        }
+      }
+    }
+    rearm(app)
+    return when (reply) {
+      is NowcastReply.Forecast -> "Rainbow respondió: ${reply.slots.size} tramos de pronóstico."
+      is NowcastReply.Failed -> reply.error.text
+    }
+  }
+
+  // ---- The work of an alarm --------------------------------------------------------------------------------------------
+
+  /** One run: the questions that are due, the check if its time came, and the next alarm. One at a time. */
+  suspend fun tick(context: Context) {
+    val app = context.applicationContext
+    if (!running.compareAndSet(false, true)) return
+    try {
+      if (!RainNowcastSettings(app).on()) { synchronized(lock) { disarm(app) }; return }
+      val now = clock()
+      val asked = generation.get()
+      var due = false
+      // The next alarm is armed before asking anything: a process that dies in between does not end the chain.
+      update(app) { stored ->
+        val state = stored.normalized(now)
+        due = NowcastRules.due(state, RainNowcastSettings(app).hours(), now, zone())
+        val ran = state.copy(lastRunAt = now)
+        if (due) NowcastRules.paced(ran, state.attentive, now) else ran
+      }
+      arm(app)
+      runCatching { questions(app, now) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+      if (due) runCatchingCancellable { consult(app, asked) }
+        .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+      arm(app)
+    } finally {
+      running.set(false)
+    }
+  }
+
+  private suspend fun consult(app: Context, asked: Long) {
+    val (reply, place, signals) = coroutineScope {
+      val where = place(app)
+      val signals = async { where?.let { signalsFor(it) } ?: Signals() }
+      Triple(ask(app, where)?.first, where, signals.await())
+    }
+    if (reply == null) return
+    synchronized(lock) {
+      // Turned off, or with another key, while the answer was on its way: it no longer counts.
+      if (generation.get() != asked || !RainNowcastSettings(app).on()) return
+      val now = clock()
+      val reading = (reply as? NowcastReply.Forecast)?.let { NowcastRules.read(it.slots, now) }
+      val before = state(app)
+      if (reading == null || place == null) {
+        val failure = reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED)
+        count(app, LocalCounters.Key.NOWCAST_FAILED)
+        val attentive = NowcastRules.attentive(null, before.last, signals.percent, signals.warning, now)
+        update(app) { NowcastRules.paced(it.failed(failure, now), attentive, now) }
+        return
+      }
+      val decision = NowcastRules.decide(before, reading, place, now)
+      val attentive = NowcastRules.attentive(reading, null, signals.percent, signals.warning, now)
+      val silenced = decision.notice != null && RainNowcastSettings(app).quietInScene() && SceneRunner(app).active() != null
+      val visible = decision.notice != null && !silenced && allowed(app)
+      // First the state, which stops a second notice; then the record; the notification last.
+      update(app) { NowcastRules.paced(decision.state.answered(now), attentive, now) }
+      if (decision.notice != null || decision.retract != null) updateLog(app) { log ->
+        val kept = decision.retract?.let(log::retracted) ?: log
+        decision.notice?.let {
+          kept.plus(NowcastLog.Record(it.id, it.startAt, peak = it.peak, confirmed = it.confirmed, home = place.home, notice = when {
+            silenced -> NowcastLog.Notice.SILENCED
+            visible -> NowcastLog.Notice.SHOWN
+            else -> NowcastLog.Notice.NOT_SHOWN
+          }))
+        } ?: kept
+      }
+      if (decision.retract != null) {
+        runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
+        count(app, LocalCounters.Key.NOWCAST_RETRACTED)
+      }
+      decision.notice?.let {
+        if (visible) {
+          notifyRain(app, it, now)
+          count(app, LocalCounters.Key.NOWCAST_SHOWN)
+        } else if (silenced) count(app, LocalCounters.Key.NOWCAST_SILENCED)
+      }
+    }
+  }
+
+  private suspend fun ask(app: Context): Pair<NowcastReply, NowcastPlace?>? = ask(app, place(app))
+
+  /** One request within the own limit, counted before it leaves; null when it could not be counted. */
+  private suspend fun ask(app: Context, place: NowcastPlace?): Pair<NowcastReply, NowcastPlace?>? {
+    if (place == null) return NowcastReply.Failed(NowcastError.NO_PLACE) to null
+    val now = clock()
+    var blocked: Long? = null
+    val counted = runCatching {
+      update(app) { state ->
+        val usage = state.usage.at(today(now))
+        blocked = usage.blockedUntil(zone())
+        state.copy(usage = if (blocked == null) usage.plusOne() else usage)
+      }
+    }
+    if (counted.isFailure) {
+      counted.exceptionOrNull()?.let { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
+      return null
+    }
+    blocked?.let { return NowcastReply.Failed(NowcastError.CAP, it - now) to place }
+    count(app, LocalCounters.Key.NOWCAST_QUERY)
+    return sourceFor(app).forecast(place.point) to place
+  }
+
+  /**
+   * Where the phone is, whatever the weather mode: a position under 10 minutes old or one of up to 3 seconds, the
+   * limits of [WeatherLocationPolicy]. Never the anchored point of the weather cards. Otherwise the habitual locality.
+   */
+  private suspend fun place(app: Context): NowcastPlace? {
+    val android = AndroidWeatherLocation(app)
+    val fix = WeatherFixResolver(WeatherLocationPolicy(), clock, SystemClock::elapsedRealtime, android::permitted, android::last, android::current)
+      .resolve()
+    fix.fix?.takeIf { fix.verified }?.let { return NowcastPlace.of(it.point, home = false) }
+    return DeviceWeatherQueries.of(app).homePoint()?.let { NowcastPlace.of(it, home = true) }
+  }
+
+  internal class Signals(val percent: Int? = null, val warning: Boolean? = null)
+
+  /** Open-Meteo's hours and the SMN's warnings, from the caches of the weather answers. Null for what failed. */
+  private suspend fun signals(place: NowcastPlace): Signals = coroutineScope {
+    val service = SmnWeatherService.shared
+    val now = clock()
+    val percent = async {
+      runCatchingCancellable {
+        withTimeoutOrNull(SIGNALS_MILLIS) { service.hourly(place.point) }
+          ?.let { HourlyRain.window(it.hours, now, now + NowcastRules.HOURLY_AHEAD).mapNotNull { hour -> hour.probability }.maxOrNull() }
+      }.getOrNull()
+    }
+    val warning = async {
+      runCatchingCancellable {
+        (withTimeoutOrNull(SIGNALS_MILLIS) { service.alerts(place.point) } as? AlertCheck.Checked)?.active?.isNotEmpty()
+      }.getOrNull()
+    }
+    Signals(percent.await(), warning.await())
+  }
+
+  // ---- «¿Llovió?» --------------------------------------------------------------------------------------------------------
+
+  private fun questions(app: Context, now: Long) {
+    var due = emptyList<NowcastLog.Record>()
+    updateLog(app) { stored ->
+      val log = stored.expired(now)
+      due = log.due(now, zone())
+      due.fold(log) { all, record -> all.asked(record.id, now) }
+    }
+    if (allowed(app)) due.forEach { notifyQuestion(app, it, now) }
+  }
+
+  fun answer(context: Context, id: Long, answer: NowcastLog.Answer) {
+    val app = context.applicationContext
+    updateLog(app) { it.expired(clock()).answered(id, answer) }
+    cancelQuestions(app, listOf(id))
+  }
+
+  /** The notice was tapped. */
+  fun opened(context: Context) = count(context.applicationContext, LocalCounters.Key.NOWCAST_OPENED)
+
+  // ---- Alarm ---------------------------------------------------------------------------------------------------------------
+
+  /** Arms the alarm again from what is saved, without asking anything: a boot, an update, a clock change, Insto opened. */
+  fun rearm(context: Context) {
+    val app = context.applicationContext
+    synchronized(lock) {
+      if (!RainNowcastSettings(app).on()) { disarm(app); return }
+      val now = clock()
+      update(app) { it.normalized(now) }
+      arm(app)
+    }
+  }
+
+  private fun tickIntent(app: Context, flags: Int = PendingIntent.FLAG_UPDATE_CURRENT): PendingIntent? = PendingIntent.getBroadcast(app, REQUEST_TICK,
+    Intent(app, RainNowcastReceiver::class.java).setAction(ACTION_TICK), flags or PendingIntent.FLAG_IMMUTABLE)
+
+  /**
+   * One pending alarm (the same PendingIntent replaces it), at least [NowcastRules.ALARM_GAP] after the last run: six an
+   * hour at most, of the 72 exact ones Android lets an app have while idle. Without the exact alarms permission it uses
+   * an ordinary alarm: the inexact ones allowed while idle are very few, and the timers and reminders need them.
+   */
+  private fun arm(app: Context) = synchronized(lock) {
+    val alarms = app.getSystemService(AlarmManager::class.java) ?: return@synchronized
+    val settings = RainNowcastSettings(app)
+    if (!settings.on()) return@synchronized disarm(app)
+    val at = NowcastRules.alarmAt(state(app), settings.hours(), log(app).nextQuestion(zone()), clock(), zone()) ?: return@synchronized disarm(app)
+    val intent = tickIntent(app) ?: return@synchronized
+    runCatching {
+      if (alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+      else alarms.set(AlarmManager.RTC_WAKEUP, at, intent)
+    }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+    Unit
+  }
+
+  private fun disarm(app: Context) {
+    val pending = tickIntent(app, PendingIntent.FLAG_NO_CREATE) ?: return
+    app.getSystemService(AlarmManager::class.java)?.cancel(pending)
+    pending.cancel()
+  }
+
+  private fun stop(app: Context) {
+    disarm(app)
+    val open = log(app).records.filter { it.answer == NowcastLog.Answer.PENDING }.map { it.id }
+    runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
+    cancelQuestions(app, open)
+    update(app) { it.stopped() }
+    updateLog(app) { it.closed() }
+  }
+
+  // ---- Notifications ---------------------------------------------------------------------------------------------------------
+
+  private fun allowed(app: Context): Boolean =
+    app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+  private fun manager(app: Context): NotificationManager? = app.getSystemService(NotificationManager::class.java)?.apply {
+    createNotificationChannel(NotificationChannel(NOTICE_CHANNEL, "Insto · lluvia inminente (prueba)", NotificationManager.IMPORTANCE_DEFAULT).apply {
+      description = "Unos minutos antes de que empiece a llover donde está el teléfono, según Rainbow Weather."
+    })
+    createNotificationChannel(NotificationChannel(QUESTION_CHANNEL, "Insto · ¿llovió? (prueba)", NotificationManager.IMPORTANCE_LOW).apply {
+      description = "Después de cada lluvia prevista, para medir si acierta. Sin sonido."
+      setSound(null, null)
+      enableVibration(false)
+    })
+  }
+
+  private fun notifyRain(app: Context, notice: NowcastRules.Notice, now: Long) {
+    val open = PendingIntent.getActivity(app, REQUEST_OPEN, Intent(app, AssistActivity::class.java)
+      .setAction(AssistActivity.ACTION_NOWCAST_RAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification = NotificationCompat.Builder(app, NOTICE_CHANNEL)
+      .setSmallIcon(com.example.R.drawable.ic_insto_live)
+      .setContentTitle(NowcastText.title(notice.startAt, now))
+      .setContentText(NowcastText.detail(notice.peak))
+      .setContentIntent(open).setAutoCancel(true)
+      .setTimeoutAfter(notice.startAt + NowcastRules.NOTICE_LIFE - now)
+      .build()
+    runCatching { manager(app)?.notify(NOTICE_NOTIFICATION, notification) }
+  }
+
+  private fun notifyQuestion(app: Context, record: NowcastLog.Record, now: Long) {
+    fun action(answer: NowcastLog.Answer) = PendingIntent.getBroadcast(app, REQUEST_ANSWER,
+      Intent(app, RainNowcastReceiver::class.java).setAction(ACTION_ANSWER)
+        .setData(Uri.fromParts("insto-nowcast", "${record.id}/${answer.name}", null))
+        .putExtra(EXTRA_ID, record.id).putExtra(EXTRA_ANSWER, answer.name),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification = NotificationCompat.Builder(app, QUESTION_CHANNEL)
+      .setSmallIcon(com.example.R.drawable.ic_insto_live)
+      .setContentTitle("¿Llovió?")
+      .setContentText(NowcastText.question(record.startAt, now, zone()))
+      .setPriority(NotificationCompat.PRIORITY_LOW).setSilent(true)
+      .setTimeoutAfter(NowcastLog.ANSWER_WAIT)
+      .addAction(0, "Sí", action(NowcastLog.Answer.YES))
+      .addAction(0, "No", action(NowcastLog.Answer.NO))
+      .addAction(0, "No sé", action(NowcastLog.Answer.UNKNOWN))
+      .build()
+    runCatching { manager(app)?.notify(record.id.toString(), QUESTION_NOTIFICATION, notification) }
+  }
+
+  private fun cancelQuestions(app: Context, ids: List<Long>) {
+    val manager = app.getSystemService(NotificationManager::class.java) ?: return
+    ids.forEach { id -> runCatching { manager.cancel(id.toString(), QUESTION_NOTIFICATION) } }
+  }
+}
+
+/** The words of the notices and of Ajustes. */
+object NowcastText {
+  fun title(startAt: Long, now: Long) = "Lluvia probable en unos ${NowcastRules.roundedMinutes(startAt, now)} minutos"
+
+  fun detail(peak: Double) = "${HourlyRain.intensity(peak.toBigDecimal()).replaceFirstChar(Char::uppercase)} · ${RainbowNowcast.NAME}"
+
+  fun question(startAt: Long, now: Long, zone: ZoneId) = "${RainbowNowcast.NAME} preveía lluvia ${moment(startAt, now, zone, "cerca de")}."
+
+  /** «a las 16:20», with the date when it is not today. */
+  fun moment(at: Long, now: Long, zone: ZoneId, before: String = "a"): String {
+    val local = Instant.ofEpochMilli(at).atZone(zone)
+    val day = if (local.toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) "" else "el ${local.dayOfMonth}/${local.monthValue} "
+    return "$day$before ${if (local.hour == 1) "la" else "las"} ${local.hour}:${local.minute.toString().padStart(2, '0')}"
+  }
+}
+
+/** The alarm, the answers to «¿Llovió?» and the moments the alarm must be armed again. */
+class RainNowcastReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val app = context.applicationContext
+    val pending = goAsync()
+    val finished = AtomicBoolean(false)
+    val finish = { if (finished.compareAndSet(false, true)) runCatching { pending?.finish() } }
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    val watchdog = Runnable { finish() }
+    handler.postDelayed(watchdog, BROADCAST_MILLIS)
+    com.example.BackgroundScope.submit(com.example.WorkPriority.CRITICAL) {
+      try {
+        runCatching {
+          when (intent.action) {
+            RainNowcastScheduler.ACTION_TICK -> WorkerThreadAwait.await { withTimeoutOrNull(WORK_MILLIS) { RainNowcastScheduler.tick(app) } }
+            RainNowcastScheduler.ACTION_ANSWER -> NowcastLog.Answer.entries.firstOrNull { it.name == intent.getStringExtra(RainNowcastScheduler.EXTRA_ANSWER) }
+              ?.let { RainNowcastScheduler.answer(app, intent.getLongExtra(RainNowcastScheduler.EXTRA_ID, 0L), it) }
+            else -> RainNowcastScheduler.rearm(app)
+          }
+        }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+      } finally {
+        handler.removeCallbacks(watchdog)
+        finish()
+      }
+    }
+  }
+
+  private companion object {
+    /** 3 s for the position and 8 s for the source, with room to save; the broadcast ends before 20 s in any case. */
+    const val WORK_MILLIS = 15_000L
+    const val BROADCAST_MILLIS = 18_000L
+  }
+}

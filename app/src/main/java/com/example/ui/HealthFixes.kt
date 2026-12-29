@@ -66,6 +66,7 @@ internal object HealthFixes {
     id == "whatsapp.reply" -> "whatsapp_reply"
     id == "assistant.role" -> "assistant"
     id == "routes.key" -> "routes"
+    id == "rainbow.key" -> "proactive"
     id.startsWith("spotify.") || id == "spotify" -> "spotify"
     id == "location.background" -> "places"
     id == com.example.phone.ShortcutResolver.CAPABILITY -> "shortcuts"

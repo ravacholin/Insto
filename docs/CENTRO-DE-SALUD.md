@@ -45,7 +45,7 @@ responden sin abrirla.
 | Reloj, alarmas y temporizadores | temporizadores y alarmas de Insto, reloj de Android, callar la alarma con la voz |
 | Calendario | lectura, escritura y cada operación de eventos |
 | Ajustes del teléfono | volumen, linterna, silencio, vibración, No molestar, modos temporales |
-| Apps, música y servicios | abrir apps y enlaces, accesos directos, YouTube, Spotify, Google Routes |
+| Apps, música y servicios | abrir apps y enlaces, accesos directos, YouTube, Spotify, Google Routes, Rainbow Weather |
 | Dispositivos de la casa | Omniremote y sus dispositivos |
 
 «Reactivar la accesibilidad después del modo banco» (`system.banking_reactivation`, 1.100.0) es optativa: sin el permiso
@@ -126,6 +126,7 @@ helper `optional(enabled)` en las funciones opcionales:
 - captura de pantalla;
 - frases y patrones aprendidos;
 - ubicación en segundo plano sin lugares guardados;
+- Rainbow Weather sin clave (`rainbow.key`, lluvia inminente);
 - Google Routes y Spotify sin cuenta (con su reproducción y su sincronización, `spotify.playback` y `spotify.catalog`).
 
 ## Ajustes

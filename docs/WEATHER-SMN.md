@@ -492,3 +492,58 @@ guardada usada por el pronóstico y por las condiciones de Instinct.
 
 Falta probarlo en un teléfono real, sobre todo si Cloudflare permite la portada desde una IP
 móvil argentina.
+
+## Lluvia inminente (prueba, 1.107.0)
+
+Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, para medir durante dos o tres semanas si el
+pronóstico minuto a minuto de Rainbow Weather acierta en Buenos Aires. Es independiente del «Aviso de lluvia» de la mañana y de
+las tarjetas. Está en Ajustes › Sugerencias proactivas, apagado, y no se enciende sin clave.
+
+**Código.** Todo vive en `phone/nowcast`: `RainNowcast.kt` (interfaz `RainNowcastSource`, regla, ritmos, horario, topes y
+estado, sin Android ni reloj), `NowcastLog.kt` (registro y resumen), `RainbowNowcast.kt` (proveedor) y `RainNowcastScheduler.kt`
+(alarma, receiver, notificaciones). La pantalla es `ui/screens/RainNowcastSettings.kt`.
+
+**Fuente.** `GET https://api.rainbow.ai/nowcast/v1/precip-global/{lon}/{lat}`, con la clave en `Ocp-Apim-Subscription-Key`
+(guardada con `GroqKeyStore`, proveedor `rainbow`; no viaja en el respaldo). Una consulta por ciclo, hasta 128 KB, sin
+redirecciones ni reintentos y con 8 segundos en total. De `forecast[]` se leen los tiempos, `precipRate` y `precipType`. Un valor
+ausente o inválido es `null`, nunca cero. Un tipo desconocido con lluvia cuenta como precipitación. `summary` no se usa.
+**No verificado:** ninguna respuesta real, por falta de clave; el formato sale de la especificación del pedido.
+
+| Respuesta | Qué hace |
+| --- | --- |
+| 401, 403 | detiene las consultas hasta cambiar la clave o que «Probar» funcione |
+| 429 | espera lo que indique `Retry-After`; si no lo indica, 6 horas |
+| 404 | sin cobertura: espera 6 horas |
+| red, demora, 5xx, respuesta ilegible o con demasiados huecos | sigue en el próximo ciclo |
+| tope propio (200 por día, 9.000 por mes, contados antes de consultar) | espera al día o al mes siguiente |
+
+Ninguna falla se toma ni se muestra como «no llueve»: no retira un aviso, no termina un episodio y no borra la consulta anterior.
+
+**Ubicación.** La posición real, en cualquier modo del clima: la última si tiene menos de 10 minutos o una puntual de hasta 3
+segundos, redondeada a 3 decimales. No usa el punto anclado de `deviceTarget`. Sin posición, la localidad habitual; esos casos se
+resumen aparte. El estado guarda solo el punto redondeado de la última consulta. El registro no guarda coordenadas.
+
+**Regla** (`NowcastRules`, con todas las constantes). Empieza a llover en el primer minuto de un tramo con 5 de 8 minutos de al
+menos 0,3 mm/h. Avisa si no llueve ahora, si faltan entre 3 y 25 minutos y si la consulta anterior (de hasta 15 minutos, a no más
+de 2 km) previó lo mismo con hasta 15 minutos de diferencia. Desde 1 mm/h, el máximo de esos 8 minutos, no hace falta confirmar.
+Hay un aviso por episodio. El episodio termina tras 60 minutos sin lluvia ni lluvia prevista **para la hora siguiente**; con las 4
+horas completas del pronóstico, un día inestable tendría un solo aviso. También termina si pasan más de 4 horas sin una respuesta
+buena. Un aviso se retira si antes del comienzo la lluvia desaparece o se corre más de 30 minutos.
+
+**Ritmo.** Cada 30 minutos. Cada 10 si Rainbow muestra lluvia en 90 minutos, si Open-Meteo da 30 % o más en 3 horas o si hay un
+aviso a corto plazo del SMN en ese punto (`SmnWeatherService.hourly` y `alerts`, con sus cachés). Fuera del horario (7:00 a 23:00)
+no consulta. Hay una sola alarma pendiente, a 10 minutos o más de la ejecución anterior. La misma alarma sirve para «¿Llovió?».
+
+**Alarmas en reposo.** En el código de Android 16 (`AlarmManagerService`), cada app tiene 72 alarmas exactas por hora mientras el
+teléfono está en reposo, y esas alarmas no cuentan para el límite por uso de la app. Esta función usa como mucho 6. Las inexactas
+tienen un cupo aparte y mucho más chico (7 por hora; 1 en Android 13). Por eso, sin permiso de alarmas exactas, usa una alarma
+común y deja ese cupo a los temporizadores y recordatorios. En reposo, la app tiene red unos 10 segundos después de cada alarma:
+si no alcanza, sigue en el próximo ciclo. **No verificado** en un teléfono.
+
+**Medición.** Cada predicción que cumplió la regla queda registrada, también silenciada por una escena o retirada (hasta 200).
+A los 20 minutos del comienzo previsto pregunta «¿Llovió?» sin sonido; de 23:00 a 7:00 espera a la mañana. Sin respuesta en 3 horas
+queda «sin respuesta». «No sé» y «sin respuesta» no entran en el porcentaje, que aparece con 10 respuestas.
+
+**Para sacarla:** borrar `phone/nowcast`, su pantalla y sus pruebas, y las líneas que nombran `nowcast` o `rainbow` (Manifest,
+`InstoApplication`, `AssistActivity`, `GroqKeyStore`, respaldo, Centro de salud, contadores e índice de Ajustes).
+`DeviceWeatherQueries.homePoint` solo existe para esto.
