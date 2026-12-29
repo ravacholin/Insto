@@ -38,14 +38,33 @@ class RainbowNowcast(private val key: () -> String?, private val transport: Inte
     }
   }
 
+  /** 1.112.0: the documentation says it is not charged to the quota. Whatever goes wrong, null: the check goes on without it. */
+  override suspend fun snapshot(): Long? {
+    val secret = key() ?: return null
+    val response = try {
+      ProviderHttp.bounded("GET", SNAPSHOT, mapOf(KEY_HEADER to secret, "Accept" to "application/json"), null, SNAPSHOT_LIMITS, SNAPSHOT_BYTES,
+        transport, retainErrorStatus = true)
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      return null
+    }
+    if (response.code != 200) return null
+    return try { seconds(JSONObject(String(response.body, Charsets.UTF_8)).opt("snapshot")) } catch (_: JSONException) { null }
+  }
+
   companion object {
     const val NAME = "Rainbow Weather"
     const val ENDPOINT = "https://api.rainbow.ai/nowcast/v1/precip-global"
+    const val SNAPSHOT = "https://api.rainbow.ai/tiles/v1/snapshot?layer=precip-global"
+    const val SNAPSHOT_MILLIS = 2_000L
+    private const val SNAPSHOT_BYTES = 4 * 1024
     const val KEY_HEADER = "Ocp-Apim-Subscription-Key"
     const val MAX_BYTES = 128 * 1024
     /** The longest wait a 429 may ask for: a monthly quota. */
     private const val MAX_WAIT_MILLIS = 31 * 24 * 60 * 60_000L
     private val LIMITS = ProviderHttp.Limits(connectMillis = 5_000, writeMillis = 5_000, readMillis = 8_000, callMillis = 8_000)
+    private val SNAPSHOT_LIMITS = ProviderHttp.Limits(connectMillis = 2_000, writeMillis = 2_000, readMillis = 2_000, callMillis = SNAPSHOT_MILLIS)
 
     /**
      * Pure parser of `forecast[]`: `timestampBegin` and `timestampEnd` in epoch seconds, `precipRate` in mm/h and

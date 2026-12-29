@@ -40,6 +40,17 @@ class RainbowNowcastTest {
     assertFalse("clave-secreta" in sent!!.url.toString())
   }
 
+  @Test fun `the snapshot is a time or nothing, and its key goes in the header too`() {
+    fun snapshot(code: Int, body: String) = runBlocking { source(code, body).snapshot() }
+    assertEquals(1_798_567_200L, snapshot(200, """{"snapshot":1798567200}"""))
+    assertEquals("https://api.rainbow.ai/tiles/v1/snapshot?layer=precip-global", sent!!.url.toString())
+    assertEquals("clave-secreta", sent!!.header("Ocp-Apim-Subscription-Key"))
+    for ((code, body) in listOf(200 to "{}", 200 to "<html>", 200 to """{"snapshot":"x"}""", 200 to " ".repeat(5_000), 401 to "", 429 to "", 500 to ""))
+      assertNull(snapshot(code, body))
+    assertNull(runBlocking { RainbowNowcast({ "clave" }, Interceptor { throw SocketTimeoutException("timeout") }).snapshot() })
+    assertNull(runBlocking { RainbowNowcast({ null }).snapshot() })
+  }
+
   @Test fun `a missing or invalid value is null and never zero`() {
     val slots = RainbowNowcast.parse("""{"forecast":[
       {"timestampBegin":100,"timestampEnd":160},

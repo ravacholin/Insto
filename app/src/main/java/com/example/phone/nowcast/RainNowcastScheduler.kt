@@ -244,7 +244,7 @@ object RainNowcastScheduler {
     if (before.pausedBy == NowcastError.QUOTA && before.pausedUntil > now)
       return "${NowcastError.QUOTA.text} Se puede volver a consultar ${NowcastText.moment(before.pausedUntil, now, zone())}."
     val asked = generation.get()
-    val (reply, _) = ask(app) ?: return "No se pudo guardar la cuenta de consultas. No se consultó."
+    val reply = ask(app, place(app))?.reply ?: return "No se pudo guardar la cuenta de consultas. No se consultó."
     synchronized(lock) {
       if (generation.get() == asked) update(app) { state ->
         when (reply) {
@@ -285,7 +285,7 @@ object RainNowcastScheduler {
       if (state.keyRejected || state.pausedUntil > now || state.usage.at(today(now)).blockedUntil(zone()) != null) return null
       val asked = generation.get()
       var uncounted = false
-      val reply = withTimeoutOrNull(QUESTION_MILLIS) { ask(app, place)?.first.also { uncounted = it == null } }
+      val reply = withTimeoutOrNull(QUESTION_MILLIS) { ask(app, place)?.reply.also { uncounted = it == null } }
         ?: if (uncounted) return null else NowcastReply.Failed(NowcastError.NETWORK)
       val at = clock()
       val read = (reply as? NowcastReply.Forecast)?.let { RainOutlook.Minutes(it.slots, at) }
@@ -333,16 +333,17 @@ object RainNowcastScheduler {
     }
   }
 
-  private class Answers(val reply: NowcastReply?, val place: NowcastPlace?, val signals: Signals, val radar: RadarNote?)
+  private class Answers(val asked: Asked?, val place: NowcastPlace?, val signals: Signals, val radar: RadarNote?)
 
   private suspend fun consult(app: Context, asked: Long) {
     val answers = coroutineScope {
       val where = place(app)
       val signals = async { where?.let { signalsFor(it) } ?: Signals() }
       val radar = async { where?.let { radar(app, it, asked) } }
-      Answers(ask(app, where)?.first, where, signals.await(), radar.await())
+      Answers(ask(app, where, snapshot = true), where, signals.await(), radar.await())
     }
-    val reply = answers.reply ?: return
+    val reply = answers.asked?.reply ?: return
+    val snapshot = answers.asked.snapshot
     val place = answers.place
     val signals = answers.signals
     val radar = answers.radar
@@ -361,7 +362,7 @@ object RainNowcastScheduler {
         return
       }
       val settings = RainNowcastSettings(app)
-      val decision = NowcastRules.decide(before, reading, place, now, radar, settings.radarConfirms())
+      val decision = NowcastRules.decide(before, reading, place, now, radar, settings.radarConfirms(), snapshot)
       val attentive = NowcastRules.attentive(reading, null, signals.percent, signals.warning, now)
       val silenced = decision.notice != null && settings.quietInScene() && SceneRunner(app).active() != null
       val visible = decision.notice != null && !silenced && allowed(app)
@@ -424,11 +425,14 @@ object RainNowcastScheduler {
     }
   }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()
 
-  private suspend fun ask(app: Context): Pair<NowcastReply, NowcastPlace?>? = ask(app, place(app))
+  private class Asked(val reply: NowcastReply, val snapshot: Long? = null)
 
-  /** One request within the own limit, counted before it leaves; null when it could not be counted. */
-  private suspend fun ask(app: Context, place: NowcastPlace?): Pair<NowcastReply, NowcastPlace?>? {
-    if (place == null) return NowcastReply.Failed(NowcastError.NO_PLACE) to null
+  /**
+   * One request within the own limit, counted before it leaves; null when it could not be counted. With [snapshot] it
+   * also asks, at the same time, how new the source's data is: that is not counted, and its failure changes nothing.
+   */
+  private suspend fun ask(app: Context, place: NowcastPlace?, snapshot: Boolean = false): Asked? {
+    if (place == null) return Asked(NowcastReply.Failed(NowcastError.NO_PLACE))
     val now = clock()
     var blocked: Long? = null
     val counted = runCatching {
@@ -442,9 +446,14 @@ object RainNowcastScheduler {
       counted.exceptionOrNull()?.let { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
       return null
     }
-    blocked?.let { return NowcastReply.Failed(NowcastError.CAP, it - now) to place }
+    blocked?.let { return Asked(NowcastReply.Failed(NowcastError.CAP, it - now)) }
     count(app, LocalCounters.Key.NOWCAST_QUERY)
-    return sourceFor(app).forecast(place.point) to place
+    val source = sourceFor(app)
+    if (!snapshot) return Asked(source.forecast(place.point))
+    return coroutineScope {
+      val renewed = async { runCatchingCancellable { withTimeoutOrNull(RainbowNowcast.SNAPSHOT_MILLIS) { source.snapshot() } }.getOrNull() }
+      Asked(source.forecast(place.point), renewed.await())
+    }
   }
 
   /**
