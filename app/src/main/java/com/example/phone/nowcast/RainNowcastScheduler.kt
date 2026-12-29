@@ -323,13 +323,14 @@ object RainNowcastScheduler {
       if (!RainNowcastSettings(app).on()) { synchronized(lock) { disarm(app) }; return }
       val now = clock()
       val asked = generation.get()
+      val question = runCatching { log(app).due(now, zone()).isNotEmpty() }.getOrDefault(false)
       var due = false
       // The next alarm is armed before asking anything: a process that dies in between does not end the chain.
       update(app) { stored ->
         val state = stored.normalized(now)
-        due = NowcastRules.due(state, RainNowcastSettings(app).hours(), now, zone())
+        due = NowcastRules.due(state, RainNowcastSettings(app).hours(), now, zone(), question)
         val ran = state.copy(lastRunAt = now)
-        if (due) NowcastRules.paced(ran, state.attentive, now) else ran
+        if (due) NowcastRules.paced(ran.copy(checkedAt = now), state.attentive, now) else ran
       }
       arm(app)
       runCatching { questions(app, now) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
@@ -391,7 +392,7 @@ object RainNowcastScheduler {
     // Without Rainbow there is nothing to compare: what the radar said is kept, and no prediction of its own.
     count(app, LocalCounters.Key.NOWCAST_FAILED)
     val attentive = NowcastRules.attentive(null, state(app).last, signals.percent, signals.warning, now)
-    update(app) { NowcastRules.paced(it.failed(failure, now).heard(radar), attentive, now) }
+    update(app) { NowcastRules.pacedAfter(failure.error, it.failed(failure, now).heard(radar), attentive, now) }
     Unit
   }
 

@@ -462,6 +462,46 @@ class RainNowcastRulesTest {
     assertEquals("the clock went back", now + 20 * MINUTE, NowcastRules.alarmAt(back, NowcastHours(), null, now, zone))
   }
 
+  @Test fun `a question due just before the night wakes the phone once, at seven`() {
+    val last = at(22, 50)
+    val state = NowcastRules.paced(NowcastState(lastRunAt = last, checkedAt = last), true, last)
+    val question = at(22, 55)
+    val alarm = NowcastRules.alarmAt(state, NowcastHours(), question, last + MINUTE, zone)
+    assertEquals(at(7, day = 30), alarm)
+    val run = alarm!!
+    assertTrue(NowcastRules.due(state, NowcastHours(), run, zone, question = true))
+    // Already late, or with checks through the night: the question still waits.
+    assertEquals(at(7, day = 30), NowcastRules.alarmAt(state.copy(keyRejected = true), NowcastHours(), question, at(23, 30), zone))
+    assertEquals(at(7), NowcastRules.alarmAt(state.copy(keyRejected = true, lastRunAt = at(3)), NowcastHours(), question - 24 * 60 * MINUTE, at(3), zone))
+    assertEquals(at(23), NowcastRules.alarmAt(state, NowcastHours(0, 0), question, last + MINUTE, zone))
+  }
+
+  @Test fun `a run for a question makes the check that was about to come`() {
+    fun due(next: Int, last: Int, question: Boolean = true, state: NowcastState = NowcastState()) =
+      NowcastRules.due(state.copy(nextCheckAt = now + next * MINUTE, checkedAt = now - last * MINUTE), NowcastHours(), now, zone, question)
+    assertTrue(due(next = 10, last = 10))
+    assertFalse(due(next = 11, last = 10))
+    assertFalse(due(next = 5, last = 9))
+    assertFalse("an early run", due(next = 5, last = 15, question = false))
+    assertFalse(due(next = 5, last = 15, state = NowcastState(pausedUntil = now + 5 * MINUTE)))
+    assertFalse(due(next = 5, last = 15, state = NowcastState(keyRejected = true)))
+  }
+
+  @Test fun `three failures in a row are tried again in ten minutes and a notice in force keeps that pace`() {
+    fun next(state: NowcastState) = (state.nextCheckAt - now) / MINUTE
+    for (error in listOf(NowcastError.NETWORK, NowcastError.SERVER, NowcastError.MALFORMED)) {
+      val states = generateSequence(NowcastState()) { NowcastRules.pacedAfter(error, it.failed(NowcastReply.Failed(error), now), false, now) }.drop(1).take(4).toList()
+      assertEquals(listOf(10L, 10L, 10L, 20L), states.map(::next))
+      assertEquals(10L, next(NowcastRules.pacedAfter(error, states.last().answered(now), false, now)))
+      assertEquals(states.last(), NowcastState.decode(states.last().encode()))
+    }
+    assertEquals(20L, next(NowcastRules.pacedAfter(NowcastError.NO_PLACE, NowcastState(), false, now)))
+    val warned = NowcastState.Warned(1, now - 14 * MINUTE)
+    assertEquals(10L, next(NowcastRules.paced(NowcastState(warned = warned), false, now)))
+    assertEquals(10L, next(NowcastRules.paced(NowcastState(homeWarned = warned.copy(home = true)), false, now)))
+    assertEquals(20L, next(NowcastRules.paced(NowcastState(warned = warned.copy(shownAt = now - 15 * MINUTE)), false, now)))
+  }
+
   @Test fun `the limits are per day and per month`() {
     val today = LocalDate.of(2026, 12, 29)
     val usage = NowcastUsage("2026-12-29", 200, "2026-12", 1_000)

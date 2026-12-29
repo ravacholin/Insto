@@ -189,8 +189,10 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     private fun quiet(at: Long, zone: ZoneId) = Instant.ofEpochMilli(at).atZone(zone).toLocalTime().let { it >= QUIET_FROM || it < QUIET_UNTIL }
 
     /** At night the question waits for the morning. */
-    fun askAt(record: Record, zone: ZoneId): Long {
-      val at = record.expectedAt + ASK_AFTER
+    fun askAt(record: Record, zone: ZoneId): Long = awake(record.expectedAt + ASK_AFTER, zone)
+
+    /** [at], or the morning when it falls at night. */
+    fun awake(at: Long, zone: ZoneId): Long {
       if (!quiet(at, zone)) return at
       val local = Instant.ofEpochMilli(at).atZone(zone)
       val day = if (local.toLocalTime() >= QUIET_FROM) local.toLocalDate().plusDays(1) else local.toLocalDate()
