@@ -167,6 +167,9 @@ internal fun DictationCard(
   var asked by rememberSaveable { mutableStateOf(false) }
   // A new dictation, or one closed, starts showing its text again.
   LaunchedEffect(done) { if (!done) mode = DictationMode.SHOW }
+  // So does another one opened over it (1.113.0).
+  var shownId by rememberSaveable { mutableStateOf(state.id) }
+  LaunchedEffect(state.id) { if (state.id != shownId) { shownId = state.id; mode = DictationMode.SHOW; instruction = ""; asked = false } }
   // «IA» answered: the new text is shown; a failure keeps the question open with its reason.
   LaunchedEffect(state.rewriting) {
     if (state.rewriting || !asked) return@LaunchedEffect
@@ -451,6 +454,17 @@ private fun DictationNotes(state: DictationController.State, onRetry: (() -> Uni
   if (state.pending > 0 && !done) {
     Text(pluralStringResource(R.plurals.dictation_pending, state.pending, state.pending),
       style = InstoCarbon.datum(), color = InstoCarbon.Content.secondary)
+  }
+  if (state.keptPrevious) Text(stringResource(R.string.dictation_kept_previous), style = InstoCarbon.datum(),
+    color = InstoCarbon.Content.secondary, modifier = Modifier.testTag("overlay_dictation_kept_previous"))
+  state.stopped?.let { why ->
+    val reason = stringResource(when (why) {
+      DictationController.Stop.AWAY -> R.string.dictation_stopped_away
+      DictationController.Stop.CLOSED -> R.string.dictation_stopped_closed
+    })
+    val kept = if (done && !state.unsaved && (state.text.isNotBlank() || state.failed > 0)) " " + stringResource(R.string.dictation_kept) else ""
+    Text(reason + kept, style = InstoCarbon.datum(), color = InstoCarbon.Content.secondary,
+      modifier = Modifier.testTag("overlay_dictation_stopped"))
   }
   // 1.113.0: only on screen until it can be written: said by itself, whatever else happened.
   if (state.unsaved) DictationFault(DictationController.NOT_SAVED, Modifier.testTag("overlay_dictation_unsaved"))

@@ -297,6 +297,7 @@ fun AssistSurface(
         Unit
       },
       onCloseDictation = viewModel::closeDictation,
+      onDiscardDictation = viewModel::discardDictation,
       onEditDictation = { viewModel.editDictation(it) },
       onRewriteDictation = { viewModel.rewriteDictation(it) },
       onUndoDictation = viewModel::undoDictation,

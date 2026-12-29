@@ -105,6 +105,20 @@ class MainActivity : ComponentActivity() {
     viewModel.checkFix { com.example.ui.PhoneReadiness.met(this, it) }
   }
 
+  /** 1.113.0: the screen stays on while a dictation is heard or finished here ([com.example.ui.DictationAwake]). */
+  private fun keepScreenOnWhileDictating() {
+    val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+    lifecycleScope.launch {
+      repeatOnLifecycle(Lifecycle.State.STARTED) {
+        try {
+          com.example.ui.DictationAwake.of(viewModel.dictation).collect { if (it) window.addFlags(flag) else window.clearFlags(flag) }
+        } finally {
+          window.clearFlags(flag)
+        }
+      }
+    }
+  }
+
   override fun onStart() {
     super.onStart()
     session?.started(ownerId)
@@ -191,6 +205,7 @@ class MainActivity : ComponentActivity() {
         viewModel.prefillFloatingText(typed)
       }
     }
+    keepScreenOnWhileDictating()
     // A phone action that finished while Inicio is the only surface: its card stays in Inicio; without one (or
     // handed to another app) the same words go in a toast. While the pill exists it shows them, as it always did.
     lifecycleScope.launch {

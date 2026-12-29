@@ -123,8 +123,10 @@ class MainViewModel @JvmOverloads constructor(
     dictationDelivery.afterPermission(granted, ::discardFloatingCapture, answerSpeech::stop)
   fun dictationHandoffFailed() = dictationDelivery.handoffFailed()
 
-  /** «Cerrar» or «Descartar» on the dictation: its text and recordings go. */
-  fun closeDictation() { dictationDelivery.clear(); dictationController.discard() }
+  fun closeDictation() { dictationDelivery.clear(); dictationController.close() }
+
+  /** «Descartar», confirmed: its text and recordings go. */
+  fun discardDictation() { dictationDelivery.clear(); dictationController.discard() }
 
   /** «Reintentar»: the phrases without text, from their kept recordings. */
   fun retryDictation() { dictationController.retry() }
@@ -1910,7 +1912,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun pauseFloatingAssistant(error: String? = null) {
-    dictationController.stop()
+    dictationController.stop(com.example.speech.DictationController.Stop.AWAY)
     capturePanel.pause(error, stopInterpretation = ::dropDestinationCard, beforeRetaining = {
       clearResultCard()
       followUps.ended()
