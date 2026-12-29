@@ -3,6 +3,7 @@ package com.example.lab
 import com.example.phone.CompleteReading
 import com.example.phone.InterpretationResult
 import com.example.phone.NotesCommandParser
+import com.example.phone.PeriodQuestion
 import com.example.phone.PhoneCommand
 import com.example.phone.RejectionReason
 import com.example.phone.ReminderOrder
@@ -37,7 +38,7 @@ internal object LabPanelGrammars {
       is TimeReminderRequest.Create -> (timed.draft as? TimeReminderDraft)?.takeIf { !waits || CompleteReading.reminder(it) }?.let {
         InterpretationResult.Direct(PhoneCommand.Reminder(ReminderOrder.At(it.text, it.date.toString().takeIf { _ -> it.days.isEmpty() }, it.time.hour, it.time.minute, it.days.toList())))
       }
-      is TimeReminderRequest.Ask -> if (waits) null else InterpretationResult.Clarification(timed.question.prompt, "reminder")
+      is TimeReminderRequest.Ask -> if (waits && !PeriodQuestion.only(text, timed.question)) null else InterpretationResult.Clarification(timed.question.prompt, "reminder")
       is TimeReminderRequest.Unclear -> if (waits) null else InterpretationResult.Clarification(timed.message, "reminder")
       is TimeReminderRequest.Refused -> if (waits && timed.reason !in final) null else InterpretationResult.Rejected(timed.message, timed.reason)
       else -> null

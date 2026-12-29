@@ -57,6 +57,47 @@ class ModelFirstTest {
     assertTrue(seen!!.has("localReading"))
   }
 
+  /** 1.106.0: the only missing datum is the half of the day; the whole round trip asks no model. */
+  @Test fun theHalfOfTheDayIsAskedAndAnsweredOnThePhone() {
+    val reader = Reader(AiProvider.GEMINI) { error("No hacía falta un modelo") }
+    for ((text, reply, expected) in listOf(
+      Triple("agendá clase con Juliana el martes a las 10", "de la mañana", "2026-12-22T10:00"),
+      Triple("agendá clase con Juliana el martes a las 10", "de la tarde", "2026-12-22T22:00"),
+      Triple("poné una alarma a las 7", "de la mañana", "07:00"), Triple("poné una alarma a las 7", "de la tarde", "19:00"))) {
+      val asked = coordinator(reader).read(text)
+      assertTrue("$text: $asked", asked is InterpretationResult.Clarification)
+      assertTrue((asked as InterpretationResult.Clarification).prompt.startsWith("¿De la mañana o de la tarde?"))
+      val hybrid = HybridPhoneRouter({ true }, DecisionClassifier { error("Sin IA") })
+      val turns = com.example.ui.RequestContinuation(PhoneCommandParser(::now), hybrid, { emptyList() }, ::now)
+      turns.clarify(asked, text)
+      val turn = com.example.ui.RequestRoutingCoordinator.Turn(reply)
+      val answered = turns.reply(com.example.ui.RequestRoutingCoordinator.Candidate(turn, PhoneRoute.Instinct, null, false))
+      val command = when (answered) {
+        is com.example.ui.RequestContinuation.Reply.Plan -> answered.commands.single()
+        is com.example.ui.RequestContinuation.Reply.Resolve -> (answered.route as PhoneRoute.Local).command
+        else -> error("$text: $answered")
+      }
+      fun stamp(pattern: String, at: Long) = java.text.SimpleDateFormat(pattern, java.util.Locale.ROOT).apply { timeZone = now().timeZone }.format(java.util.Date(at))
+      assertEquals(text, expected, when (command) {
+        is PhoneCommand.CalendarEvent -> { assertEquals("clase con Juliana", command.title); stamp("yyyy-MM-dd'T'HH:mm", command.beginMillis) }
+        is PhoneCommand.Alarm -> listOfNotNull(command.date, "%02d:%02d".format(command.hour, command.minute)).joinToString("T")
+        else -> error("$command")
+      })
+    }
+    assertEquals(0, reader.calls)
+  }
+
+  @Test fun twoOrdersADoubtOrACorrectionStillReachTheModel() {
+    for (text in listOf("agendá clase con Juliana el martes a las 10 y poné una alarma a las 9", "agendá clase el martes a las 10, no, mejor a las 11",
+      "agendá clase el martes a las 10 si no llueve", "agendá el martes a las 10"))
+      assertTrue(text, !PeriodQuestion.only(text, now()))
+    assertTrue(PeriodQuestion.only("poné una alarma mañana a las 7", now()))
+    fun asks(text: String) = (TimeReminderParser(::now).parse(text) as? TimeReminderRequest.Ask)?.let { PeriodQuestion.only(text, it.question) } == true
+    for (text in listOf("recordame mañana comprar pan", "recordame mañana a las 9 comprar pan", "recordame el viernes llamar a Ana")) assertTrue(text, asks(text))
+    for (text in listOf("recordame comprar pan", "recordame mañana comprar pan si no llueve", "recordame mañana comprar pan y poné música",
+      "recordame mañana, no, mejor el viernes, comprar pan")) assertTrue(text, !asks(text))
+  }
+
   @Test fun aNameThatJoinsTwoThingsIsNotReadWholeButACornerIs() {
     val add = NotesCommandParser.parse("Agregá fideos a la lista del súper y necesito luz")!!
     assertTrue("$add", !CompleteReading.notes(add))

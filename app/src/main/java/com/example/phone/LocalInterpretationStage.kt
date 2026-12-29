@@ -52,7 +52,8 @@ internal class LocalInterpretationStage(
 
   /**
    * «IA primero»: only what the phone may end by itself. A complete order or sequence ([CompleteReading]), what the
-   * person taught, the operational context and an unequivocal external request. Null: a model reads it.
+   * person taught, the operational context, an unequivocal external request and the one question a model would only
+   * repeat ([PeriodQuestion]). Null: a model reads it.
    */
   suspend fun complete(request: InterpretationRequest, local: PhoneRoute): InterpretationResult? {
     if (request.draft != null) return null
@@ -71,6 +72,9 @@ internal class LocalInterpretationStage(
     // The catalogue of shortcuts lives on the phone: an explicit one is asked and resolved there.
     if (single && local is PhoneRoute.Clarify && local.context.startsWith(ShortcutResolver.CONTEXT))
       return InterpretationResult.Clarification(local.prompt, local.context)
+    // 1.106.0: only «¿de la mañana o de la tarde?» is missing: asked here, and the answer completes it on the phone.
+    if (single && request.sourceContext == null && local is PhoneRoute.Clarify && PeriodQuestion.only(request.text, request.now))
+      return clarification(request, local)
     if (InterpretationRules.mixedRequest(request) != null || RequestSafetyPolicy.refusal(request.text) != null) return null
     if (single && local == PhoneRoute.Instinct) recognizedOutside(request, local)?.let { return it }
     if (single && (local == PhoneRoute.Instinct || local is PhoneRoute.Unsupported && local.recoverable))
@@ -160,10 +164,7 @@ internal class LocalInterpretationStage(
         is PhoneRoute.Clarify -> {
           // Missing fields may be present in the explicit reference. Otherwise retain the local fast path.
           if (local.context.startsWith(ShortcutResolver.CONTEXT) || request.sourceContext == null || !router.isEnabled()) {
-            // A date-bearing alarm needs the registry continuation's source-date guard.
-            val datedAlarm = local.context == "alarm" && datedAlarmWords
-              .containsMatchIn(request.normalized.replace("de la manana", ""))
-            return InterpretationResult.Clarification(local.prompt, if (datedAlarm) "intent:alarm" else local.context)
+            return clarification(request, local)
           }
         }
         PhoneRoute.Instinct -> recognizedOutside(request, local)?.let { return it }
@@ -175,6 +176,12 @@ internal class LocalInterpretationStage(
       LocalRules.propose(request)?.let { return InterpretationResult.Direct(it.command) }
     learnedOrContextual(request, local, isSingleNewTurn)?.let { return it }
     return taughtOrClearDestination(request, local, steps, isSingleNewTurn)
+  }
+
+  private fun clarification(request: InterpretationRequest, local: PhoneRoute.Clarify): InterpretationResult.Clarification {
+    // A date-bearing alarm needs the registry continuation's source-date guard.
+    val datedAlarm = local.context == "alarm" && datedAlarmWords.containsMatchIn(request.normalized.replace("de la manana", ""))
+    return InterpretationResult.Clarification(local.prompt, if (datedAlarm) "intent:alarm" else local.context)
   }
 
   /** Learned phrases and structures, then the operational context: local readings, before any provider. */
