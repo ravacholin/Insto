@@ -97,7 +97,8 @@ internal class DeviceWeatherQueries(
 
   /**
    * Today's and tomorrow's card. The day's readings are asked together and share the service's downloads and caches. The
-   * first card waits for what was asked and the current temperature; the rest completes it when it arrives.
+   * first card waits for what was asked and the current temperature; the rest completes it when it arrives. Another
+   * day's card (1.106.0) waits only for that day.
    */
   @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
   override fun cards(command: PhoneCommand.Platform, refresh: Boolean): Flow<SmnWeatherReply> = flow {
@@ -114,6 +115,7 @@ internal class DeviceWeatherQueries(
     }
     // A location order's content is a duration or a day, never a place.
     val place = command.content.takeUnless { control }
+    val otherDay = command.action == PlatformAction.WEATHER_FORECAST && command.argument != WeatherIntentParser.TODAY
     coroutineScope {
       fun part(asked: PhoneCommand.Platform, again: Boolean = refresh) = async { runCatchingCancellable { answer(asked, again) }.getOrNull() }
       val temperature = PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = place)
@@ -121,7 +123,8 @@ internal class DeviceWeatherQueries(
       val tomorrows = WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW, place)
       val now = if (control) null else part(temperature)
       val today = part(todays)
-      val tomorrow = part(tomorrows)
+      // Another day's card has no row for tomorrow.
+      val tomorrow = if (otherDay && command != tomorrows) null else part(tomorrows)
       val asked = when (command) {
         temperature -> now
         todays -> today
@@ -129,14 +132,15 @@ internal class DeviceWeatherQueries(
         else -> if (control) null else part(command)
       }
       val reply = changed ?: asked?.await() ?: unavailable("No pude consultar el clima. Probá de nuevo en unos minutos.")
-      val current = changed ?: now?.await()
+      if (!otherDay) now?.await()
       suspend fun rest() {
+        now?.await()
         today.await()
-        tomorrow.await()
+        tomorrow?.await()
       }
-      val whole = withTimeoutOrNull(CARD_GRACE_MILLIS) { rest() } != null
+      val whole = !otherDay && withTimeoutOrNull(CARD_GRACE_MILLIS) { rest() } != null
       fun <T> kotlinx.coroutines.Deferred<T>.arrived(): T? = takeIf { it.isCompleted }?.getCompleted()
-      val early = WeatherCard.Parts(current, today.arrived(), tomorrow.arrived())
+      val early = WeatherCard.Parts(changed ?: now?.arrived(), today.arrived(), tomorrow?.arrived())
       emit(WeatherCard.build(command, reply, early))
       if (!WeatherCard.usable(reply)) {
         listOf(now, today, tomorrow).forEach { it?.cancel() }
@@ -144,9 +148,9 @@ internal class DeviceWeatherQueries(
       }
       if (!whole) rest()
       // The rain is asked apart only when today's forecast does not carry it, from what the service already has.
-      val rain = if (!WeatherCard.needsRain(today.await())) null
+      val rain = if (otherDay || !WeatherCard.needsRain(today.await())) null
         else part(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = place), again = false).await()
-      val complete = WeatherCard.Parts(current, today.await(), tomorrow.await(), rain)
+      val complete = WeatherCard.Parts(changed ?: now?.await(), today.await(), tomorrow?.await(), rain)
       if (complete != early) emit(WeatherCard.build(command, reply, complete))
     }
   }

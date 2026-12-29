@@ -30,6 +30,8 @@ class DeviceWeatherQueriesTest {
   private var permitted = true
   private var connected = true
   private var elapsed = 0L
+  /** While it is not completed, the SMN's current measurements do not arrive. */
+  private var measurements: kotlinx.coroutines.CompletableDeferred<Unit>? = null
   private val urls = mutableListOf<String>()
   private val temperature = PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE)
   private val fix get() = WeatherFix(point, clock.now, approximate = true)
@@ -43,7 +45,7 @@ class DeviceWeatherQueriesTest {
       urls += url
       if (!connected) throw SmnException(SmnErrorKind.NETWORK, "sin conexión")
       when {
-        url == SmnOpenDataClient.URL -> ok(fixture("tiepre-20261120.zip"), "application/zip")
+        url == SmnOpenDataClient.URL -> { measurements?.await(); ok(fixture("tiepre-20261120.zip"), "application/zip") }
         url.startsWith(PORTAL) -> html(SmnTestSupport.portal(SmnTestSupport.jwt()))
         url == "${API}v1/weather/location/zoom/2" -> json("""[
           {"station_id":5,"location":{"id":19,"name":"Córdoba","province":"Córdoba","coord":{"lat":-31.4,"lon":-64.17}}},
@@ -201,6 +203,24 @@ class DeviceWeatherQueriesTest {
     // Without a verified position, the last place stays: never back home on its own.
     permitted = false
     assertEquals(listOf("Zona de Rosario, Santa Fe"), places())
+  }
+
+  /** 1.106.0: another day's card does not wait for the current temperature; it is completed when it arrives. */
+  @Test fun laTarjetaDeOtroDiaNoEsperaLaTemperatura() = runBlocking {
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>().also { measurements = it }
+    val weather = queries()
+    val shown = kotlinx.coroutines.channels.Channel<SmnWeatherReply>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    val card = launch(Dispatchers.Default) { weather.cards(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW)).collect(shown::send) }
+    val first = kotlinx.coroutines.withTimeoutOrNull(5_000) { shown.receive() }
+    val early = first?.display?.rows?.map { it.lead }
+    gate.complete(Unit)
+    card.join()
+    assertNotNull("The card waited for the temperature", first)
+    assertFalse("Ahora" in early!!)
+    val complete = shown.tryReceive().getOrNull()!!
+    assertTrue("Ahora" in complete.display!!.rows.map { it.lead })
+    assertEquals(first!!.text, complete.text)
+    assertEquals(first.display!!.spoken, complete.display.spoken)
   }
 
   /** 1.106.0: «en casa» is the saved locality in any mode; a day out of reach never becomes another. */
