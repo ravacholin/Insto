@@ -1,5 +1,6 @@
 package com.example.phone.nowcast
 
+import com.example.phone.weather.HourlyRain
 import com.example.phone.weather.WeatherFix
 import com.example.phone.weather.WeatherPoint
 import java.time.Instant
@@ -156,9 +157,10 @@ data class NowcastState(
    * [firstAt]: the start it was given for; [shownAt]: the one it shows now. [live]: it can still move or be taken back.
    * [id] is the time of the check that gave it, or of the radar's prediction it joined. [home]: given for the habitual
    * locality. [doubt]: the check that found it without its rain; a second one in a row takes it back (1.112.0).
+   * [heaviest]: the rate its words were taken from; null up to 1.111.0.
    */
   data class Warned(val id: Long, val firstAt: Long, val shownAt: Long = firstAt, val live: Boolean = true, val retracted: Boolean = false,
-    val home: Boolean = false, val doubt: Doubt? = null) {
+    val home: Boolean = false, val doubt: Doubt? = null, val heaviest: Double? = null) {
     fun alive(now: Long) = live && now < shownAt + NowcastRules.NOTICE_LIFE
   }
   data class Doubt(val at: Long, val snapshot: Long? = null)
@@ -216,12 +218,13 @@ data class NowcastState(
     .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount).toString()
 
   private fun Warned.json() = JSONObject().put("id", id).put("first", firstAt).put("shown", shownAt).put("live", live).put("retracted", retracted)
-    .put("home", home).put("doubt", doubt?.let { JSONObject().put("at", it.at).put("snapshot", it.snapshot) })
+    .put("home", home).put("doubt", doubt?.let { JSONObject().put("at", it.at).put("snapshot", it.snapshot) }).put("heaviest", heaviest)
 
   companion object {
     private fun JSONObject.snapshot() = if (has("snapshot")) getLong("snapshot") else null
     private fun warned(o: JSONObject) = Warned(o.getLong("id"), o.getLong("first"), o.getLong("shown"), o.getBoolean("live"), o.getBoolean("retracted"),
-      o.optBoolean("home"), o.optJSONObject("doubt")?.let { Doubt(it.getLong("at"), it.snapshot()) })
+      o.optBoolean("home"), o.optJSONObject("doubt")?.let { Doubt(it.getLong("at"), it.snapshot()) },
+      if (o.has("heaviest")) o.getDouble("heaviest") else null)
 
     fun decode(text: String): NowcastState {
       val o = JSONObject(text)
@@ -314,8 +317,14 @@ object NowcastRules {
   /** «It rains now»: the rain begins in one of these first minutes. */
   private const val NOW_MINUTES = 3
 
-  /** The first rain of a forecast: when it begins, its highest rate over [SPAN] minutes and the wet ones of [LONG_SPAN]. */
-  data class Onset(val at: Long, val peak: Double, val wetMinutes: Int)
+  /** How far from its start the rain is looked at to say how heavy it is. */
+  private const val HEAVIEST_MINUTES = 60
+
+  /**
+   * The first rain of a forecast: when it begins, its highest rate over [SPAN] minutes, which is what the rule looks at,
+   * and the wet ones of [LONG_SPAN]. [heaviest]: its highest rate until it ends or for an hour, which is what is said.
+   */
+  data class Onset(val at: Long, val peak: Double, val wetMinutes: Int, val heaviest: Double = peak)
 
   /** What a forecast says at a moment. */
   data class Reading(val raining: Boolean, val onset: Onset?)
@@ -341,7 +350,8 @@ object NowcastRules {
     }
     val onset = first?.let { i ->
       Onset(maxOf(now, minutes[i]!!.beginMillis), minutes.subList(i, minOf(i + SPAN, minutes.size)).maxOf { it?.rate ?: 0.0 },
-        minutes.subList(i, minOf(i + LONG_SPAN, minutes.size)).count(::wet))
+        minutes.subList(i, minOf(i + LONG_SPAN, minutes.size)).count(::wet),
+        minutes.subList(i, minutes.size).let { it.take(minOf(RainOutlook.dryFrom(it) ?: it.size, HEAVIEST_MINUTES)) }.maxOf { it?.rate ?: 0.0 })
     }
     // A forecast may begin a minute or two ahead of the phone's clock. A loose wet minute is not rain.
     val raining = first != null && first < NOW_MINUTES
@@ -349,13 +359,16 @@ object NowcastRules {
     return Reading(raining, onset)
   }
 
+  /** Light, moderate or heavy. */
+  private fun words(rate: Double) = HourlyRain.intensity(rate.toBigDecimal())
+
   /** The same rain said again by a check of a few minutes ago, made about here. */
   fun confirmed(previous: NowcastState.Check?, onset: Onset, place: NowcastPlace, now: Long): Boolean =
     previous?.onsetAt != null && now - previous.at in 0..CONFIRM_AGE && abs(previous.onsetAt - onset.at) <= CONFIRM_DRIFT &&
       previous.point.distanceTo(place.point) <= CONFIRM_KM
 
   /**
-   * [notice]: a prediction that met the rule. [moved]: the notice in force, with its new start. [retract]: the notice in
+   * [notice]: a prediction that met the rule. [moved]: the notice in force, with its new start or its new words. [retract]: the notice in
    * force to take back. [missed]: it
    * began to rain and nothing had been predicted. [radarOnly]: a rain only the radar sees, to record and never to
    * notify. [seconded]: the prediction whose rain the radar now sees too. [askAround]: there is no notice yet, and what
@@ -363,9 +376,10 @@ object NowcastRules {
    */
   data class Decision(val state: NowcastState, val notice: Notice? = null, val retract: Long? = null, val missed: Boolean = false,
     val radarOnly: NowcastState.RadarRain? = null, val seconded: Long? = null, val moved: Moved? = null, val askAround: Boolean = false)
-  data class Moved(val id: Long, val startAt: Long, val peak: Double)
+  data class Moved(val id: Long, val startAt: Long, val heaviest: Double)
   /** [around]: how many of the five points agreed; null when they were not asked or did not answer. */
-  data class Notice(val id: Long, val startAt: Long, val peak: Double, val reason: NowcastLog.Reason, val around: Int? = null)
+  data class Notice(val id: Long, val startAt: Long, val peak: Double, val reason: NowcastLog.Reason, val around: Int? = null,
+    val heaviest: Double = peak)
 
   /** What the four points around said of a rain. */
   sealed interface Around {
@@ -440,7 +454,8 @@ object NowcastRules {
         gone == null || retract != null -> null
         counts -> NowcastState.Doubt(now, snapshot)
         else -> gone.doubt
-      })
+      }, heaviest = if (moved) onset!!.heaviest else given.heaviest)
+    val changed = moved && (onset!!.at != live!!.shownAt || live.heaviest == null || words(live.heaviest) != words(onset.heaviest))
     val known = onset != null && (abs(onset.at - rainAt) < SAME_RAIN || warned != null && !warned.retracted && abs(onset.at - warned.shownAt) < SAME_RAIN ||
       other != null && other.alive(now) && abs(onset.at - other.shownAt) < SAME_RAIN)
     // Neither rain nor a notice, taken back or not, about now.
@@ -454,7 +469,7 @@ object NowcastRules {
       ?.let {
         // The same rain the radar alone had predicted, before asking about it: one record.
         val same = seen?.takeIf { abs(it.startAt - onset!!.at) < NowcastLog.OMISSION_GAP && now < it.startAt + NowcastLog.ASK_AFTER }?.id
-        Notice(same ?: now, onset!!.at, onset.peak, reason, (around as? Around.Points)?.count)
+        Notice(same ?: now, onset!!.at, onset.peak, reason, (around as? Around.Points)?.count, onset.heaviest)
       }
     val missed = reading.raining && uncovered && previous?.let {
       it.raining == false && now - it.at in 0..MISSED_AGE && it.point.distanceTo(place.point) <= CONFIRM_KM
@@ -467,12 +482,12 @@ object NowcastRules {
     // A record is joined once: another notice of the same rain has its own.
     }?.let { if (it.id != null && it.id == notice?.id) it.copy(id = null) else it }
     val rained = if (reading.raining) now else rainAt
-    val left = notice?.let { NowcastState.Warned(it.id, it.startAt, home = place.home) } ?: warned
+    val left = notice?.let { NowcastState.Warned(it.id, it.startAt, home = place.home, heaviest = it.heaviest) } ?: warned
     val checked = before.copy(last = NowcastState.Check(now, place.point, onset?.at, reading.raining, place.home, place.positionedAt ?: now, snapshot), radarRain = radarRain)
     return Decision(if (place.home) checked.copy(homeRainAt = rained, homeWarned = left) else checked.copy(rainAt = rained, warned = left),
       notice, retract?.id, missed, radarOnly,
       warned?.takeIf { it.live && arrival != null && notice == null && abs(it.shownAt - arrival) < NowcastLog.OMISSION_GAP }?.id,
-      if (moved && notice == null && onset!!.at != live!!.shownAt) Moved(live.id, onset.at, onset.peak) else null, askAround)
+      if (changed && notice == null) Moved(live!!.id, onset!!.at, onset.heaviest) else null, askAround)
   }
 
   /**

@@ -416,10 +416,10 @@ object RainNowcastScheduler {
     }
     val alert = signals?.alert(now)
     // Only the one still on screen: whoever dismissed it does not get it again.
-    decision.moved?.let { if (shown(app, it.id)) notifyRain(app, it.id, it.startAt, it.peak, reply.place, alert, now, update = true) }
+    decision.moved?.let { if (shown(app, it.id)) notifyRain(app, it.id, it.startAt, it.heaviest, reply.place, alert, now, update = true) }
     decision.notice?.let {
       if (visible) {
-        notifyRain(app, it.id, it.startAt, it.peak, reply.place, alert, now)
+        notifyRain(app, it.id, it.startAt, it.heaviest, reply.place, alert, now)
         count(app, LocalCounters.Key.NOWCAST_SHOWN)
       } else if (silenced) count(app, LocalCounters.Key.NOWCAST_SILENCED)
     }
@@ -435,7 +435,7 @@ object RainNowcastScheduler {
     update(app) { NowcastRules.paced(it.copy(radarRain = radarRain).heard(radar), reply.attentive(signals), now) }
     radar?.said()?.let { said -> updateLog(app) { it.seconded(notice.id, said) } }
     val alert = signals.alert(now)
-    if (alert != null && done.visible && shown(app, notice.id)) notifyRain(app, notice.id, notice.startAt, notice.peak, reply.place, alert, now, update = true)
+    if (alert != null && done.visible && shown(app, notice.id)) notifyRain(app, notice.id, notice.startAt, notice.heaviest, reply.place, alert, now, update = true)
   }
 
   /** The four points around, at the same time and counted before they leave. Whatever goes wrong, the notice goes out as without them. */
@@ -661,7 +661,7 @@ object RainNowcastScheduler {
       ?.any { it.id == NOTICE_NOTIFICATION && it.notification.extras.getLong(EXTRA_ID, id) == id }
   }.getOrNull() == true
 
-  /** [update]: the notice on screen changes without a sound. */
+  /** [peak]: the highest rate expected of the whole rain. [update]: the notice on screen changes without a sound. */
   private fun notifyRain(app: Context, id: Long, startAt: Long, peak: Double, place: NowcastPlace, alert: SmnAlert?, now: Long, update: Boolean = false) {
     val open = PendingIntent.getActivity(app, REQUEST_OPEN, Intent(app, AssistActivity::class.java)
       .setAction(AssistActivity.ACTION_NOWCAST_RAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

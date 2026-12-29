@@ -50,6 +50,11 @@ object RainOutlook {
     data class Dry(val until: Long) : Ahead
   }
 
+  /** Where a rain that begins with [minutes] ends: the first of [DRY_MINUTES] known and dry; null when the data does not show it. */
+  internal fun dryFrom(minutes: List<NowcastSlot?>): Int? = minutes.indices.firstOrNull { i ->
+    i + DRY_MINUTES <= minutes.size && minutes.subList(i, i + DRY_MINUTES).all { it?.rate != null && !NowcastRules.wet(it) }
+  }
+
   /** Null when the data does not reach to say anything of the next hour. */
   fun read(slots: List<NowcastSlot>, now: Long): Ahead? {
     val reading = NowcastRules.read(slots, now) ?: return null
@@ -65,9 +70,7 @@ object RainOutlook {
     }
     val first = ((onset.at - now + MINUTE - 1) / MINUTE).toInt()
     val known = minutes.subList(first, reach)
-    val dry = known.indices.firstOrNull { i ->
-      i + DRY_MINUTES <= known.size && known.subList(i, i + DRY_MINUTES).all { it?.rate != null && !NowcastRules.wet(it) }
-    }
+    val dry = dryFrom(known)
     val spell = known.subList(0, dry ?: known.size)
     val whole = spell.all { it?.rate != null }
     val lastWet = spell.indexOfLast(NowcastRules::wet) + 1

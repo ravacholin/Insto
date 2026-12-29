@@ -263,12 +263,34 @@ class RainNowcastRulesTest {
     assertEquals(listOf(now), decisions.mapNotNull { it.notice?.id })
     assertEquals(starts.drop(1).map { now + it * MINUTE }, decisions.mapNotNull { it.moved?.startAt })
     assertTrue(decisions.all { it.retract == null })
-    assertEquals(NowcastState.Warned(now, now + 20 * MINUTE, now + 50 * MINUTE), state.warned)
+    assertEquals(NowcastState.Warned(now, now + 20 * MINUTE, now + 50 * MINUTE, heaviest = 3.0), state.warned)
     // It ends with the rain, or a quarter of an hour after the time it shows.
     assertFalse(check(state, now + 50 * MINUTE, now + 50 * MINUTE).state.warned!!.live)
     assertTrue(check(state, now + 64 * MINUTE, null).state.warned!!.live)
     assertFalse(check(state, now + 65 * MINUTE, null).state.warned!!.live)
     assertNull(check(state, now + 65 * MINUTE, now + 70 * MINUTE, mm = 3.0).moved)
+  }
+
+  @Test fun `a rain that grows is said by its heaviest hour, and the notice changes its words without a new start`() {
+    fun growing(from: Long, at: Long, mm: (Int) -> Double) = NowcastRules.read(slots(at) { (((at - from) / MINUTE).toInt() + it).let { m -> if (m < 0) 0.0 else mm(m) } }, at)!!
+    val start = now + 20 * MINUTE
+    val onset = growing(start, now) { if (it < 10) 1.0 else 20.0 }.onset!!
+    assertEquals(1.0 to 20.0, onset.peak to onset.heaviest)
+    assertTrue("the rule still looks at its first minutes", NowcastRules.decide(NowcastState(), growing(start, now) { if (it < 10) 1.0 else 20.0 }, here, now).askAround)
+    assertEquals("Fuerte · Rainbow Weather", NowcastText.detail(onset.heaviest, here))
+    // Another rain after a dry quarter of an hour, or more than an hour later, is not this one's.
+    assertEquals(1.0, growing(start, now) { if (it < 10) 1.0 else if (it < 25) 0.0 else 20.0 }.onset!!.heaviest, 0.0)
+    assertEquals(20.0, growing(start, now) { if (it < 10) 1.0 else if (it < 24) 0.0 else 20.0 }.onset!!.heaviest, 0.0)
+    assertEquals(1.0, growing(start, now) { if (it < 60) 1.0 else 20.0 }.onset!!.heaviest, 0.0)
+
+    val given = NowcastRules.decide(NowcastState(), growing(start, now) { 3.0 }, here, now)
+    assertEquals(3.0, given.notice!!.heaviest, 0.0)
+    val next = now + 10 * MINUTE
+    fun again(state: NowcastState = given.state, mm: Double) = NowcastRules.decide(state, growing(start, next) { mm }, here, next).moved
+    assertNull("still moderate", again(mm = 7.0))
+    assertEquals(NowcastRules.Moved(now, start, 8.0), again(mm = 8.0))
+    val old = given.state.copy(warned = given.state.warned!!.copy(heaviest = null))
+    assertEquals("1.111.0 did not keep what it said", NowcastRules.Moved(now, start, 3.0), again(old, 3.0))
   }
 
   @Test fun `last night's notice does not silence the morning`() {

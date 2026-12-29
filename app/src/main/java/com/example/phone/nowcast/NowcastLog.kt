@@ -70,7 +70,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   /** The radar came to see the rain of a prediction already recorded. */
   fun seconded(id: Long, said: RadarSaid) = change(id) { if (it.radarPredicted) it else it.copy(radar = said) }
   /** The notice in force now shows another start. */
-  fun moved(id: Long, startAt: Long) = change(id) { it.copy(correctedAt = startAt) }
+  fun moved(id: Long, startAt: Long) = change(id) { if (it.expectedAt == startAt) it else it.copy(correctedAt = startAt) }
   fun retracted(id: Long) = change(id) { it.copy(notice = if (it.notice == Notice.SHOWN) Notice.RETRACTED else it.notice) }
   fun asked(id: Long, now: Long) = change(id) { it.copy(askedAt = now) }
   /** Only a question still open takes an answer. */
