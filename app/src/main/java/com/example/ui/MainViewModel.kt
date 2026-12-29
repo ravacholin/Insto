@@ -112,6 +112,8 @@ class MainViewModel @JvmOverloads constructor(
   private val dictationStore = com.example.speech.DictationStore.of(application, processScope(), audioDispatcher)
   private val dictationController = transcription.dictation(viewModelScope, floatingCapture, monotonicClock, dictationStore)
   val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
+  /** Notas › Últimos dictados (1.113.0). */
+  internal val recentDictations = RecentDictations(dictationStore, dictationController, viewModelScope)
   fun toggleDictation() = dictationDelivery.toggle(::discardFloatingCapture, answerSpeech::stop)
 
   /** 1.86.0: an order from the pill's pencil waiting for Insto Main ([DictationHandoff]). */
@@ -123,6 +125,7 @@ class MainViewModel @JvmOverloads constructor(
     dictationDelivery.afterPermission(granted, ::discardFloatingCapture, answerSpeech::stop)
   fun dictationHandoffFailed() = dictationDelivery.handoffFailed()
 
+  /** «Cerrar» on a finished dictation: it stays in Notas › Últimos dictados (1.113.0). */
   fun closeDictation() { dictationDelivery.clear(); dictationController.close() }
 
   /** «Descartar», confirmed: its text and recordings go. */

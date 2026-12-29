@@ -348,7 +348,7 @@ private fun NoteLine(
 
 /** «···» in Fog, 48 dp: a line's secondary actions. */
 @Composable
-private fun NoteMore(description: String, onClick: () -> Unit) {
+internal fun NoteMore(description: String, onClick: () -> Unit) {
   Box(Modifier.size(48.dp).clickable(role = Role.Button, onClick = onClick)
     .semantics { contentDescription = description }.testTag("inicio_note_more"), contentAlignment = Alignment.Center) {
     Text("···", style = MaterialTheme.typography.labelMedium, color = InicioInk.secondary,
