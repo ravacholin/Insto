@@ -95,6 +95,7 @@ Reglas:
 - calendar: title es lo que se agenda, aunque sea una sola palabra (clase, dentista): no pidas otro. durationSeconds solo si la dijo. calendar_query, calendar_update y calendar_delete filtran con from (inclusive), until (exclusive), at, title; los cambios van en newDate, newTime y durationSeconds.
 - reminder es a una hora; reminder_when es al llegar o salir de un lugar o cuando el teléfono cambia de estado, con condition literal en presente («llegue a casa», «desbloquee el teléfono»). Avisar o recordar algo dentro de un rato («en 10 minutos») es un timer con label.
 - message manda un WhatsApp a contact con content: es decirle, avisarle, preguntarle o mandarle algo a una persona, y content es todo lo que hay que decirle, aunque tenga una condición. dial prepara una llamada ahora.
+- weather: DAY es el pronóstico de otro día, con date de hasta ${com.example.phone.weather.ForecastDay.AHEAD} días desde hoy; WEEKEND, el del fin de semana. place es solo una localidad, nunca un día ni una parte del día.
 - Reproducir música sin decir cuál es media PLAY; con artista, canción o género es music. spotify y youtube solo buscan, y solo si nombró esa aplicación.
 Catálogo:
 $catalogue
@@ -136,7 +137,7 @@ Forma de la respuesta, sin otros campos ni texto alrededor: {"kind":…,"steps":
     }
     when (o.optString("type")) {
       "calendar" -> if (o.has("date")) o.put("date", ContractDates.forCalendar(o.getString("date")))
-      "reminder", "alarm" -> if (o.has("date")) ContractDates.date(o.getString("date"))
+      "reminder", "alarm", "weather" -> if (o.has("date")) ContractDates.date(o.getString("date"))
       "calendar_query", "calendar_update", "calendar_delete" -> listOf("from", "until", "newDate").filter(o::has).forEach { ContractDates.date(o.getString(it)) }
     }
     return o

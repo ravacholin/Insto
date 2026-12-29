@@ -95,7 +95,7 @@ class OpenMeteoFallback(private val transport: SmnTransport) : WeatherFallback {
       "&forecast_hours=$FORECAST_HOURS$ZONE"
 
     fun dailyUrl(point: WeatherPoint) = "https://$HOST/v1/forecast?${coordinates(point)}" +
-      "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&forecast_days=2$ZONE"
+      "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&forecast_days=${ForecastDay.AHEAD + 1}$ZONE"
   }
 }
 

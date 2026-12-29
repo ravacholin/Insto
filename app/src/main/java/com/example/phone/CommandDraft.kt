@@ -57,6 +57,7 @@ class CommandDraft internal constructor(
     if (type == "calendar" && o.has("time") && ClockTime.parse(ClockTime.reply(o.getString("time"))) == ClockTime.Ambiguous) required += "period"
     if (type == "reminder" && o.has("time") && ClockTime.parse(ClockTime.reply(o.getString("time"))) == ClockTime.Ambiguous) required += "period"
     if (type == "brightness" && o.optString("operation") == "SET") required += "percent"
+    if (type == "weather" && o.optString("query") == "DAY") required += "date"
     if (type == "timer_control" && o.optString("operation") == "ADD") required += "seconds"
     if (type == "media" && o.optString("operation").startsWith("SEEK_")) required += "seconds"
     if (type in CalendarSelection.types) {

@@ -76,7 +76,14 @@ internal object ContractCommands {
           "NOW" -> PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = said)
           "FEELS_LIKE" -> PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, WeatherIntentParser.FEELS_LIKE, content = said)
           "RAIN" -> PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = said)
-          else -> WeatherIntentParser.forecastCommand(if (text("query") == "TODAY") WeatherIntentParser.TODAY else WeatherIntentParser.TOMORROW, said)
+          "TODAY" -> WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, said)
+          "TOMORROW" -> WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW, said)
+          "WEEKEND" -> WeatherIntentParser.forecastCommand(com.example.phone.weather.ForecastDay.WEEKEND.argument, said)
+          else -> {
+            val date = ContractDates.date(text("date")!!)
+            val day = WeatherDays.at((now.clone() as Calendar).apply { set(date.year, date.monthValue - 1, date.dayOfMonth) }, now)
+            WeatherIntentParser.forecastCommand((day as? WeatherDays.Day.At ?: throw UnusableDatum(WeatherDays.TOO_FAR)).argument, said)
+          }
         }
       }
       "route_time" -> PhoneCommand.Route(text("destination")!!, mode())

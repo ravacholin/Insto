@@ -101,21 +101,21 @@ object FollowUpResolver {
     if (leadMatch.value.isBlank()) return null
     val rest = s.substring(leadMatch.range.last + 1).trim()
     return when (context.kind) {
-      FollowUpContext.Kind.WEATHER -> weather(rest, context.weather ?: return null)
+      FollowUpContext.Kind.WEATHER -> weather(rest, context.weather ?: return null, now)
       FollowUpContext.Kind.AGENDA -> days.matchEntire(rest)?.groupValues?.get(1)?.takeIf { it !in setOf("finde", "fin de semana") }
         ?.let { day -> FollowUp.Request(if (day in setOf("hoy", "manana", "pasado manana")) "¿qué tengo $day?" else "¿qué tengo el $day?") }
       else -> null
     }
   }
 
-  private fun weather(rest: String, last: PhoneCommand.Platform): FollowUp? {
+  private fun weather(rest: String, last: PhoneCommand.Platform, now: Long): FollowUp? {
     val lastPlace = last.content?.takeIf { it.isNotBlank() }
-    days.matchEntire(rest)?.let { m ->
-      return when (val day = m.groupValues[1]) {
-        "hoy" -> FollowUp.Weather(WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, lastPlace))
-        "manana" -> FollowUp.Weather(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW, lastPlace))
-        // The SMN has today and tomorrow: the usual answer says so.
-        else -> FollowUp.Request("¿cuál es el pronóstico para el $day?")
+    // 1.106.0: any of the next days or the weekend, for the place just asked.
+    WeatherDays.parse(rest.removePrefix("la "), java.util.Calendar.getInstance().apply { timeInMillis = now })?.let { day ->
+      return when (day) {
+        is WeatherDays.Day.At -> FollowUp.Weather(WeatherIntentParser.forecastCommand(day.argument, lastPlace))
+        // A day out of reach: the usual answer says why.
+        is WeatherDays.Day.Not -> FollowUp.Request("pronóstico ${if (rest.startsWith("para ")) rest else "para $rest"}")
       }
     }
     val named = place.matchEntire(rest)?.groupValues?.get(1)?.trim() ?: return null

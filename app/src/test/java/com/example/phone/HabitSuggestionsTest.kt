@@ -85,7 +85,7 @@ class HabitSuggestionsTest {
     assertFalse(HabitSuggestions.validMuted("texto libre"))
     assertEquals(HabitSuggestions.slot(at(7, 7, 1)), HabitSuggestions.slot(at(7, 7, 14)))
   }
-  private val forecastSummary = "Consultar el pronóstico de hoy o de mañana para la localidad en uso o una nombrada"
+  private val forecastSummary = "Consultar el pronóstico de hoy, de uno de los próximos siete días o del fin de semana para la localidad en uso o una nombrada"
 
   @Test fun `a forecast habit gets its short label, not the catalogue's description`() {
     for ((day, label) in listOf("today" to "Pronóstico de hoy", "tomorrow" to "Pronóstico de mañana")) {

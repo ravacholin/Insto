@@ -149,13 +149,13 @@ internal object ExtendedLocalIntents {
         }))
     }
     add(LocalIntentDefinition("weather_forecast", IntentCategory.WEATHER,
-      "Consultar el pronóstico de hoy o de mañana para la localidad en uso o una nombrada: mínima, máxima y cada parte del día",
-      listOf("pronóstico de mañana", "qué tiempo hace hoy en Rosario, Santa Fe", "va a llover mañana"),
-      listOf(IntentParameter("argument", "today|tomorrow", true, "hoy o mañana")), emptyList(),
+      "Consultar el pronóstico de hoy, de uno de los próximos siete días o del fin de semana para la localidad en uso o una nombrada: mínima, máxima y cada parte del día",
+      listOf("pronóstico de mañana", "qué tiempo hace hoy en Rosario, Santa Fe", "va a llover mañana", "clima el sábado", "pronóstico para el finde"),
+      listOf(IntentParameter("argument", "today|tomorrow|weekend|yyyy-MM-dd", true, "hoy, mañana, el fin de semana o la fecha de un día")), emptyList(),
       "En paralelo: API ws1 del SMN y el modelo numérico del SMN (zipopendata pron5d); Open-Meteo solo si ninguno cubre el día",
       "Valores publicados, con la fuente nombrada; una mínima ausente no se muestra ni se inventa",
       prompt = "Preguntame, por ejemplo, «¿qué tiempo hace mañana?» o «pronóstico de hoy».",
-      decisionDescription = "Consultar el pronóstico de hoy o de mañana.",
+      decisionDescription = "Consultar el pronóstico de hoy, de un día de los próximos siete o del fin de semana.",
       accepts = { it is PhoneCommand.Platform && it.action == PlatformAction.WEATHER_FORECAST },
       // Local grammar only: no Gemini Decisions, no Groq classification, no Instinct.
       decisions = false,

@@ -146,6 +146,18 @@ object SemanticCommandGuard {
       if (!matches) return Verdict.Rejected("La interpretación no conserva el día pedido («${day.phrase}»). No se ejecutó.")
     }
 
+    // 1.106.0: the forecast is of the day that was said, whoever read it.
+    for (command in commands) {
+      if (command !is PhoneCommand.Platform || command.action != PlatformAction.WEATHER_FORECAST) continue
+      val said = WeatherDays.named(PhoneCommandParser.normalize(pairs.firstOrNull { it.second === command }?.first ?: text).let { step ->
+        // «25 de Mayo» is the town asked for, not a day.
+        command.content?.let { step.replace(PhoneCommandParser.normalize(it), " ") } ?: step
+      }, now).ifEmpty { continue }
+      val days = said.filterIsInstance<WeatherDays.Day.At>().map { it.argument }
+      if (days.isEmpty()) return Verdict.Rejected((said.first() as WeatherDays.Day.Not).message, RejectionReason.OUT_OF_SCOPE)
+      if (command.argument !in days) return Verdict.Rejected("La interpretación no conserva el día pedido. No se ejecutó.")
+    }
+
     // A repetition inside the alarm's own name («llamada gimnasio los lunes») is not its schedule.
     repetition(syntax)?.takeUnless { literal(checkNotNull(repetitionPhrase.find(syntax)).value) }?.let { wanted ->
       val alarms = commands.filterIsInstance<PhoneCommand.Alarm>()
@@ -304,7 +316,7 @@ object SemanticCommandGuard {
 
   private val messageActions = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.TEXT_SHARE)
 
-  /** Calendar and weather queries carry their own validated time structure. */
+  /** Calendar and weather queries carry their own validated time structure; the forecast's day is checked apart. */
   private fun opaqueTemporal(command: PhoneCommand): Boolean = command is PhoneCommand.Platform &&
     (command.action in CalendarSelection.actions || command.action == PlatformAction.WEATHER_RAIN || command.action == PlatformAction.WEATHER_FORECAST ||
       command.action == PlatformAction.WEATHER_TEMPERATURE || command.action == PlatformAction.WEATHER_LOCATION || command.action == PlatformAction.CALENDAR_AGENDA)

@@ -159,7 +159,7 @@ class SmnForecastDayTest {
     assertEquals("Open-Meteo (el SMN no está respondiendo)", card.source)
     assertTrue(card.rows.any { it.text == "hasta ${InfoAnswer.percent(40)}" })
     val url = transport.calls.single { it.url.startsWith(OPEN_METEO) }.url
-    assertTrue(url, url.contains("latitude=-34.5833&longitude=-58.4833") && url.contains("forecast_days=2") &&
+    assertTrue(url, url.contains("latitude=-34.5833&longitude=-58.4833") && url.contains("forecast_days=8") &&
       url.contains("daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"))
   }
 
@@ -169,6 +169,40 @@ class SmnForecastDayTest {
     assertFalse(reply.answered)
     assertEquals(WeatherSource.NONE, reply.source)
     assertNull(reply.display)
+  }
+
+  /** 1.106.0: any day comes from the first source that covers it, on one download; a day nobody covers is not another one. */
+  @Test fun unDiaCercanoVieneDeLaPrimeraFuenteQueLoCubre() = runBlocking {
+    val week = """{"daily":{"time":["2026-12-05","2026-12-11","2026-12-12"],"temperature_2m_max":[29,31,33],
+      "temperature_2m_min":[14,19,20],"precipitation_probability_max":[5,40,60],"weather_code":[1,95,3]}}"""
+    val (service, transport) = service { if (it.startsWith(OPEN_METEO)) json(week) else smn(it) }
+    suspend fun on(day: Int) = service.forecastDay(place, ForecastDay.of(SmnDate(2026, 12, day)), catalog)
+    assertEquals(WeatherSource.SMN, on(6).source)
+    val model = on(8)
+    assertEquals(WeatherSource.SMN_MODEL, model.source)
+    assertEquals(SmnDate(2026, 12, 8), model.forecast!!.date)
+    assertEquals("Pronóstico del martes 8/12", model.display!!.label)
+    assertEquals("mar 8/12 · Capital Federal", model.display.caption)
+    assertTrue(model.text, model.text.contains("en Capital Federal, el martes 8/12: mínima"))
+    assertEquals(WeatherSource.OPEN_METEO, on(12).source)
+    assertEquals(SmnDate(2026, 12, 11), on(11).forecast!!.date)
+    assertEquals(1, transport.count(OPEN_METEO))
+    assertEquals(1, transport.count(API))
+    // The 10th is in no source.
+    val nobody = on(10)
+    assertFalse(nobody.answered)
+    assertNull(nobody.forecast)
+    assertTrue(nobody.text, nobody.text.contains("del jueves 10/12"))
+  }
+
+  @Test fun elFindeEsSabadoYDomingo() {
+    fun days(day: Int) = ForecastDay.WEEKEND.dates(smnTime(2026, 12, day, 10)).map { it.day }
+    assertEquals(listOf(5, 6), days(1))
+    assertEquals("Today included", listOf(5, 6), days(5))
+    assertEquals("Only today", listOf(6), days(6))
+    assertEquals(listOf(12, 13), days(7))
+    assertEquals(ForecastDay.WEEKEND, ForecastDay.of("weekend"))
+    assertEquals("the same command as always", "tomorrow", ForecastDay.TOMORROW.argument)
   }
 
   @Test fun elDiaSeCalculaEnLaZonaDelSmn() {

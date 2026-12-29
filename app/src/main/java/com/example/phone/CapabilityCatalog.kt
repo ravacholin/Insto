@@ -92,7 +92,7 @@ object CapabilityCatalog {
     spec("list_read", "", "list" to text()),
     spec("list_clear", "", "list" to text()),
     spec("lists_show", ""),
-    spec("weather", "query", "query" to text("NOW", "FEELS_LIKE", "RAIN", "TODAY", "TOMORROW"), "place" to text()),
+    spec("weather", "query", "query" to text("NOW", "FEELS_LIKE", "RAIN", "TODAY", "TOMORROW", "DAY", "WEEKEND"), "date" to text(), "place" to text()),
     spec("weather_location", "operation", "operation" to text("refresh", "adaptive", "habitual", "end", "travel", "status")),
     spec("route_time", "destination", "destination" to text(), travel),
     spec("arrival", "contact", "contact" to text(), "destination" to text(), travel),

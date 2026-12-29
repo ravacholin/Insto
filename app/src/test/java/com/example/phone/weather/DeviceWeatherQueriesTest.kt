@@ -203,6 +203,18 @@ class DeviceWeatherQueriesTest {
     assertEquals(listOf("Zona de Rosario, Santa Fe"), places())
   }
 
+  /** 1.106.0: «en casa» is the saved locality in any mode; a day out of reach never becomes another. */
+  @Test fun enCasaYLosOtrosDias() = runBlocking {
+    val weather = queries()
+    weather.saveHome("cordoba, cordoba")
+    weather.answer(WeatherIntentParser.locationCommand("travel"))
+    point = WeatherPoint(-32.95, -60.67)
+    assertEquals("Zona de Rosario, Santa Fe", weather.answer(temperature).place)
+    assertTrue(weather.answer(temperature.copy(content = WeatherIntentParser.HOME)).place!!.contains("Córdoba"))
+    assertNull(weather.saveHome(WeatherIntentParser.HOME))
+    for (day in listOf("2020-01-01", "2090-01-01")) assertFalse(weather.answer(WeatherIntentParser.forecastCommand(day)).answered)
+  }
+
   @Test fun laLocalidadGuardadaSirveParaElPronosticoYLasCondiciones() = runBlocking {
     val weather = queries()
     assertTrue(weather.saveHome("cordoba, cordoba").orEmpty().contains("Córdoba"))

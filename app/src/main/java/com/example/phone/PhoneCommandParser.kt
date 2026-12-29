@@ -118,7 +118,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     TimedNoticeParser.countdown(s)?.let { return PhoneRoute.Local(it) }
     // SMN queries are questions with an anchored grammar (no negations, explanations or extra actions);
     // resolve them before the generic «qué/cómo/contame» rules below send them to Instinct.
-    WeatherIntentParser.parse(text)?.let { return it }
+    WeatherIntentParser.parse(text, calendarNow())?.let { return it }
     if (s.isBlank() || (!RequestSafetyPolicy.isDoNotDisturbRequest(s) &&
         PhoneCommandParserPatterns.r3.containsMatchIn(s))) return PhoneRoute.Instinct
     val request = FoldedRequest.of(text)

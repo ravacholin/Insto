@@ -12,7 +12,7 @@ object InfoActions {
   const val MAX = 3
 
   /**
-   * The weather card of [asked]. 1.105.0: three cards, today («Clima»), tomorrow and the rain, each one leading to the
+   * The weather card of [asked]. 1.105.0: three cards, today («Clima»), another day and the rain, each one leading to the
    * others for the same place; the rain by the hour, the laundry and the warnings go back to today's.
    */
   fun weather(asked: PhoneCommand.Platform): List<InfoAction> = when (asked.action) {
@@ -22,7 +22,7 @@ object InfoActions {
       InfoAction.Run("Por hora", asked.copy(argument = "hourly")).takeIf { asked.argument == null },
       InfoAction.Run("Clima", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, asked.content)),
     )
-    PlatformAction.WEATHER_FORECAST -> if (asked.argument != WeatherIntentParser.TOMORROW) today(asked) else listOf(
+    PlatformAction.WEATHER_FORECAST -> if (asked.argument == null || asked.argument == WeatherIntentParser.TODAY) today(asked) else listOf(
       InfoAction.Run("Hoy", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, asked.content)),
       InfoAction.Run("Actualizar", asked, refreshWeather = true),
     )

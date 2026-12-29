@@ -32,6 +32,21 @@ class FollowUpTest {
     assertEquals(FollowUp.Request("¿qué tengo el lunes?"), FollowUpResolver.resolve("¿y el lunes?", agenda, 1_000))
   }
 
+  /** 1.106.0: the place just asked stays, whatever the day. */
+  @Test fun weatherFollowUps() {
+    val asked = FollowUpContext.weather(WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, "rosario"), 0)
+    val saturday = java.util.Calendar.getInstance().apply { while (get(java.util.Calendar.DAY_OF_WEEK) != java.util.Calendar.THURSDAY) add(java.util.Calendar.DAY_OF_MONTH, 1) }
+    val now = saturday.timeInMillis
+    saturday.add(java.util.Calendar.DAY_OF_MONTH, 2)
+    val context = asked.copy(at = now)
+    fun day(argument: String, place: String = "rosario") = FollowUp.Weather(WeatherIntentParser.forecastCommand(argument, place))
+    assertEquals(day("tomorrow"), FollowUpResolver.resolve("¿y mañana?", context, now))
+    assertEquals(day("weekend"), FollowUpResolver.resolve("¿y el finde?", context, now))
+    assertEquals(day(CalendarSelection.iso(saturday)), FollowUpResolver.resolve("¿y para el sábado?", context, now))
+    assertEquals(day("today", "cordoba"), FollowUpResolver.resolve("¿y en Córdoba?", context, now))
+    assertNull(FollowUpResolver.resolve("¿y en la noche?", context, now))
+  }
+
   @Test fun contextExpiresAndOtherPhrasesFollowTheUsualPath() {
     val agenda = FollowUpContext.agenda(0)
     assertNull(FollowUpResolver.resolve("¿y mañana?", agenda, FollowUpResolver.CONTEXT_MILLIS + 1))

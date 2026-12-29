@@ -47,15 +47,15 @@ class WeatherIntentTest {
   }
 
   @Test fun otroDiaOPasadoSeExplicaSinCambiarLaConsulta() {
-    for (text in listOf("qué temperatura hubo ayer", "va a llover el sábado", "probabilidad de lluvia mañana", "probabilidad de lluvia para el fin de semana", "¿cuál es la temperatura máxima de hoy?",
+    for (text in listOf("qué temperatura hubo ayer", "¿va a llover el sábado a la tarde?", "probabilidad de lluvia mañana", "probabilidad de lluvia para el fin de semana", "¿cuál es la temperatura máxima de hoy?",
       "temperatura mínima", "¿llovió ayer?")) {
       val route = parser.parse(text)
       assertTrue("$text -> $route", route is PhoneRoute.Unsupported && !route.recoverable && route.message.contains("SMN"))
     }
-    assertEquals(WeatherIntentParser.RAIN_SCOPE, (parser.parse("va a llover el sábado") as PhoneRoute.Unsupported).message)
+    assertEquals(WeatherIntentParser.RAIN_SCOPE, (parser.parse("probabilidad de lluvia el sábado") as PhoneRoute.Unsupported).message)
     // The scope notices point at the forecast instead of contradicting it.
-    assertTrue(WeatherIntentParser.RAIN_SCOPE.contains("pronóstico de hoy o de mañana"))
-    assertTrue(WeatherIntentParser.TEMPERATURE_SCOPE.contains("pronóstico de hoy o de mañana"))
+    assertTrue(WeatherIntentParser.RAIN_SCOPE.contains("pronóstico de ese día"))
+    assertTrue(WeatherIntentParser.TEMPERATURE_SCOPE.contains("pronóstico de ese día"))
   }
 
   @Test fun pronosticoDeHoyYDeManana() {
@@ -77,7 +77,7 @@ class WeatherIntentTest {
     )) assertEquals(text, expected, parser.parse(text))
     // Rain today keeps its six-hour window.
     assertEquals(rain, parser.parse("¿va a llover hoy?"))
-    assertEquals(WeatherIntentParser.FORECAST_SCOPE, (parser.parse("¿qué tiempo hace el sábado?") as PhoneRoute.Unsupported).message)
+    assertEquals(WeatherIntentParser.FORECAST_SCOPE, (parser.parse("¿qué tiempo hizo ayer?") as? PhoneRoute.Unsupported ?: parser.parse("pronóstico de la semana") as PhoneRoute.Unsupported).message)
   }
 
   @Test fun lluviaHoraPorHoraYAlertasSonLocales() {
@@ -112,13 +112,62 @@ class WeatherIntentTest {
     for (text in listOf("clima para el sábado", "pronóstico para el finde", "clima para esta noche", "clima en la noche",
       "clima para año nuevo", "clima para pasado mañana", "clima en la mañana", "clima para la semana que viene", "clima para mañana a la noche",
       "clima mañana en la noche", "clima en Rosario esta mañana", "clima para navidad", "clima en enero", "clima para el feriado",
-      "clima para las próximas horas", "clima para dentro de tres días", "clima en Rosario el sábado", "clima en Rosario pasado mañana",
+      "clima para las próximas horas", "clima para dentro de tres días", "clima en Rosario el sábado a la noche",
       "¿cómo va a estar mañana en la tarde?", "qué temperatura hace en la noche", "temperatura para la tarde", "¿llueve para navidad?",
       "¿va a llover en la semana?", "¿cuándo llueve en la semana?", "¿cuánto va a llover en el finde?", "¿hay tormentas en la noche?")) {
       val command = (parser.parse(text) as? PhoneRoute.Local)?.command as? PhoneCommand.Platform
       if (command?.action in weather) assertNull("$text -> $command", command?.content)
     }
     for (moment in listOf("el sabado", "la noche", "ano nuevo", "pasado", "rosario el sabado", "rosario esta")) assertFalse(moment, WeatherIntentParser.validPlace(moment))
+  }
+
+  /** Tuesday 29 December 2026, 10:00. */
+  private val tuesday = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/Argentina/Buenos_Aires")).apply { clear(); set(2026, 11, 29, 10, 0) }
+  private fun on(days: Int) = PhoneCommandParser { (tuesday.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_MONTH, days) } }
+
+  @Test fun cualquierDiaCercanoYElFinde() {
+    fun forecast(day: String, place: String? = null) = PhoneRoute.Local(WeatherIntentParser.forecastCommand(day, place))
+    for ((text, expected) in listOf(
+      "clima el sábado" to forecast("2027-01-02"), "clima para el jueves 31" to forecast("2026-12-31"),
+      "pronóstico para pasado mañana" to forecast("2026-12-31"), "clima el finde" to forecast("weekend"),
+      "pronóstico para el fin de semana" to forecast("weekend"), "clima el viernes en Mar del Plata" to forecast("2027-01-01", "mar del plata"),
+      "clima en Mar del Plata el viernes" to forecast("2027-01-01", "mar del plata"), "¿qué tiempo hace el domingo?" to forecast("2027-01-03"),
+      "¿Va a llover el sábado?" to forecast("2027-01-02"), "¿va a llover el finde en Rosario, Santa Fe?" to forecast("weekend", "rosario, santa fe"),
+      "¿cómo va a estar el sábado?" to forecast("2027-01-02"), "clima el 2 de enero" to forecast("2027-01-02"), "clima para el 31" to forecast("2026-12-31"),
+      "clima el 1/1" to forecast("2027-01-01"), "clima para el martes que viene" to forecast("2027-01-05"),
+      // The same names as always for today and tomorrow.
+      "clima el martes" to forecast("today"), "clima el miércoles" to forecast("tomorrow"), "clima en 25 de Mayo el sábado" to forecast("2027-01-02", "25 de mayo"),
+    )) {
+      assertEquals(text, expected, on(0).parse(text))
+      assertEquals(text, expected.command, PhoneCommandCodec.decode(PhoneCommandCodec.encode(expected.command)))
+      assertEquals(text, SemanticCommandGuard.Verdict.Accepted, SemanticCommandGuard.check(text, listOf(expected.command), tuesday))
+    }
+    // Said on a Saturday or a Sunday it is this one.
+    assertEquals(forecast("weekend"), on(4).parse("clima el finde"))
+    assertEquals(PhoneRoute.Unsupported(WeatherDays.OTHER_WEEKEND, reason = RejectionReason.OUT_OF_SCOPE), on(4).parse("clima el finde que viene"))
+    // Too far, or a day that contradicts itself: said, never another day.
+    assertEquals(WeatherDays.TOO_FAR, (on(0).parse("clima el 15 de enero") as PhoneRoute.Unsupported).message)
+    assertTrue((on(0).parse("clima el viernes 31") as PhoneRoute.Unsupported).message.contains("es jueves, no viernes"))
+    assertTrue(on(0).parse("¿cómo va a estar el 15 de enero?") !is PhoneRoute.Local)
+    // The parts of a day and longer periods are not answered with a whole day.
+    for (text in listOf("clima el sábado a la noche", "clima para la semana que viene", "clima para año nuevo"))
+      assertFalse(text, on(0).parse(text) is PhoneRoute.Local)
+  }
+
+  @Test fun elDiaQueSePidioEsElQueSeResponde() {
+    val asked = "¿qué tiempo hace el sábado?"
+    for (wrong in listOf("today", "tomorrow", "2027-01-03", "weekend"))
+      assertTrue(wrong, SemanticCommandGuard.check(asked, listOf(WeatherIntentParser.forecastCommand(wrong)), tuesday) is SemanticCommandGuard.Verdict.Rejected)
+    fun model(json: String) = CommandDraft("s1", org.json.JSONObject(json))
+    assertEquals(WeatherIntentParser.forecastCommand("2027-01-02", "rosario"),
+      model("""{"type":"weather","query":"DAY","date":"2027-01-02","place":"Rosario"}""").complete(tuesday))
+    assertEquals(WeatherIntentParser.forecastCommand("tomorrow"), model("""{"type":"weather","query":"DAY","date":"2026-12-30"}""").complete(tuesday))
+    assertEquals(WeatherIntentParser.forecastCommand("weekend"), model("""{"type":"weather","query":"WEEKEND"}""").complete(tuesday))
+    assertEquals(setOf("date"), model("""{"type":"weather","query":"DAY"}""").missing())
+    assertTrue(runCatching { model("""{"type":"weather","query":"DAY","date":"2027-01-20"}""").complete(tuesday) }.exceptionOrNull() is UnusableDatum)
+    assertTrue(runCatching { model("""{"type":"weather","query":"TODAY","place":"el sábado"}""").complete(tuesday) }.exceptionOrNull() is UnusableDatum)
+    for (invalid in listOf("2027-02-30", "saturday", "2027-1-2"))
+      assertTrue(invalid, runCatching { PhoneCommandCodec.decode(PhoneCommandCodec.encode(WeatherIntentParser.forecastCommand(invalid))) }.isFailure)
   }
 
   @Test fun losPueblosConNombreDeFechaSiguenSiendoLugares() {
@@ -174,7 +223,7 @@ class WeatherIntentTest {
       val result = coordinator.interpret(InterpretationRequest(text), parser.parse(text))
       assertEquals(text, InterpretationResult.Direct(expected), result)
     }
-    val rejected = coordinator.interpret(InterpretationRequest("va a llover el sábado"), parser.parse("va a llover el sábado"))
+    val rejected = coordinator.interpret(InterpretationRequest("probabilidad de lluvia el sábado"), parser.parse("probabilidad de lluvia el sábado"))
     assertEquals(InterpretationResult.Rejected(WeatherIntentParser.RAIN_SCOPE, RejectionReason.OUT_OF_SCOPE), rejected)
   }
 

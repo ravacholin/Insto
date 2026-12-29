@@ -8,6 +8,7 @@ import com.example.phone.PercentRange
 import com.example.phone.PhoneCommand
 import com.example.phone.PhoneCommandParser
 import com.example.phone.PlatformAction
+import com.example.phone.WeatherDays
 import com.example.phone.WeatherIntentParser
 import com.example.phone.WeatherLocationCard
 import com.example.runCatchingCancellable
@@ -16,6 +17,7 @@ import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -200,10 +202,17 @@ internal class DeviceWeatherQueries(
     val ask = HourlyAsk.of(query.argument).takeIf { query.action == PlatformAction.WEATHER_RAIN }
     val online = online()
     val abroad = online && abroad(target)
+    val asked = day?.fixed
+    val today = ForecastDay.TODAY.date(clock())
+    val lastDay = PlaceClock(null).let { it.date(it.midnight(clock(), ForecastDay.AHEAD) + 12 * 3_600_000L) }
     val result = when {
       !online -> unavailable("Sin conexión para consultar el clima.", SmnErrorKind.NETWORK)
       ask == HourlyAsk.Alerts || ask == HourlyAsk.Storms -> smn.alertReply(place(target, abroad), ask == HourlyAsk.Storms, refresh)
       ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh)
+      // A command kept from another day (the history, «otra vez»).
+      asked != null && asked !in today..lastDay ->
+        unavailable(if (asked < today) "Ese día ya pasó. ${WeatherIntentParser.FORECAST_SCOPE}" else WeatherDays.TOO_FAR)
+      day == ForecastDay.WEEKEND -> weekend(target, refresh, abroad)
       day != null -> withExtras(forecast(target, day, refresh, abroad), target, abroad, day)
       query.action == PlatformAction.WEATHER_RAIN -> withExtras(rain(target, refresh, abroad), target, abroad, null)
       else -> temperature(target, state, query.argument == WeatherIntentParser.FEELS_LIKE, refresh, abroad)
@@ -401,14 +410,16 @@ internal class DeviceWeatherQueries(
   /**
    * The rain and forecast cards with what 1.50.0 adds: an SMN warning in force first, then Open-Meteo's rain hour by
    * hour («Lluvia probable desde ~16 h · 4 mm») and, for the forecast, its gusts. Only for an answer with data.
+   * Beyond tomorrow (1.106.0) neither says anything: the hours reach two days and a warning is for the next hours.
    */
   private suspend fun withExtras(reply: SmnWeatherReply, target: Target, abroad: Boolean, day: ForecastDay?): SmnWeatherReply {
     if (!reply.answered || reply.source == WeatherSource.NONE) return reply
     val now = clock()
     val offset = if (abroad && target.point != null) smn.hourly(target.point)?.utcOffsetSeconds else null
     val places = PlaceClock(offset)
-    val from = if (day == ForecastDay.TOMORROW) places.midnight(now, 1) else now
-    val until = if (day == null) now + 6 * 3_600_000L else places.midnight(now, if (day == ForecastDay.TOMORROW) 2 else 1)
+    val ahead = when (day?.date(now, places)) { null, ForecastDay.TODAY.date(now, places) -> 0; ForecastDay.TOMORROW.date(now, places) -> 1; else -> return reply }
+    val from = if (ahead == 1) places.midnight(now, 1) else now
+    val until = if (day == null) now + 6 * 3_600_000L else places.midnight(now, ahead + 1)
     val extras = smn.extras(place(target, abroad), from, until, rain = true, gusts = day != null)
     if (extras.alerts.isEmpty() && extras.rain == null && extras.gusts == null) return reply
     val warning = extras.alerts.firstOrNull()
@@ -479,6 +490,19 @@ internal class DeviceWeatherQueries(
     val place = place(target, abroad)
     if (abroad) return smn.forecastDay(place, day, bundledStations, refresh)
     return smn.forecastDay(place, day, bundledStations, refresh) { forecastLocality(target)?.id }
+  }
+
+  /** 1.106.0: Saturday and Sunday, each from the first source that covers it, on the downloads and caches of any day. */
+  private suspend fun weekend(target: Target, refresh: Boolean, abroad: Boolean): SmnWeatherReply = coroutineScope {
+    val offset = if (abroad && target.point != null) smn.hourly(target.point)?.utcOffsetSeconds else null
+    val dates = ForecastDay.WEEKEND.dates(clock(), PlaceClock(offset))
+    val replies = dates.map { date -> async { forecast(target, ForecastDay.of(date), refresh, abroad) } }.awaitAll()
+    val days = dates.zip(replies.map { it.forecast })
+    val shown = replies.firstOrNull { it.forecast != null }
+      ?: return@coroutineScope unavailable(SmnWeatherText.forecastFailure(ForecastDay.WEEKEND), replies.firstNotNullOfOrNull { it.error })
+    val answer = SmnWeatherText.weekendAnswer(target.label, days)
+    SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = days.mapNotNull { it.second?.issuedAtMillis }.min(),
+      source = shown.source, error = replies.firstNotNullOfOrNull { it.error }, weekend = days)
   }
 
   private suspend fun forecastLocality(target: Target): SmnLocality? {

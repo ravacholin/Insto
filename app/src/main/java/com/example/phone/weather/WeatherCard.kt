@@ -11,7 +11,7 @@ import java.math.RoundingMode
 /**
  * 1.105.0: today's weather card and tomorrow's. The temperature, the feels-like, today's forecast and «clima» all show
  * today's, with the same place, the same sources and the same numbers as Insto Main's cover; tomorrow has its own, laid
- * out the same way. The rain keeps its card, for the same place. What was asked only decides the sentence that is said ([InfoAnswer.spoken]). Pure: it
+ * out the same way, and so have any other day and the weekend (1.106.0). The rain keeps its card, for the same place. What was asked only decides the sentence that is said ([InfoAnswer.spoken]). Pure: it
  * lays out the readings [DeviceWeatherQueries] already has, nothing is asked or derived here.
  *
  * Degrees are whole everywhere it is drawn (as on the cover); the published value stays in the source line and in the
@@ -51,8 +51,13 @@ internal object WeatherCard {
     val now = parts.now?.takeIf { usable(it) && it.reading != null }
     val today = parts.today?.takeIf(::usable)?.takeIf { it.forecast != null }
     val tomorrow = parts.tomorrow?.takeIf(::usable)?.takeIf { it.forecast != null }
-    val display = if (asked.action == PlatformAction.WEATHER_FORECAST && asked.argument == WeatherIntentParser.TOMORROW)
-      tomorrow?.let { tomorrowFirst(asked, it, now, today) } else todayFirst(asked, now, today, tomorrow, parts.rain?.takeIf(::usable))
+    val day = if (asked.action == PlatformAction.WEATHER_FORECAST) ForecastDay.of(asked.argument) else null
+    val display = when (day) {
+      null, ForecastDay.TODAY -> todayFirst(asked, now, today, tomorrow, parts.rain?.takeIf(::usable))
+      ForecastDay.TOMORROW -> dayFirst(asked, day, tomorrow ?: reply, now, today)
+      ForecastDay.WEEKEND -> weekendFirst(asked, reply, now, today)
+      else -> dayFirst(asked, day, reply, now, today)
+    }
     display ?: return reply
     val spoken = if (asked.action == PlatformAction.WEATHER_FORECAST && asked.argument == WeatherIntentParser.TODAY && now != null)
       "Ahora hay ${published(now.reading!!.celsius)} grados. ${reply.text}" else reply.text
@@ -93,37 +98,52 @@ internal object WeatherCard {
       weatherAtNight = now?.display?.weatherAtNight == true)
   }
 
-  private fun tomorrowFirst(asked: PhoneCommand.Platform, tomorrow: SmnWeatherReply, now: SmnWeatherReply?,
+  /** Another day's card: tomorrow's or, 1.106.0, any other's, with the day and its date in the title. */
+  private fun dayFirst(asked: PhoneCommand.Platform, which: ForecastDay, reply: SmnWeatherReply, now: SmnWeatherReply?,
     today: SmnWeatherReply?): InfoAnswer? {
-    val day = tomorrow.forecast ?: return null
-    val (warnings, extras) = extras(tomorrow)
+    val day = reply.forecast ?: return null
+    val (warnings, extras) = extras(reply)
     val rows = buildList {
       addAll(warnings)
       day.description?.takeIf { day.slots.isEmpty() }?.let { add(InfoAnswer.Row(SKY, it)) }
       rainText(day)?.let { add(InfoAnswer.Row("Lluvia", it)) }
       day.slots.forEach { add(InfoAnswer.Row("A la ${SmnWeatherText.partOfDay(it.period)}", slotText(it))) }
       addAll(extras)
-      now?.reading?.let { add(InfoAnswer.Row("Ahora", degrees(it.celsius), action = other(asked, WeatherIntentParser.TODAY))) }
-      today?.forecast?.let { add(InfoAnswer.Row("Hoy", dayText(it), action = other(asked, WeatherIntentParser.TODAY))) }
+      addAll(todayRows(asked, now, today?.takeIf { it.forecast?.date != day.date }))
     }
-    return InfoAnswer(InfoAnswer.Kind.FORECAST, "Clima de mañana", range(day),
-      listOfNotNull(SmnWeatherText.dayName(day.date), tomorrow.place ?: day.place).joinToString(" · "), rows, source(null, tomorrow), "",
-      weatherCondition = tomorrow.display?.weatherCondition)
+    return InfoAnswer(InfoAnswer.Kind.FORECAST, "Clima ${which.of}", range(day),
+      listOfNotNull(SmnWeatherText.dayName(day.date).takeIf { which.fixed == null }, reply.place ?: day.place).joinToString(" · "), rows, source(null, reply), "",
+      weatherCondition = reply.display?.weatherCondition)
   }
+
+  /** Saturday and Sunday, a row each; each one leads to its own card. */
+  private fun weekendFirst(asked: PhoneCommand.Platform, reply: SmnWeatherReply, now: SmnWeatherReply?, today: SmnWeatherReply?): InfoAnswer? {
+    val shown = reply.display ?: return null
+    if (reply.weekend.isEmpty()) return null
+    val rows = shown.rows.zip(reply.weekend).map { (row, day) -> row.copy(action = day.second?.let { other(asked, it.date.toString()) }) } +
+      todayRows(asked, now, today?.takeIf { it.forecast?.date !in reply.weekend.map { day -> day.first } })
+    val sources = reply.weekend.mapNotNull { it.second?.source?.label }.distinct()
+    return shown.copy(label = "Clima del fin de semana", caption = reply.place ?: shown.caption, rows = rows,
+      source = "Pronóstico: ${sources.joinToString(" · ")}")
+  }
+
+  private fun todayRows(asked: PhoneCommand.Platform, now: SmnWeatherReply?, today: SmnWeatherReply?): List<InfoAnswer.Row> = listOfNotNull(
+    now?.reading?.let { InfoAnswer.Row("Ahora", degrees(it.celsius), action = other(asked, WeatherIntentParser.TODAY)) },
+    today?.forecast?.let { InfoAnswer.Row("Hoy", dayText(it), action = other(asked, WeatherIntentParser.TODAY)) })
 
   /** The same card on the other day, for the same place. */
   private fun other(asked: PhoneCommand.Platform, day: String) =
-    InfoAction.Run(if (day == WeatherIntentParser.TOMORROW) "Ver mañana" else "Ver hoy", WeatherIntentParser.forecastCommand(day, asked.content.takeIf { asked.action != PlatformAction.WEATHER_LOCATION }))
+    InfoAction.Run("Ver ${checkNotNull(ForecastDay.of(day)).label}", WeatherIntentParser.forecastCommand(day, asked.content.takeIf { asked.action != PlatformAction.WEATHER_LOCATION }))
 
   /** The SMN's warning goes first; the rain by the hour and the wind, after the day. */
   private fun extras(reply: SmnWeatherReply?) = reply?.extras.orEmpty().partition { it.lead == WARNING }
 
   /** «18–30 °C · Algo nublado · lluvia hasta 40 %»: a day in one line, the same words on the cover, «Mi día» and the card. */
-  fun dayText(day: DayForecast, sky: Boolean = true): String =
-    listOfNotNull(range(day), day.description?.takeIf { sky }, rainText(day)?.let { if (day.rainPercent != null) "lluvia $it" else it })
+  fun dayText(day: DayForecast, sky: Boolean = true, rain: Int? = day.rainPercent): String =
+    listOfNotNull(range(day), day.description?.takeIf { sky }, rainText(day, rain)?.let { if (rain != null) "lluvia $it" else it })
       .joinToString(" · ").ifEmpty { "sin datos publicados" }
 
-  private fun rainText(day: DayForecast): String? = day.rainPercent?.let { "hasta ${InfoAnswer.percent(it)}" }
+  private fun rainText(day: DayForecast, percent: Int? = day.rainPercent): String? = percent?.let { "hasta ${InfoAnswer.percent(it)}" }
     ?: day.rainMillimetres?.takeIf { it.signum() > 0 }?.let(SmnWeatherText::millimetres)
 
   private fun range(day: DayForecast): String? = when {

@@ -67,6 +67,28 @@ class WeatherCardTest {
     assertEquals(todayAsked, (card.rows[2].action as InfoAction.Run).command)
   }
 
+  /** 1.106.0: tomorrow's card with another day, named with its date. */
+  @Test fun anotherDayAndTheWeekendNameTheirDates() {
+    val saturday = ForecastDay.of(SmnDate(2027, 1, 2))
+    val reply = forecast(ForecastDay.TODAY, 28, "19", "31", RainProbability.Range(40, 70)).let { base ->
+      base.copy(forecast = base.forecast!!.copy(date = SmnDate(2027, 1, 2))) }
+    val card = WeatherCard.build(WeatherIntentParser.forecastCommand(saturday.argument), reply, parts).display!!
+    assertEquals("Clima del sábado 2/1", card.label)
+    assertEquals(InfoAnswer.celsius("19–31"), card.headline)
+    assertEquals("Capital Federal", card.caption)
+    assertEquals(listOf("A la noche", "Ahora", "Hoy"), card.rows.map { it.lead })
+
+    val days = listOf(SmnDate(2027, 1, 2) to reply.forecast, SmnDate(2027, 1, 3) to null)
+    val answer = SmnWeatherText.weekendAnswer("Capital Federal", days)
+    val weekend = SmnWeatherReply(answer.spoken, true, answer, 0, source = WeatherSource.SMN, weekend = days, place = "Capital Federal")
+    val both = WeatherCard.build(WeatherIntentParser.forecastCommand("weekend"), weekend, parts).display!!
+    assertEquals("Clima del fin de semana", both.label)
+    assertEquals(listOf("Sábado 2/1", "Domingo 3/1", "Ahora", "Hoy"), both.rows.map { it.lead })
+    assertTrue(both.rows[0].text, both.rows[0].text.endsWith("lluvia hasta ${InfoAnswer.percent(70)}"))
+    assertEquals("sin datos publicados", both.rows[1].text)
+    assertTrue(both.spoken, both.spoken.startsWith("Según el SMN, en Capital Federal: el sábado 2/1, mínima de 19 grados") && both.spoken.contains("el domingo 3/1, sin datos"))
+  }
+
   @Test fun whatIsMissingIsLeftOutAndAnOldReadingKeepsSayingSo() {
     val alone = WeatherCard.build(temperature, now, WeatherCard.Parts(now)).display!!
     assertEquals(listOf("Sensación térmica"), alone.rows.map { it.lead })
