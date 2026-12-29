@@ -36,7 +36,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,7 +83,6 @@ import com.example.ui.components.CarbonGlyph
 import com.example.ui.components.CarbonTextField
 import com.example.ui.theme.AssistChip
 import com.example.ui.theme.Button
-import com.example.ui.theme.IconButton
 import com.example.ui.theme.InstoCarbon
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.TextButton
@@ -191,6 +189,8 @@ internal fun DictationCard(
     if (canApply) { keyboard?.hide(); asked = true; onRewrite(instruction) }
   }
   val activity = CarbonActivity.ofDictation(state)
+  // 1.110.0: back leaves editing or «IA» for the text; from the text it is the screen's, which leaves the dictation.
+  androidx.activity.compose.BackHandler(enabled = done && mode != DictationMode.SHOW) { mode = DictationMode.SHOW }
   Column(
     // Insto Main's page (1.86.0: the only one; the pill opens it): a graphite plate on the matte page (a placa's
     // corners), so its wells read as cut into it.
@@ -201,13 +201,6 @@ internal fun DictationCard(
   ) {
     DictationHead(state, activity, count = surface != DictationSurface.EDIT && surface != DictationSurface.ASK) {
       // Editing or asking «IA», the card's actions stay up here, always in sight: the panel may cut what is below.
-      // 1.108.0: discarding is a quiet mark in the head; what ends the dictation is the composer's circle.
-      if (state.phase == DictationController.Phase.LISTENING) {
-        IconButton(onClick = onClose, modifier = Modifier.size(48.dp).testTag("overlay_dictation_discard")) {
-          Icon(Icons.Filled.Close, stringResource(R.string.dictation_discard), tint = InstoCarbon.Content.secondary,
-            modifier = Modifier.size(20.dp))
-        }
-      }
       if (surface == DictationSurface.EDIT) {
         TextButton(onClick = { mode = DictationMode.SHOW },
           modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_cancel")) {
@@ -501,7 +494,7 @@ private fun DictationDestinations(
 }
 
 /**
- * The foot: while capturing, nothing (1.108.0: the composer's circle ends it, the head discards it); once read, the
+ * The foot: while capturing, nothing (the composer's circle ends it and its «Cancelar» discards it, 1.110.0); once read, the
  * tools in a ruled bar (close on the left, then undo, edit, «IA» on the right). Editing or asking, the head has them.
  */
 @OptIn(ExperimentalLayoutApi::class)

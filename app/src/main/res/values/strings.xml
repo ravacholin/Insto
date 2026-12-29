@@ -182,6 +182,9 @@
     <string name="dictation_undo">Deshacer</string>
     <string name="dictation_finish">Terminar</string>
     <string name="dictation_discard">Descartar</string>
+    <string name="dictation_cancel">Cancelar</string>
+    <string name="dictation_discard_title">¿Descartar el dictado?</string>
+    <string name="dictation_discard_text">Se pierde el texto que dictaste.</string>
     <string name="dictation_close">Cerrar</string>
     <plurals name="dictation_words">
         <item quantity="one">%1$d palabra</item>

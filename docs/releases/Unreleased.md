@@ -1,3 +1,13 @@
+# Insto 1.110.0
+
+Versión Android 146.
+
+- **El dictado se puede cancelar a la vista.** Mientras dictás, y también mientras transcribe lo último, abajo quedan solo
+  «Cancelar» y el botón redondo, ahora con su nombre: «Terminar». Se va la cruz chica de arriba.
+- **Atrás funciona en el dictado.** Desde «Editar» o «IA» vuelve al texto; desde el texto o mientras dictás, sale del dictado.
+  Antes cerraba Insto o volvía a la pill con el dictado abierto.
+- **No se pierde texto por un toque.** Si ya hay palabras dictadas, «Cancelar» y atrás preguntan antes de descartar.
+
 # Insto 1.109.0
 
 Versión Android 145.

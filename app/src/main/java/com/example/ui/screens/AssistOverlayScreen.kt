@@ -344,6 +344,13 @@ fun AssistOverlayScreen(
   // 1.86.0: editing the dictation or writing an «IA» instruction in Insto Main, the composer steps aside: the keyboard
   // then sits under the card, whose head keeps «Guardar» or «Aplicar» in sight (no fixed heights, only the IME inset).
   var dictationWriting by remember { mutableStateOf(false) }
+  // 1.110.0: «Cancelar» and back leave the dictation, whatever it is doing; words already said are never lost in one touch.
+  var confirmDictationDiscard by remember { mutableStateOf(false) }
+  val leaveDictation = {
+    if (dictation.text.isNotBlank() || dictation.interim.isNotBlank()) confirmDictationDiscard = true else onCloseDictation()
+  }
+  LaunchedEffect(dictationShown) { if (!dictationShown) confirmDictationDiscard = false }
+  androidx.activity.compose.BackHandler(enabled = layout == PanelLayout.FULL && dictationShown) { leaveDictation() }
   // 1.78.0, Carbon Alive: the same phase, told apart where it matters: sending to the agent is not executing, and a
   // result is confirmed, unconfirmed or failed by its card's verdict. Read from what the state already says.
   val activity = carbonActivity(state, phase)
@@ -995,6 +1002,7 @@ fun AssistOverlayScreen(
             dictating = dictation.active,
             canFinishDictation = dictation.phase == com.example.speech.DictationController.Phase.LISTENING,
             onDictation = { focus.clearFocus(); keyboard?.hide(); onDictation() },
+            onCancelDictation = leaveDictation.takeIf { full },
             micAnchor = lightAnchor,
             // 1.77.0: Inicio takes the pill's input row and kinetic microphone, a size smaller.
             compactCircle = full,
@@ -1021,6 +1029,25 @@ fun AssistOverlayScreen(
         }
       })
     }
+  }
+
+  if (confirmDictationDiscard && dictationShown) {
+    CarbonDialog(
+      onDismissRequest = { confirmDictationDiscard = false },
+      title = { Text(stringResource(R.string.dictation_discard_title)) },
+      text = { Text(stringResource(R.string.dictation_discard_text)) },
+      dismissButton = {
+        TextButton(onClick = { confirmDictationDiscard = false }, modifier = Modifier.testTag("overlay_dictation_discard_keep")) {
+          Text(stringResource(R.string.overlay_discard_keep))
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { confirmDictationDiscard = false; onCloseDictation() },
+          modifier = Modifier.testTag("overlay_dictation_discard_confirm")) {
+          Text(stringResource(R.string.dictation_discard), color = MaterialTheme.colorScheme.error)
+        }
+      },
+    )
   }
 
   if (confirmDiscard) {
@@ -1901,6 +1928,8 @@ private fun InputRow(
   /** 1.108.0: it is still listening, so it can be ended; false while the last words are transcribed. */
   canFinishDictation: Boolean = false,
   onDictation: () -> Unit = {},
+  /** 1.110.0, Insto Main: while dictating, the row is only «Cancelar» and the circle, named «Terminar». */
+  onCancelDictation: (() -> Unit)? = null,
   /** 1.49.0: the microphone, wherever it is, is where the voice light rises from. */
   micAnchor: com.example.ui.theme.VoiceLightAnchor? = null,
   /**
@@ -1934,7 +1963,17 @@ private fun InputRow(
     // The editorial suggestions over the small tools, beside the circle: the row is never taller than they are.
     Column(Modifier.weight(1f)) {
       suggestions?.invoke()
-      Row(Modifier.graphicsLayer { alpha = tools }, verticalAlignment = Alignment.CenterVertically) {
+      if (dictating && onCancelDictation != null) Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onCancelDictation, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_discard")) {
+          Icon(Icons.Filled.Close, null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Text(stringResource(R.string.dictation_cancel))
+        }
+        Spacer(Modifier.weight(1f))
+        // The circle's own name, in sight; TalkBack already reads it on the circle.
+        if (canFinishDictation) Text(stringResource(R.string.dictation_finish), style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+      } else Row(Modifier.graphicsLayer { alpha = tools }, verticalAlignment = Alignment.CenterVertically) {
         if (!state.screenshotSelected) {
           IconButton(onClick = onAttach, enabled = !busy && !dictating, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
             Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach), tint = MaterialTheme.colorScheme.onSurface)
