@@ -119,6 +119,7 @@ class SmnWeatherService(
   private val openData = SmnOpenDataClient(transport, cooldown)
   private val forecasts = SmnForecastClient(transport, SmnTokenProvider(transport, cooldown, clock), cooldown)
   private val model = SmnModelForecastClient(transport, cooldown)
+  private val geocoder = OpenMeteoGeocoder(transport)
   private val alertFeed = SmnAlertClient(transport, cooldown)
   private val scope = CoroutineScope(SupervisorJob() + io)
   private val lock = Mutex()
@@ -420,6 +421,10 @@ class SmnWeatherService(
       val encoded = java.net.URLEncoder.encode(name, "UTF-8")
       SmnDirectory.localities(forecasts.json("https://${SmnHosts.API}/v1/georef/location/search?name=$encoded"))
     }
+
+  /** 1.106.0: Open-Meteo's places with that name, for a city the SMN does not have. */
+  internal suspend fun cities(name: String, country: String?): List<WeatherCity> =
+    cached("cities:$name|${country.orEmpty()}", { it + DIRECTORY_TTL_MILLIS }) { geocoder.search(name, country) }
 
   /**
    * A locality response contains several days. Inicio, the pill and overlapping refreshes share one download.

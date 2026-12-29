@@ -40,7 +40,9 @@ class DeviceWeatherQueriesTest {
     File(app.noBackupFilesDir, "weather-location.json").delete()
   }
 
-  private fun queries(): DeviceWeatherQueries {
+  private var geocoder: suspend (String) -> SmnHttpResponse = { json("""{"generationtime_ms":0.1}""") }
+
+  private fun queries(fallback: WeatherFallback? = null): DeviceWeatherQueries {
     val fake = FakeTransport { url, _ ->
       urls += url
       if (!connected) throw SmnException(SmnErrorKind.NETWORK, "sin conexión")
@@ -54,6 +56,7 @@ class DeviceWeatherQueriesTest {
         url.startsWith("${API}v1/georef/location/search?name=cordoba") -> json("""[
           {"id":19,"name":"Córdoba","province":"Córdoba","coord":{"lat":-31.4,"lon":-64.17}}
         ]""")
+        url.startsWith("https://${OpenMeteoGeocoder.HOST}/") -> geocoder(url)
         url.startsWith("${API}v1/georef/location/search") -> json("""[
           {"id":33,"name":"Rosario","province":"Santa Fe","coord":{"lat":-32.95,"lon":-60.67}}
         ]""")
@@ -70,7 +73,7 @@ class DeviceWeatherQueriesTest {
       currentCalls++
       fix
     }
-    return DeviceWeatherQueries(app, SmnWeatherService(fake, clock::read, fallback = null), clock::read, policy, resolver) { connected }
+    return DeviceWeatherQueries(app, SmnWeatherService(fake, clock::read, fallback = fallback), clock::read, policy, resolver) { connected }
   }
 
   @Test fun habitualYLocalidadExplicitaNoConsultanAndroid() = runBlocking {
@@ -80,6 +83,45 @@ class DeviceWeatherQueriesTest {
     assertEquals("Buenos Aires", weather.answer(temperature).station)
     assertEquals(0, lastCalls)
     assertEquals(0, currentCalls)
+  }
+
+  /** 1.106.0: a city the SMN does not have, from Open-Meteo, on its own date; the habitual one stays Argentine. */
+  @Test fun unaCiudadDelExteriorUsaOpenMeteoYSuFecha() = runBlocking {
+    // 20/11, 22:40 in Buenos Aires is already the 21st in Madrid.
+    clock.now = smnTime(2026, 11, 20, 22, 40)
+    geocoder = { json("""{"results":[{"name":"Madrid","latitude":40.4165,"longitude":-3.70256,"feature_code":"PPLC","country_code":"ES","population":3255944,"country":"España"},
+      {"name":"Madrid","latitude":4.73,"longitude":-74.26,"feature_code":"PPLA2","country_code":"CO","population":135000,"country":"Colombia"}]}""") }
+    val asked = mutableListOf<WeatherPoint>()
+    val openMeteo = object : WeatherFallback {
+      override suspend fun weather(point: WeatherPoint) = FallbackWeather(clock.now, java.math.BigDecimal(9), null, emptyList(),
+        utcOffsetSeconds = 3600, timezone = "Europe/Madrid").also { asked += point }
+      override suspend fun daily(point: WeatherPoint) = (21..28).map { day ->
+        OpenMeteoDay(SmnDate(2026, 11, day), java.math.BigDecimal(day), java.math.BigDecimal(1), 10, "Cubierto", 3600) }
+    }
+    val weather = queries(openMeteo)
+    val now = weather.answer(temperature.copy(content = "madrid"))
+    assertTrue(now.text, now.answered && "Madrid, España" in now.text)
+    assertNull("Nunca se ofrece como habitual", now.display?.weatherLocation?.explicitPlace)
+    assertEquals(WeatherSource.OPEN_METEO, now.source)
+    assertEquals(SmnDate(2026, 11, 21), weather.answer(WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, "madrid")).forecast?.date)
+    assertEquals(SmnDate(2026, 11, 22), weather.answer(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW, "madrid")).forecast?.date)
+    assertEquals(SmnDate(2026, 11, 28), weather.answer(WeatherIntentParser.forecastCommand("2026-11-28", "madrid")).forecast?.date)
+    assertEquals(setOf(WeatherPoint(40.4165, -3.70256)), asked.toSet())
+    // The coordinates are kept: another start does not search again.
+    geocoder = { error("Ya estaba guardada") }
+    assertTrue(queries(openMeteo).answer(temperature.copy(content = "madrid")).answered)
+    assertNull(weather.saveHome("madrid"))
+    assertTrue("Córdoba" in weather.answer(temperature.copy(content = "cordoba")).text)
+    assertTrue(urls.none { OpenMeteoGeocoder.HOST in it && "cordoba" in it })
+  }
+
+  @Test fun noEncontrarUnaCiudadNoEsLoMismoQueNoTenerConexion() = runBlocking {
+    val weather = queries()
+    assertTrue(weather.answer(temperature.copy(content = "madrit")).text.contains("No encontré «Madrit»"))
+    geocoder = { throw SmnException(SmnErrorKind.NETWORK, "sin conexión") }
+    assertTrue(weather.answer(temperature.copy(content = "oslo")).text.contains("No hay conexión"))
+    connected = false
+    assertTrue(queries().answer(temperature.copy(content = "berlin")).text.contains("No hay conexión"))
   }
 
   @Test fun viajeCambiaDeProvinciaYElVencimientoSobreviveAlReinicio() = runBlocking {
