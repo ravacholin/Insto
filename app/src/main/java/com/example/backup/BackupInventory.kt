@@ -47,6 +47,11 @@ object BackupInventory {
     Item("rain-radar-masks", Kind.DIRECTORY, Class.DEVICE_BOUND, null,
       "lluvia inminente: ecos fijos aprendidos de hasta 3 radares, en noBackupFilesDir; en otro teléfono se aprenden de nuevo"),
     Item("rain-radar-frames", Kind.DIRECTORY, Class.TRANSIENT, null, "lluvia inminente: imágenes de radar de la última hora, en noBackupFilesDir"),
+    // 1.113.0: «Últimos dictados», docs/DICTADO-Y-CUENTAS.md.
+    f("dictations.json", Class.HISTORY, null,
+      "dictados: hasta 20 de los últimos 30 días, con su texto, en noBackupFilesDir; nunca salen del teléfono"),
+    Item("dictation_audio", Kind.DIRECTORY, Class.TRANSIENT, null,
+      "dictados: audios de las partes sin transcribir, hasta 7 días y 50 MB, en noBackupFilesDir"),
     // 1.50.1: la cuenta de Spotify, solo para encontrar qué reproducir (Ajustes › Spotify).
     f("spotify-key.enc", Class.NOT_EXPORTABLE, null, "permiso de Spotify (refresh token), cifrado con el Keystore; se vuelve a conectar en Ajustes › Spotify"),
     Item("insto.spotify.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra el permiso de Spotify"),

@@ -1,3 +1,22 @@
+# Insto 1.113.0
+
+Versión Android 149.
+
+- **El dictado no pierde nada.** Cada frase se guarda en el teléfono apenas la decís, y su audio se borra recién cuando el texto está
+  escrito. Una pantalla apagada, un toque, un cierre o una falla de red ya no se llevan lo dicho.
+- **«Reintentar».** Si una parte no se pudo transcribir, la tarjeta dice cuántas faltan y las vuelve a intentar con un toque. El texto
+  va a su lugar, o al final si ya lo habías cambiado.
+- **La pantalla no se apaga mientras dictás.** A los 2 minutos sin voz vuelve a su tiempo normal. Si salís o la apagás, el dictado se
+  detiene y al volver dice por qué.
+- **Un dictado nuevo no borra el anterior.** Queda en Notas › Últimos dictados. «Cerrar» también lo guarda; solo «Descartar» borra.
+- **«Últimos dictados»**, en Notas: hasta 20, por 30 días. Se abren en la misma tarjeta y se borran de a uno, con «Deshacer», o todos.
+  No viajan en ninguna copia.
+- **Notas de hasta 20.000 caracteres**, con sus párrafos y su puntuación. Las largas se ven plegadas. Una que no entra no se guarda
+  recortada: Insto dice por qué.
+- **WhatsApp de hasta 20.000 caracteres.** La confirmación muestra el texto entero. Los mensajes de más de 512 caracteres, que antes nunca
+  se enviaban solos, ahora se verifican completos. Si WhatsApp recorta el texto, no se envía y se avisa.
+- **Un solo micrófono para todo el dictado.** Ya no se cierra y se abre en cada pausa. Una frase de más de 5 minutos se parte y sigue.
+
 # Insto 1.112.0
 
 Versión Android 148.

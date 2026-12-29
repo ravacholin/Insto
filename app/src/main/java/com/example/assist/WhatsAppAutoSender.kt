@@ -213,15 +213,17 @@ internal class WhatsAppAutoSender(
   private fun finish(request: Long, outcome: AutoSendMetrics.Outcome) = AutoSendCoordinator.finishReport(service, request, outcome)
 
   private fun tryTextTouch(root: AccessibilityNodeInfo, pkg: String, request: Long) {
-    val tree = AccessibilityUiTree(root)
+    val text = AutoSendCoordinator.expectedText ?: return
+    // 1.113.0: the whole message is compared. With the usual limit nothing over 512 characters could ever match.
+    val tree = AccessibilityUiTree(root, AccessibilityUiTree.limitFor(text))
     if (!matchesArmedRecipient(tree, pkg)) {
       fail(request, "El nombre o número del chat no coincide con el contacto configurado.", AutoSendMetrics.Outcome.RECIPIENT_MISMATCH)
       return
     }
-    val text = AutoSendCoordinator.expectedText ?: return
     val composer = WhatsAppSelectors.composer(tree, pkg, text)
     if (composer.node?.text != text) {
-      fail(request, "No se pudo verificar el mensaje en el cuadro de WhatsApp.",
+      fail(request, if (AutoSendGuard.cutText(text, composer.node?.text)) AutoSendGuard.CUT
+        else "No se pudo verificar el mensaje en el cuadro de WhatsApp.",
         if (composer is WhatsAppSelectors.Result.Ambiguous) AutoSendMetrics.Outcome.AMBIGUOUS else AutoSendMetrics.Outcome.UNVERIFIED_CONTENT)
       return
     }
@@ -264,7 +266,7 @@ internal class WhatsAppAutoSender(
         if (AutoSendCoordinator.requestId != request) return
         var cleared = false
         withWhatsAppWindow(pkg) { root ->
-          val tree = AccessibilityUiTree(root)
+          val tree = AccessibilityUiTree(root, AccessibilityUiTree.limitFor(text))
           if (matchesRecipient(tree, pkg, phone, name, true)) {
             val composer = WhatsAppSelectors.composer(tree, pkg, text)
             cleared = WhatsAppSelectors.composerCleared(composer, text)

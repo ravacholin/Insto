@@ -71,7 +71,7 @@ class DictationCardTest {
           onTextFocus = {}, onTextChange = {}, onMicrophone = {}, onSend = {}, onDismissOverlay = {},
           layout = PanelLayout.FULL, fullContent = {},
           dictation = DictationController.State(DictationController.Phase.LISTENING),
-          onDictation = { finished++ }, onCloseDictation = { discarded++ })
+          onDictation = { finished++ }, onDiscardDictation = { discarded++ })
       }
     }
     composeRule.onNodeWithTag("overlay_dictation_finish").assertIsDisplayed().performClick()
@@ -79,10 +79,14 @@ class DictationCardTest {
     composeRule.runOnIdle { assertEquals(listOf(1, 1), listOf(finished, discarded)) }
   }
 
-  /** 1.110.0: back and «Cancelar» leave the dictation, also while it finishes, asking first when there are words. */
+  /**
+   * 1.110.0: back and «Cancelar» leave the dictation, also while it finishes, asking first when there are words.
+   * 1.113.0: a finished one is kept, so back leaves it without asking; only one that could not be written asks.
+   */
   @Config(sdk = [36], qualifiers = "w411dp-h891dp-xhdpi")
   @Test fun backAndCancelLeaveTheDictation() {
     var discarded = 0
+    var closed = 0
     var state by androidx.compose.runtime.mutableStateOf(DictationController.State(DictationController.Phase.LISTENING))
     lateinit var back: androidx.activity.OnBackPressedDispatcher
     composeRule.setContent {
@@ -90,7 +94,8 @@ class DictationCardTest {
       PingAssistTheme {
         AssistOverlayScreen(com.example.ui.FloatingAssistantState(), hasAudioPermission = true, autoSendEnabled = true,
           onTextFocus = {}, onTextChange = {}, onMicrophone = {}, onSend = {}, onDismissOverlay = {},
-          layout = PanelLayout.FULL, fullContent = {}, dictation = state, onCloseDictation = { discarded++ })
+          layout = PanelLayout.FULL, fullContent = {}, dictation = state, onDiscardDictation = { discarded++ },
+          onCloseDictation = { closed++ })
       }
     }
     composeRule.runOnIdle { back.onBackPressed() }
@@ -104,7 +109,9 @@ class DictationCardTest {
     composeRule.runOnIdle { back.onBackPressed() }
     composeRule.onNodeWithTag("overlay_dictation_edit").assertIsDisplayed()
     composeRule.runOnIdle { back.onBackPressed() }
+    composeRule.runOnIdle { assertEquals(listOf(1, 1), listOf(discarded, closed)); state = state.copy(unsaved = true) }
+    composeRule.runOnIdle { back.onBackPressed() }
     composeRule.onNodeWithTag("overlay_dictation_discard_confirm").performClick()
-    composeRule.runOnIdle { assertEquals(2, discarded) }
+    composeRule.runOnIdle { assertEquals(listOf(2, 1), listOf(discarded, closed)) }
   }
 }

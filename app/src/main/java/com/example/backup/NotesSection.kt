@@ -27,7 +27,8 @@ class NotesSection(private val access: NotesAccess) : BackupSection {
     val incoming = decode(json)
     val replace = mode == RestoreMode.REPLACE
     fun left(merged: Merged?) = merged?.left?.takeIf { it > 0 }?.let {
-      "${if (it == 1) "1 nota queda" else "$it notas quedan"} afuera: el máximo es de ${NotesBook.MAX_NOTES} notas. " +
+      val why = if (merged.book.notes.size >= NotesBook.MAX_NOTES) "el máximo es de ${NotesBook.MAX_NOTES} notas" else "no hay más lugar para notas"
+      "${if (it == 1) "1 nota queda" else "$it notas quedan"} afuera: $why. " +
         if (it == 1) "Sigue en la copia." else "Siguen en la copia."
     }
     val expected = left(if (replace) null else merge(access.read(), incoming))
@@ -80,7 +81,16 @@ class NotesSection(private val access: NotesAccess) : BackupSection {
       }
       val here = book.notes.map { it.key }.toSet()
       val missing = incoming.notes.filter { it.key !in here }
-      val fit = missing.take((NotesBook.MAX_NOTES - book.notes.size).coerceAtLeast(0))
+      var bytes = book.notesSize()
+      val room = (NotesBook.MAX_NOTES - book.notes.size).coerceAtLeast(0)
+      val fit = ArrayList<com.example.phone.NoteItem>()
+      for (note in missing) {
+        val size = NotesBook.size(note.text)
+        if (fit.size >= room) break
+        if (note.text.length > NotesBook.MAX_NOTE_CHARS || bytes + size > NotesBook.MAX_NOTES_BYTES) continue
+        fit += note
+        bytes += size
+      }
       for (note in fit.reversed()) book = book.addNote(note.text, now).book
       return Merged(book.copy(lastList = local.lastList ?: incoming.lastList), missing.size - fit.size)
     }

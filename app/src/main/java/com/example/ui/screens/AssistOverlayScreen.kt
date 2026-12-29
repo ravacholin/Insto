@@ -266,6 +266,9 @@ fun AssistOverlayScreen(
   onEditDictation: (String) -> Unit = {},
   onRewriteDictation: (String) -> Unit = {},
   onUndoDictation: () -> Unit = {},
+  onRetryDictation: () -> Unit = {},
+  /** 1.113.0: the dictation goes for good, text and recordings; [onCloseDictation] only leaves it, kept. */
+  onDiscardDictation: () -> Unit = {},
   /** 1.79.0: a destination chip of the finished dictation. */
   onDictationDestination: (com.example.speech.DictationController.Destination) -> Unit = {},
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) { WithInstoTouch {
@@ -346,9 +349,15 @@ fun AssistOverlayScreen(
   // then sits under the card, whose head keeps «Guardar» or «Aplicar» in sight (no fixed heights, only the IME inset).
   var dictationWriting by remember { mutableStateOf(false) }
   // 1.110.0: «Cancelar» and back leave the dictation, whatever it is doing; words already said are never lost in one touch.
+  // 1.113.0: a finished one is kept, so leaving it asks nothing, unless it could not be written.
   var confirmDictationDiscard by remember { mutableStateOf(false) }
   val leaveDictation = {
-    if (dictation.text.isNotBlank() || dictation.interim.isNotBlank()) confirmDictationDiscard = true else onCloseDictation()
+    val said = dictation.text.isNotBlank() || dictation.interim.isNotBlank() || dictation.failed > 0
+    when {
+      !dictation.active && !dictation.unsaved -> onCloseDictation()
+      said || dictation.active && (dictation.hearing || dictation.pending > 0) -> confirmDictationDiscard = true
+      else -> onDiscardDictation()
+    }
   }
   LaunchedEffect(dictationShown) { if (!dictationShown) confirmDictationDiscard = false }
   androidx.activity.compose.BackHandler(enabled = layout == PanelLayout.FULL && dictationShown) { leaveDictation() }
@@ -589,8 +598,9 @@ fun AssistOverlayScreen(
           label = "inicio_dictation_page",
         ) { dictating ->
           if (dictating) Column(Modifier.fillMaxSize().padding(top = 4.dp)) {
-            DictationCard(dictation, onClose = onCloseDictation, onEdit = onEditDictation,
+            DictationCard(dictation, onClose = leaveDictation, onEdit = onEditDictation,
               onRewrite = onRewriteDictation, onUndo = onUndoDictation, onDestination = onDictationDestination,
+              onRetry = onRetryDictation,
               onWriting = { dictationWriting = it }, modifier = Modifier.weight(1f))
           } else Column(Modifier.fillMaxSize()) { fullContent() }
         }
@@ -1050,7 +1060,7 @@ fun AssistOverlayScreen(
         }
       },
       confirmButton = {
-        TextButton(onClick = { confirmDictationDiscard = false; onCloseDictation() },
+        TextButton(onClick = { confirmDictationDiscard = false; onDiscardDictation() },
           modifier = Modifier.testTag("overlay_dictation_discard_confirm")) {
           Text(stringResource(R.string.dictation_discard), color = MaterialTheme.colorScheme.error)
         }
@@ -1792,13 +1802,18 @@ private fun StatusSpace(
           else Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
         }
         shown.detail?.let {
-          Text(it, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
+          // 1.113.0: a long message to confirm is read whole, scrolling here, with its buttons still on screen.
+          Text(it, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium,
+            modifier = if (it.length > LONG_DETAIL) Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())
+              .testTag("overlay_long_detail") else Modifier)
         }
         if (shown.wave) Waveform(state, waveClock)
       }
     }
   }
 }
+
+private const val LONG_DETAIL = 400
 
 private fun destinationDetailsLabel(label: String) =
   if (label == com.example.ui.DestinationStatus.CHATGPT) "Ver última consulta" else "Por qué fue ahí"

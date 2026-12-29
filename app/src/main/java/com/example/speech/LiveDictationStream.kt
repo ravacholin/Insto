@@ -134,8 +134,11 @@ class LiveDictationStream internal constructor(
 
   internal fun start() { loop = scope.launch(dispatcher) { run() } }
 
-  /** The tap for the next phrase, or null once Live gave up: that phrase goes straight to the next engine. */
-  fun phrase(): Phrase? {
+  /**
+   * The tap for the next phrase, or null once Live gave up: that phrase goes straight to the next engine. From any
+   * thread: the number and the place in [inbox] are taken together, so the turns keep the order they were asked in.
+   */
+  @Synchronized fun phrase(): Phrase? {
     if (gaveUp != null) return null
     val phrase = Phrase(nextIndex++)
     if (inbox.trySend(Item.Begin(phrase)).isFailure) return null

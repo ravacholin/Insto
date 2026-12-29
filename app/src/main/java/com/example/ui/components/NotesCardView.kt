@@ -95,7 +95,7 @@ fun NotesCardView(
       // 1.101.0: up to a thousand loose notes; only those in view are drawn.
       if (card.listKey == null) LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(card.items) { index, item ->
-          Text(item.text, style = type.bodyLarge, modifier = Modifier.cascadeIn(cascade, index + 1).padding(vertical = 4.dp))
+          FoldedNote(item.text, type.bodyLarge, Modifier.cascadeIn(cascade, index + 1).padding(vertical = 4.dp))
         }
       } else Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         card.items.forEachIndexed { index, item -> key(item.id) {

@@ -39,8 +39,10 @@ data class NotesBook(
 
   /** What a change did, for the panel's line and the card. */
   data class Change(val book: NotesBook, val list: String?, val done: List<String>, val skipped: List<String>,
-    /** The loose note was not saved: there is no room ([MAX_NOTES]). Nothing changed. */
-    val full: Boolean = false)
+    /** Why the loose note was not saved: too long, or no room for it. Nothing changed. */
+    val refusal: String? = null) {
+    val full: Boolean get() = refusal != null
+  }
 
   /** What [command] does to the book; [key] and [name] are the list it is about. Reading changes nothing. */
   fun apply(command: NotesCommand, key: String, name: String, now: Long): Change = when (command) {
@@ -106,13 +108,14 @@ data class NotesBook(
   fun deleteList(key: String): NotesBook =
     copy(lists = lists.filterNot { it.key == key }, lastList = lastList.takeUnless { it == key })
 
-  /** Saves [text] on top. With [MAX_NOTES] it is not saved and nothing is taken away ([Change.full]). */
+  /** Saves [text] on top, whole. When it does not fit it is not saved and nothing is taken away ([Change.refusal]). */
   fun addNote(text: String, now: Long): Change {
-    val clean = clean(text, MAX_NOTE_CHARS)
+    val clean = cleanNote(text)
     val noteKey = keyOf(clean)
     if (noteKey.isBlank()) return Change(this, null, emptyList(), listOf(text))
     if (notes.any { it.key == noteKey }) return Change(this, null, emptyList(), listOf(clean))
-    if (notes.size >= MAX_NOTES) return Change(this, null, emptyList(), listOf(clean), full = true)
+    if (notes.size >= MAX_NOTES) return Change(this, null, emptyList(), listOf(clean), NotesSpeech.NOTES_FULL)
+    noteRefusal(clean)?.let { return Change(this, null, emptyList(), listOf(clean), it) }
     val note = NoteItem(nextId, clean, noteKey, now)
     return Change(copy(notes = listOf(note) + notes, nextId = nextId + 1), null, listOf(clean), emptyList())
   }
@@ -164,9 +167,23 @@ data class NotesBook(
     return replace(list.copy(items = items))
   }
 
+  /** Why [text] cannot be a note here, or the new text of the note [replacing]; null when it fits whole. */
+  fun noteRefusal(text: String, replacing: Long? = null): String? {
+    val clean = cleanNote(text)
+    val before = notes.firstOrNull { it.id == replacing }?.text
+    // An older note is never locked: it can always be left the same size or shorter.
+    if (before != null && clean.length <= before.length && size(clean) <= size(before)) return null
+    if (clean.length > MAX_NOTE_CHARS) return NotesSpeech.NOTE_TOO_LONG
+    return NotesSpeech.NOTES_NO_SPACE.takeIf { notesSize() - (before?.let(::size) ?: 0) + size(clean) > MAX_NOTES_BYTES }
+  }
+
+  /** What the loose notes take in a copy, in bytes. */
+  fun notesSize(): Int = notes.sumOf { size(it.text) }
+
+  /** Changes a loose note; the same book when the new text is empty or does not fit ([noteRefusal]). */
   fun editNote(id: Long, text: String): NotesBook {
-    val clean = clean(text, MAX_NOTE_CHARS)
-    if (keyOf(clean).isBlank()) return this
+    val clean = cleanNote(text)
+    if (keyOf(clean).isBlank() || noteRefusal(clean, replacing = id) != null) return this
     return copy(notes = notes.map { if (it.id == id) it.copy(text = clean, key = keyOf(clean)) else it })
   }
 
@@ -211,8 +228,10 @@ data class NotesBook(
     /** Loose notes a new one may join (1.101.0; it was 100). Never a reason to drop one that is already saved. */
     const val MAX_NOTES = 1000
     const val MAX_ITEM_CHARS = 80
-    /** 1.79.0: a dictation fits whole (it was 280). */
-    const val MAX_NOTE_CHARS = 2000
+    /** 1.113.0: the same limit as «IA» on a dictation. A longer text is refused, never cut. */
+    const val MAX_NOTE_CHARS = com.example.speech.DictationRewriter.MAX_TEXT
+    /** 1.113.0: all the loose notes together, so that a whole backup stays under its own 8 MB. */
+    const val MAX_NOTES_BYTES = 4 * 1_048_576
 
     fun expired(item: NoteItem, now: Long) = item.checkedAt != null && now - item.checkedAt >= CHECKED_KEEP_MILLIS
 
@@ -229,6 +248,23 @@ data class NotesBook(
     fun matches(itemKey: String, said: String): Boolean =
       itemKey == said || itemKey == said + "s" || itemKey + "s" == said || itemKey == said + "es" || itemKey + "es" == said
 
+    /** A loose note as written: its lines and its punctuation stay. Never cut. */
+    internal fun cleanNote(text: String): String = text.replace("\r\n", "\n").replace('\r', '\n').trim()
+
+    /** The note inside a spoken order («anotá: llamar al contador.»): one line, without what closes the sentence. */
+    internal fun cleanSpoken(text: String): String = clean(text, Int.MAX_VALUE)
+
+    /** Bytes of [text] inside a JSON string, in UTF-8. */
+    internal fun size(text: String): Int = text.sumOf { c ->
+      when {
+        c == '"' || c == '\\' || c == '/' || c == '\n' || c == '\t' -> 2
+        c.code < 0x20 -> 6
+        c.code < 0x80 -> 1
+        c.code < 0x800 || c.isSurrogate() -> 2
+        else -> 3
+      }
+    }
+
     internal fun clean(text: String, max: Int): String =
       text.trim().trim('.', ',', ';', ':', '!', '¡', '¿', '?', '"', '«', '»', '“', '”').trim().replace(Regex("\\s+"), " ").take(max)
 
@@ -244,9 +280,9 @@ data class NotesBook(
     /** Throws on a malformed file; the caller sets it aside ([DurableFiles.readOrSetAside]). */
     fun decode(text: String): NotesBook {
       val json = JSONObject(text)
-      fun items(array: JSONArray?, chars: Int): List<NoteItem> = (0 until (array?.length() ?: 0)).map { i ->
+      fun items(array: JSONArray?, clean: (String) -> String): List<NoteItem> = (0 until (array?.length() ?: 0)).map { i ->
         val o = array!!.getJSONObject(i)
-        val value = clean(o.getString("text"), chars)
+        val value = clean(o.getString("text"))
         require(keyOf(value).isNotBlank()) { "ítem vacío" }
         NoteItem(o.getLong("id"), value, keyOf(value), o.getLong("addedAt"), if (o.has("checkedAt")) o.getLong("checkedAt") else null)
       }.distinctBy { it.key }
@@ -256,9 +292,9 @@ data class NotesBook(
         val name = clean(o.getString("name"), 40)
         val key = NotesLists.keyOf(name)
         require(key.isNotBlank()) { "lista sin nombre" }
-        NoteList(key, name, items(o.optJSONArray("items"), MAX_ITEM_CHARS).take(MAX_ITEMS), o.optLong("usedAt", 0L))
+        NoteList(key, name, items(o.optJSONArray("items")) { clean(it, MAX_ITEM_CHARS) }.take(MAX_ITEMS), o.optLong("usedAt", 0L))
       }.distinctBy { it.key }.take(MAX_LISTS)
-      val notes = items(json.optJSONArray("notes"), MAX_NOTE_CHARS)
+      val notes = items(json.optJSONArray("notes"), ::cleanNote)
       val maxId = (decoded.flatMap { it.items } + notes).maxOfOrNull { it.id } ?: 0L
       val last = json.optString("lastList").takeIf { json.has("lastList") && !json.isNull("lastList") && it.isNotBlank() }
       return NotesBook(decoded, notes, last?.takeIf { k -> decoded.any { it.key == k } }, maxOf(json.optLong("nextId", 1L), maxId + 1))
@@ -382,7 +418,7 @@ object NotesCommandParser {
     if (colon > 0) {
       val head = normalized(trimmed.substring(0, colon))
       if (head in setOf("anota", "anotame", "nota", "toma nota", "tomame nota", "anotar")) {
-        val body = NotesBook.clean(trimmed.substring(colon + 1), NotesBook.MAX_NOTE_CHARS)
+        val body = NotesBook.cleanSpoken(trimmed.substring(colon + 1))
         return if (body.isBlank() || refused(trimmed.substring(0, colon))) null else NotesCommand.AddNote(body)
       }
     }
@@ -391,7 +427,7 @@ object NotesCommandParser {
       if (calendarWords.containsMatchIn(m.groupValues[1].substringBefore(' '))) return null
       val range = locate(folded, m.groupValues[1]) ?: return null
       if (refused(trimmed.substring(0, range.first))) return null
-      return NotesCommand.AddNote(NotesBook.clean(trimmed.substring(range.first, range.last + 1), NotesBook.MAX_NOTE_CHARS))
+      return NotesCommand.AddNote(NotesBook.cleanSpoken(trimmed.substring(range.first, range.last + 1)))
     }
     if (RequestSafetyPolicy.refusal(trimmed) != null && !RequestSafetyPolicy.isQuestion(trimmed)) return null
     readNotes.matchEntire(s)?.let { return NotesCommand.ReadNotes }
@@ -421,7 +457,7 @@ object NotesCommandParser {
       val first = body.substringBefore(' ')
       // «Anotá llamar al contador»: an infinitive or a long phrase is a note; «anotá pan» goes to the list.
       if (infinitive.matches(first) && first !in setOf("azucar", "yogur", "pure") || body.split(' ').size > 4)
-        return NotesCommand.AddNote(NotesBook.clean(original(trimmed, folded, body) ?: body, NotesBook.MAX_NOTE_CHARS))
+        return NotesCommand.AddNote(NotesBook.cleanSpoken(original(trimmed, folded, body) ?: body))
       return items(trimmed, folded, body)?.let { NotesCommand.Add(null, it) }
     }
     return null
@@ -470,6 +506,15 @@ object NotesCommandParser {
 object NotesSpeech {
   const val MAX_SPOKEN = 8
   const val NOTES_FULL = "No la guardé: llegaste al máximo de ${NotesBook.MAX_NOTES} notas. Borrá alguna y probá de nuevo."
+  const val NOTES_NO_SPACE = "No la guardé: tus notas ya ocupan todo el lugar que entra en la copia. Borrá alguna y probá de nuevo."
+  const val NOTE_TOO_LONG = "No la guardé: es demasiado larga. Una nota admite hasta 20.000 caracteres."
+  /** What is read aloud or put in a line of a long note; the note itself is whole in its card. */
+  const val MAX_BRIEF = 280
+
+  fun brief(note: String): String {
+    val line = note.replace(Regex("\\s+"), " ")
+    return if (line.length <= MAX_BRIEF) line else line.take(MAX_BRIEF).substringBeforeLast(' ') + "…"
+  }
 
   fun list(list: NoteList?, name: String): String {
     val pending = list?.items?.filter { it.checkedAt == null }.orEmpty()
@@ -478,7 +523,7 @@ object NotesSpeech {
   }
 
   fun notes(notes: List<NoteItem>): String =
-    if (notes.isEmpty()) "No tenés notas." else "Tus notas: ${enumerate(notes.map { it.text }, separator = "; ")}."
+    if (notes.isEmpty()) "No tenés notas." else "Tus notas: ${enumerate(notes.map { brief(it.text) }, separator = "; ")}."
 
   fun lists(book: NotesBook): String =
     if (book.lists.isEmpty()) "Todavía no tenés listas." else "Tus listas: ${enumerate(book.lists.map { l ->
@@ -512,9 +557,9 @@ object NotesSpeech {
       is NotesCommand.Remove -> if (done.isEmpty()) "No encontré ${enumerate(command.items)} en $where." else "Saqué ${enumerate(done)} de $where."
       is NotesCommand.Clear -> "Vacié $where."
       is NotesCommand.AddNote -> when {
-        change.full -> NOTES_FULL
+        change.refusal != null -> change.refusal
         done.isEmpty() -> "Esa nota ya estaba."
-        else -> "Anoté: ${done.first()}"
+        else -> "Anoté: ${brief(done.first())}"
       }
       else -> ""
     }

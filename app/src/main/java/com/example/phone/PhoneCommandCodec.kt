@@ -5,6 +5,9 @@ import org.json.JSONObject
 
 /** Shared disk and provider boundary. Reject coercion, unknown fields and out-of-range values. */
 object PhoneCommandCodec {
+ /** 1.113.0: only the text of a WhatsApp message or reply; every other field stays at 2000. */
+ const val MAX_MESSAGE_CHARS = 20_000
+
  fun encode(c: PhoneCommand): JSONObject {
   fun obj(type: String, vararg fields: Pair<String, Any?>) = JSONObject().put("type", type).apply { fields.forEach { (k,v) -> if (v != null) put(k,v) } }
   return when(c) {
@@ -45,9 +48,9 @@ object PhoneCommandCodec {
  }
  fun decode(o: JSONObject): PhoneCommand {
   fun fields(vararg names: String) { require(o.keys().asSequence().toSet().all { it == "type" || it in names }) { "Campos no admitidos" } }
-  fun str(k: String, default: String? = null): String {
+  fun str(k: String, default: String? = null, max: Int = 2000): String {
    val v = if (o.has(k)) o.get(k) else default
-   require(v is String && v.length <= 2000 && (v.isNotBlank() || k == "label")) { "Texto inválido: $k" }; return v
+   require(v is String && v.length <= max && (v.isNotBlank() || k == "label")) { "Texto inválido: $k" }; return v
   }
   fun num(k: String, default: Long? = null): Long {
    val v = if (o.has(k)) o.get(k) else default
@@ -84,7 +87,8 @@ object PhoneCommandCodec {
       }).also { InstinctCapabilities.platform(it) }
     }
     val argument = if(o.has("argument")) str("argument") else null
-    val content = if(o.has("content")) str("content") else null
+    val message = action == PlatformAction.MESSAGE_SEND || action == PlatformAction.MESSAGE_REPLY
+    val content = if(o.has("content")) str("content", max = if (message) MAX_MESSAGE_CHARS else 2000) else null
     val percent = if(o.has("percent")) integer("percent",0..100) else null
     // 1.90.0: a relative brightness carries its signed points and no percentage; a level stays as it was.
     if (action == PlatformAction.BRIGHTNESS && percent == null)

@@ -161,6 +161,17 @@
         <item quantity="one">No se pudo transcribir %1$d parte.</item>
         <item quantity="other">No se pudieron transcribir %1$d partes.</item>
     </plurals>
+    <plurals name="dictation_lost">
+        <item quantity="one">De %1$d parte ya no queda el audio.</item>
+        <item quantity="other">De %1$d partes ya no queda el audio.</item>
+    </plurals>
+    <string name="dictation_kept_previous">El anterior quedó en Notas › Últimos dictados.</string>
+    <string name="dictation_stopped_away">Dejé de escuchar porque saliste de Insto o se apagó la pantalla.</string>
+    <string name="dictation_stopped_closed">Dejé de escuchar porque se cerró el asistente.</string>
+    <string name="dictation_kept">Lo dicho está guardado.</string>
+    <string name="dictation_retry">Reintentar</string>
+    <string name="dictation_retrying">Reintentando…</string>
+    <string name="dictation_appended">Lo recuperado quedó al final, porque el texto ya había cambiado.</string>
     <string name="dictation_copy">Copiar</string>
     <string name="dictation_copied">Texto copiado</string>
     <string name="dictation_send">Mandar a…</string>
@@ -184,7 +195,7 @@
     <string name="dictation_discard">Descartar</string>
     <string name="dictation_cancel">Cancelar</string>
     <string name="dictation_discard_title">¿Descartar el dictado?</string>
-    <string name="dictation_discard_text">Se pierde el texto que dictaste.</string>
+    <string name="dictation_discard_text">Se borran el texto y los audios de este dictado.</string>
     <string name="dictation_close">Cerrar</string>
     <plurals name="dictation_words">
         <item quantity="one">%1$d palabra</item>

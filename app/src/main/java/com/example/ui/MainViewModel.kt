@@ -108,8 +108,12 @@ class MainViewModel @JvmOverloads constructor(
   val floatingAmplitude: StateFlow<Float> = floatingLevel
   /** The panel's voice and text session: current request, capture and retained audio. See [FloatingSessionController]. */
   private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher, liveTranscription)
-  private val dictationController = transcription.dictation(viewModelScope, floatingCapture, monotonicClock)
+  /** 1.113.0: the dictations kept on this phone, in the process's scope: a write outlives this ViewModel. */
+  private val dictationStore = com.example.speech.DictationStore.of(application, processScope(), audioDispatcher)
+  private val dictationController = transcription.dictation(viewModelScope, floatingCapture, monotonicClock, dictationStore)
   val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
+  /** Notas › Últimos dictados (1.113.0). */
+  internal val recentDictations = RecentDictations(dictationStore, dictationController, viewModelScope)
   fun toggleDictation() = dictationDelivery.toggle(::discardFloatingCapture, answerSpeech::stop)
 
   /** 1.86.0: an order from the pill's pencil waiting for Insto Main ([DictationHandoff]). */
@@ -121,8 +125,14 @@ class MainViewModel @JvmOverloads constructor(
     dictationDelivery.afterPermission(granted, ::discardFloatingCapture, answerSpeech::stop)
   fun dictationHandoffFailed() = dictationDelivery.handoffFailed()
 
-  /** «Cerrar» or «Descartar» on the dictation: its text goes. */
+  /** «Cerrar» on a finished dictation: it stays in Notas › Últimos dictados (1.113.0). */
   fun closeDictation() { dictationDelivery.clear(); dictationController.close() }
+
+  /** «Descartar», confirmed: its text and recordings go. */
+  fun discardDictation() { dictationDelivery.clear(); dictationController.discard() }
+
+  /** «Reintentar»: the phrases without text, from their kept recordings. */
+  fun retryDictation() { dictationController.retry() }
 
   /** «Editar», saved: the finished dictation's text as the person left it. */
   fun editDictation(text: String) = dictationController.edit(text)
@@ -152,7 +162,8 @@ class MainViewModel @JvmOverloads constructor(
   private var floatingJob: Job? by floatingSession::job
   private val sessions get() = floatingSession.lifecycle
   private val floatingGeneration: Long get() = floatingSession.generation
-  private val executionScope = com.example.BackgroundScope.scope.let { process ->
+  private val executionScope = processScope()
+  private fun processScope() = com.example.BackgroundScope.scope.let { process ->
     if (audioDispatcher === Dispatchers.IO) process
     else kotlinx.coroutines.CoroutineScope(process.coroutineContext + audioDispatcher)
   }
@@ -1904,7 +1915,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun pauseFloatingAssistant(error: String? = null) {
-    dictationController.stop()
+    dictationController.stop(com.example.speech.DictationController.Stop.AWAY)
     capturePanel.pause(error, stopInterpretation = ::dropDestinationCard, beforeRetaining = {
       clearResultCard()
       followUps.ended()
@@ -1951,8 +1962,9 @@ class MainViewModel @JvmOverloads constructor(
     val previousMode = floatingState.value.mode
     metrics.closed()
     // 1.86.0: the dictation is Insto Main's: closing the assistant ends one still listening (never a microphone left
-    // open), and a finished text waits there to be read.
-    if (dictationController.active) closeDictation() else dictationDelivery.clear()
+    // open), and its text waits there to be read. 1.113.0: what was being said is kept, never discarded.
+    dictationController.stop(com.example.speech.DictationController.Stop.CLOSED)
+    dictationDelivery.clear()
     if (endOperationalContext) {
       operationalContext.clear()
       correctable.clear()

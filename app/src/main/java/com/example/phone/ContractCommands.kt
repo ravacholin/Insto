@@ -61,7 +61,7 @@ internal object ContractCommands {
         text("kind") == "END", o.optInt("minutes").let { if (text("operation") == "AFTER") it else -it }, text("date")?.let { ContractDates.date(it).toString() }))
       "reminder_list" -> PhoneCommand.Reminder(ReminderOrder.Show)
       "reminder_delete" -> PhoneCommand.Reminder(ReminderOrder.Delete(text("query")!!))
-      "note" -> PhoneCommand.Notes(NotesCommand.AddNote(NotesBook.clean(text("text")!!, NotesBook.MAX_NOTE_CHARS)))
+      "note" -> PhoneCommand.Notes(NotesCommand.AddNote(NotesBook.cleanSpoken(text("text")!!)))
       "notes_read" -> PhoneCommand.Notes(NotesCommand.ReadNotes)
       "lists_show" -> PhoneCommand.Notes(NotesCommand.Lists)
       "list_add" -> PhoneCommand.Notes(NotesCommand.Add(text("list"), items()))

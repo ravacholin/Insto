@@ -111,6 +111,11 @@ class FloatingVoiceCapture internal constructor(
   @Volatile private var pcmTap: PcmTap? = null
   override fun setPcmTap(tap: PcmTap?) { pcmTap = tap }
   override fun setTextHint(hint: TextEndpointHint?) { active?.textHint = hint }
+  /** The same device, rules and codec, for a dictation. The panel's own recording never shares the microphone with it. */
+  override fun phrases(): PhraseCapture = DictationMicrophone(directory, openInput, newDetector, newWriter, audioFocus,
+    // Asked again while it is held only pushes its watchdog further: a dictation may be longer than its limit.
+    stillListening = { if (VoiceCaptureAudioFocus.active()) VoiceCaptureAudioFocus.acquire(VoiceCaptureAudioFocus.Owner.CAPTURE) },
+    beforeStart = ::cancel)
   override val snapshot: Snapshot get() = active?.snapshot ?: lastSnapshot
 
   override fun start(): Result<Unit> = runCatching {

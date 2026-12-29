@@ -9,6 +9,7 @@ import com.example.speech.DictationController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Presents the local destinations of a dictation and binds a message confirmation to that text. */
@@ -98,6 +99,8 @@ internal class PanelDictationDelivery(
   private var dictationDelivery: DictationController.Delivery? = null
 
   private fun deliverDictation(delivery: DictationController.Delivery, name: String? = null) {
+    if ((delivery.destination == DictationController.Destination.SEND || delivery.destination == DictationController.Destination.REPLY) &&
+      tooLong(delivery.text)) return
     when (delivery.destination) {
       DictationController.Destination.COPY -> {
         app.getSystemService(android.content.ClipboardManager::class.java)
@@ -166,7 +169,15 @@ internal class PanelDictationDelivery(
     dictationDelivery = null
   }
 
+  /** Over WhatsApp's limit: said before anything is asked or prepared. The text stays where it was. */
+  private fun tooLong(text: String): Boolean {
+    if (text.length <= com.example.phone.PhoneCommandCodec.MAX_MESSAGE_CHARS) return false
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null, error = MESSAGE_TOO_LONG)
+    return true
+  }
+
   private fun replyCommand(contact: String, body: String): PhoneCommand.Platform? {
+    if (tooLong(body.trim())) return null
     val command = PhoneCommand.Platform(PlatformAction.MESSAGE_REPLY, contact.trim(), content = body.trim())
     return runCatching { com.example.phone.PhoneCommandCodec.decode(com.example.phone.PhoneCommandCodec.encode(command)) as PhoneCommand.Platform }
       .getOrElse {
@@ -228,8 +239,14 @@ internal class PanelDictationDelivery(
         error = dictationController.state.value.error ?: "No pude abrir el micrófono para la respuesta.")
       return Reply.HANDLED
     }
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null,
-      status = "Dictá la respuesta a ${request.contact}. Tocá el botón redondo para terminar.")
+    val asking = "Dictá la respuesta a ${request.contact}. Tocá el botón redondo para terminar."
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null, status = asking)
+    viewModelScope.launch {
+      // The microphone opens off the main thread: if it could not, nothing is left asking for the answer.
+      val next = dictationController.state.first { it.phase != DictationController.Phase.LISTENING }
+      if (next.phase == DictationController.Phase.OFF && next.error != null && floatingState.value.status == asking)
+        floatingState.value = floatingState.value.copy(status = null, error = next.error)
+    }
     return Reply.RECORDING
   }
 
@@ -249,6 +266,8 @@ internal class PanelDictationDelivery(
     fun panelMayListen(dictationActive: Boolean, homeRecording: Boolean): Boolean = !dictationActive && !homeRecording
     const val MICROPHONE_BUSY = "El micrófono ya está en uso en Insto. Terminá eso y volvé a grabar."
     const val DICTATION_CHANGED = "El dictado cambió desde que elegiste el destino. Elegilo de nuevo; no se envió nada."
+    const val MESSAGE_TOO_LONG = "Es demasiado largo para WhatsApp: entran hasta 20.000 caracteres. No se envió nada. " +
+      "Usá «Copiar», mandáselo al Dot o, si lo acortás, guardalo como «Nota»."
     const val NO_MICROPHONE = "Sin permiso del micrófono no puedo desgrabar. Permitilo y tocá el lápiz de nuevo."
     const val DICTATION_BLOCKED = "Terminá o cancelá lo que está en curso y tocá el lápiz para desgrabar."
     const val HANDOFF_FAILED = "No pude abrir el desgrabador de Insto. No se grabó nada."

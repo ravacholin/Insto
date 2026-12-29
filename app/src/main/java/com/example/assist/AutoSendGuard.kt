@@ -4,6 +4,13 @@ import com.example.whatsapp.PhoneNumberUtils
 
 /** Fail closed when WhatsApp does not expose enough evidence for this exact dispatch. */
 object AutoSendGuard {
+  /** 1.113.0: the box holds only the beginning of the message: nothing is sent. */
+  const val CUT = "WhatsApp no tomó el mensaje entero."
+
+  /** Whether [shown] is only the beginning of [expected]. */
+  fun cutText(expected: String, shown: String?): Boolean =
+    !shown.isNullOrBlank() && shown.length < expected.length && expected.startsWith(shown.trimEnd())
+
   fun recipientMatches(
     phone: String,
     recipientHeaders: List<String>,

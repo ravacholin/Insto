@@ -10,20 +10,50 @@ el lápiz es un acceso directo.
   que se dijo, y si te está escuchando.
 - **Tocarlo de nuevo** (o «Terminar») termina: la frase en curso no se pierde, se esperan las transcripciones
   pendientes y queda el texto completo, seleccionable, con **Copiar** (al portapapeles) y **Cerrar**.
-- «Descartar» mientras dictás tira todo; «Cerrar» sobre el texto terminado, también. Si Insto Main sale de la
-  pantalla (otra app, Ajustes), el dictado termina y el texto queda para leerlo al volver. Cerrar la pill ya no tira
-  un texto terminado: es de Insto Main (un dictado que todavía escucha sí se cierra: nunca queda un micrófono abierto).
+- «Descartar», confirmado, borra el texto y los audios. «Cerrar» sobre el texto terminado vuelve a Inicio sin preguntar:
+  queda en [«Últimos dictados»](#nada-se-pierde-11130). Si Insto Main sale de la pantalla (otra app, Ajustes, pantalla
+  apagada), el dictado termina y al volver dice por qué. Cerrar el asistente o abrir Modo banco detiene el dictado y
+  guarda lo dicho: nunca queda un micrófono abierto.
 - **Editar** o escribir una instrucción para **IA**: el compositor de abajo se hace a un lado, así el teclado queda
   debajo de la tarjeta; «Guardar» o «Aplicar» están en el encabezado y el texto se desplaza dentro de lo que queda.
   Sin alturas fijas: solo el inset del teclado (`imePadding` de la página).
 - Mientras dictás, el micrófono del panel y adjuntar quedan en espera: el lápiz tiene el micrófono.
 
-Cómo funciona (`speech/DictationController.kt`): usa la misma captura del panel (`FloatingVoiceCapture`: AudioRecord,
-WebRTC VAD, AAC) y la misma cadena de transcripción elegida en **Voz e IA → Transcripción** (Gemini Transcribe 1 →
+Cómo funciona (`speech/DictationController.kt`): usa el mismo dispositivo, reglas y codificador del panel (AudioRecord,
+WebRTC VAD, AAC; `audio/DictationMicrophone.kt`) y la misma cadena de transcripción elegida en **Voz e IA → Transcripción** (Gemini Transcribe 1 →
 Groq → Vosk, según el ajuste). Cada pausa cierra una frase (`VoiceSessionPolicy`), que se transcribe en segundo plano
-mientras el micrófono vuelve a abrirse para la siguiente. Un silencio largo solo reabre el micrófono. Una frase que
-no se pudo transcribir se cuenta y se avisa; el resto del texto se conserva. El audio de cada frase se borra al
-transcribirla. Nada se interpreta, ejecuta ni envía al agente.
+mientras el micrófono, abierto durante todo el dictado, sigue con la siguiente
+([`VOICE-CAPTURE.md`](VOICE-CAPTURE.md#el-micrófono-del-dictado-11130)). Nada se interpreta, ejecuta ni envía al agente.
+
+## Nada se pierde (1.113.0)
+
+`speech/DictationStore.kt` guarda cada dictado en `noBackupFilesDir`: `dictations.json` con la fecha, el texto, las frases en
+orden, el destinatario si es una respuesta y el estado; `dictation_audio/` con los audios que todavía no tienen texto.
+`DictationRecord` tiene los cambios, puros; el almacén los escribe en una sola cola, así una escritura vieja nunca pisa a una
+nueva.
+
+- **El audio** de una frase pasa al almacén antes de transcribirse. Se borra solo cuando su texto, o un resultado vacío
+  legítimo, ya está escrito. Una falla, una cancelación o la muerte del proceso lo conservan.
+- **«Reintentar»** aparece en la tarjeta con cuántas partes faltan. Usa la cadena de siempre (`files::transcribe`), solo con un
+  toque y una vez por vez. El texto va a su lugar; si ya lo editaste o lo trabajó la «IA», va al final y se avisa.
+- **Un resultado tardío** completa el registro de su dictado, nunca el que está en pantalla si es otro.
+- **El lápiz o «respondele a X»** sobre un texto terminado lo dejan guardado y empiezan otro. Si el anterior no se pudo
+  escribir, no se empieza.
+- **La pantalla** queda encendida (`FLAG_KEEP_SCREEN_ON`, `ui/DictationAwake.kt`) con Insto Main visible y el dictado
+  escuchando o finalizando, y se suelta a los 2 minutos sin voz.
+- **«Últimos dictados»** está en la pestaña Notas, solo si hay alguno (`ui/RecentDictations.kt`). Después de una muerte del
+  proceso avisa una vez que hay un dictado recuperado y ofrece abrirlo. No abre el micrófono ni envía nada.
+- **Límites:** 20 dictados y 30 días; audios sin texto, 7 días y 50 MB. El dictado en curso o en pantalla nunca se descarta. Si
+  se va un audio, el dictado dice que esa parte se perdió.
+- Nada de esto viaja en una copia ni va a la bitácora, las métricas o el Centro de salud.
+
+**Textos largos.** Una nota admite 20.000 caracteres (`NotesBook.MAX_NOTE_CHARS`) con sus párrafos y su puntuación, y todas
+juntas 4 MB, para que la copia completa siga entrando en 8 MB. Un mensaje de WhatsApp admite 20.000; los demás campos de un pedido
+siguen en 2.000. Una respuesta de más de 2.000 va por el envío común, que comprueba el cuadro entero antes de tocar «Enviar».
+Lo que no entra no se recorta: se dice y el dictado queda como estaba.
+
+Pruebas: `DictationStoreTest`, `DictationControllerTest`, `DictationMicrophoneTest`, `DictationAwakeTest`,
+`RecentDictationsTest`, `LongNotesTest` y `LongMessageTest`.
 
 ## Desde la pill (1.86.0)
 

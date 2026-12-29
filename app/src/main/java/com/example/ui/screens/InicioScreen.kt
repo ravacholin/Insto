@@ -308,7 +308,10 @@ fun InicioScreen(
               InicioTab.INICIO -> MainSection(rows, viewModel, assistant, active, resumed, date, signals, decisionsChanged,
                 changed = { decisionsChanged++ }, motion = motion, reduced = reduced, destination = destination,
                 badges = badges, clock = clock, list = lists[tab.ordinal], layout = layout)
-              InicioTab.NOTAS -> NotesSection(rows, notes)
+              InicioTab.NOTAS -> {
+                NotesSection(rows, notes)
+                DictationsSection(rows, viewModel.recentDictations, active)
+              }
               InicioTab.RUTINAS -> RoutinesSection(rows, viewModel, assistant, active, resumed)
               InicioTab.INSTINCT -> InstinctSection(rows, active, resumed, decisionsChanged, clock, badges,
                 onOpenSettings, showInHoy)
@@ -733,6 +736,7 @@ private fun MainSection(
         layout = layout)
     }
   }
+  RecoveredDictationRow(rows, viewModel.recentDictations, active)
   val pending by remember(assistant) { derivedStateOf { assistant.value.pendingRequest } }
   LaunchedEffect(active) {
     if (active) com.example.phone.LiveUpdates.updates.collect { viewModel.refreshNowStrip() }
