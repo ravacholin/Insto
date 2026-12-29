@@ -270,6 +270,9 @@ internal class DeviceWeatherQueries(
   fun settings(): Pair<WeatherLocationMode, String> =
     store.get(JSONObject::modeState).effective(clock()).mode to home().label
 
+  /** 1.107.0: the saved locality's coordinates, for «Lluvia inminente» without the phone's position. No network. */
+  fun homePoint(): WeatherPoint? = home().point
+
   /**
    * 1.106.0: what the cover's kept reading depends on (the mode, the habitual locality and the phone's last weather
    * place) and that place's name, as the answers write it. From what is saved: neither a location request nor network.

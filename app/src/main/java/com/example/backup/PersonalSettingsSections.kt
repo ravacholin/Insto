@@ -390,7 +390,9 @@ class SuggestionsSection(private val access: PreferencesAccess) : BackupSection 
   private val fields = listOf(flag("scenes"), flag("rain"), flag("holidays"), flag("holidays.workday"),
     number("holidays.minute") { it in 0 until day }, number("rain.alert") { it in 0 until day },
     number("rain.from") { it in 0..day }, number("rain.until") { it in 0..day },
-    number("rain.threshold") { it in RainSettings.THRESHOLDS }, Field(DAYS, ::days))
+    number("rain.threshold") { it in RainSettings.THRESHOLDS }, Field(DAYS, ::days),
+    // 1.107.0: «Lluvia inminente (prueba)». Its key does not travel, and without it the switch stays off.
+    flag("nowcast"), number("nowcast.from") { it in 0 until day }, number("nowcast.until") { it in 0 until day }, flag("nowcast.quiet_in_scene"))
 
   private fun days(value: Any): Set<String>? {
     val array = value as? JSONArray ?: return null

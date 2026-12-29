@@ -267,6 +267,16 @@
                 <action android:name="android.app.action.NEXT_ALARM_CLOCK_CHANGED" />
             </intent-filter>
         </receiver>
+        <!-- 1.107.0: «Lluvia inminente (prueba)»: its own alarm, the answers to «¿Llovió?» and the moments to arm it again. -->
+        <receiver android:name=".phone.nowcast.RainNowcastReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <!-- 1.62.0: «Abrir Reloj» in the holiday notices: takes the notice away and opens the clock, with no UI. -->
         <activity
             android:name=".phone.OpenClockActivity"

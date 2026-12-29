@@ -45,6 +45,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
         "instinct-log-url", "instinct-log-token" ->
           engine.checks.keys.filter { it.startsWith("instinct.") }.toSet()
         "routes-key.enc" -> setOf("routes.key")
+        "rainbow-key.enc" -> setOf("rainbow.key")
         "spotify-key.enc" -> setOf("spotify.account", "spotify.playback", "spotify.catalog")
         else -> return
       }

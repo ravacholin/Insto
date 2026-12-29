@@ -123,6 +123,9 @@ internal fun ProactiveSettingsSection() {
       "si todavía no empezó la franja «afuera».")
   }
   HorizontalDivider()
+  // 1.107.0: a trial of its own, apart from the morning notice above.
+  RainNowcastSettingsSection()
+  HorizontalDivider()
   // 1.58.0: the evening before a holiday with an alarm set; on by default.
   SettingsSwitch("Feriados", holidaysOn, { on ->
     holidaysOn = on
@@ -153,7 +156,7 @@ internal fun ProactiveSettingsSection() {
 
 /** The fixes still missing, each a one-tap button with the panel's own labels. */
 @Composable
-private fun Fixes(fixes: List<PanelFix>, onFix: (PanelFix) -> Unit) {
+internal fun Fixes(fixes: List<PanelFix>, onFix: (PanelFix) -> Unit) {
   if (fixes.isEmpty()) return
   SettingsDescription("Falta un permiso para avisarte.")
   fixes.forEach { fix -> OutlinedButton(onClick = { onFix(fix) }) { Text(PanelErrors.label(fix)) } }
@@ -161,7 +164,7 @@ private fun Fixes(fixes: List<PanelFix>, onFix: (PanelFix) -> Unit) {
 
 /** «7:30» or «07:30»; any other text is kept on screen until it reads as a time. */
 @Composable
-private fun ClockField(minute: Int, label: String, tag: String, modifier: Modifier = Modifier.fillMaxWidth(), onTime: (Int) -> Unit) {
+internal fun ClockField(minute: Int, label: String, tag: String, modifier: Modifier = Modifier.fillMaxWidth(), onTime: (Int) -> Unit) {
   var text by remember(minute) { mutableStateOf(RainAlertRules.clock(minute)) }
   CarbonTextField(text, { value ->
     text = value.filter { it.isDigit() || it == ':' }.take(5)

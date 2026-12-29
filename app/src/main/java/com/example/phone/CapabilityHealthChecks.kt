@@ -280,6 +280,18 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
         StoredKey.Status.PRESENT -> status(if (app.internetValidated()) HealthCode.PREFLIGHT else HealthCode.OFFLINE, configured = true)
       }
     },
+    // 1.107.0: «Lluvia inminente (prueba)»; a key Rainbow rejected stays rejected until another request works.
+    HealthCheck("rainbow.key", "Rainbow Weather · lluvia inminente") {
+      when (GroqKeyStore(app, "rainbow").read().status) {
+        StoredKey.Status.MISSING -> optional(false)
+        StoredKey.Status.UNREADABLE -> status(HealthCode.CREDENTIAL_UNREADABLE, configured = false)
+        StoredKey.Status.PRESENT -> status(when {
+          com.example.phone.nowcast.RainNowcastScheduler.state(app).keyRejected -> HealthCode.CREDENTIAL_REJECTED
+          app.internetValidated() -> HealthCode.PREFLIGHT
+          else -> HealthCode.OFFLINE
+        }, configured = true)
+      }
+    },
     HealthCheck("spotify.account", "Cuenta de Spotify") {
       val account = SpotifyAccount(app)
       when {

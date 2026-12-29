@@ -177,6 +177,14 @@ object LocalCounters {
     PROACTIVE_RAIN_NO_DATA("proactive.rain_no_data", "Aviso de lluvia: sin datos"),
     // 1.58.0: the one retry after a forecast without data, when the network returns or 15 minutes later.
     PROACTIVE_RAIN_RETRY("proactive.rain_retry", "Aviso de lluvia: reintentos sin datos"),
+    // 1.107.0: «Lluvia inminente (prueba)». Counts only, never places.
+    NOWCAST_QUERY("nowcast.query", "Lluvia inminente: consultas a Rainbow"),
+    NOWCAST_FAILED("nowcast.failed", "Lluvia inminente: consultas sin dato"),
+    NOWCAST_SHOWN("nowcast.shown", "Lluvia inminente: avisos mostrados"),
+    NOWCAST_SILENCED("nowcast.silenced", "Lluvia inminente: avisos silenciados por una escena"),
+    NOWCAST_RETRACTED("nowcast.retracted", "Lluvia inminente: avisos retirados"),
+    NOWCAST_OPENED("nowcast.opened", "Lluvia inminente: avisos abiertos"),
+    NOWCAST_OMISSION("nowcast.omission", "Lluvia inminente: omisiones anotadas"),
     // 1.58.0: the audio focus of a capture given back by the safety net (an exit that did not give it back).
     AUDIO_FOCUS_SAFETY_NET("audio_focus.safety_net", "Foco de audio: liberado por la red de seguridad"),
     // 1.58.0: the evening notice before a holiday with an alarm set.
