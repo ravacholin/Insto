@@ -130,7 +130,7 @@ reiniciar el cronómetro.
 
 ## `stopwatch_show` · CLOCK
 
-mostrar el cronómetro.
+Consultar el cronómetro (1.106.0): «¿cuánto lleva?», «¿cómo va?», «ver» y «mostrame el cronómetro» responden sin iniciarlo ni cambiar nada. «Cronómetro», «poné» y «abrí el cronómetro» lo inician.
 
 - Equivalentes: mostrar el cronómetro / quiero mostrar el cronómetro
 - Parámetros: ninguno
@@ -1004,7 +1004,7 @@ Consultar la temperatura y la sensación térmica medidas por el SMN en la estac
 - Ejecución: datos abiertos del SMN «Estado del tiempo presente» (`zipopendata.php?dato=tiepre`), a pedido y sin token
 - Resultado: valor publicado con la hora de medición; una medición de más de tres horas no se informa como actual
 - Respaldo: Open-Meteo con las coordenadas del lugar, nombrado en la respuesta
-- Disponibilidad: solo gramática local; no lo elige Gemini Decisions. Otro día o el pasado dan un aviso de alcance que remite al pronóstico de hoy o de mañana
+- Disponibilidad: solo gramática local; no lo elige Gemini Decisions. Otro día o el pasado dan un aviso de alcance que remite al pronóstico de ese día
 
 ## `weather_rain` · WEATHER
 
@@ -1019,10 +1019,10 @@ Consultar la probabilidad de precipitaciones del SMN para la localidad en uso en
 
 ## `weather_forecast` · WEATHER
 
-Consultar el pronóstico de hoy o de mañana para la localidad en uso o una nombrada: mínima, máxima y cada parte del día. Ver [Clima del SMN](WEATHER-SMN.md#pronóstico-de-hoy-y-de-mañana).
+Consultar el pronóstico de hoy, de un día hasta 7 días después o del fin de semana (1.106.0) para la localidad en uso o una nombrada: mínima, máxima y cada parte del día. Ver [Clima del SMN](WEATHER-SMN.md#pronóstico-de-hoy-y-de-mañana).
 
 - Equivalentes: pronóstico de hoy / pronóstico de mañana / qué tiempo hace hoy / cómo va a estar el tiempo mañana / va a llover mañana, con o sin «en {lugar}»
-- Parámetros: argument (`today` o `tomorrow`, obligatorio); content (lugar, opcional)
+- Parámetros: argument (`today`, `tomorrow`, `weekend` o una fecha, obligatorio); content (lugar, opcional)
 - Permisos: sin acceso especial adicional (red)
 - Ejecución: en paralelo, API `ws1` del SMN (hasta 2,5 s) y el modelo numérico del SMN (`zipopendata.php?dato=pron5d`); Open-Meteo diario solo si ninguno cubre el día. Límite total de 6 s; después, el dato guardado de ese día o un aviso
 - Resultado: tarjeta con «mín.–máx. °C», el día, la localidad, filas por parte del día (sin las ya terminadas hoy) y la fuente nombrada; una mínima ausente no se muestra ni se inventa
@@ -1098,7 +1098,7 @@ del catálogo. Hay dos maneras de sumarlas.
   la rutina Estudio». La acción se escribe como un pedido que Insto ya entiende
   localmente. Además de lo anterior admite temporizadores, alarmas sin fecha,
   rutinas, navegación, búsquedas de música y video, ajustes, No molestar y las
-  consultas del SMN (temperatura, lluvia y pronóstico de hoy o de mañana, grupo
+  consultas del SMN (temperatura, lluvia y pronóstico, grupo
   «Clima (SMN)» del editor).
 
 Las llamadas, los mensajes, los archivos y los cambios de calendario nunca se
@@ -1176,3 +1176,28 @@ cadenas. No suma entradas al catálogo ni llama a un modelo.
 - **El agente** ve cuántos hay, nunca el texto.
 
 Casos en `TimeReminderParserTest`, `TimeReminderBookTest` y `LocalCommandPipelineTest`.
+
+### Atados a un evento (1.106.0)
+
+«Recordame mandar la tarea 15 minutos antes de la clase con Juliana», «… cuando termine la clase con Juliana», «avisame media hora
+antes de la clase». `EventReminderParser` los lee antes que `UserReminderParser`. «Cuando termine la reunión», sin nombre, sigue
+siendo un recordatorio por estado.
+
+- **Qué evento:** el próximo de los 60 días siguientes que coincide (`DeviceCalendar`, `CalendarTitles`). Si coinciden eventos
+  con distinto nombre, pregunta cuál. Sin coincidencias, de todo el día o con el momento ya pasado, lo dice y no guarda nada.
+  «Antes de cada clase» no está disponible: es para una sola ocurrencia.
+- **Permiso y bloqueo:** pide leer el calendario recién ahí. Con el teléfono bloqueado sigue la regla de las consultas a la agenda.
+- **Confirma** con el texto, el evento y la hora exacta.
+- **Guardado:** es un `TimeReminder` con `EventAnchor` (evento, comienzo original de la ocurrencia, título, inicio o fin y
+  minutos). La hora calculada queda guardada: suena aunque no se pueda leer el calendario.
+- **Si el evento cambia:** `EventLocator` lo busca de nuevo al cambiar el calendario (`EventReminderJobService`), al abrir
+  Insto, al reiniciar y antes de avisar. Una ocurrencia movida se encuentra por `ORIGINAL_ID` y `ORIGINAL_INSTANCE_TIME`. Si pasó
+  a más tarde se reprograma sin mostrar nada. Un recordatorio ya avisado no vuelve.
+- **Si se borró:** avisa a la hora que tenía y lo aclara. Sin permiso, o si la lectura falla, avisa como siempre y no dice que
+  se borró.
+- **«Recordarme en 10 min»** queda suelto del evento.
+- **Copias:** viaja en la copia de Insto y en la de Android. El número del evento no viaja: se busca por título y hora y, si no
+  está, conserva la hora fija. Un Insto anterior lo lee como un recordatorio a esa hora.
+- **Modelo:** `reminder_event` en el contrato. Solo, nunca dentro de un plan: la tarjeta tiene que mostrar la hora.
+
+Casos en `EventReminderTest` y `EventReminderFlowTest`.
