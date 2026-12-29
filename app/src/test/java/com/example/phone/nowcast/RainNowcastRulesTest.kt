@@ -61,7 +61,19 @@ class RainNowcastRulesTest {
   @Test fun `the notice is for three to twenty-five minutes ahead and never when it already rains`() {
     for ((minutes, expected) in listOf(2 to false, 3 to true, 25 to true, 26 to false))
       assertEquals("$minutes", expected, check(NowcastState(), now, now + minutes * MINUTE, mm = 2.0).notice != null)
-    assertNull(NowcastRules.decide(NowcastState(), reading(slots { if (it == 0 || it >= 10) 2.0 else 0.0 }), here, now).notice)
+    assertNull(NowcastRules.decide(NowcastState(), reading(slots { if (it < 6 || it >= 15) 2.0 else 0.0 }), here, now).notice)
+  }
+
+  @Test fun `a loose wet minute is not rain`() {
+    val dry = check(NowcastState(), now - 20 * MINUTE, null).state
+    for (minute in 0..2) {
+      val loose = NowcastRules.decide(dry, reading(slots { if (it == minute || it >= 50) 0.3 else 0.0 }), here, now)
+      assertFalse(loose.missed)
+      assertEquals(0L, loose.state.rainAt)
+      val before = check(loose.state, now + 25 * MINUTE, now + 50 * MINUTE).state
+      assertEquals(Reason.CONFIRMED, check(before, now + 35 * MINUTE, now + 50 * MINUTE).notice!!.reason)
+    }
+    for ((from, raining) in listOf(0 to true, 2 to true, 3 to false)) assertEquals("$from", raining, reading(rainFrom(from)).raining)
   }
 
   @Test fun `light rain seen too late for a second check goes out only if it lasts`() {
@@ -73,8 +85,8 @@ class RainNowcastRulesTest {
     assertNull("too near", late(2, 20))
   }
 
-  @Test fun `rain nobody predicted is one omission and its episode silences the next pause`() {
-    fun dry(at: Long, last: Long = 0) = check(NowcastState(lastRunAt = last), at, null).state
+  @Test fun `rain nobody predicted is one omission and silences a short pause`() {
+    fun dry(at: Long) = check(NowcastState(), at, null).state
     val missed = check(dry(now), now + 20 * MINUTE, now + 20 * MINUTE)
     assertTrue(missed.missed)
     assertNull("its start is not notified", missed.notice)
@@ -83,13 +95,14 @@ class RainNowcastRulesTest {
     val pause = check(still.state, now + 40 * MINUTE, now + 55 * MINUTE, mm = 3.0)
     assertNull("a short pause", pause.notice)
     assertFalse(check(pause.state, now + 55 * MINUTE, now + 55 * MINUTE).missed)
+    assertNotNull("forty minutes later it is another rain", check(still.state, now + 50 * MINUTE, now + 70 * MINUTE, mm = 3.0).notice)
 
-    // Without a check of about now and about here nobody knows when it began: an episode and no omission.
+    // Without a check of about now and about here nobody knows when it began: no omission.
     val moved = NowcastPlace.of(WeatherPoint(here.point.latitude + 0.019, here.point.longitude), home = false)
     for (decision in listOf(check(NowcastState(), now, now), check(dry(now), now + 61 * MINUTE, now + 61 * MINUTE),
       check(dry(now), now + 20 * MINUTE, now + 20 * MINUTE, place = moved))) {
       assertFalse(decision.missed)
-      assertTrue(decision.state.episode)
+      assertEquals(decision.state.last!!.at, decision.state.rainAt)
     }
     val warned = check(NowcastState(), now, now + 15 * MINUTE, mm = 2.0).state
     assertFalse("it had been notified", check(warned, now + 20 * MINUTE, now + 20 * MINUTE).missed)
@@ -116,7 +129,7 @@ class RainNowcastRulesTest {
       val next = now + 10 * MINUTE
       val after = NowcastRules.decide(strong.state, reading(slots(next) { if (it >= 10) 2.0 else 0.0 }, next), here, next, radar?.copy(at = next), allowed)
       assertNull(after.retract)
-      assertNotNull(after.state.live)
+      assertTrue(after.state.warned!!.live)
     }
   }
 
@@ -125,13 +138,14 @@ class RainNowcastRulesTest {
     val first = NowcastRules.decide(NowcastState(), dry, here, now, radar(now + 30 * MINUTE))
     assertEquals(now + 30 * MINUTE, first.radarOnly!!.startAt)
     assertNull(first.notice)
-    assertFalse("it does not silence Rainbow", first.state.episode)
+    assertNull("it does not silence Rainbow", first.state.warned)
     val next = now + 10 * MINUTE
     val again = NowcastRules.decide(first.state, reading(slots(next) { 0.0 }, next), here, next, radar(now + 30 * MINUTE, next))
     assertNull("one per episode", again.radarOnly)
     val both = check(again.state, now + 20 * MINUTE, now + 40 * MINUTE, mm = 2.0)
     assertEquals("the same record", now, both.notice!!.id)
-    assertEquals(now, both.state.live!!.id)
+    assertEquals(now, both.state.warned!!.id)
+    assertNull("joined once", both.state.radarRain!!.id)
     // The other way round: the radar comes to see a rain Rainbow had notified.
     val warned = check(NowcastState(), now, now + 25 * MINUTE, mm = 2.0)
     val seconded = NowcastRules.decide(warned.state, reading(slots(next) { if (it >= 15) 2.0 else 0.0 }, next), here, next, radar(now + 30 * MINUTE, next))
@@ -139,16 +153,29 @@ class RainNowcastRulesTest {
     assertNull(seconded.radarOnly)
   }
 
-  @Test fun `the state of 1_107_0 is still read`() {
-    fun last(extra: String) = NowcastState.decode("""{"last":{"at":5,"lat":-34.6,"lon":-58.4$extra},"episode":true,"drySince":0,
+  @Test fun `the states of 1_107_0 and 1_109_0 are still read`() {
+    fun last(extra: String, more: String = "") = NowcastState.decode("""{"last":{"at":5,"lat":-34.6,"lon":-58.4$extra},"episode":true,"drySince":3,
       "attentive":true,"lastRunAt":5,"nextCheckAt":9,"pausedUntil":0,"keyRejected":false,"answeredAt":5,"errorAt":0,
-      "day":"2026-12-29","dayCount":3,"month":"2026-12","monthCount":40}""")
+      "day":"2026-12-29","dayCount":3,"month":"2026-12","monthCount":40$more}""")
     assertEquals(false, last(""","onset":7""").last!!.raining)
     assertNull("it could be raining or dry", last("").last!!.raining)
-    assertTrue(last("").episode)
     assertEquals(40, last("").usage.monthCount)
-    val full = NowcastRules.decide(NowcastState(), reading(slots { 0.0 }), here, now, radar(now + 30 * MINUTE)).state.heard(radar(now + 30 * MINUTE))
+    assertEquals("the old episode says nothing", 0L to null, last("").let { it.rainAt to it.warned })
+    assertEquals(5L, last(""","raining":true""").rainAt)
+    val live = last(""","onset":7,"raining":false""", ""","live":{"id":4,"start":7},"radarRain":{"start":8,"seen":5}""")
+    assertEquals(NowcastState.Warned(4, 7, 7, live = true, retracted = false), live.warned)
+    assertEquals(8L, live.radarRain!!.startAt)
+    val full = NowcastRules.decide(NowcastState(rainAt = 3, warned = NowcastState.Warned(1, 2, 3, live = false, retracted = true)),
+      reading(slots { 0.0 }), here, now, radar(now + 30 * MINUTE)).state.heard(radar(now + 30 * MINUTE))
     assertEquals(full, NowcastState.decode(full.encode()))
+  }
+
+  @Test fun `a clock that goes back leaves no time in the future`() {
+    val rain = check(NowcastState(), now, now).state
+    val warned = check(NowcastState(), now, now + 20 * MINUTE, mm = 2.0).state
+    assertEquals(0L, rain.normalized(now - MINUTE).rainAt)
+    assertNull(warned.normalized(now - MINUTE).warned)
+    assertEquals(warned.warned, warned.normalized(now).warned)
   }
 
   @Test fun `moving more than two kilometres leaves no confirmation`() {
@@ -158,33 +185,93 @@ class RainNowcastRulesTest {
     assertNull(check(first, now + 10 * MINUTE, now + 25 * MINUTE, place = moved(0.019)).notice)
   }
 
-  @Test fun `one notice per episode until sixty dry minutes`() {
-    var state = check(NowcastState(), now, now + 15 * MINUTE, mm = 2.0).also { assertNotNull(it.notice) }.state
-    state = check(state, now + 10 * MINUTE, now + 25 * MINUTE, mm = 2.0).also { assertNull(it.notice) }.state
-    state = check(state, now + 40 * MINUTE, null).state
-    // Fifty dry minutes and it is coming back: the same episode, which begins to count again.
-    state = check(state, now + 90 * MINUTE, now + 100 * MINUTE, mm = 2.0).also { assertNull(it.notice) }.state
-    state = check(state, now + 120 * MINUTE, null).state
-    state = check(state, now + 180 * MINUTE, null).state
-    assertFalse(state.episode)
-    assertNotNull(check(state, now + 190 * MINUTE, now + 205 * MINUTE, mm = 2.0).notice)
+  /** Checks at the pace the rules set, starting [phase] minutes in, over rain in [wet] (minutes from now). Returns the starts notified. */
+  private fun notices(phase: Int, until: Int, mm: Double = 0.5, omission: Boolean = false, wet: (Int) -> Boolean): List<Long> {
+    var state = NowcastState()
+    var minute = phase
+    val starts = ArrayList<Long>()
+    while (minute < until) {
+      val at = now + minute * MINUTE
+      val reading = reading(slots(at) { if (wet(minute + it)) mm else 0.0 }, at)
+      val decision = NowcastRules.decide(state, reading, here, at)
+      if (!omission) assertFalse(decision.missed)
+      assertNull(decision.retract)
+      decision.notice?.let { starts += (it.startAt - now) / MINUTE }
+      state = decision.state
+      minute += if (NowcastRules.attentive(reading, null, null, null, at)) 10 else 20
+    }
+    return starts
   }
 
-  @Test fun `last night's episode does not silence the morning`() {
+  @Test fun `a second rain has its notice and a pause does not`() {
+    for (length in listOf(20, 45)) for (pause in 5..240) for (phase in 0..19) {
+      if (pause in 21..34) continue
+      val second = 60 + length + pause
+      val expected = if (pause >= 35) listOf(60L, second.toLong()) else listOf(60L)
+      assertEquals("rain of $length, pause of $pause, phase $phase", expected,
+        // After a short pause there is no second notice, and the record may say so.
+        notices(phase, second + 40, omission = pause < 35) { it in 60 until 60 + length || it in second until second + 30 })
+    }
+  }
+
+  @Test fun `a start that slips is one notice brought up to date`() {
+    val starts = listOf(20, 28, 38, 45, 50)
+    var state = NowcastState()
+    val decisions = starts.mapIndexed { i, start -> check(state, now + i * 10 * MINUTE, now + start * MINUTE, mm = 2.0).also { state = it.state } }
+    assertEquals(listOf(now), decisions.mapNotNull { it.notice?.id })
+    assertEquals(starts.drop(1).map { now + it * MINUTE }, decisions.mapNotNull { it.moved?.startAt })
+    assertTrue(decisions.all { it.retract == null })
+    assertEquals(NowcastState.Warned(now, now + 20 * MINUTE, now + 50 * MINUTE), state.warned)
+    // It ends with the rain, or a quarter of an hour after the time it shows.
+    assertFalse(check(state, now + 50 * MINUTE, now + 50 * MINUTE).state.warned!!.live)
+    assertTrue(check(state, now + 64 * MINUTE, null).state.warned!!.live)
+    assertFalse(check(state, now + 65 * MINUTE, null).state.warned!!.live)
+    assertNull(check(state, now + 65 * MINUTE, now + 70 * MINUTE, mm = 2.0).moved)
+  }
+
+  @Test fun `last night's notice does not silence the morning`() {
     val night = check(NowcastState(), at(22, 40, day = 28), at(22, 55, day = 28), mm = 2.0).state
     assertNotNull(check(night, at(7), at(7, 15), mm = 2.0).notice)
   }
 
   @Test fun `a forecast that goes away takes the notice back once`() {
     val warned = check(NowcastState(), now, now + 20 * MINUTE, mm = 2.0)
-    assertNull("it only moved", check(warned.state, now + 10 * MINUTE, now + 35 * MINUTE).retract)
+    assertNull("it only moved", check(warned.state, now + 10 * MINUTE, now + 50 * MINUTE).retract)
     val gone = check(warned.state, now + 10 * MINUTE, null)
     assertEquals(warned.notice!!.id, gone.retract)
-    assertNull(gone.state.live)
+    assertTrue(gone.state.warned!!.retracted)
     assertNull(check(gone.state, now + 15 * MINUTE, null).retract)
     assertNull("after the start it stays", check(warned.state, now + 21 * MINUTE, null).retract)
-    // The rain comes back within the episode: the retracted notice was the only one.
-    assertNull(check(gone.state, now + 20 * MINUTE, now + 30 * MINUTE, mm = 2.0).notice)
+    // The rain comes back: only a second check brings another notice, until an hour after the first start.
+    val back = check(gone.state, now + 20 * MINUTE, now + 35 * MINUTE, mm = 2.0)
+    assertNull(back.notice)
+    assertEquals(Reason.CONFIRMED, check(back.state, now + 30 * MINUTE, now + 35 * MINUTE, mm = 2.0).notice!!.reason)
+    assertNull(check(gone.state, now + 79 * MINUTE, now + 95 * MINUTE, mm = 2.0).notice)
+    assertEquals(Reason.STRONG, check(gone.state, now + 80 * MINUTE, now + 95 * MINUTE, mm = 2.0).notice!!.reason)
+  }
+
+  @Test fun `rain put off for more than half an hour is taken back and notified again`() {
+    var state = NowcastState()
+    val decisions = listOf(0, 10, 20, 30, 40).map { minute ->
+      check(state, now + minute * MINUTE, now + (if (minute == 0) 20 else 60) * MINUTE, mm = 2.0).also { state = it.state }
+    }
+    assertEquals(now, decisions[1].retract)
+    assertEquals(listOf(0, 4), decisions.indices.filter { decisions[it].notice != null })
+    assertEquals(Reason.CONFIRMED, decisions[4].notice!!.reason)
+  }
+
+  @Test fun `a forecast that comes and goes gives one notice in its first hour`() {
+    var state = NowcastState()
+    val given = (0 until 60 step 10).count { minute ->
+      check(state, now + minute * MINUTE, if (minute % 20 == 0) now + (minute + 20) * MINUTE else null, mm = 2.0).also { state = it.state }.notice != null
+    }
+    assertEquals(1, given)
+  }
+
+  @Test fun `rain at the time of a notice taken back is no omission`() {
+    val gone = check(check(NowcastState(), now, now + 20 * MINUTE, mm = 2.0).state, now + 10 * MINUTE, null).state
+    assertFalse(check(gone, now + 20 * MINUTE, now + 20 * MINUTE).missed)
+    assertTrue("an hour later it is", check(check(gone, now + 50 * MINUTE, null).state, now + 60 * MINUTE, now + 60 * MINUTE).missed)
   }
 
   @Test fun `the pace follows Rainbow, Open-Meteo and the SMN`() {
@@ -260,12 +347,15 @@ class RainNowcastRulesTest {
     assertNull(after(NowcastError.KEY).answered(now).error)
   }
 
-  @Test fun `the notice speaks in fives and never of an exact time`() {
-    assertEquals("Lluvia probable en unos 15 minutos", NowcastText.title(now + 17 * MINUTE, now))
-    assertEquals("Lluvia probable en unos 5 minutos", NowcastText.title(now + 3 * MINUTE, now))
-    assertEquals("Moderada · Rainbow Weather", NowcastText.detail(2.5))
+  @Test fun `the notice says a time in fives, and the place only when it is not the phone's`() {
+    assertEquals("Lluvia probable cerca de las 15:15", NowcastText.title(now + 17 * MINUTE, zone))
+    assertEquals("Lluvia probable cerca de las 15:20", NowcastText.title(now + 18 * MINUTE, zone))
+    assertEquals("Lluvia probable cerca de la 1:00", NowcastText.title(at(0, 58), zone))
+    assertEquals("Moderada · Rainbow Weather", NowcastText.detail(2.5, here))
+    val home = NowcastPlace.of(here.point, home = true, "Capital Federal")
+    assertEquals("Débil · en Capital Federal, tu localidad habitual · Rainbow Weather", NowcastText.detail(0.5, home))
     val alert = SmnAlert("1", "tormentas fuertes", null, now, emptyList())
-    assertEquals(NowcastText.detail(2.5) + "\n" + SmnAlertText.line(alert), NowcastText.expanded(2.5, alert))
+    assertEquals(NowcastText.detail(2.5, home) + "\n" + SmnAlertText.line(alert), NowcastText.expanded(2.5, home, alert))
   }
 
   @Test fun `the settings say which radar and how much it learned`() {

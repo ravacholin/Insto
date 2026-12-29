@@ -322,9 +322,12 @@ object RainNowcastScheduler {
         runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
         count(app, LocalCounters.Key.NOWCAST_RETRACTED)
       }
+      val alert = signals.alerts?.firstOrNull { SmnAlerts.current(it, now) }
+      // Only the one still on screen: whoever dismissed it does not get it again.
+      decision.moved?.let { if (shown(app)) notifyRain(app, it.startAt, it.peak, place, alert, now, update = true) }
       decision.notice?.let {
         if (visible) {
-          notifyRain(app, it, signals.alerts?.firstOrNull { alert -> SmnAlerts.current(alert, now) }, now)
+          notifyRain(app, it.startAt, it.peak, place, alert, now)
           count(app, LocalCounters.Key.NOWCAST_SHOWN)
         } else if (silenced) count(app, LocalCounters.Key.NOWCAST_SILENCED)
       }
@@ -334,11 +337,12 @@ object RainNowcastScheduler {
   private fun record(app: Context, decision: NowcastRules.Decision, before: NowcastState, place: NowcastPlace, radar: RadarNote?, now: Long,
     notice: NowcastLog.Notice) {
     val said = radar?.said()
-    if (listOfNotNull(decision.notice, decision.retract, decision.radarOnly, decision.seconded).isEmpty() && !decision.missed) return
+    if (listOfNotNull(decision.notice, decision.retract, decision.radarOnly, decision.seconded, decision.moved).isEmpty() && !decision.missed) return
     var detected = false
     updateLog(app) { stored ->
       var log = stored
       decision.retract?.let { log = log.retracted(it) }
+      decision.moved?.let { log = log.moved(it.id, it.startAt) }
       decision.notice?.let {
         log = log.predicted(NowcastLog.Record(it.id, it.startAt, peak = it.peak, reason = it.reason, home = place.home, notice = notice, radar = said))
       }
@@ -397,8 +401,8 @@ object RainNowcastScheduler {
     val android = AndroidWeatherLocation(app)
     val fix = WeatherFixResolver(WeatherLocationPolicy(), clock, SystemClock::elapsedRealtime, android::permitted, android::last, android::current)
       .resolve()
-    fix.fix?.takeIf { fix.verified }?.let { return NowcastPlace.of(it.point, home = false) }
-    return DeviceWeatherQueries.of(app).homePoint()?.let { NowcastPlace.of(it, home = true) }
+    fix.position?.let { return NowcastPlace.of(it, home = false) }
+    return DeviceWeatherQueries.of(app).homePlace()?.let { (name, point) -> NowcastPlace.of(point, home = true, name) }
   }
 
   /** [alerts]: the SMN's short-term warnings in force at the place, newest first; null when they could not be read. */
@@ -511,17 +515,22 @@ object RainNowcastScheduler {
     })
   }
 
-  private fun notifyRain(app: Context, notice: NowcastRules.Notice, alert: SmnAlert?, now: Long) {
+  private fun shown(app: Context): Boolean = runCatching {
+    app.getSystemService(NotificationManager::class.java)?.activeNotifications?.any { it.id == NOTICE_NOTIFICATION }
+  }.getOrNull() == true
+
+  /** [update]: the notice on screen changes without a sound. */
+  private fun notifyRain(app: Context, startAt: Long, peak: Double, place: NowcastPlace, alert: SmnAlert?, now: Long, update: Boolean = false) {
     val open = PendingIntent.getActivity(app, REQUEST_OPEN, Intent(app, AssistActivity::class.java)
       .setAction(AssistActivity.ACTION_NOWCAST_RAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val notification = NotificationCompat.Builder(app, NOTICE_CHANNEL)
       .setSmallIcon(com.example.R.drawable.ic_insto_live)
-      .setContentTitle(NowcastText.title(notice.startAt, now))
-      .setContentText(NowcastText.detail(notice.peak))
-      .apply { alert?.let { setStyle(NotificationCompat.BigTextStyle().bigText(NowcastText.expanded(notice.peak, it))) } }
-      .setContentIntent(open).setAutoCancel(true)
-      .setTimeoutAfter(notice.startAt + NowcastRules.NOTICE_LIFE - now)
+      .setContentTitle(NowcastText.title(startAt, zone()))
+      .setContentText(NowcastText.detail(peak, place))
+      .apply { alert?.let { setStyle(NotificationCompat.BigTextStyle().bigText(NowcastText.expanded(peak, place, it))) } }
+      .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(update)
+      .setTimeoutAfter(startAt + NowcastRules.NOTICE_LIFE - now)
       .build()
     runCatching { manager(app)?.notify(NOTICE_NOTIFICATION, notification) }
   }
@@ -553,17 +562,23 @@ object RainNowcastScheduler {
 
 /** The words of the notices and of Ajustes. */
 object NowcastText {
-  fun title(startAt: Long, now: Long) = "Lluvia probable en unos ${NowcastRules.roundedMinutes(startAt, now)} minutos"
+  /** A time, not «in 15 minutes»: the notice may be read later. To the nearest five minutes. */
+  fun title(startAt: Long, zone: ZoneId): String {
+    val local = Instant.ofEpochMilli(Math.floorDiv(startAt + 150_000L, 300_000L) * 300_000L).atZone(zone)
+    return "Lluvia probable cerca de ${if (local.hour == 1) "la" else "las"} ${local.hour}:${local.minute.toString().padStart(2, '0')}"
+  }
 
-  fun detail(peak: Double) = "${HourlyRain.intensity(peak.toBigDecimal()).replaceFirstChar(Char::uppercase)} · ${RainbowNowcast.NAME}"
+  /** The place only when it is not where the phone is. */
+  fun detail(peak: Double, place: NowcastPlace) = listOfNotNull(HourlyRain.intensity(peak.toBigDecimal()).replaceFirstChar(Char::uppercase),
+    place.name?.takeIf { place.home }?.let { "en $it, tu localidad habitual" }, RainbowNowcast.NAME).joinToString(" · ")
 
   /** The same, with the SMN's short-term warning in force. */
-  fun expanded(peak: Double, alert: SmnAlert) = "${detail(peak)}\n${SmnAlertText.line(alert)}"
+  fun expanded(peak: Double, place: NowcastPlace, alert: SmnAlert) = "${detail(peak, place)}\n${SmnAlertText.line(alert)}"
 
   fun question(record: NowcastLog.Record, now: Long, zone: ZoneId): String = when (record.kind) {
     NowcastLog.Kind.DETECTED -> "${RainbowNowcast.NAME} marcaba lluvia ${moment(record.startAt, now, zone)}, sin aviso previo."
-    NowcastLog.Kind.RADAR -> "El radar ${SinarameRadar.NAME} preveía lluvia ${moment(record.startAt, now, zone, "cerca de")}."
-    else -> "${RainbowNowcast.NAME} preveía lluvia ${moment(record.startAt, now, zone, "cerca de")}."
+    NowcastLog.Kind.RADAR -> "El radar ${SinarameRadar.NAME} preveía lluvia ${moment(record.expectedAt, now, zone, "cerca de")}."
+    else -> "${RainbowNowcast.NAME} preveía lluvia ${moment(record.expectedAt, now, zone, "cerca de")}."
   }
 
   /** The radar in use, its last image and whether it is still learning. */
