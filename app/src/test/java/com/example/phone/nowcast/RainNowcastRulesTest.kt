@@ -4,6 +4,7 @@ import com.example.phone.nowcast.NowcastLog.Reason
 import com.example.phone.nowcast.NowcastRules.MINUTE
 import com.example.phone.weather.SmnAlert
 import com.example.phone.weather.SmnAlertText
+import com.example.phone.weather.WeatherFix
 import com.example.phone.weather.WeatherPoint
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -272,6 +273,49 @@ class RainNowcastRulesTest {
     val gone = check(check(NowcastState(), now, now + 20 * MINUTE, mm = 2.0).state, now + 10 * MINUTE, null).state
     assertFalse(check(gone, now + 20 * MINUTE, now + 20 * MINUTE).missed)
     assertTrue("an hour later it is", check(check(gone, now + 50 * MINUTE, null).state, now + 60 * MINUTE, now + 60 * MINUTE).missed)
+  }
+
+  private val home = NowcastPlace.of(WeatherPoint(-34.6, -58.4), home = true, "Capital Federal")
+
+  @Test fun `the habitual locality does not touch a notice given for the phone's position`() {
+    val warned = check(NowcastState(), now, now + 20 * MINUTE, mm = 3.0).state
+    val dry = check(warned, now + 5 * MINUTE, null, place = home)
+    val again = check(dry.state, now + 10 * MINUTE, null, place = home)
+    for (decision in listOf(dry, again, check(warned, now + 5 * MINUTE, now + 35 * MINUTE, mm = 3.0, place = home))) {
+      assertNull(decision.retract)
+      assertNull(decision.moved)
+      assertNull("the same rain", decision.notice)
+      assertEquals(warned.warned, decision.state.warned)
+    }
+    // Nor does it confirm, see the rain or begin an omission for the other.
+    val first = check(NowcastState(), now, now + 25 * MINUTE).state
+    assertNull(check(first, now + 10 * MINUTE, now + 25 * MINUTE, place = home).notice)
+    val raining = check(check(NowcastState(), now, null).state, now + 10 * MINUTE, now + 10 * MINUTE, place = home)
+    assertFalse(raining.missed)
+    assertEquals(0L to now + 10 * MINUTE, raining.state.rainAt to raining.state.homeRainAt)
+    assertNotNull(check(raining.state, now + 20 * MINUTE, now + 35 * MINUTE, mm = 3.0).notice)
+    val own = check(raining.state, now + 50 * MINUTE, now + 65 * MINUTE, mm = 3.0, place = home)
+    assertTrue(own.state.homeWarned!!.home)
+    assertNull(own.state.warned)
+    assertEquals(own.state, NowcastState.decode(own.state.encode()))
+  }
+
+  @Test fun `the phone's place is kept for an hour before the habitual locality`() {
+    val fix = WeatherPoint(-34.61, -58.41)
+    val old = WeatherPoint(-34.62, -58.42)
+    val last = check(NowcastState(), now, null).state.last!!
+    fun place(verified: WeatherPoint? = null, age: Int = 61, check: NowcastState.Check? = last, at: Long = now + 60 * MINUTE) =
+      NowcastPlace.phone(verified, WeatherFix(old, at - age * MINUTE, approximate = true), check, at)
+    assertEquals(fix, place(verified = fix)!!.point)
+    assertEquals(old, place(age = 60)!!.point)
+    assertEquals(last.point, place()!!.point)
+    assertNull("an hour after the check", place(at = now + 61 * MINUTE))
+    assertNull(place(check = last.copy(home = true)))
+    assertNull("1.111.0 did not say whose it was", place(check = last.copy(home = null)))
+    // Using it again does not make it younger.
+    val again = check(NowcastState(last = last), now + 50 * MINUTE, null, place = place(at = now + 50 * MINUTE)!!).state.last!!
+    assertEquals(now, again.positionedAt)
+    assertNull(place(check = again, at = now + 61 * MINUTE))
   }
 
   @Test fun `the pace follows Rainbow, Open-Meteo and the SMN`() {

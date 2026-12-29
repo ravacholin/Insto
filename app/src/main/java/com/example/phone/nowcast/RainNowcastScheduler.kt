@@ -373,15 +373,15 @@ object RainNowcastScheduler {
         else -> NowcastLog.Notice.NOT_SHOWN
       })
       if (decision.retract != null) {
-        runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
+        if (shown(app, decision.retract)) runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
         count(app, LocalCounters.Key.NOWCAST_RETRACTED)
       }
       val alert = signals.alerts?.firstOrNull { SmnAlerts.current(it, now) }
       // Only the one still on screen: whoever dismissed it does not get it again.
-      decision.moved?.let { if (shown(app)) notifyRain(app, it.startAt, it.peak, place, alert, now, update = true) }
+      decision.moved?.let { if (shown(app, it.id)) notifyRain(app, it.id, it.startAt, it.peak, place, alert, now, update = true) }
       decision.notice?.let {
         if (visible) {
-          notifyRain(app, it.startAt, it.peak, place, alert, now)
+          notifyRain(app, it.id, it.startAt, it.peak, place, alert, now)
           count(app, LocalCounters.Key.NOWCAST_SHOWN)
         } else if (silenced) count(app, LocalCounters.Key.NOWCAST_SILENCED)
       }
@@ -449,13 +449,14 @@ object RainNowcastScheduler {
 
   /**
    * Where the phone is, whatever the weather mode: a position under 10 minutes old or one of up to 3 seconds, the
-   * limits of [WeatherLocationPolicy]. Never the anchored point of the weather cards. Otherwise the habitual locality.
+   * limits of [WeatherLocationPolicy], and then what [NowcastPlace.phone] still accepts. Never the anchored point of the
+   * weather cards. Otherwise the habitual locality, also when the location permission was taken away.
    */
   private suspend fun place(app: Context): NowcastPlace? {
     val android = AndroidWeatherLocation(app)
     val fix = WeatherFixResolver(WeatherLocationPolicy(), clock, SystemClock::elapsedRealtime, android::permitted, android::last, android::current)
       .resolve()
-    fix.position?.let { return NowcastPlace.of(it, home = false) }
+    NowcastPlace.phone(fix.position, fix.fix, state(app).last.takeIf { android.permitted() }, clock())?.let { return it }
     return DeviceWeatherQueries.of(app).homePlace()?.let { (name, point) -> NowcastPlace.of(point, home = true, name) }
   }
 
@@ -569,12 +570,14 @@ object RainNowcastScheduler {
     })
   }
 
-  private fun shown(app: Context): Boolean = runCatching {
-    app.getSystemService(NotificationManager::class.java)?.activeNotifications?.any { it.id == NOTICE_NOTIFICATION }
+  /** Whether the notice on screen is [id]: there is one at a time, and it may be of the other origin. Up to 1.111.0 it did not say. */
+  private fun shown(app: Context, id: Long): Boolean = runCatching {
+    app.getSystemService(NotificationManager::class.java)?.activeNotifications
+      ?.any { it.id == NOTICE_NOTIFICATION && it.notification.extras.getLong(EXTRA_ID, id) == id }
   }.getOrNull() == true
 
   /** [update]: the notice on screen changes without a sound. */
-  private fun notifyRain(app: Context, startAt: Long, peak: Double, place: NowcastPlace, alert: SmnAlert?, now: Long, update: Boolean = false) {
+  private fun notifyRain(app: Context, id: Long, startAt: Long, peak: Double, place: NowcastPlace, alert: SmnAlert?, now: Long, update: Boolean = false) {
     val open = PendingIntent.getActivity(app, REQUEST_OPEN, Intent(app, AssistActivity::class.java)
       .setAction(AssistActivity.ACTION_NOWCAST_RAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -584,6 +587,7 @@ object RainNowcastScheduler {
       .setContentText(NowcastText.detail(peak, place))
       .apply { alert?.let { setStyle(NotificationCompat.BigTextStyle().bigText(NowcastText.expanded(peak, place, it))) } }
       .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(update)
+      .addExtras(android.os.Bundle().apply { putLong(EXTRA_ID, id) })
       .setTimeoutAfter(startAt + NowcastRules.NOTICE_LIFE - now)
       .build()
     runCatching { manager(app)?.notify(NOTICE_NOTIFICATION, notification) }
