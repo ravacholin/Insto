@@ -235,8 +235,8 @@ agrega estados:
 - **Voz real.** La traza es `VoiceWave` sobre `LocalFloatingLevel`: Ash en silencio, Paper cuando `hearing`. Con
   movimiento reducido, barras quietas en el nivel actual. Decorativa para TalkBack (la cabeza dice el estado).
 - **Acción primaria.** Capturando: el círculo del compositor (`KineticMic`, `PrimaryRole.FINISH_DICTATION`), con el borde de
-  `ofDictation` y «Terminar» escrito al lado; a la izquierda, «Cancelar» (1.110.0), que con texto dictado pregunta antes de
-  descartar. Atrás hace lo mismo, y en edición o instrucción vuelve al texto. En revisión, el primer destino es el primario; los demás, secundarios; «Cerrar», «Deshacer», «Editar»
+  `ofDictation`, a 80 dp y al centro; a su izquierda, `CarbonSatellite` (1.110.0, 56 dp, grafito con filete de luz) cancela y
+  con texto dictado pregunta antes de descartar. Sin campo ni herramientas mientras dura (`DictationControls`). Atrás hace lo mismo, y en edición o instrucción vuelve al texto. En revisión, el primer destino es el primario; los demás, secundarios; «Cerrar», «Deshacer», «Editar»
   e «IA» en una barra con filete.
 - Todos los `testTag` anteriores (`overlay_dictation_*`) se conservan; se agregan `overlay_dictation_trace`,
   `overlay_dictation_text` y `overlay_dictation_words`.
