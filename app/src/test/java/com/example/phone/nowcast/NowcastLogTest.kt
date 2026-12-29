@@ -1,8 +1,11 @@
 package com.example.phone.nowcast
 
 import com.example.phone.nowcast.NowcastLog.Answer
+import com.example.phone.nowcast.NowcastLog.Kind
 import com.example.phone.nowcast.NowcastLog.Notice
+import com.example.phone.nowcast.NowcastLog.Reason
 import com.example.phone.nowcast.NowcastRules.MINUTE
+import com.example.phone.nowcast.RadarNote.View
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -20,19 +23,79 @@ class NowcastLogTest {
     return NowcastLog(answers.mapIndexed { i, answer -> record(i + 1L, answer, home) })
   }
 
-  @Test fun `the percentage counts only yes and no and waits for ten answers`() {
-    assertNull(log(7, 2).totals(false).percent)
-    assertEquals(70, log(7, 3, unknown = 5, none = 3).totals(false).percent)
-    val measured = NowcastLog(log(7, 3, none = 3).records).omission(at(10))!!.omission(at(12))!!
-    assertEquals("Acertó 7 de 10 (70 %) · 2 omisiones · 3 sin respuesta · 1.240 consultas este mes", measured.summary(1_240))
-    assertEquals("Todavía sin respuestas · 0 omisiones · 0 sin respuesta · 1 consulta este mes", NowcastLog().summary(1))
+  private fun said(view: View, radar: String = "RMA2") = NowcastLog.RadarSaid(radar, view, 0L, 15)
+
+  @Test fun `each source has its line and the percentages wait for ten cases`() {
+    assertEquals("todavía sin respuestas", NowcastLog().rainbow().text())
+    assertEquals("acertó 7 de 9 · previó 7 de 7 lluvias", log(7, 2).rainbow().text())
+    val measured = log(7, 3, unknown = 5, none = 3).omission(at(10))!!.omission(at(12))!!
+    assertEquals("Rainbow: acertó 7 de 10 (70 %) · previó 7 de 9 lluvias", measured.sources().first())
+    assertEquals("Radar: todavía sin respuestas", measured.sources().last())
+    assertEquals("Omisiones: 2 anotadas · 0 detectadas · 0 sin confirmar", measured.omissions())
+    assertEquals("3 sin respuesta · 5 «no sé» · 1.240 consultas este mes", measured.rest(1_240))
+    assertEquals("0 sin respuesta · 1 consulta este mes", NowcastLog().rest(1))
+  }
+
+  @Test fun `the radar counts only when it had data, and each radar apart`() {
+    val records = listOf(
+      record(1, Answer.YES).copy(radar = said(View.ARRIVAL)), record(2, Answer.NO).copy(radar = said(View.ARRIVAL)),
+      record(3, Answer.YES).copy(radar = said(View.DRY)), record(4, Answer.YES).copy(radar = said(View.NONE)), record(5, Answer.YES),
+      record(6, Answer.YES).copy(kind = Kind.RADAR, radar = said(View.ARRIVAL)))
+    assertEquals(listOf("Rainbow: acertó 4 de 5 · previó 4 de 5 lluvias", "Radar: acertó 2 de 3 · previó 2 de 3 lluvias"), NowcastLog(records).sources())
+    val both = NowcastLog(records).omission(at(10), said(View.DRY, "RMA6"))!!.sources()
+    assertEquals(listOf("Radar: acertó 2 de 3 · previó 2 de 4 lluvias", "Radar de Ezeiza: acertó 2 de 3 · previó 2 de 3 lluvias",
+      "Radar de Mar del Plata: todavía sin respuestas · previó 0 de 1 lluvia"), both.drop(1))
   }
 
   @Test fun `the habitual locality is counted apart`() {
     val mixed = NowcastLog(log(1, 0).records + record(50, Answer.NO, home = true))
-    assertEquals(1, mixed.totals(false).answered)
-    assertTrue(mixed.homeSummary()!!, "acertó 0 de 1" in mixed.homeSummary()!!)
+    assertEquals(1, mixed.rainbow().answered)
+    assertEquals(1, mixed.rainbow(home = true).answered)
     assertNull(log(1, 0).homeSummary())
+    assertTrue("acertó 0 de 1" in mixed.homeSummary()!!)
+  }
+
+  @Test fun `a detected omission is asked about and only a yes confirms it`() {
+    val found = NowcastLog().detected(at(15), home = false, said(View.DRY))
+    assertEquals(1, found.due(at(15, 20), zone).size)
+    fun after(answer: Answer) = found.asked(at(15), at(15, 20)).answered(at(15), answer)
+    assertEquals("Omisiones: 0 anotadas · 1 detectada · 0 sin confirmar", after(Answer.YES).omissions())
+    assertEquals("todavía sin respuestas · previó 0 de 1 lluvia", after(Answer.YES).rainbow().text())
+    assertEquals("a false «it rains now»", "Omisiones: 0 anotadas · 0 detectadas · 0 sin confirmar", after(Answer.NO).omissions())
+    assertEquals(0, after(Answer.NO).rainbow().rains)
+    assertEquals("Omisiones: 0 anotadas · 0 detectadas · 1 sin confirmar", after(Answer.UNKNOWN).omissions())
+    assertEquals("Omisiones: 0 anotadas · 0 detectadas · 1 sin confirmar", found.expired(at(18, 20)).closed().omissions())
+  }
+
+  @Test fun `one rain is one record whoever noticed it`() {
+    val byHand = NowcastLog().detected(at(15), false, null).omission(at(15, 29))!!
+    assertEquals(Answer.YES, byHand.records.single().answer)
+    assertNull("already said", byHand.omission(at(15, 29)))
+    assertEquals(1, NowcastLog().omission(at(15))!!.detected(at(15, 29), false, null).records.size)
+    assertEquals(2, NowcastLog().omission(at(15))!!.detected(at(15, 30), false, null).records.size)
+
+    val radar = NowcastLog(listOf(record(at(14, 50)).copy(startAt = at(15, 15), kind = Kind.RADAR, radar = said(View.ARRIVAL))))
+    val joined = radar.predicted(NowcastLog.Record(at(14, 50), at(15, 20), reason = Reason.LATE, radar = said(View.DRY))).records.single()
+    assertEquals(Kind.PREDICTION, joined.kind)
+    assertTrue("the radar said it first", joined.radarPredicted)
+    assertEquals(Kind.DETECTED, radar.detected(at(15, 10), false, null).records.single().kind)
+    val noted = radar.omission(at(15, 10))!!
+    assertEquals("todavía sin respuestas · previó 0 de 1 lluvia", noted.rainbow().text())
+    assertEquals("acertó 1 de 1 · previó 1 de 1 lluvia", noted.radar().text())
+    val later = NowcastLog(listOf(record(at(15)).copy(radar = said(View.DRY)))).seconded(at(15), said(View.ARRIVAL))
+    assertTrue(later.records.single().radarPredicted)
+  }
+
+  @Test fun `the log of 1_107_0 is still read`() {
+    val old = NowcastLog.decode("""{"records":[
+      {"id":1,"start":1,"omission":false,"peak":2.5,"confirmed":true,"home":false,"notice":"SHOWN","askedAt":9,"answer":"YES"},
+      {"id":2,"start":2,"omission":false,"peak":1.5,"confirmed":false,"home":true,"notice":"SILENCED","askedAt":0,"answer":"PENDING"},
+      {"id":3,"start":3,"omission":true,"peak":0,"confirmed":false,"home":false,"notice":"NOT_SHOWN","askedAt":0,"answer":"NONE"}]}""").records
+    assertEquals(listOf(Kind.PREDICTION, Kind.PREDICTION, Kind.MANUAL), old.map { it.kind })
+    assertEquals(listOf(Reason.CONFIRMED, Reason.STRONG, null), old.map { it.reason })
+    assertEquals(NowcastLog(old), NowcastLog.decode(NowcastLog(old).encode()))
+    val new = NowcastLog(listOf(record(5).copy(kind = Kind.RADAR, radar = said(View.ARRIVAL)), record(6).copy(reason = Reason.RADAR)))
+    assertEquals(new, NowcastLog.decode(new.encode()))
   }
 
   @Test fun `it asks twenty minutes later, never at night, whatever became of the notice`() {

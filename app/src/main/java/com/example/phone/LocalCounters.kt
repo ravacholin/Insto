@@ -185,6 +185,10 @@ object LocalCounters {
     NOWCAST_RETRACTED("nowcast.retracted", "Lluvia inminente: avisos retirados"),
     NOWCAST_OPENED("nowcast.opened", "Lluvia inminente: avisos abiertos"),
     NOWCAST_OMISSION("nowcast.omission", "Lluvia inminente: omisiones anotadas"),
+    // 1.109.0: the radar as a second source.
+    NOWCAST_DETECTED("nowcast.detected", "Lluvia inminente: omisiones detectadas"),
+    NOWCAST_RADAR("nowcast.radar", "Lluvia inminente: cuadros de radar descargados"),
+    NOWCAST_RADAR_ONLY("nowcast.radar_only", "Lluvia inminente: lluvias previstas solo por el radar"),
     // 1.58.0: the audio focus of a capture given back by the safety net (an exit that did not give it back).
     AUDIO_FOCUS_SAFETY_NET("audio_focus.safety_net", "Foco de audio: liberado por la red de seguridad"),
     // 1.58.0: the evening notice before a holiday with an alarm set.

@@ -43,6 +43,10 @@ object BackupInventory {
       "lluvia inminente: última consulta con su punto redondeado, próxima alarma, errores y cuenta de consultas, en noBackupFilesDir"),
     f("rain-nowcast-log.json", Class.HISTORY, null,
       "lluvia inminente: predicciones, respuestas a «¿Llovió?» y omisiones, sin coordenadas, en noBackupFilesDir; nunca sale del teléfono"),
+    // 1.109.0: el radar SINARAME.
+    Item("rain-radar-masks", Kind.DIRECTORY, Class.DEVICE_BOUND, null,
+      "lluvia inminente: ecos fijos aprendidos de hasta 3 radares, en noBackupFilesDir; en otro teléfono se aprenden de nuevo"),
+    Item("rain-radar-frames", Kind.DIRECTORY, Class.TRANSIENT, null, "lluvia inminente: imágenes de radar de la última hora, en noBackupFilesDir"),
     // 1.50.1: la cuenta de Spotify, solo para encontrar qué reproducir (Ajustes › Spotify).
     f("spotify-key.enc", Class.NOT_EXPORTABLE, null, "permiso de Spotify (refresh token), cifrado con el Keystore; se vuelve a conectar en Ajustes › Spotify"),
     Item("insto.spotify.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra el permiso de Spotify"),

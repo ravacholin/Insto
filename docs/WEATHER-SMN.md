@@ -493,15 +493,16 @@ guardada usada por el pronóstico y por las condiciones de Instinct.
 Falta probarlo en un teléfono real, sobre todo si Cloudflare permite la portada desde una IP
 móvil argentina.
 
-## Lluvia inminente (prueba, 1.107.0)
+## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0)
 
 Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, para medir durante dos o tres semanas si el
-pronóstico minuto a minuto de Rainbow Weather acierta en Buenos Aires. Es independiente del «Aviso de lluvia» de la mañana y de
-las tarjetas. Está en Ajustes › Sugerencias proactivas, apagado, y no se enciende sin clave.
+pronóstico minuto a minuto de Rainbow Weather acierta, y compararlo con el radar argentino en cada lluvia. Es independiente del
+«Aviso de lluvia» de la mañana y de las tarjetas. Está en Ajustes › Sugerencias proactivas, apagado, y no se enciende sin clave.
 
-**Código.** Todo vive en `phone/nowcast`: `RainNowcast.kt` (interfaz `RainNowcastSource`, regla, ritmos, horario, topes y
-estado, sin Android ni reloj), `NowcastLog.kt` (registro y resumen), `RainbowNowcast.kt` (proveedor) y `RainNowcastScheduler.kt`
-(alarma, receiver, notificaciones). La pantalla es `ui/screens/RainNowcastSettings.kt`.
+**Código.** Todo vive en `phone/nowcast`. Sin Android ni reloj: `RainNowcast.kt` (interfaz `RainNowcastSource`, regla, ritmos,
+horario, topes y estado), `NowcastLog.kt` (registro y resumen), `RadarSites.kt` (radares, proyección y cuadros que se piden) y
+`RadarReading.kt` (colores, ecos fijos, movimiento y llegada). Con red o disco: `RainbowNowcast.kt`, `SinarameRadar.kt` y
+`RainNowcastScheduler.kt` (alarma, receiver, notificaciones). La pantalla es `ui/screens/RainNowcastSettings.kt`.
 
 **Fuente.** `GET https://api.rainbow.ai/nowcast/v1/precip-global/{lon}/{lat}`, con la clave en `Ocp-Apim-Subscription-Key`
 (guardada con `GroqKeyStore`, proveedor `rainbow`; no viaja en el respaldo). Una consulta por ciclo, hasta 128 KB, sin
@@ -524,15 +525,33 @@ segundos, redondeada a 3 decimales. No usa el punto anclado de `deviceTarget`. S
 resumen aparte. El estado guarda solo el punto redondeado de la última consulta. El registro no guarda coordenadas.
 
 **Regla** (`NowcastRules`, con todas las constantes). Empieza a llover en el primer minuto de un tramo con 5 de 8 minutos de al
-menos 0,3 mm/h. Avisa si no llueve ahora, si faltan entre 3 y 25 minutos y si la consulta anterior (de hasta 15 minutos, a no más
-de 2 km) previó lo mismo con hasta 15 minutos de diferencia. Desde 1 mm/h, el máximo de esos 8 minutos, no hace falta confirmar.
-Hay un aviso por episodio. El episodio termina tras 60 minutos sin lluvia ni lluvia prevista **para la hora siguiente**; con las 4
-horas completas del pronóstico, un día inestable tendría un solo aviso. También termina si pasan más de 4 horas sin una respuesta
-buena. Un aviso se retira si antes del comienzo la lluvia desaparece o se corre más de 30 minutos.
+menos 0,3 mm/h. Avisa si no llueve ahora, si faltan entre 3 y 25 minutos y si se cumple una de estas razones, que queda registrada:
 
-**Ritmo.** Cada 30 minutos. Cada 10 si Rainbow muestra lluvia en 90 minutos, si Open-Meteo da 30 % o más en 3 horas o si hay un
-aviso a corto plazo del SMN en ese punto (`SmnWeatherService.hourly` y `alerts`, con sus cachés). Fuera del horario (7:00 a 23:00)
-no consulta. Hay una sola alarma pendiente, a 10 minutos o más de la ejecución anterior. La misma alarma sirve para «¿Llovió?».
+| Razón | Cuándo |
+| --- | --- |
+| confirmada | la consulta anterior (de hasta 15 minutos, a no más de 2 km) previó lo mismo con hasta 15 minutos de diferencia |
+| intensa | el máximo de esos 8 minutos llega a 1 mm/h |
+| tardía | faltan menos de 13 minutos, otra consulta no llegaría a tiempo, y 12 de los 20 minutos desde el comienzo tienen 0,3 mm/h o más |
+| radar | faltan 13 minutos o más, «Usar el radar para confirmar» está encendido y el radar prevé llegada con hasta 20 minutos de diferencia |
+
+Hay un aviso por episodio. Lo abren un aviso o la lluvia en curso, así una pausa corta no dispara otro. Termina tras 60 minutos sin
+lluvia ni lluvia prevista **para la hora siguiente**; con las 4 horas completas del pronóstico, un día inestable tendría un solo
+aviso. También termina si pasan más de 4 horas sin una respuesta buena. Un aviso se retira si antes del comienzo la lluvia
+desaparece o se corre más de 30 minutos.
+
+**Omisión detectada.** Rainbow marca lluvia ahora, no hay episodio abierto y la consulta anterior, de hasta 60 minutos y a no más de
+2 km, no marcaba lluvia en curso. Se registra una vez y no se notifica el comienzo. Con la primera consulta, una más vieja o un
+traslado se abre el episodio sin registrar nada: no se sabe cuándo empezó.
+
+**Ritmo.** Cada 20 minutos. Cada 10 si Rainbow muestra lluvia en 90 minutos, si Open-Meteo da 10 % o más en 3 horas o si hay un
+aviso a corto plazo del SMN en ese punto (`SmnWeatherService.hourly` y `alerts`, con sus cachés). El 10 % sale de un año de partes
+METAR de Aeroparque contra Open-Meteo: una hora antes de llover, el ritmo rápido habría estado activo en el 89 % de los comienzos
+(76 % con 30 %), a cambio de estarlo el 34 % del tiempo en vez del 22 %. Fuera del horario (7:00 a 23:00) no consulta: son 96
+consultas por día como máximo. Hay una sola alarma pendiente, a 10 minutos o más de la ejecución anterior. La misma alarma sirve
+para «¿Llovió?».
+
+**Aviso del SMN.** Si hay uno a corto plazo vigente en el punto, el texto expandido del aviso de lluvia suma su línea
+(`SmnAlertText.line`). Si el SMN falla, no dice nada. No crea notificaciones propias.
 
 **Alarmas en reposo.** En el código de Android 16 (`AlarmManagerService`), cada app tiene 72 alarmas exactas por hora mientras el
 teléfono está en reposo, y esas alarmas no cuentan para el límite por uso de la app. Esta función usa como mucho 6. Las inexactas
@@ -540,10 +559,62 @@ tienen un cupo aparte y mucho más chico (7 por hora; 1 en Android 13). Por eso,
 común y deja ese cupo a los temporizadores y recordatorios. En reposo, la app tiene red unos 10 segundos después de cada alarma:
 si no alcanza, sigue en el próximo ciclo. **No verificado** en un teléfono.
 
-**Medición.** Cada predicción que cumplió la regla queda registrada, también silenciada por una escena o retirada (hasta 200).
-A los 20 minutos del comienzo previsto pregunta «¿Llovió?» sin sonido; de 23:00 a 7:00 espera a la mañana. Sin respuesta en 3 horas
-queda «sin respuesta». «No sé» y «sin respuesta» no entran en el porcentaje, que aparece con 10 respuestas.
+### Radar SINARAME (1.109.0)
 
-**Para sacarla:** borrar `phone/nowcast`, su pantalla y sus pruebas, y las líneas que nombran `nowcast` o `rainbow` (Manifest,
-`InstoApplication`, `AssistActivity`, `GroqKeyStore`, respaldo, Centro de salud, contadores e índice de Ajustes).
-`DeviceWeatherQueries.homePoint` solo existe para esto.
+**Fuente.** `GET https://radares.hidricosargentina.gob.ar/cache/{radar}/{yyyyMMddHHmmss}.png`, con la hora argentina y un cuadro
+cada 10 minutos. Es un visor público sin API documentada: puede cambiar. No lista los cuadros; un 404 es un cuadro que no existe,
+todavía o nunca. Aparecen unos 11 minutos después de su hora, a veces 21, con huecos; por eso no se piden los de menos de 10
+minutos. Son PNG de 512 × 512 en Web Mercator, unos 0,94 km por píxel. Hasta 128 KB por imagen, sin redirecciones ni reintentos, al
+mismo tiempo que Rainbow y con 6 segundos en total. La dirección lleva el radar y la hora, nunca la ubicación. La tabla de radares y
+la leyenda son de [smn-ar-ha](https://github.com/pabloantonelli/smn-ar-ha) (licencia MIT, copiada en `RadarSites.kt`).
+
+**Qué radar.** El más cercano a la posición que se usa para Rainbow, a 180 km o menos de su centro. Cada radar tiene sus cuadros y
+su máscara: al cambiar no se mezclan ni se pierden.
+
+**Ecos fijos.** Edificios y sierras se ven siempre: sobre el centro de Buenos Aires hay 45 a 55 dBZ con cielo despejado. Cada radar
+aprende una máscara: los píxeles con 15 dBZ o más en al menos la mitad de los cuadros secos, ensanchada 1 píxel. Un cuadro es seco
+con menos de 2.621 píxeles de 20 dBZ o más; de los demás no aprende. Hacen falta 36; hasta entonces, «aprendiendo» y sin dato.
+Desde los 72, los cuadros viejos pierden peso. Un píxel enmascarado es desconocido, nunca seco. Las máscaras están comprimidas en
+`noBackupFilesDir/rain-radar-masks`, 3 como máximo; una dañada se aprende de nuevo.
+El 29/12, Patquía (RMA15) y Termas de Río Hondo (RMA11) tenían siempre más de 2.621 píxeles por las sierras, y Villa Reynolds
+(RMA16) quedaba en el límite: con este umbral, ahí el radar puede no terminar nunca de aprender y queda sin dato.
+
+**Descargas.** En ritmo tranquilo, un cuadro por consulta mientras aprende y después uno cada 6 horas: ahí el radar casi nunca tiene
+dato. En ritmo atento, los que falten de los últimos 50 minutos. Los cuadros quedan 70 minutos en `rain-radar-frames`, para no
+pedirlos dos veces, y se borran al apagar la función. `LocalCounters` cuenta los descargados.
+
+**Movimiento y llegada** (`RadarReading`, con todas las constantes). Compara el último cuadro con el de 20 o 30 minutos antes en una
+ventana de 256 × 256 alrededor del punto y busca el desplazamiento de mayor correlación, hasta 130 km/h. Después mira, de 5 en 5
+minutos, qué lluvia del último cuadro llegaría al punto. El comienzo se cuenta desde la hora del cuadro y solo vale entre 3 y 35
+minutos desde ahora. Si el radar ya ve lluvia encima, da el primer momento de ese margen.
+
+| Resultado | Cuándo |
+| --- | --- |
+| llega lluvia | más del 30 % de los píxeles conocidos de un cuadrado de 7 × 7 con 28 dBZ o más |
+| no ve lluvia | la ventana casi no tiene ecos, o nada de lo que se mueve llega al punto |
+| sin dato | fuera de alcance, aprendiendo, último cuadro de más de 35 minutos, falta el anterior, no se pudo medir el movimiento o todo el camino está enmascarado |
+
+**Para qué se usa.** Por defecto trabaja en sombra: registra y no cambia ningún aviso. Con «Usar el radar para confirmar» encendido
+suma la razón «radar» de la tabla de arriba. Nunca frena ni retira un aviso, y solo no genera ninguno: en una prueba previa con 8
+radares acertó el 78 % y anticipó el 31 % de las llegadas. Si Rainbow no responde, el radar tampoco registra predicciones: no
+habría con qué compararlo. Una falla del radar no afecta la consulta.
+
+### Medición
+
+Hay un registro por lluvia (hasta 200), aunque hablen las dos fuentes, sin coordenadas. Distingue predicción de Rainbow, predicción
+solo del radar, omisión anotada a mano y omisión detectada, y guarda qué dijo el radar, el comienzo que preveía, la edad del cuadro
+y qué radar era. En una omisión, vale lo que dijo en la última consulta si tenía 30 minutos o menos. Registros de la misma lluvia, a
+menos de 30 minutos, se unen: una omisión detectada que también se anota a mano queda confirmada. Los archivos de 1.107.0 se leen.
+
+A los 20 minutos del comienzo pregunta «¿Llovió?» sin sonido; de 23:00 a 7:00 espera a la mañana. Sin respuesta en 3 horas queda
+«sin respuesta». En una omisión detectada, «No» la descarta: fue un falso «llueve ahora».
+
+El resumen tiene un renglón por fuente, y uno por radar si hubo más de uno. «Acertó» cuenta las predicciones con respuesta;
+«previó», las lluvias: las que tuvieron «Sí» y las omisiones anotadas. Para el radar solo cuentan los casos en los que tenía dato.
+Los porcentajes aparecen desde 10 casos.
+
+**Para sacarla:** borrar `phone/nowcast`, su pantalla y sus pruebas, y las líneas que nombran `nowcast`, `rainbow` o `rain-radar`
+(Manifest, `InstoApplication`, `AssistActivity`, `GroqKeyStore`, respaldo, Centro de salud, contadores e índice de Ajustes).
+`DeviceWeatherQueries.homePoint` solo existe para esto. Para sacar solo el radar: `RadarSites.kt`, `RadarReading.kt`,
+`SinarameRadar.kt` y sus pruebas, lo que `RainNowcastScheduler`, `NowcastRules`, `NowcastState` y `NowcastLog` hacen con `RadarNote`,
+su interruptor y las líneas que nombran `radar_confirms`, `rain-radar` o `NOWCAST_RADAR`.

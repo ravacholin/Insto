@@ -3,44 +3,87 @@ package com.example.phone.nowcast
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * The trial's measurements (1.107.0): each prediction that met the rule and whether it rained, and the rain that came
- * without a notice. In `noBackupFilesDir`, at most [MAX]; never where the phone was.
+ * without a notice. One record per rain, whatever the sources that spoke of it (1.109.0). In `noBackupFilesDir`, at most
+ * [MAX]; never where the phone was.
  */
 data class NowcastLog(val records: List<Record> = emptyList()) {
   enum class Notice { SHOWN, SILENCED, RETRACTED, NOT_SHOWN }
   enum class Answer { PENDING, YES, NO, UNKNOWN, NONE }
 
+  /**
+   * [PREDICTION]: Rainbow met the rule. [RADAR]: only the radar predicted it. [MANUAL]: the person said it was raining
+   * without a notice. [DETECTED]: Rainbow said it was already raining and nothing had been predicted.
+   */
+  enum class Kind { PREDICTION, RADAR, MANUAL, DETECTED }
+
+  /** What let Rainbow's notice out: the second check, a strong rate, no time left for a second check, or the radar. */
+  enum class Reason { CONFIRMED, STRONG, LATE, RADAR }
+
+  /** What the radar said of this rain, and how old its image was. [startAt] only counts for an arrival. */
+  data class RadarSaid(val radar: String, val view: RadarNote.View, val startAt: Long = 0L, val ageMinutes: Int? = null)
+
   data class Record(
     val id: Long,
-    /** The predicted start; for an omission, when the person said it was raining. */
+    /** The predicted start; for an omission, when it was already raining. */
     val startAt: Long,
-    val omission: Boolean = false,
+    val kind: Kind = Kind.PREDICTION,
     val peak: Double = 0.0,
-    val confirmed: Boolean = false,
+    /** Null for what Rainbow did not predict. */
+    val reason: Reason? = null,
     /** Asked for the habitual locality, not for where the phone was: counted apart. */
     val home: Boolean = false,
     val notice: Notice = Notice.SHOWN,
     val askedAt: Long = 0L,
     val answer: Answer = Answer.PENDING,
-  )
+    /** Null when no radar was asked. */
+    val radar: RadarSaid? = null,
+  ) {
+    val rained: Boolean get() = answer == Answer.YES || kind == Kind.MANUAL
+    val radarPredicted: Boolean get() = radar?.view == RadarNote.View.ARRIVAL
+  }
 
   fun plus(record: Record) = NowcastLog((records + record).takeLast(MAX))
 
-  private fun change(id: Long, edit: (Record) -> Record) = NowcastLog(records.map { if (it.id == id && !it.omission) edit(it) else it })
+  private fun change(id: Long, edit: (Record) -> Record) =
+    NowcastLog(records.map { if (it.id == id && it.kind != Kind.MANUAL) edit(it) else it })
 
+  /** The last record that is the rain of [at]. */
+  private fun near(at: Long, which: (Record) -> Boolean) = records.lastOrNull { which(it) && abs(at - it.startAt) < OMISSION_GAP }
+  /** A prediction of the radar that the person did not deny. */
+  private fun radarOnly(at: Long) = near(at) { it.kind == Kind.RADAR && it.answer != Answer.NO }
+
+  /** Rainbow's prediction; when it carries the id of a prediction of the radar alone, they become one. */
+  fun predicted(record: Record): NowcastLog = if (records.none { it.id == record.id && it.kind == Kind.RADAR }) plus(record)
+    else change(record.id) { record.copy(radar = it.radar) }
+  /** The radar came to see the rain of a prediction already recorded. */
+  fun seconded(id: Long, said: RadarSaid) = change(id) { if (it.radarPredicted) it else it.copy(radar = said) }
   fun retracted(id: Long) = change(id) { it.copy(notice = if (it.notice == Notice.SHOWN) Notice.RETRACTED else it.notice) }
   fun asked(id: Long, now: Long) = change(id) { it.copy(askedAt = now) }
   /** Only a question still open takes an answer. */
   fun answered(id: Long, answer: Answer) = change(id) { if (it.answer == Answer.PENDING) it.copy(answer = answer) else it }
 
-  /** Null when the last omission is so recent that this one is the same rain. */
-  fun omission(now: Long): NowcastLog? =
-    if (records.any { it.omission && now - it.startAt in 0 until OMISSION_GAP }) null
-    else plus(Record(now, now, omission = true, notice = Notice.NOT_SHOWN, answer = Answer.NONE))
+  /** «Está lloviendo y no me avisó». Null when this same rain was already noted by hand. */
+  fun omission(now: Long, said: RadarSaid? = null): NowcastLog? {
+    if (near(now) { it.kind == Kind.MANUAL } != null) return null
+    near(now) { it.kind == Kind.DETECTED }?.let { found ->
+      return if (found.answer == Answer.YES) null else change(found.id) { it.copy(answer = Answer.YES) }
+    }
+    radarOnly(now)?.let { found -> return change(found.id) { it.copy(kind = Kind.MANUAL, startAt = now, answer = Answer.NONE) } }
+    return plus(Record(now, now, Kind.MANUAL, notice = Notice.NOT_SHOWN, answer = Answer.NONE, radar = said))
+  }
+
+  /** Rain already falling that nobody predicted. What was noted by hand is the same rain, already confirmed. */
+  fun detected(now: Long, home: Boolean, said: RadarSaid?): NowcastLog {
+    if (near(now) { it.kind == Kind.MANUAL || it.kind == Kind.DETECTED } != null) return this
+    radarOnly(now)?.let { found -> return change(found.id) { it.copy(kind = Kind.DETECTED, startAt = now) } }
+    return plus(Record(now, now, Kind.DETECTED, home = home, notice = Notice.NOT_SHOWN, radar = said))
+  }
 
   /** Closes the questions nobody answered, and those that could not be asked in time. */
   fun expired(now: Long) = NowcastLog(records.map {
@@ -57,27 +100,53 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
 
   // ---- Summary -----------------------------------------------------------------------------------------------------
 
-  data class Totals(val hits: Int, val answered: Int, val omissions: Int, val unanswered: Int, val unknown: Int) {
-    /** Only once there are [PERCENT_FROM] answers. */
-    val percent: Int? get() = if (answered >= PERCENT_FROM) Math.round(hits * 100f / answered) else null
-    val empty: Boolean get() = answered + omissions + unanswered + unknown == 0
+  /** [hits] of [answered] predictions, and [foreseen] of [rains]. */
+  data class Score(val hits: Int, val answered: Int, val foreseen: Int, val rains: Int) {
+    fun text(): String = listOfNotNull(if (answered == 0) "todavía sin respuestas" else "acertó ${share(hits, answered)}",
+      if (rains == 0) null else "previó $foreseen de $rains ${if (rains == 1) "lluvia" else "lluvias"}${percent(foreseen, rains)}").joinToString(" · ")
   }
 
-  fun totals(home: Boolean): Totals = records.filter { it.home == home }.let { group ->
-    fun count(answer: Answer) = group.count { !it.omission && it.answer == answer }
-    Totals(count(Answer.YES), count(Answer.YES) + count(Answer.NO), group.count { it.omission }, count(Answer.NONE), count(Answer.UNKNOWN))
+  private fun group(home: Boolean) = records.filter { it.home == home }
+  private fun score(group: List<Record>, predicted: (Record) -> Boolean) = Score(
+    group.count { predicted(it) && it.rained }, group.count { predicted(it) && (it.rained || it.answer == Answer.NO) },
+    group.count { predicted(it) && it.rained }, group.count { it.rained })
+
+  fun rainbow(home: Boolean = false) = score(group(home)) { it.kind == Kind.PREDICTION }
+  /** Only what the radar had data for; [id] picks one radar. */
+  fun radar(home: Boolean = false, id: String? = null) =
+    score(withRadar(home).filter { id == null || it.radar?.radar == id }) { it.radarPredicted }
+  private fun withRadar(home: Boolean) = group(home).filter { it.radar != null && it.radar.view != RadarNote.View.NONE }
+
+  /** One line per source, and one per radar when there was more than one. */
+  fun sources(home: Boolean = false): List<String> {
+    val radars = withRadar(home).mapNotNull { it.radar?.radar }.distinct()
+    return listOf("Rainbow: ${rainbow(home).text()}", "Radar: ${radar(home).text()}") +
+      if (radars.size < 2) emptyList() else radars.map { "Radar de ${RadarSites.name(it)}: ${radar(home, it).text()}" }
   }
 
-  /** «Acertó 7 de 10 (70 %) · 2 omisiones · 3 sin respuesta · 1.240 consultas este mes». */
-  fun summary(monthQueries: Int): String =
-    listOf(describe(totals(home = false)), plural(monthQueries, "consulta", "consultas") + " este mes").joinToString(" · ")
+  /** «Omisiones: 2 anotadas · 1 detectada · 1 sin confirmar». A detected one denied by the person was no rain. */
+  fun omissions(home: Boolean = false): String {
+    val group = group(home)
+    val noted = group.count { it.kind == Kind.MANUAL }
+    val detected = group.count { it.kind == Kind.DETECTED && it.answer == Answer.YES }
+    val open = group.count { it.kind == Kind.DETECTED && (it.answer == Answer.UNKNOWN || it.answer == Answer.NONE) }
+    return "Omisiones: ${plural(noted, "anotada", "anotadas")} · ${plural(detected, "detectada", "detectadas")} · $open sin confirmar"
+  }
 
-  /** The predictions made for the habitual locality, apart; null when there are none. */
-  fun homeSummary(): String? = totals(home = true).takeUnless { it.empty }?.let { "Con la localidad habitual, sin la posición del teléfono: ${describe(it).replaceFirstChar(Char::lowercase)}." }
+  /** The predictions that count for nothing, and what the month took: «3 sin respuesta · 1.240 consultas este mes». */
+  fun rest(monthQueries: Int): String {
+    fun count(answer: Answer) = group(false).count { (it.kind == Kind.PREDICTION || it.kind == Kind.RADAR) && it.answer == answer }
+    return listOfNotNull("${grouped(count(Answer.NONE))} sin respuesta", count(Answer.UNKNOWN).takeIf { it > 0 }?.let { "$it «no sé»" },
+      plural(monthQueries, "consulta", "consultas") + " este mes").joinToString(" · ")
+  }
 
-  /** What the totals above include; null when there is nothing to say. */
+  /** What was asked for the habitual locality, apart; null when there is nothing. */
+  fun homeSummary(): String? = if (group(true).none { it.answer != Answer.PENDING }) null
+    else "Con la localidad habitual, sin la posición del teléfono. ${(sources(home = true) + omissions(home = true)).joinToString(". ")}."
+
+  /** What became of Rainbow's notices; null when there is nothing to say. */
   fun noticeSummary(): String? {
-    fun count(notice: Notice) = records.count { !it.omission && it.notice == notice }
+    fun count(notice: Notice) = records.count { it.kind == Kind.PREDICTION && it.notice == notice }
     val parts = listOfNotNull(
       count(Notice.RETRACTED).takeIf { it > 0 }?.let { plural(it, "aviso retirado", "avisos retirados") + " antes de empezar" },
       count(Notice.SILENCED).takeIf { it > 0 }?.let { plural(it, "silenciado", "silenciados") + " por una escena" },
@@ -85,16 +154,14 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ", "Incluye ", ".")
   }
 
-  private fun describe(t: Totals): String = listOfNotNull(
-    if (t.answered == 0) "Todavía sin respuestas" else "Acertó ${t.hits} de ${t.answered}" + (t.percent?.let { " ($it %)" } ?: ""),
-    plural(t.omissions, "omisión", "omisiones"), "${grouped(t.unanswered)} sin respuesta",
-    t.unknown.takeIf { it > 0 }?.let { "$it «no sé»" }).joinToString(" · ")
-
   // ---- Storage -----------------------------------------------------------------------------------------------------
 
   fun encode(): String = JSONObject().put("records", JSONArray(records.map {
-    JSONObject().put("id", it.id).put("start", it.startAt).put("omission", it.omission).put("peak", it.peak).put("confirmed", it.confirmed)
+    JSONObject().put("id", it.id).put("start", it.startAt).put("kind", it.kind.name).put("peak", it.peak).put("reason", it.reason?.name)
       .put("home", it.home).put("notice", it.notice.name).put("askedAt", it.askedAt).put("answer", it.answer.name)
+      .put("radar", it.radar?.let { said ->
+        JSONObject().put("id", said.radar).put("view", said.view.name).put("start", said.startAt).put("age", said.ageMinutes)
+      })
   })).toString()
 
   companion object {
@@ -121,14 +188,27 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     }
 
     private fun grouped(n: Int) = n.toString().reversed().chunked(3).joinToString(".").reversed()
+    private fun percent(part: Int, whole: Int) = if (whole >= PERCENT_FROM) " (${Math.round(part * 100f / whole)} %)" else ""
+    private fun share(part: Int, whole: Int) = "$part de $whole${percent(part, whole)}"
     private fun plural(n: Int, one: String, many: String) = "${grouped(n)} ${if (n == 1) one else many}"
 
     fun decode(text: String): NowcastLog {
       val rows = JSONObject(text).getJSONArray("records")
       return NowcastLog((0 until rows.length()).map { rows.getJSONObject(it) }.map {
-        Record(it.getLong("id"), it.getLong("start"), it.optBoolean("omission"), it.optDouble("peak", 0.0), it.optBoolean("confirmed"),
-          it.optBoolean("home"), Notice.valueOf(it.getString("notice")), it.optLong("askedAt"), Answer.valueOf(it.getString("answer")))
+        val kind = if (it.has("kind")) Kind.valueOf(it.getString("kind")) else if (it.optBoolean("omission")) Kind.MANUAL else Kind.PREDICTION
+        Record(it.getLong("id"), it.getLong("start"), kind, it.optDouble("peak", 0.0), reason(it, kind),
+          it.optBoolean("home"), Notice.valueOf(it.getString("notice")), it.optLong("askedAt"), Answer.valueOf(it.getString("answer")),
+          it.optJSONObject("radar")?.let { said ->
+            RadarSaid(said.getString("id"), RadarNote.View.valueOf(said.getString("view")), said.optLong("start"), if (said.has("age")) said.getInt("age") else null)
+          })
       })
+    }
+
+    /** 1.107.0 kept only whether the second check confirmed; without it, the rate was strong. */
+    private fun reason(o: JSONObject, kind: Kind): Reason? = when {
+      o.has("reason") -> Reason.valueOf(o.getString("reason"))
+      o.has("kind") || kind != Kind.PREDICTION -> null
+      else -> if (o.optBoolean("confirmed")) Reason.CONFIRMED else Reason.STRONG
     }
   }
 }
