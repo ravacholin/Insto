@@ -134,9 +134,8 @@ class RainNowcastSchedulerTest {
     assertEquals(null, ask(rosario, own = false))
     assertEquals("paused", 5, requests)
 
-    RainNowcastScheduler.saveKey(app, "otra clave")
     val state = File(app.noBackupFilesDir, RainNowcastScheduler.STATE_FILE)
-    val free = RainNowcastScheduler.state(app)
+    val free = RainNowcastScheduler.state(app).copy(pausedUntil = 0L, pausedBy = null)
     state.writeText(free.copy(usage = free.usage.copy(dayCount = NowcastRules.DAY_MAX)).encode())
     assertEquals(null, ask(rosario, own = false))
     assertEquals("over the own limit, without pausing anything", 0L, RainNowcastScheduler.state(app).pausedUntil)

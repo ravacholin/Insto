@@ -49,7 +49,9 @@ class RadarReadingTest {
     assertEquals("only what is missing", listOf(10L, 30L), wanted(listOf(at, at - 20 * MINUTE), learned = true, attentive = true))
     assertEquals("calm and learned: every six hours", emptyList<Long>(), wanted(listOf(at - 340 * MINUTE), learned = true, attentive = false))
     assertEquals(0L, wanted(listOf(at - 350 * MINUTE), learned = true, attentive = false).first())
-    assertEquals(0L, wanted(listOf(at - 10 * MINUTE), learned = false, attentive = false).first())
+    // Learning: twelve of the last four hours at any pace, and none already read.
+    assertEquals(List(12) { it * 10L }, wanted(emptyList(), learned = false, attentive = false))
+    assertEquals(List(11) { 120L + it * 10 }, wanted(List(12) { at - it * 10 * MINUTE }, learned = false, attentive = true))
   }
 
   @Test fun `colors are levels and what is between two is mixed`() {

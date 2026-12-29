@@ -13,6 +13,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
@@ -92,20 +94,23 @@ class SinarameRadar(
     val slots = RadarSlots.wanted(clutter.read, clutter.learned, attentive, now)
     var error: RadarError? = null
     val fetched = ArrayList<Fetched>()
+    val missing = ArrayList<Long>()
     fun take(slot: Long, answer: Answer) = synchronized(fetched) {
       when (answer) {
         is Answer.Frame -> { fetched += Fetched(slot, answer.bytes); true }
         is Answer.Failed -> { error = answer.error; false }
-        Answer.Missing -> false
+        Answer.Missing -> { missing += slot; false }
       }
     }
     // What arrived in time is used even when another image did not.
     withTimeoutOrNull(DOWNLOAD_MILLIS) {
-      if (attentive) slots.map { slot -> async { take(slot, fetch(site.id, slot)) } }.awaitAll()
+      val turns = Semaphore(if (clutter.learned) slots.size.coerceAtLeast(1) else LEARN_AT_ONCE)
+      if (attentive || !clutter.learned) slots.map { slot -> async { turns.withPermit { take(slot, fetch(site.id, slot)) } } }.awaitAll()
       else for (slot in slots) if (take(slot, fetch(site.id, slot))) break
       true
     } ?: synchronized(fetched) { error = RadarError.NETWORK }
     val arrived = synchronized(fetched) { fetched.sortedBy { it.slot } }
+    val never = if (clutter.learned) emptyList() else synchronized(fetched) { missing.filter { now - it > RadarSlots.LATE } }
     if (arrived.isNotEmpty()) downloaded(arrived.size)
 
     val levels = RadarLevels()
@@ -118,11 +123,12 @@ class SinarameRadar(
       clutter.note(frame.slot, usable)
       if (usable != null) good += frame
     }
+    never.forEach { clutter.note(it, null) }
     val mask = clutter.mask()
-    val bytes = if (arrived.isEmpty()) null else clutter.encode()
+    val bytes = if (arrived.isEmpty() && never.isEmpty()) null else clutter.encode()
     ensureActive()
     val kept = save {
-      good.forEach { DurableFiles.commit(File(frames(), "${site.id}-${it.slot}.png"), it.bytes) }
+      good.filter { now - it.slot <= KEEP_FRAMES }.forEach { DurableFiles.commit(File(frames(), "${site.id}-${it.slot}.png"), it.bytes) }
       frames().listFiles().orEmpty().filter { file -> slot(file)?.let { now - it !in 0..KEEP_FRAMES } ?: true }.forEach { it.delete() }
       if (bytes != null) DurableFiles.commit(maskFile(site.id), bytes)
       maskFile(site.id).setLastModified(now)
@@ -185,6 +191,8 @@ class SinarameRadar(
     private const val MASK = ".mask"
     private const val TOTAL_MILLIS = 6_000L
     private const val DOWNLOAD_MILLIS = 4_500L
+    /** While it learns there may be [RadarSlots.LEARN_MOST] images to ask for. */
+    private const val LEARN_AT_ONCE = 4
     /** The newest one used is up to 35 minutes old, and its pair up to 30 more. */
     private const val KEEP_FRAMES = 70 * MINUTE
     private val LIMITS = ProviderHttp.Limits(connectMillis = 4_000, writeMillis = 4_000, readMillis = 4_500, callMillis = 4_500)

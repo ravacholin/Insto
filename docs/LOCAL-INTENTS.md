@@ -1011,6 +1011,7 @@ Consultar la temperatura y la sensación térmica medidas por el SMN en la estac
 Consultar la probabilidad de precipitaciones del SMN para la localidad en uso en las próximas seis horas. Ver [Clima del SMN](WEATHER-SMN.md).
 
 - Equivalentes: va a llover / qué probabilidad de lluvia hay / va a llover en Rosario, Santa Fe
+- Cuándo empieza y cuándo para (1.111.0, `start` y `stop`): cuándo llueve / está por llover / en cuánto llueve / cuánto falta para que llueva / en cuánto para de llover / falta mucho para que pare de llover. Responden Rainbow Weather, si hay clave, y Open-Meteo
 - Parámetros: content (lugar, opcional). «¿Va a llover mañana?» es `weather_forecast`
 - Permisos: sin acceso especial adicional (red)
 - Ejecución: API `ws1` del SMN con la credencial anónima de su portada, a pedido; Open-Meteo con las coordenadas del lugar como respaldo nombrado
