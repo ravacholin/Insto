@@ -78,6 +78,13 @@ class DictationStore internal constructor(
     kept
   }
 
+  /** A phrase was said but its recording could not be made: the dictation is there all the same, with its place. */
+  fun heard(dictation: DictationRecord, index: Int): Deferred<Boolean> = enqueue(dictation.id) {
+    if (dictation.id in removed || dictation.id in discarded) return@enqueue true
+    change(dictation.id, dictation) { it.heard(index) }
+    commit()
+  }
+
   /** Changes a stored dictation; one that is not there (nothing said yet, or deleted) stays out. True when written. */
   fun update(id: String, change: (DictationRecord) -> DictationRecord): Deferred<Boolean> = enqueue(id) {
     change(id, null, change)

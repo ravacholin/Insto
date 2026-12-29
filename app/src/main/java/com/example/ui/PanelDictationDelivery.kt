@@ -9,6 +9,7 @@ import com.example.speech.DictationController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Presents the local destinations of a dictation and binds a message confirmation to that text. */
@@ -238,8 +239,14 @@ internal class PanelDictationDelivery(
         error = dictationController.state.value.error ?: "No pude abrir el micrófono para la respuesta.")
       return Reply.HANDLED
     }
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null,
-      status = "Dictá la respuesta a ${request.contact}. Tocá el botón redondo para terminar.")
+    val asking = "Dictá la respuesta a ${request.contact}. Tocá el botón redondo para terminar."
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null, status = asking)
+    viewModelScope.launch {
+      // The microphone opens off the main thread: if it could not, nothing is left asking for the answer.
+      val next = dictationController.state.first { it.phase != DictationController.Phase.LISTENING }
+      if (next.phase == DictationController.Phase.OFF && next.error != null && floatingState.value.status == asking)
+        floatingState.value = floatingState.value.copy(status = null, error = next.error)
+    }
     return Reply.RECORDING
   }
 

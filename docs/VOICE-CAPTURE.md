@@ -94,6 +94,23 @@ una vacilación de 600 ms se corta, en ninguna de las cuatro condiciones.
 - Pitidos, ráfagas y dos golpes seguidos duran lo mismo que una palabra corta («sí», «pausá») y siguen generando
   una grabación que llega a Whisper.
 
+## El micrófono del dictado (1.113.0)
+
+Hasta 1.112.0 cada pausa del dictado cerraba el `AudioRecord` y abría otro, en el hilo principal. Lo dicho en ese hueco se
+perdía. `audio/DictationMicrophone.kt` abre uno solo para todo el dictado, con dos hilos:
+
+- **El lector** abre el dispositivo, lo lee, decide dónde termina cada frase y le da cada cuadro a una sola frase, en orden. En una
+  pausa cambia el archivo, el detector y el turno de Live; la lectura no se corta.
+- **El codificador** crea, escribe y cierra los archivos AAC. Un códec o un disco lento no frenan la lectura.
+
+Las reglas y los tiempos son los de `VoiceSessionPolicy`, sin cambios. El tiempo se cuenta en audio leído y no en reloj, así un
+lector atrasado decide lo mismo. Como siempre, se graba la voz con medio segundo previo: un silencio más largo entre dos frases
+no va a ninguna. Una frase que llega a 5 minutos sin pausas se corta y la siguiente sigue con el cuadro inmediato. El foco de
+audio se toma una vez y se suelta al terminar. Si Android silencia el micrófono, el dictado termina y conserva lo dicho.
+
+La captura de órdenes de la pill (`FloatingVoiceCapture`) y su transcripción anticipada no cambiaron.
+`LiveDictationStream` sigue con un turno por frase; los pide solo el hilo lector, en orden.
+
 ## Transcripciones dudosas
 
 Whisper puede devolver texto inventado cuando el audio es silencio, ruido o música («Gracias por ver el video»,

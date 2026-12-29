@@ -57,6 +57,9 @@ Reglas comunes:
 - Salud y métricas: `capability-health.json` (`phone/CapabilityHealth*.kt`), `autosend-metrics.json`
   (`assist/AutoSendMetricsStore.kt`), `voice-latency.json` (`audio/VoiceLatencyStore.kt`),
   `local-counters.json` (`phone/LocalCountersStore.kt`) y `request-outcomes.json` (`phone/RequestOutcomes.kt`).
+- Dictados: `dictations.json` y la carpeta `dictation_audio/` (`speech/DictationStore.kt`, 1.113.0), con `DurableFiles` y
+  `DurableRecords`: un registro dañado no se lleva a los demás. Todas las escrituras pasan por una sola cola del proceso, fuera del
+  hilo principal. Hasta 20 dictados y 30 días; los audios sin texto, 7 días y 50 MB. No viajan en ninguna copia.
 - Recordatorios a una hora: `time-reminders.json` (`phone/TimeReminder.kt`, 1.94.0), con `DurableFiles` y `DurableRecords`:
   un registro dañado no borra los demás. Viaja en la copia de Insto, dentro de «Recordatorios».
   1.106.0: `event` es optativo (el evento del calendario del que depende); un registro sin ese campo se lee igual.

@@ -1,7 +1,8 @@
 package com.example.speech
 
+import com.example.audio.CapturedPhrase
 import com.example.audio.FloatingAudioCapture
-import com.example.audio.VoiceSessionPolicy
+import com.example.audio.PhraseCapture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -22,9 +23,9 @@ import java.io.File
  * Dictado (the pencil of the pill and of Insto Main): everything the person says is transcribed, phrase by phrase,
  * until the pencil is touched again; then the whole text is shown to be copied. Nothing is interpreted, run or sent.
  *
- * It reuses the panel's capture ([FloatingAudioCapture]: AudioRecord, WebRTC VAD, AAC) and transcription chain
- * ([transcribe], the one chosen in Ajustes). Each pause ends a phrase ([VoiceSessionPolicy.State.SEND]): that phrase is
- * transcribed in the background while the microphone opens again for the next one. The phrases keep their order
+ * It uses the panel's device, rules and codec ([PhraseCapture]: AudioRecord, WebRTC VAD, AAC) and transcription chain
+ * ([transcribe], the one chosen in Ajustes). Each pause ends a phrase: that phrase is transcribed in the background
+ * while the microphone, open for the whole dictation (1.113.0), goes on with the next one. The phrases keep their order
  * whatever order their transcriptions finish in. [stop] keeps what is being said (the phrase in progress is finished,
  * not discarded) and waits for every transcription.
  *
@@ -43,7 +44,7 @@ import java.io.File
  */
 class DictationController(
   private val scope: CoroutineScope,
-  private val capture: FloatingAudioCapture,
+  capture: FloatingAudioCapture,
   private val transcribe: suspend (File) -> String,
   private val io: CoroutineDispatcher,
   private val pollMillis: Long = POLL_MILLIS,
@@ -176,6 +177,7 @@ class DictationController(
     }
   }
 
+  private val microphone: PhraseCapture = capture.phrases()
   private val mutableState = MutableStateFlow(State())
   val state: StateFlow<State> = mutableState
   val active: Boolean get() = mutableState.value.active
@@ -189,22 +191,23 @@ class DictationController(
   /** Phrases being transcribed for the first time, and dictations being retried: by dictation, they outlive the screen. */
   private val inFlight = HashSet<Pair<String, Int>>()
   private val retrying = HashSet<String>()
-  /** The phrase in progress when [stop] closed the microphone. */
-  private var last: Phrase? = null
+  /** What was not taken yet when [stop] closed the microphone, the phrase in progress last. */
+  private var rest: List<Phrase> = emptyList()
   private var stopRequested = false
   /** Bumped by [start] and [close]: a transcription of an older dictation changes nothing. */
   private var generation = 0
   /** Bumped by every change of the finished text (an edit, «IA», an undo): a chosen destination keeps its own text. */
   private var revision = 0
-  /** 1.80.0: this dictation's Live stream, its relay of provisional text and the tap of the phrase being captured. */
+  /** 1.80.0: this dictation's Live stream and its relay of provisional text. */
   private var stream: LiveDictationStream? = null
   private var relay: Job? = null
-  private var phraseTap: LiveDictationStream.Phrase? = null
   private var session: DictationMetrics.Session? = null
   private var stopAt: Long? = null
 
-  /** A phrase whose capture ended. [finished]: its recording, or null without voice; [kept]: the same, already stored. */
-  private class Phrase(val index: Int, val live: LiveDictationStream.Phrase?, val finished: Deferred<File?>, val kept: Deferred<File?>)
+  /** A phrase whose capture ended. [finished]: its recording, or null without one; [kept]: the same, already stored. */
+  private class Phrase(val index: Int, val captured: CapturedPhrase, val finished: Deferred<File?>, val kept: Deferred<File?>) {
+    val live = captured.tap as? LiveDictationStream.Phrase
+  }
 
   /**
    * Starts listening. False when the microphone could not be opened, or a finished text on screen is not saved yet
@@ -219,7 +222,8 @@ class DictationController(
     val dictation = generation
     val opened = runCatching { live(scope) }.getOrNull()
     stream = opened
-    if (!openMicrophone()) {
+    // One turn per phrase, asked for by the capture alone and in order (1.113.0: from its own thread).
+    if (microphone.start(LISTEN_WINDOW_MS) { opened?.phrase() }.isFailure) {
       closeStream()
       mutableState.value = State(error = MICROPHONE_UNAVAILABLE, lastDestination = destinations.read(), keptPrevious = before)
       return false
@@ -230,7 +234,7 @@ class DictationController(
     store?.show(record.id)
     mutableState.value = State(phase = Phase.LISTENING, replyTo = replyTo, lastDestination = destinations.read(), engine = engine,
       id = record.id, keptPrevious = before)
-    opened?.let { relayPartial(it, dictation) }
+    opened?.let { if (it.gaveUp != null) liveGaveUp(); relayPartial(it, dictation) }
     loop = scope.launch { listen(dictation) }
     return true
   }
@@ -308,7 +312,6 @@ class DictationController(
     relay = null
     stream?.close()
     stream = null
-    phraseTap = null
   }
 
   /**
@@ -319,7 +322,7 @@ class DictationController(
     if (mutableState.value.phase != Phase.LISTENING) return
     stopRequested = true
     stopAt = clock()
-    last = closePhrase()
+    rest = microphone.stop().map(::claim)
     mutableState.value = mutableState.value.copy(phase = Phase.FINISHING, hearing = false, stopped = reason)
   }
 
@@ -330,9 +333,9 @@ class DictationController(
   fun close() {
     if (active && store != null) {
       val id = record.id
-      val rest = last ?: if (mutableState.value.phase == Phase.LISTENING) closePhrase() else null
+      val left = rest + microphone.stop().map(::claim)
       store.scope.launch {
-        rest?.kept?.join()
+        left.forEach { it.kept.join() }
         store.update(id) { it.copy(status = DictationRecord.Status.INTERRUPTED, announce = true) }
       }
     }
@@ -360,12 +363,12 @@ class DictationController(
     transcriptions.clear()
     record = NONE
     nextPhrase = 0
-    last = null
+    rest = emptyList()
     stopRequested = false
     closeStream()
     session = null
     stopAt = null
-    if (owned) capture.cancel()
+    if (owned) microphone.cancel()
     mutableState.value = State(lastDestination = destinations.read())
   }
 
@@ -482,67 +485,56 @@ class DictationController(
     return true
   }
 
-  private fun openMicrophone(): Boolean {
-    // The panel's speculation and text hints belong to its requests, not to a dictation. 1.80.0: the tap is this
-    // dictation's own Live stream, one turn per phrase, or none.
-    phraseTap = stream?.phrase()
-    if (phraseTap == null && stream?.gaveUp != null) liveGaveUp()
-    capture.setPcmTap(phraseTap)
-    capture.setSpeculationListener(null)
-    capture.setInitialListen(LISTEN_WINDOW_MS)
-    return capture.start().isSuccess
-  }
-
   private suspend fun listen(dictation: Int) {
     while (scope.isActive && dictation == generation) {
       if (stopRequested) { finishing(dictation); return }
-      val sample = capture.snapshot
-      if (sample.error != null) {
-        handOver(closePhrase(), dictation)
-        finishing(dictation, sample.error)
+      // Read before the phrases: by then every phrase of a microphone that stopped by itself is already there.
+      val error = microphone.error
+      val phrase = microphone.poll()
+      if (phrase != null) {
+        if (stream?.gaveUp != null) liveGaveUp()
+        handOver(claim(phrase), dictation)
+        continue
+      }
+      if (error != null) {
+        val opened = microphone.opened
+        rest = microphone.stop().map(::claim)
+        finishing(dictation, error, opened)
         return
       }
-      when (sample.state) {
-        VoiceSessionPolicy.State.SEND, VoiceSessionPolicy.State.IDLE -> {
-          handOver(closePhrase(), dictation)
-          if (dictation != generation) return
-          if (stopRequested) { finishing(dictation); return }
-          if (!openMicrophone()) { finishing(dictation, MICROPHONE_UNAVAILABLE); return }
-        }
-        else -> {
-          val hearing = sample.state == VoiceSessionPolicy.State.RECORDING
-          if (mutableState.value.hearing != hearing) mutableState.value = mutableState.value.copy(hearing = hearing)
-        }
-      }
+      val hearing = microphone.hearing
+      if (mutableState.value.hearing != hearing) mutableState.value = mutableState.value.copy(hearing = hearing)
       delay(pollMillis)
     }
   }
 
   /**
-   * Claims the phrase being captured: the microphone closes now, its file is finished off the caller's thread and goes
-   * to the [store]. All of it in the store's scope: it ends well even if the screen is destroyed meanwhile.
+   * Takes a phrase of the capture: its file is finished off the caller's thread and goes to the [store]. All of it in
+   * the store's scope: it ends well even if the screen is destroyed meanwhile.
    */
-  private fun closePhrase(): Phrase {
-    val livePhrase = phraseTap
-    phraseTap = null
+  private fun claim(captured: CapturedPhrase): Phrase {
     val index = nextPhrase++
     val dictation = generation
     val seed = record
-    val finish = capture.takeFinalization()
     val keeper = store?.scope ?: scope
     val finished = keeper.async(io) {
-      withContext(NonCancellable) { runCatching { finish()?.file }.getOrNull() }
+      withContext(NonCancellable) { runCatching { captured.finish() }.getOrNull() }
     }
     val kept = keeper.async(io) {
-      val recording = finished.await() ?: return@async null
+      val recording = finished.await()
+      if (recording == null) {
+        if (captured.spoken) store?.heard(seed, index)?.await()
+        return@async null
+      }
       if (store != null) store.adopt(seed, index, recording).await()
       else if (dictation != generation) { recording.delete(); null } else recording
     }
-    return Phrase(index, livePhrase, finished, kept)
+    return Phrase(index, captured, finished, kept)
   }
 
   private suspend fun handOver(phrase: Phrase, dictation: Int) {
-    if (phrase.finished.await() == null || dictation != generation) return
+    // Said, but without a recording (no space): only Live may still have it, and if not the text says it is missing.
+    if (phrase.finished.await() == null && !phrase.captured.spoken || dictation != generation) return
     val id = record.id
     val index = phrase.index
     val endedAt = clock()
@@ -556,7 +548,8 @@ class DictationController(
       // Its own dictation's: none once another one is on screen.
       fun session() = session.takeIf { dictation == generation }
       try {
-        val recording = phrase.kept.await() ?: return@launch
+        val recording = phrase.kept.await()
+        if (recording == null && !phrase.captured.spoken) return@launch
         showSaved(id)
         // Live first: the recording waits, untouched, until Live confirms this phrase or gives it up.
         if (phrase.live != null) when (val outcome = phrase.live.await(LIVE_PHRASE_LIMIT_MS)) {
@@ -574,12 +567,12 @@ class DictationController(
                 mutableState.value = mutableState.value.copy(recovering = mutableState.value.recovering + 1)
               }
             }
-            text = withContext(io) { transcribe(recording) }.trim()
+            text = withContext(io) { transcribe(checkNotNull(recording) { NOT_RECORDED }) }.trim()
             if (recovering) session()?.let { it.recovered++ }
           }
         } finally {
           // With a store the recording goes only after its text is written ([DictationStore.update]).
-          if (store == null) withContext(NonCancellable + io) { recording.delete() }
+          if (store == null) withContext(NonCancellable + io) { recording?.delete() }
         }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -598,7 +591,7 @@ class DictationController(
       val said = text
       when {
         said != null -> apply(id) { it.resolved(index, said) }
-        store == null -> apply(id) { it.lost(index) }
+        store == null || phrase.finished.await() == null -> apply(id) { it.lost(index) }
         record.id == id -> publish()
       }
     }
@@ -610,12 +603,19 @@ class DictationController(
     if (now.engine == Engine.LIVE) mutableState.value = now.copy(engine = Engine.CHAIN, switched = true, interim = "")
   }
 
-  private suspend fun finishing(dictation: Int, error: String? = null) {
+  private suspend fun finishing(dictation: Int, error: String? = null, opened: Boolean = true) {
     if (dictation != generation) return
+    if (!opened) {
+      // The microphone never opened: there is no dictation, only the reason.
+      val before = mutableState.value.keptPrevious
+      close()
+      mutableState.value = mutableState.value.copy(error = error, keptPrevious = before)
+      return
+    }
     mutableState.value = mutableState.value.copy(phase = Phase.FINISHING, hearing = false,
       error = error ?: mutableState.value.error)
-    last?.let { handOver(it, dictation) }
-    last = null
+    rest.forEach { handOver(it, dictation) }
+    rest = emptyList()
     if (dictation != generation) return
     transcriptions.toList().joinAll()
     if (dictation != generation) return
@@ -642,7 +642,8 @@ class DictationController(
     const val POLL_MILLIS = 50L
     /** A long silence only reopens the microphone; the dictation goes on until the pencil is touched. */
     const val LISTEN_WINDOW_MS = 60_000L
-    const val MICROPHONE_UNAVAILABLE = "Micrófono no disponible. Volvé a intentarlo."
+    const val MICROPHONE_UNAVAILABLE = PhraseCapture.UNAVAILABLE
+    const val NOT_RECORDED = "Una parte no se pudo grabar en el teléfono."
     const val NOT_SAVED = "No se pudo guardar este dictado en el teléfono. Copialo o liberá espacio y probá de nuevo."
     const val TRANSCRIPTION_FAILED = "No se pudo transcribir una parte."
     /** How long a phrase waits for Live before its recording goes to the next engine (the stream fails it sooner). */

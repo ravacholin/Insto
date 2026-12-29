@@ -43,6 +43,12 @@ interface FloatingAudioCapture {
    * starts. Captures that do not support it ignore it.
    */
   fun setTextHint(hint: TextEndpointHint?) {}
+
+  /**
+   * The microphone of a dictation (1.113.0): phrases one after another. By default this capture starts again for each;
+   * the app's own keeps one microphone open for all of them ([DictationMicrophone]).
+   */
+  fun phrases(): PhraseCapture = PhraseByPhrase(this)
 }
 
 /** After claiming a recording, finish releasing the codec even if its caller stops waiting. */
