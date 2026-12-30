@@ -27,6 +27,7 @@ import com.example.phone.nowcast.NowcastState
 import com.example.phone.nowcast.NowcastText
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainNowcastSettings
+import com.example.phone.weather.HourlyRain
 import com.example.runCatchingCancellable
 import com.example.speech.GroqKeyStore
 import com.example.speech.StoredKey
@@ -65,6 +66,8 @@ internal fun RainNowcastSettingsSection() {
   var key by remember { mutableStateOf("") }
   var message by remember { mutableStateOf<String?>(null) }
   var logMessage by remember { mutableStateOf<String?>(null) }
+  var example by remember { mutableIntStateOf(0) }
+  var exampleMessage by remember { mutableStateOf<String?>(null) }
   var busy by remember { mutableStateOf(false) }
   var revision by remember { mutableIntStateOf(0) }
   var asking by remember { mutableStateOf<List<PanelFix>>(emptyList()) }
@@ -148,6 +151,14 @@ internal fun RainNowcastSettingsSection() {
 
   if (shown.on) {
     Fixes(remember(revision, shown) { missing() }, ::ask)
+    OutlinedButton(onClick = {
+      val intensities = HourlyRain.Intensity.entries
+      run(show = { problem: String? ->
+        exampleMessage = (problem ?: NowcastText.EXAMPLE_FAILED).ifEmpty { null }
+        if (problem == "") example++
+      }) { RainNowcastScheduler.example(context, intensities[example % intensities.size]).orEmpty() }
+    }, enabled = !busy) { Text("Ver ejemplo") }
+    exampleMessage?.let { SettingsDescription(it) }
     SettingsGroupHeader("Horario")
     fun save(next: NowcastHours) { hours = next; scope.launch(Dispatchers.IO) { RainNowcastScheduler.setHours(context, next) } }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

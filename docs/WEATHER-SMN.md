@@ -494,7 +494,7 @@ guardada usada por el pronóstico y por las condiciones de Instinct.
 Falta probarlo en un teléfono real, sobre todo si Cloudflare permite la portada desde una IP
 móvil argentina.
 
-## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0)
+## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0)
 
 Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, para medir durante dos o tres semanas si el
 pronóstico minuto a minuto de Rainbow Weather acierta, y compararlo con el radar argentino en cada lluvia. Es independiente del
@@ -503,7 +503,7 @@ pronóstico minuto a minuto de Rainbow Weather acierta, y compararlo con el rada
 **Código.** Todo vive en `phone/nowcast`. Sin Android ni reloj: `RainNowcast.kt` (interfaz `RainNowcastSource`, regla, ritmos,
 horario, topes y estado), `NowcastLog.kt` (registro y resumen), `StationRain.kt` (descripciones del SMN con lluvia), `RadarSites.kt` (radares, proyección y cuadros que se piden) y
 `RadarReading.kt` (colores, ecos fijos, movimiento y llegada) y `RainOutlook.kt` (la respuesta a «¿Cuándo llueve?»). Con red o disco: `RainbowNowcast.kt`, `SinarameRadar.kt` y
-`RainNowcastScheduler.kt` (alarma, receiver, notificaciones). La pantalla es `ui/screens/RainNowcastSettings.kt`.
+`RainNowcastScheduler.kt` (alarma, receiver, notificaciones). `RainNotice.kt` tiene el canal y las vistas del aviso. La pantalla es `ui/screens/RainNowcastSettings.kt`.
 
 **Fuente.** `GET https://api.rainbow.ai/nowcast/v1/precip-global/{lon}/{lat}`, con la clave en `Ocp-Apim-Subscription-Key`
 (guardada con `GroqKeyStore`, proveedor `rainbow`; no viaja en el respaldo). Una consulta por ciclo, hasta 128 KB, sin
@@ -605,6 +605,26 @@ que lo confirma; lo que digan después se agrega sin sonido. Siempre en este ord
 
 **Aviso del SMN.** Si hay uno a corto plazo vigente en el punto, el texto expandido del aviso de lluvia suma su línea
 (`SmnAlertText.line`). Si el SMN falla, no dice nada. No crea notificaciones propias.
+
+**Canal y sonido (1.115.0).** El aviso sale por `insto_rain_nowcast_sound`, con `res/raw/insto_rain.ogg` e importancia alta para que se
+despliegue al llegar. Android no deja cambiar el sonido de un canal creado y, si se recrea uno borrado con el mismo id, recupera lo
+anterior: por eso el id es nuevo. `RainNoticeChannel.ensure` lo crea y borra el viejo (`insto_rain_nowcast`). Si la importancia del viejo
+era menor que la predeterminada, la persona lo había silenciado o bloqueado y el nuevo la conserva. Corre antes de cada notificación y,
+si todavía existe el canal viejo, unos segundos después del arranque. El sonido o la vibración elegidos a mano en Android no se
+trasladan. El archivo se hizo con `scripts/make-rain-sound.py` (sintetizado, sin muestras ajenas) y va versionado: no se genera al compilar.
+
+**Dibujo (1.115.0).** `RainNoticeViews` arma dos vistas con `DecoratedCustomViewStyle`: cerrada (dibujo de 36 dp) y desplegada (64 dp, con el
+detalle y la línea del SMN sin cortar). RemoteViews admite pocas vistas; el movimiento sale de un `ProgressBar` indeterminado cuyo dibujo es
+un `animated-vector` en bucle (`notification_rain_light`, `_moderate` y `_heavy`). La variante usa la misma categoría que el texto
+(`HourlyRain.intensityOf`). Cada grupo de gotas se repite cada cierta distancia y baja exactamente eso: el bucle no salta y el primer
+cuadro, el que queda con las animaciones apagadas, ya es lluvia. El título, el detalle y el texto con el SMN siguen en los extras. Si no se
+pueden armar las vistas, sale la notificación anterior y queda anotado en `SwallowedFailures`.
+
+**«Ver ejemplo» (1.115.0).** Con el aviso encendido, muestra la misma notificación por el mismo canal, con «Ejemplo · » en el título, otro id
+y un minuto de vida. Cada toque pasa a la intensidad siguiente. No consulta nada ni toca el estado, el registro, los contadores o la
+alarma. Al tocarla solo se cierra. Si falta el permiso o el canal está bloqueado, la pantalla lo dice.
+
+**No verificado** en un teléfono: el sonido, la fluidez, la pantalla bloqueada y cómo queda en Android 16 de Motorola.
 
 **Alarmas en reposo.** En el código de Android 16 (`AlarmManagerService`), cada app tiene 72 alarmas exactas por hora mientras el
 teléfono está en reposo, y esas alarmas no cuentan para el límite por uso de la app. Esta función usa como mucho 6. Las inexactas

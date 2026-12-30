@@ -199,11 +199,15 @@ object HourlyRain {
   internal fun short(millis: Long, now: Long, clock: PlaceClock): String =
     (if (clock.dayOffset(now, millis) == 1) "mañana " else "") + "~${clock.hour(millis)}${InfoAnswer.NBSP}h"
 
-  fun intensity(peak: BigDecimal): String = when {
-    peak < LIGHT -> "débil"
-    peak < MODERATE -> "moderada"
-    else -> "fuerte"
+  enum class Intensity(val word: String) { LIGHT("débil"), MODERATE("moderada"), HEAVY("fuerte") }
+
+  fun intensityOf(peak: BigDecimal): Intensity = when {
+    peak < LIGHT -> Intensity.LIGHT
+    peak < MODERATE -> Intensity.MODERATE
+    else -> Intensity.HEAVY
   }
+
+  fun intensity(peak: BigDecimal): String = intensityOf(peak).word
 
   private fun percentText(value: Int) = "$value${InfoAnswer.NBSP}%"
 

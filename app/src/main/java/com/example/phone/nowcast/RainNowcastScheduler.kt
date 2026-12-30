@@ -99,13 +99,18 @@ object RainNowcastScheduler {
   const val EXTRA_ANSWER = "nowcast.answer"
   const val STATE_FILE = "rain-nowcast-state.json"
   const val LOG_FILE = "rain-nowcast-log.json"
-  const val NOTICE_CHANNEL = "insto_rain_nowcast"
+  const val ACTION_EXAMPLE = "com.example.phone.RAIN_NOWCAST_EXAMPLE"
+  const val NOTICE_CHANNEL = RainNoticeChannel.ID
   const val QUESTION_CHANNEL = "insto_rain_nowcast_question"
   const val NOTICE_NOTIFICATION = 47_001
   const val QUESTION_NOTIFICATION = 47_002
+  const val EXAMPLE_NOTIFICATION = 47_003
   private const val REQUEST_TICK = 4_701
   private const val REQUEST_OPEN = 4_711
   private const val REQUEST_ANSWER = 4_721
+  private const val REQUEST_EXAMPLE = 4_731
+  private const val EXAMPLE_LIFE = NowcastRules.MINUTE
+  private const val EXAMPLE_AHEAD = 15 * NowcastRules.MINUTE
   /** The other two sources only set the pace: they never hold the check. */
   private const val SIGNALS_MILLIS = 6_000L
   /**
@@ -679,7 +684,7 @@ object RainNowcastScheduler {
   private fun stop(app: Context) {
     disarm(app)
     val open = log(app).records.filter { it.answer == NowcastLog.Answer.PENDING }.map { it.id }
-    runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
+    runCatching { app.getSystemService(NotificationManager::class.java)?.run { cancel(NOTICE_NOTIFICATION); cancel(EXAMPLE_NOTIFICATION) } }
     noticed = null
     cancelQuestions(app, open)
     update(app) { it.stopped() }
@@ -693,9 +698,7 @@ object RainNowcastScheduler {
     app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
   private fun manager(app: Context): NotificationManager? = app.getSystemService(NotificationManager::class.java)?.apply {
-    createNotificationChannel(NotificationChannel(NOTICE_CHANNEL, "Insto · lluvia inminente (prueba)", NotificationManager.IMPORTANCE_DEFAULT).apply {
-      description = "Unos minutos antes de que empiece a llover donde está el teléfono, según Rainbow Weather."
-    })
+    RainNoticeChannel.ensure(app, this)
     createNotificationChannel(NotificationChannel(QUESTION_CHANNEL, "Insto · ¿llovió? (prueba)", NotificationManager.IMPORTANCE_LOW).apply {
       description = "Después de cada lluvia prevista, para medir si acierta. Sin sonido."
       setSound(null, null)
@@ -714,16 +717,55 @@ object RainNowcastScheduler {
     val open = PendingIntent.getActivity(app, REQUEST_OPEN, Intent(app, AssistActivity::class.java)
       .setAction(AssistActivity.ACTION_NOWCAST_RAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    val notification = NotificationCompat.Builder(app, NOTICE_CHANNEL)
-      .setSmallIcon(com.example.R.drawable.ic_insto_live)
-      .setContentTitle(NowcastText.title(startAt, zone()))
-      .setContentText(NowcastText.detail(peak, place))
-      .apply { alert?.let { setStyle(NotificationCompat.BigTextStyle().bigText(NowcastText.expanded(peak, place, it))) } }
-      .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(update)
+    val notification = rainNotice(app, NowcastText.title(startAt, zone()), HourlyRain.intensityOf(peak.toBigDecimal()), NowcastText.detail(peak, place),
+      alert?.let(SmnAlertText::line), alert?.let { NowcastText.expanded(peak, place, it) })
+      .setContentIntent(open).setOnlyAlertOnce(update)
       .addExtras(android.os.Bundle().apply { putLong(EXTRA_ID, id) })
       .setTimeoutAfter(startAt + NowcastRules.NOTICE_LIFE - now)
       .build()
     runCatching { manager(app)?.notify(NOTICE_NOTIFICATION, notification) }
+  }
+
+  /**
+   * What a notice and its example share: the channel, the words and the drawing. The words also go in the extras, for the
+   * watches and the accessibility services. Without the views, the notice goes out as up to 1.114.1.
+   */
+  private fun rainNotice(app: Context, title: String, intensity: HourlyRain.Intensity, detail: String, alert: String? = null, expanded: String? = null) =
+    NotificationCompat.Builder(app, NOTICE_CHANNEL)
+      .setSmallIcon(com.example.R.drawable.ic_insto_live)
+      .setContentTitle(title).setContentText(detail).setAutoCancel(true)
+      .apply {
+        runCatching { RainNoticeViews.collapsed(app, intensity, title, detail) to RainNoticeViews.open(app, intensity, title, detail, alert) }
+          .onSuccess { (collapsed, open) ->
+            setStyle(NotificationCompat.DecoratedCustomViewStyle()).setCustomContentView(collapsed).setCustomBigContentView(open)
+            expanded?.let { text -> addExtras(android.os.Bundle().apply { putCharSequence(NotificationCompat.EXTRA_BIG_TEXT, text) }) }
+          }
+          .onFailure {
+            SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it)
+            expanded?.let { text -> setStyle(NotificationCompat.BigTextStyle().bigText(text)) }
+          }
+      }
+
+  /**
+   * «Ver ejemplo» (1.115.0): the notice as it would arrive, for a minute, with a sound each time. It asks nothing and
+   * leaves the state, the log, the counters and the alarm as they were. Returns why it cannot be seen, or null.
+   */
+  fun example(context: Context, intensity: HourlyRain.Intensity): String? {
+    val app = context.applicationContext
+    val manager = app.getSystemService(NotificationManager::class.java) ?: return NowcastText.EXAMPLE_FAILED
+    if (!allowed(app) || !manager.areNotificationsEnabled()) return NowcastText.EXAMPLE_NOT_ALLOWED
+    return runCatching {
+      RainNoticeChannel.ensure(app, manager)
+      if (manager.getNotificationChannel(NOTICE_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return NowcastText.EXAMPLE_BLOCKED
+      // A notification with nothing to open is not closed by a tap.
+      val close = PendingIntent.getBroadcast(app, REQUEST_EXAMPLE, Intent(app, RainNowcastReceiver::class.java).setAction(ACTION_EXAMPLE),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+      manager.notify(EXAMPLE_NOTIFICATION, rainNotice(app, "Ejemplo · ${NowcastText.title(clock() + EXAMPLE_AHEAD, zone())}", intensity,
+        NowcastText.detail(intensity, null)).setContentIntent(close).setTimeoutAfter(EXAMPLE_LIFE).build())
+    }.fold({ null }) {
+      SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it)
+      NowcastText.EXAMPLE_FAILED
+    }
   }
 
   private fun notifyQuestion(app: Context, record: NowcastLog.Record, now: Long) {
@@ -760,11 +802,16 @@ object NowcastText {
   }
 
   /** The place only when it is not where the phone is. */
-  fun detail(peak: Double, place: NowcastPlace) = listOfNotNull(HourlyRain.intensity(peak.toBigDecimal()).replaceFirstChar(Char::uppercase),
-    place.name?.takeIf { place.home }?.let { "en $it, tu localidad habitual" }, RainbowNowcast.NAME).joinToString(" · ")
+  fun detail(peak: Double, place: NowcastPlace) = detail(HourlyRain.intensityOf(peak.toBigDecimal()), place.name?.takeIf { place.home })
+  fun detail(intensity: HourlyRain.Intensity, home: String?) = listOfNotNull(intensity.word.replaceFirstChar(Char::uppercase),
+    home?.let { "en $it, tu localidad habitual" }, RainbowNowcast.NAME).joinToString(" · ")
 
   /** The same, with the SMN's short-term warning in force. */
   fun expanded(peak: Double, place: NowcastPlace, alert: SmnAlert) = "${detail(peak, place)}\n${SmnAlertText.line(alert)}"
+
+  const val EXAMPLE_NOT_ALLOWED = "No se puede mostrar: Insto no tiene permiso para enviar notificaciones."
+  const val EXAMPLE_BLOCKED = "No se puede mostrar: en los ajustes de Android está bloqueada la categoría «${RainNoticeChannel.NAME}»."
+  const val EXAMPLE_FAILED = "No se pudo mostrar el ejemplo."
 
   fun question(record: NowcastLog.Record, now: Long, zone: ZoneId): String = when (record.kind) {
     NowcastLog.Kind.DETECTED -> "${RainbowNowcast.NAME} marcaba lluvia ${moment(record.startAt, now, zone)}, sin aviso previo."
@@ -803,6 +850,8 @@ object NowcastText {
 /** The alarm, the answers to «¿Llovió?» and the moments the alarm must be armed again. */
 class RainNowcastReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    // The example was tapped: Android closed it and there is nothing else to do.
+    if (intent.action == RainNowcastScheduler.ACTION_EXAMPLE) return
     val app = context.applicationContext
     val pending = goAsync()
     val finished = AtomicBoolean(false)
