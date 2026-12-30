@@ -142,7 +142,7 @@ object SemanticCommandGuard {
       val iso = CalendarSelection.iso(date)
       if (literal(day.phrase) || commands.any(::opaqueTemporal)) continue
       val dated = commands.mapNotNull { dateOf(it, now) }
-      val matches = iso in dated || day.offset == 0 && commands.any { it is PhoneCommand.Alarm && it.date == null && it.days.isEmpty() }
+      val matches = iso in dated || commands.any { it is PhoneCommand.CalendarEvent && it.allDay && iso in AllDay.first(it).toString()..AllDay.last(it).toString() } || day.offset == 0 && commands.any { it is PhoneCommand.Alarm && it.date == null && it.days.isEmpty() }
       if (!matches) return Verdict.Rejected("La interpretación no conserva el día pedido («${day.phrase}»). No se ejecutó.")
     }
 
@@ -184,6 +184,7 @@ object SemanticCommandGuard {
         return Verdict.Rejected("La interpretación perdió o cambió los días en que se repite el evento. No se ejecutó.")
       if (grounded && wanted == null && own.any { it.days.isNotEmpty() })
         return Verdict.Rejected("Pediste un solo evento y la interpretación lo repetía. No se ejecutó.")
+      wholeDays(said, own, now, grounded, ::literal)?.let { return it }
     }
 
     // «El sábado a las 9» is one day, never every Saturday.
@@ -200,6 +201,24 @@ object SemanticCommandGuard {
       }
     }
     return Verdict.Accepted
+  }
+
+  /**
+   * 1.114.0: several days or a whole one are never turned into an hour of one of them, whoever read the event, and no
+   * event takes whole days that nobody said.
+   */
+  private fun wholeDays(said: String, events: List<PhoneCommand.CalendarEvent>, now: Calendar, grounded: Boolean, literal: (String) -> Boolean): Verdict? {
+    val range = EventDays { now.clone() as Calendar }.range(said)?.takeUnless { literal(said.substring(it.range)) }
+    val whole = EventDays.wholeDay(said)?.takeUnless { literal(it.value) }
+    range?.problem?.let { return Verdict.NeedsClarification(it, "calendar") }
+    if (range != null && events.none { it.allDay && AllDay.first(it) == range.first && AllDay.last(it) == range.last })
+      return Verdict.Rejected("La interpretación cambió o perdió los días del evento («${said.substring(range.range)}»). No se ejecutó.")
+    if (whole != null && events.none { it.allDay }) return Verdict.Rejected("La interpretación perdió que el evento es de todo el día. No se ejecutó.")
+    if (grounded && range == null && events.any { it.allDay && AllDay.first(it) != AllDay.last(it) })
+      return Verdict.Rejected("No pude comprobar los días del evento. Decilos así: del 10 al 14 de enero. No se ejecutó.")
+    if (grounded && range == null && whole == null && events.any { it.allDay && !EventDays.listed(it.title) })
+      return Verdict.Rejected("Falta la hora del evento, o decir que es de todo el día. No se ejecutó.")
+    return null
   }
 
   private fun isMorningCall(alarm: PhoneCommand.Alarm, steps: List<String>, now: Calendar): Boolean = steps.any { step ->
@@ -330,7 +349,7 @@ object SemanticCommandGuard {
     is PhoneCommand.Scene -> listOfNotNull(command.seconds.takeIf { it > 0 && command.until == null })
     // 1.48.0: «hasta que…» carries its cap, not a duration the person said.
     is PhoneCommand.TemporaryMode -> listOfNotNull(command.seconds.takeIf { command.deadlineMillis == null && command.until == null })
-    is PhoneCommand.CalendarEvent -> listOf(((command.endMillis - command.beginMillis) / 1000).toInt())
+    is PhoneCommand.CalendarEvent -> if (command.allDay) emptyList() else listOf(((command.endMillis - command.beginMillis) / 1000).toInt())
     else -> emptyList()
   }
 
@@ -354,17 +373,17 @@ object SemanticCommandGuard {
     is PhoneCommand.Alarm -> command.hour to command.minute
     is PhoneCommand.TemporaryMode -> command.deadlineMillis?.takeIf { command.until == null }?.let { local(it, now) }
       ?.let { it.get(Calendar.HOUR_OF_DAY) to it.get(Calendar.MINUTE) }
-    is PhoneCommand.CalendarEvent -> local(command.beginMillis, now).let { it.get(Calendar.HOUR_OF_DAY) to it.get(Calendar.MINUTE) }
+    is PhoneCommand.CalendarEvent -> command.takeUnless { it.allDay }?.let { local(it.beginMillis, now) }?.let { it.get(Calendar.HOUR_OF_DAY) to it.get(Calendar.MINUTE) }
     else -> null
   }
 
   private fun endClockOf(command: PhoneCommand, now: Calendar): Pair<Int, Int>? = (command as? PhoneCommand.CalendarEvent)
-    ?.let { local(it.endMillis, now) }?.let { it.get(Calendar.HOUR_OF_DAY) to it.get(Calendar.MINUTE) }
+    ?.takeUnless { it.allDay }?.let { local(it.endMillis, now) }?.let { it.get(Calendar.HOUR_OF_DAY) to it.get(Calendar.MINUTE) }
 
   private fun dateOf(command: PhoneCommand, now: Calendar): String? = when (command) {
     is PhoneCommand.Alarm -> command.date
     is PhoneCommand.TemporaryMode -> command.deadlineMillis?.takeIf { command.until == null }?.let { CalendarSelection.iso(local(it, now)) }
-    is PhoneCommand.CalendarEvent -> CalendarSelection.iso(local(command.beginMillis, now))
+    is PhoneCommand.CalendarEvent -> if (command.allDay) AllDay.first(command).toString() else CalendarSelection.iso(local(command.beginMillis, now))
     else -> null
   }
 

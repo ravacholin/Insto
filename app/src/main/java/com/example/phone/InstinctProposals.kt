@@ -285,8 +285,9 @@ object InstinctProposalValidator {
   fun allowed(command: PhoneCommand): Boolean = when (command) {
     is PhoneCommand.Alarm, is PhoneCommand.Timer, is PhoneCommand.Volume, is PhoneCommand.Torch,
     is PhoneCommand.Media, is PhoneCommand.OpenApp, is PhoneCommand.ClockList,
-    is PhoneCommand.MusicSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.YouTubeSearch,
-    is PhoneCommand.CalendarEvent -> true
+    is PhoneCommand.MusicSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.YouTubeSearch -> true
+    // 1.114.0: only an event with its hour, as before all-day events existed.
+    is PhoneCommand.CalendarEvent -> !command.allDay
     // 1.45.0: one of the person's scenes (its WhatsApp and Instinct steps ask, under ESCENAS' autonomy).
     is PhoneCommand.Scene -> true
     // Silence, vibrate and Do not disturb, with or without a restoration time. A temporary media volume is not.

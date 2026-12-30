@@ -56,7 +56,7 @@ class PhoneActionExecutor(
       return PhoneActionResult(LOCKED, outcome = PhoneActionOutcome.REJECTED, healthCode = HealthCode.UNLOCK.name)
     return try {
       PhoneCommandCodec.decode(PhoneCommandCodec.encode(command))
-      if(command is PhoneCommand.CalendarEvent && command.beginMillis<=System.currentTimeMillis()) return PhoneActionResult("La fecha del evento ya pasó. No preparé un evento con otra fecha.",outcome=PhoneActionOutcome.REJECTED)
+      if(command is PhoneCommand.CalendarEvent && AllDay.passed(command, System.currentTimeMillis())) return PhoneActionResult("La fecha del evento ya pasó. No preparé un evento con otra fecha.",outcome=PhoneActionOutcome.REJECTED)
       when (command) {
         is PhoneCommand.Platform -> if (command.action == PlatformAction.INSTINCT_CAPABILITY)
           InstinctDeviceCapabilities.execute(context, command, executionId, foreground, canLaunch)

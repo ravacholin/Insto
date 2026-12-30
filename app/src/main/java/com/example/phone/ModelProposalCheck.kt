@@ -72,7 +72,7 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
   // ---- Words ------------------------------------------------------------------------------------------------------
 
   /** The fields whose value the contract sets, never the person's words. */
-  private val scalars = setOf("type", "date", "time", "from", "until", "at", "orAt", "newDate", "newTime", "period", "operation", "mode", "kind",
+  private val scalars = setOf("type", "date", "lastDate", "time", "from", "until", "at", "orAt", "newDate", "newTime", "period", "operation", "mode", "kind",
     "action", "app", "packageName", "alias")
 
   private fun texts(o: JSONObject): List<String> = o.keys().asSequence().filter { it !in scalars && !(it == "query" && o.optString("type") == "weather") }.flatMap { name ->
@@ -135,6 +135,7 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     // An app nobody named is the phone's choice, as always.
     if (mine("app") && MediaApp.entries.none { it.name == o.getString("app") && named(it) }) o.remove("app")
     if (mine("packageName") && MediaApp.entries.none { it.packageName == o.getString("packageName") && named(it) }) o.remove("packageName")
+    if (o.optString("type") == "calendar" && request.draft == null) settleDays(o)
     settleDate(o, ::mine)
     settleMove(o, ::mine)
     return CommandDraft(step.id, o)
@@ -276,6 +277,7 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
       if (!mine(name)) continue
       // A query changes nothing: «la semana que viene» is an interval the panel shows with its dates.
       if (type == "calendar_query") continue
+      if (type == "calendar" && ranges(o)) continue
       val value = o.getString(name)
       val date = if (type == "calendar") java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu").let { LocalDate.parse(value, it) } else ContractDates.date(value)
       if (dateEvidence.isEmpty()) {
@@ -288,6 +290,33 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
         throw UnusableDatum("El día que pediste no coincide con el $shown, ${name(date)}. ¿Qué día es? No hice nada.")
       }
     }
+  }
+
+  private val eventDays = EventDays { now.clone() as java.util.Calendar }
+  /** What the phone reads of the days of an event in the request itself, never in a quoted text. */
+  private val spokenDays = FoldedRequest.of(RequestSafetyPolicy.withoutQuotedText(spoken)).text
+  private val range = eventDays.range(spokenDays)
+  private val wholeDay = EventDays.wholeDay(spokenDays)
+
+  /** Whether the range said is exactly the one of [o]. */
+  private fun ranges(o: JSONObject) = range?.first != null && o.has("lastDate") &&
+    o.optString("date") == ContractDates.forCalendar(range.first.toString()) && o.getString("lastDate") == ContractDates.forCalendar(range.last.toString())
+
+  /**
+   * Whole days (1.114.0) only when they were said: a range that is the one the phone reads, «todo el día» or, without an
+   * hour, a title of the closed list. Together with an hour, it is asked which of the two it is.
+   */
+  private fun settleDays(o: JSONObject) {
+    if (o.optString("lastDate") == o.optString("date")) o.remove("lastDate")
+    if (o.has("lastDate") && !ranges(o)) throw UnusableDatum(range?.problem
+      ?: "No pude comprobar los días del evento. Decilos así: del 10 al 14 de enero. No hice nada.")
+    val said = ranges(o) || wholeDay != null
+    if (said && o.has("time") && o.has("date")) {
+      val first = eventDays.day(o.getString("date"))
+      if (first != null) throw UnusableDatum(CalendarRequestParser.whichPrompt(first, range?.last, o.getString("time"), null) + " No hice nada.")
+    }
+    val listed = !o.has("time") && !o.has("days") && EventDays.listed(o.optString("title"))
+    if (said || listed) o.put("allDay", true) else o.remove("allDay")
   }
 
   /**
@@ -361,6 +390,10 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
       repetitionSaid().takeIf { it.isNotEmpty() && !literal(it) }?.let { lost += it }
     if (fields.any { it.optString("type") in setOf("reminder", "calendar", "alarm") } && fields.none { it.optString("type") == "calendar" && it.has("days") } &&
       EventRepetition.unsupported(PhoneCommandParser.normalize(without(spoken, texts)))) lost += "la repetición"
+    if (fields.any { it.optString("type") == "calendar" }) {
+      range?.takeIf { fields.none(::ranges) }?.let { spokenDays.substring(it.range) }?.takeUnless(::literal)?.let { lost += it }
+      wholeDay?.takeIf { fields.none { o -> o.optBoolean("allDay") } }?.value?.takeUnless(::literal)?.let { lost += it }
+    }
     return lost + lostOrders(folded, fields)
   }
 

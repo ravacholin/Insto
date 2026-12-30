@@ -22,7 +22,7 @@ object PhoneCommandCodec {
    is PhoneCommand.Dial -> obj("dial", "target" to c.target)
    is PhoneCommand.CalendarEvent -> obj("calendar", "title" to c.title, "beginMillis" to c.beginMillis, "endMillis" to c.endMillis, "description" to c.description,
     // Only when it repeats: a single event keeps the shape stored before 1.97.0.
-    "days" to c.days.takeIf { it.isNotEmpty() }?.let { JSONArray(it) })
+    "days" to c.days.takeIf { it.isNotEmpty() }?.let { JSONArray(it) }, "allDay" to c.allDay.takeIf { it })
    is PhoneCommand.Camera -> obj("camera", "video" to c.video)
    is PhoneCommand.YouTubeSearch -> obj("youtube", "query" to c.query)
    is PhoneCommand.SpotifySearch -> obj("spotify", "query" to c.query)
@@ -170,11 +170,15 @@ object PhoneCommandCodec {
    "maps" -> { fields("query"); PhoneCommand.MapSearch(str("query")) }
    "dial" -> { fields("target"); PhoneCommand.Dial(str("target")) }
    "calendar" -> {
-    fields("title", "beginMillis", "endMillis", "description", "days")
+    fields("title", "beginMillis", "endMillis", "description", "days", "allDay")
     val begin = num("beginMillis")
     val end = num("endMillis")
     require(begin > 0 && end > begin && end - begin <= Int.MAX_VALUE.toLong() * 1000)
-    PhoneCommand.CalendarEvent(str("title"), begin, end, if (o.has("description")) str("description") else null, EventRepetition.sorted(weekdays()))
+    val days = EventRepetition.sorted(weekdays())
+    val allDay = bool("allDay", false)
+    // Whole days are the calendar's UTC midnights, and none of them repeats.
+    require(!allDay || days.isEmpty() && AllDay.whole(begin, end))
+    PhoneCommand.CalendarEvent(str("title"), begin, end, if (o.has("description")) str("description") else null, days, allDay)
    }
    "camera" -> { fields("video"); PhoneCommand.Camera(bool("video",false)) }
    "youtube" -> { fields("query"); PhoneCommand.YouTubeSearch(str("query")) }
@@ -286,7 +290,9 @@ object PhoneCommandCodec {
         (listOfNotNull(if (calendar == null) command.argument else calendar.title,command.percent?.let {"$it%"},content).takeIf {it.isNotEmpty()}?.joinToString(prefix=" · ",separator=" · ") ?: "")
     }
   }
-  is PhoneCommand.CalendarEvent -> if (command.days.isNotEmpty()) "Calendario: ${command.title} · ${eventRepetition(command)} · " +
+  is PhoneCommand.CalendarEvent -> if (command.allDay)
+    "${command.title.replaceFirstChar(Char::titlecase)} · ${AllDay.shown(command)}" + (command.description?.let { " · $it" } ?: "")
+  else if (command.days.isNotEmpty()) "Calendario: ${command.title} · ${eventRepetition(command)} · " +
     "empieza el ${UserReminderParser.day(command.beginMillis)} · ${(command.endMillis-command.beginMillis)/60000} min" + (command.description?.let { " · $it" } ?: "")
   else "Calendario: ${command.title} · ${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(java.util.Date(command.beginMillis))} · ${(command.endMillis-command.beginMillis)/60000} min" + (command.description?.let { " · $it" } ?: "")
   is PhoneCommand.Timer -> "Temporizador: ${command.seconds / 60} min ${command.seconds % 60} s ${command.label}"

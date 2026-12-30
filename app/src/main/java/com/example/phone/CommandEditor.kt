@@ -45,7 +45,9 @@ object CommandEditor {
       timing + if (command.kind == ModeKind.MEDIA_VOLUME)
         listOf(Field("percent", "Volumen (%)", command.percent.toString(), Kind.NUMBER, 0, 100)) else emptyList()
     }
-    is PhoneCommand.CalendarEvent -> listOf(Field("title", "Título", command.title, Kind.TEXT)) +
+    is PhoneCommand.CalendarEvent -> if (command.allDay) listOf(Field("title", "Título", command.title, Kind.TEXT),
+      Field("first", "Primer día", AllDay.first(command).toString(), Kind.DATE), Field("last", "Último día", AllDay.last(command).toString(), Kind.DATE))
+    else listOf(Field("title", "Título", command.title, Kind.TEXT)) +
       dateTimeFields(command.beginMillis, zone,
         if (command.days.isEmpty()) "Fecha" else "Empieza (se repite ${TimeReminderText.repetition(command.days.toSet())})", "Hora") +
       Field("minutes", "Duración (min)", ((command.endMillis - command.beginMillis) / 60_000).toString(), Kind.NUMBER, 1, 31L * 24 * 60)
@@ -135,6 +137,14 @@ object CommandEditor {
       }
       is PhoneCommand.CalendarEvent -> {
         val title = values["title"]?.trim()?.take(200)?.ifBlank { throw Rejected("El evento necesita un título.") } ?: command.title
+        if (command.allDay) {
+          fun day(key: String, current: java.time.LocalDate) = values[key]?.let { raw -> date(raw).let { (y, m, d) -> java.time.LocalDate.of(y, m, d) } } ?: current
+          val first = day("first", AllDay.first(command))
+          // Moving only the first day of a one-day event moves the event.
+          val last = day("last", if (AllDay.first(command) == AllDay.last(command)) first else AllDay.last(command))
+          if (last.isBefore(first)) throw Rejected("El último día no puede ser anterior al primero.")
+          return Edit.Ok(AllDay.event(title, first, last, command.description).also { PhoneCommandCodec.decode(PhoneCommandCodec.encode(it)) })
+        }
         val start = changeDateTime(command.beginMillis, values, zone)
         // The first day of one that repeats is one of its days: another date would move or lose the repetition.
         if (command.days.isNotEmpty() && start != command.beginMillis && !EventRepetition.fallsOn(command.days, start, zone))

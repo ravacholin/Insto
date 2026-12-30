@@ -81,7 +81,7 @@ object PanelHistoryPolicy {
       val next = if (command.beginMillis > now) command else EventRepetition.next(command, now, zone)
       next?.let { Replay.Review(it, "Es un evento que se repite: revisá que no esté ya en tu calendario") }
         ?: Replay.Stale("Esa hora no existe el próximo día del evento. Editalo para elegir otra.")
-    } else if (command.beginMillis <= now)
+    } else if (AllDay.passed(command, now, zone))
       Replay.Stale("Ese evento ya empezó o pasó. Editalo para elegir otra fecha.") else Replay.Review(command)
     is PhoneCommand.TemporaryMode -> when (val deadline = command.deadlineMillis) {
       null -> Replay.Run(command)

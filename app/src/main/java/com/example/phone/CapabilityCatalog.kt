@@ -70,6 +70,9 @@ object CapabilityCatalog {
    */
   val contractSpecs: Map<String, Spec> = specs + listOf(
     spec("volume", "operation", "operation" to text("UP", "DOWN", "SET"), "percent" to integer(0, 100), "points" to integer(1, 100)),
+    // 1.114.0: whole days; [CommandDraft.missing] does not ask an hour of them.
+    spec("calendar", "title date time", *specs.getValue("calendar").fields.map { it.key to it.value }.toTypedArray(),
+      "allDay" to Field("boolean"), "lastDate" to text()),
     spec("media", "operation", "operation" to text(*MediaOp.entries.map { it.name }.toTypedArray()),
       "packageName" to text(*MediaApp.entries.map { it.packageName }.toTypedArray()), "seconds" to integer(1, 3600)),
     spec("platform", "action", "action" to text(*ContractCommands.plainActions.map { it.name }.toTypedArray())),

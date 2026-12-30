@@ -187,7 +187,7 @@ class StructuredCommandClient(
             require(it.action.name in CapabilityCatalog.specs.getValue("platform").fields.getValue("action").values)
           }
           require(it !is PhoneCommand.SavePlace && !(it is PhoneCommand.TemporaryMode && (it.approximate || it.deadlineMillis != null)))
-          require(it !is PhoneCommand.CalendarEvent || it.beginMillis > now.timeInMillis)
+          require(it !is PhoneCommand.CalendarEvent || !AllDay.passed(it, now.timeInMillis, now.timeZone))
         }
         return InterpretationResult.Plan(decoded)
       }

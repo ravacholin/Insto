@@ -10,6 +10,7 @@ data class NativeIntentSpec(
   val stringExtras: Map<String, String> = emptyMap(),
   val longExtras: Map<String, Long> = emptyMap(),
   val preferredPackage: String? = null,
+  val booleanExtras: Map<String, Boolean> = emptyMap(),
 ) {
   companion object {
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
@@ -66,7 +67,9 @@ data class NativeIntentSpec(
         is PhoneCommand.CalendarEvent -> NativeIntentSpec("android.intent.action.INSERT", "content://com.android.calendar/events",
           mimeType = "vnd.android.cursor.dir/event", stringExtras = mapOf("title" to command.title) + command.description?.let { mapOf("description" to it) }.orEmpty() +
             // CalendarContract.Events.RRULE: the calendar shows it before saving.
-            (if (command.days.isEmpty()) emptyMap() else mapOf("rrule" to EventRepetition.rule(command.days))), longExtras = mapOf("beginTime" to command.beginMillis, "endTime" to command.endMillis))
+            (if (command.days.isEmpty()) emptyMap() else mapOf("rrule" to EventRepetition.rule(command.days))), longExtras = mapOf("beginTime" to command.beginMillis, "endTime" to command.endMillis),
+          // CalendarContract.EXTRA_EVENT_ALL_DAY: begin and end are then the UTC midnights of [AllDay].
+          booleanExtras = if (command.allDay) mapOf("allDay" to true) else emptyMap())
         else -> null
       }
       return spec?.takeIf { (it.dataUri?.length ?: 0) <= 2048 }
