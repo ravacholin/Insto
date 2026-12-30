@@ -135,4 +135,18 @@ class DictationScreensCapture(private val variant: String, private val fontScale
     compose.mainClock.autoAdvance = false
     window("05_main_instruccion_ia")
   }
+
+  /** 1.117.0: the finished dictation's circles: a short text, and the fullest set (an undo and a reply). */
+  @Test fun mainFinished() {
+    com.example.phone.AgentIdentity.set("asistente-largo")
+    show(PanelLayout.FULL, DictationController.State(Phase.DONE, text = "Hola, te aviso que mañana llego a las ocho."))
+    window("06_main_terminado")
+    com.example.phone.AgentIdentity.set(null)
+  }
+
+  @Test fun mainFinishedReply() {
+    show(PanelLayout.FULL, DictationController.State(Phase.DONE, text = "Dale, nos vemos el viernes.", previous = "dale nos vemos el viernes",
+      replyTo = "Marina"))
+    window("07_main_respuesta")
+  }
 }

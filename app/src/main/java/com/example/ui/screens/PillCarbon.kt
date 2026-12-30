@@ -19,6 +19,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,11 +28,13 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,11 +67,11 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.CarbonActivity
 import com.example.ui.theme.Ash
 import com.example.ui.theme.Bone
 import com.example.ui.theme.Carbon
@@ -83,9 +88,9 @@ import com.example.ui.theme.GRAIN_ALPHA
 import com.example.ui.theme.GRAIN_HASH
 import com.example.ui.theme.Graphite
 import com.example.ui.theme.Ink
+import com.example.ui.theme.InstoCarbon
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.Paper
-import com.example.ui.CarbonActivity
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -313,30 +318,95 @@ internal fun KineticMic(
 /**
  * 1.110.0: a quiet companion of [KineticMic], for the way out of what it is doing: a graphite circle with a fine line of
  * light all round, brighter above (the light comes from there), and its icon in Paper. It sinks under the finger like it.
+ * 1.117.0: [primary] inverts it (Paper, icon in Ink), the one that leads in a finished dictation.
  */
 @Composable
 internal fun CarbonSatellite(
   label: String, icon: ImageVector, onClick: () -> Unit, tag: String, reducedMotion: Boolean, modifier: Modifier = Modifier,
+  enabled: Boolean = true, primary: Boolean = false, diameter: Dp = PillMetrics.CIRCLE_SMALL.dp,
 ) {
   val interactions = remember { MutableInteractionSource() }
+  SatelliteDisc(icon, interactions, reducedMotion, enabled, primary, diameter,
+    modifier.clip(CircleShape)
+      .clickable(enabled = enabled, interactionSource = interactions, indication = null, onClick = onClick, role = Role.Button)
+      .semantics { text = AnnotatedString(label) }
+      .testTag(tag))
+}
+
+/**
+ * 1.117.0: a satellite with its word under it, where the icon alone would not say enough: where a dictation goes. Circle
+ * and word are one target; TalkBack hears [label], which may say more than the [caption] on screen.
+ */
+@Composable
+internal fun CarbonSatelliteAction(
+  label: String, caption: String, icon: ImageVector, onClick: () -> Unit, tag: String, reducedMotion: Boolean,
+  modifier: Modifier = Modifier, primary: Boolean = false,
+) {
+  val interactions = remember { MutableInteractionSource() }
+  Column(
+    modifier.clickable(interactionSource = interactions, indication = null, onClick = onClick, role = Role.Button)
+      .semantics { text = AnnotatedString(label) }
+      .testTag(tag),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s),
+  ) {
+    SatelliteDisc(icon, interactions, reducedMotion, enabled = true, primary, PillMetrics.CIRCLE_SMALL.dp)
+    Text(caption, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 17.sp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+      color = if (primary) InstoCarbon.Content.primary else InstoCarbon.Content.secondary,
+      maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
+  }
+}
+
+@Composable
+private fun SatelliteDisc(
+  icon: ImageVector, interactions: MutableInteractionSource, reducedMotion: Boolean, enabled: Boolean, primary: Boolean,
+  diameter: Dp, modifier: Modifier = Modifier,
+) {
   val pressed by interactions.collectIsPressedAsState()
   val press by animateFloatAsState(if (pressed && !reducedMotion) 0.91f else 1f, InstoMotion.settle(stiffness = 1_400f),
     label = "satellite_press")
   Box(
-    modifier.size(PillMetrics.CIRCLE_SMALL.dp)
-      .graphicsLayer { scaleX = press; scaleY = press }
-      .clip(CircleShape)
-      .drawBehind {
-        drawCircle(Brush.verticalGradient(listOf(Paper.copy(alpha = if (pressed) 0.2f else 0.12f), Paper.copy(alpha = 0.05f))))
-        val line = 1.dp.toPx()
-        drawCircle(Brush.verticalGradient(listOf(Paper.copy(alpha = 0.5f), Paper.copy(alpha = 0.18f))),
-          radius = (size.minDimension - line) / 2f, style = Stroke(line))
-      }
-      .clickable(interactionSource = interactions, indication = null, onClick = onClick, role = Role.Button)
-      .semantics { text = AnnotatedString(label) }
-      .testTag(tag),
+    Modifier.size(diameter)
+      .graphicsLayer { scaleX = press; scaleY = press; alpha = if (enabled) 1f else 0.38f }
+      .then(modifier)
+      .then(if (primary) Modifier.background(if (pressed) Fog else Paper, CircleShape) else Modifier.satelliteGlass(pressed)),
     contentAlignment = Alignment.Center,
-  ) { Icon(icon, null, tint = Paper, modifier = Modifier.size(22.dp)) }
+  ) { Icon(icon, null, tint = if (primary) Ink else Paper, modifier = Modifier.size(22.dp)) }
+}
+
+/** The satellites' material: graphite lit from above, with a fine line of light for an edge. */
+private fun Modifier.satelliteGlass(pressed: Boolean = false): Modifier = this
+  .background(Brush.verticalGradient(listOf(Paper.copy(alpha = if (pressed) 0.2f else 0.12f), Paper.copy(alpha = 0.05f))), CircleShape)
+  .border(1.dp, Brush.verticalGradient(listOf(Paper.copy(alpha = 0.5f), Paper.copy(alpha = 0.18f))), CircleShape)
+
+/** 1.117.0: a satellite stretched to hold words: the quiet tools ([CapsuleAction]) beside the circles. */
+@Composable
+internal fun CarbonCapsule(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+  Row(modifier.clip(CircleShape).satelliteGlass(), verticalAlignment = Alignment.CenterVertically, content = content)
+}
+
+/** One tool in a [CarbonCapsule]: its icon, its word, or both; 48 dp to the touch. Without [caption], TalkBack still says [label]. */
+@Composable
+internal fun CapsuleAction(
+  label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, caption: Boolean = true,
+  enabled: Boolean = true,
+) {
+  val interactions = remember { MutableInteractionSource() }
+  val pressed by interactions.collectIsPressedAsState()
+  Row(
+    modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
+      .background(if (pressed) Paper.copy(alpha = 0.12f) else Color.Transparent)
+      .clickable(enabled = enabled, interactionSource = interactions, indication = null, onClick = onClick, role = Role.Button)
+      .semantics { text = AnnotatedString(label) }
+      .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+      .padding(horizontal = InstoCarbon.Space.l),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s, Alignment.CenterHorizontally),
+  ) {
+    if (icon != null) Icon(icon, null, tint = Paper, modifier = Modifier.size(18.dp))
+    if (caption) Text(label, style = MaterialTheme.typography.labelLarge, color = InstoCarbon.Content.primary, maxLines = 1,
+      modifier = Modifier.clearAndSetSemantics {})
+  }
 }
 
 /**

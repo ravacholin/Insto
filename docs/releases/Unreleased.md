@@ -1,3 +1,13 @@
+# Insto 1.117.0
+
+Versión Android 156.
+
+- **El dictado terminado, con los mismos botones redondos que al grabar.** «Mandar a…», «Nota», tu asistente y «Copiar» son círculos con su
+  nombre abajo, en una sola fila. El último que usaste va primero y en blanco.
+- **Cerrar es un círculo; Editar e IA comparten una cápsula.** «Deshacer» se suma ahí como flecha cuando hay algo para deshacer.
+- **Al editar o pedirle algo a la IA,** cancelar y aceptar son la cruz y la tilde. Las sugerencias de la IA y «Reintentar» también son
+  redondeadas.
+
 # Insto 1.116.0
 
 Versión Android 155.
