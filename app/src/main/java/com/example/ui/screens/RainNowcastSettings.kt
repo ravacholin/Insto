@@ -21,13 +21,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.phone.nowcast.NowcastExample
 import com.example.phone.nowcast.NowcastHours
 import com.example.phone.nowcast.NowcastLog
 import com.example.phone.nowcast.NowcastState
 import com.example.phone.nowcast.NowcastText
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainNowcastSettings
-import com.example.phone.weather.HourlyRain
 import com.example.runCatchingCancellable
 import com.example.speech.GroqKeyStore
 import com.example.speech.StoredKey
@@ -111,7 +111,7 @@ internal fun RainNowcastSettingsSection() {
         asking.firstOrNull()?.let(::ask)
       }
     }) { RainNowcastScheduler.setOn(context, on) }
-  }, "Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, y un registro de cuántas veces acierta. " +
+  }, "Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, otro si se larga fuerte mientras llueve, y un registro de cuántas veces acierta. " +
     "Pronóstico de Rainbow Weather (rainbow.ai): para consultarlo se le envían las coordenadas del teléfono, redondeadas a unos " +
     "100 metros, o las de tu localidad habitual si no hay ubicación. Lo compara con el radar argentino más cercano, al que no se le envía la ubicación.")
 
@@ -152,11 +152,11 @@ internal fun RainNowcastSettingsSection() {
   if (shown.on) {
     Fixes(remember(revision, shown) { missing() }, ::ask)
     OutlinedButton(onClick = {
-      val intensities = HourlyRain.Intensity.entries
+      val examples = NowcastExample.entries
       run(show = { problem: String? ->
         exampleMessage = (problem ?: NowcastText.EXAMPLE_FAILED).ifEmpty { null }
         if (problem == "") example++
-      }) { RainNowcastScheduler.example(context, intensities[example % intensities.size]).orEmpty() }
+      }) { RainNowcastScheduler.example(context, examples[example % examples.size]).orEmpty() }
     }, enabled = !busy) { Text("Ver ejemplo") }
     exampleMessage?.let { SettingsDescription(it) }
     SettingsGroupHeader("Horario")
@@ -167,7 +167,8 @@ internal fun RainNowcastSettingsSection() {
     }
     SettingsDescription("Fuera de este horario no consulta. Con la misma hora en los dos, consulta todo el día.")
     SettingsSwitch("No avisar durante una escena", quiet, { on -> quiet = on; settings.setQuietInScene(on) },
-      "La predicción se registra igual y después se pregunta si llovió.")
+      "La lluvia fuerte se avisa igual; si la escena activa No molestar, sin sonido. Los demás avisos esperan: si la escena termina antes de que llueva, " +
+        "se muestran en ese momento. La predicción se registra igual y después se pregunta si llovió.")
 
     SettingsGroupHeader("Radar")
     SettingsDescription(NowcastText.radar(shown.state.radar, shown.now, zone))
@@ -181,16 +182,13 @@ internal fun RainNowcastSettingsSection() {
     SettingsGroupHeader("Aciertos")
     shown.log.sources().forEach { SettingsDescription(it) }
     SettingsDescription(shown.log.omissions())
+    shown.log.causes()?.let { SettingsDescription(it) }
     SettingsDescription(shown.log.rest(shown.state.usage.at(LocalDate.now(zone)).monthCount))
-    listOfNotNull(shown.log.timing(), shown.log.retractedSummary(), shown.log.noticeSummary(), shown.log.homeSummary(), shown.log.earlier())
+    listOfNotNull(shown.log.timing(), shown.log.retractedSummary(), shown.log.heavierSummary(), shown.log.noticeSummary(), shown.log.homeSummary(), shown.log.earlier())
       .forEach { SettingsDescription(it) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       if (shown.on) OutlinedButton(onClick = {
-        run(show = { added: Boolean? -> logMessage = when (added) {
-          true -> "Anotado."
-          false -> "Ya lo habías anotado hace menos de media hora."
-          null -> "No se pudo anotar."
-        } }) { RainNowcastScheduler.omission(context) }
+        run(show = { answer: String? -> logMessage = answer ?: "No se pudo anotar." }) { RainNowcastScheduler.omission(context) }
       }, enabled = !busy) { Text("Está lloviendo y no me avisó") }
       if (shown.log.records.isNotEmpty()) TextButton(onClick = {
         run(show = { done: Unit? -> logMessage = if (done != null) "Registro borrado." else "No se pudo borrar." }) { RainNowcastScheduler.clearLog(context) }

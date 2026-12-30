@@ -224,9 +224,14 @@ class SceneRunner(context: Context) {
    * «Modo clase (por dos horas)». [confirmed]: the person accepted its WhatsApp and Instinct steps (or Instinct's
    * autonomy did); [fromInstinct]: an order of Instinct, which never sends a message on its own.
    */
-  fun run(command: PhoneCommand.Scene, confirmed: Boolean, fromInstinct: Boolean = false): PhoneActionResult = synchronized(LOCK) {
+  fun run(command: PhoneCommand.Scene, confirmed: Boolean, fromInstinct: Boolean = false): PhoneActionResult {
     // An order of Instinct ends the scene too, but the music only comes back when the person ends it (1.95.0).
-    if (command.end) return@synchronized end(command.name, byPerson = !fromInstinct)
+    if (command.end) return end(command.name, byPerson = !fromInstinct)
+    // Another scene in the place of the one that was on is not its end, unless it could not be applied.
+    return start(command, confirmed, fromInstinct).also { over() }
+  }
+
+  private fun start(command: PhoneCommand.Scene, confirmed: Boolean, fromInstinct: Boolean): PhoneActionResult = synchronized(LOCK) {
     val scene = SceneStore(app).find(command.name)
       ?: return@synchronized PhoneActionResult("No tengo una escena llamada ${command.name}. Creala en Ajustes › Escenas.",
         outcome = PhoneActionOutcome.REJECTED)
@@ -284,7 +289,9 @@ class SceneRunner(context: Context) {
   private fun alarmAt(lease: SceneLease, now: Long): Long = lease.until?.let { UntilWatch.alarmAt(app, lease.endsAt, it, now) } ?: lease.endsAt
 
   /** «Terminá modo clase», «Terminar», «Deshacer». [name] null: whatever scene is on. Its timers go on. */
-  fun end(name: String?, byPerson: Boolean = true): PhoneActionResult = synchronized(LOCK) {
+  fun end(name: String?, byPerson: Boolean = true): PhoneActionResult = finish(name, byPerson).also { over() }
+
+  private fun finish(name: String?, byPerson: Boolean): PhoneActionResult = synchronized(LOCK) {
     val lease = active()
     if (lease == null || (name != null && SceneParser.key(name) != SceneParser.key(lease.name)))
       return@synchronized PhoneActionResult("${name?.let(SceneText::title) ?: "Ninguna escena"} no está activo.",
@@ -299,6 +306,22 @@ class SceneRunner(context: Context) {
 
   /** The alarm fired, the phone restarted or its clock changed: ends a scene whose time is over, or arms its end again. */
   fun reconcile(now: Long = System.currentTimeMillis()) {
+    expire(now)
+    over()
+  }
+
+  /**
+   * 1.116.0: with no scene on, and the sound already back, the rain notice a scene silenced may be shown. In the
+   * background and never with [LOCK] held: the rain's scheduler asks [active] with its own lock taken.
+   */
+  private fun over() {
+    if (active() != null) return
+    com.example.BackgroundScope.submit(com.example.WorkPriority.CRITICAL, "scene.over") {
+      runCatching { com.example.phone.nowcast.RainNowcastScheduler.sceneOver(app) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+    }
+  }
+
+  private fun expire(now: Long) {
     synchronized(LOCK) {
       val lease = active() ?: return
       if (lease.endsAt <= 0) return

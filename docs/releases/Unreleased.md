@@ -1,3 +1,21 @@
+# Insto 1.116.0
+
+Versión Android 155.
+
+- **«Se larga fuerte cerca de las 15:40».** Si ya llueve y viene una lluvia fuerte de verdad, «Lluvia inminente» avisa. Una sola vez, y no lo
+  repite si ya te había avisado que iba a ser fuerte.
+- **Una llovizna ya no tapa la tormenta.** Si paró de lloviznar y en un rato viene lluvia moderada o fuerte, avisa como si fuera otra lluvia.
+- **«Está empezando a llover».** Cuando la lluvia aparece encima, sin tiempo para anticiparla, avisa igual si es moderada o fuerte. No cuenta
+  como acierto.
+- **Vuelve a sonar si pasa a fuerte.** Un aviso débil o moderado que se vuelve fuerte suena una vez más, aunque ya lo hayas cerrado. Los demás
+  cambios siguen sin sonido.
+- **Cuánto dura y cuánta agua cae.** «Fuerte · unos 40 min · 8 mm». Si falta un dato, no lo dice.
+- **Las escenas ya no se comen los avisos.** Lo fuerte se muestra igual. Lo demás espera: si la escena termina antes de que llueva, aparece en
+  ese momento.
+- **Por qué se perdió cada lluvia.** «Aciertos» cuenta las omisiones por causa, y «Está lloviendo y no me avisó» te la dice: «Anotado. Rainbow
+  no la veía.»
+- **Los aciertos se cuentan de nuevo,** porque cambió la regla. Los anteriores quedan en su renglón.
+
 # Insto 1.115.0
 
 Versión Android 154.
