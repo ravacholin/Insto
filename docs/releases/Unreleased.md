@@ -1,3 +1,16 @@
+# Insto 1.115.0
+
+Versión Android 154.
+
+- **«Lluvia inminente» suena a lluvia.** Unas gotas y una lluvia corta, hechas para Insto, en vez del sonido del teléfono.
+- **Se ve al llegar.** El aviso se despliega arriba de la pantalla. Si después cambia la hora o la intensidad, se actualiza sin sonar.
+- **La lluvia se ve caer en la notificación.** Una nube y gotas en movimiento: pocas y lentas si va a ser débil, más y más rápidas si va
+  a ser moderada o fuerte. Al abrirla se lee el detalle completo y, si hay, el aviso del SMN.
+- **«Ver ejemplo»**, en Ajustes › Sugerencias proactivas › Lluvia inminente. Muestra el aviso tal como llega, con una intensidad distinta en
+  cada toque, y se va solo al minuto. No consulta el pronóstico ni cuenta en los aciertos.
+- **Si habías cambiado el sonido o la vibración de este aviso en Android, hay que volver a hacerlo:** Android obliga a crear una
+  categoría nueva para cambiar el sonido. Si lo habías silenciado o bloqueado, sigue así.
+
 # Insto 1.114.1
 
 Versión Android 153.

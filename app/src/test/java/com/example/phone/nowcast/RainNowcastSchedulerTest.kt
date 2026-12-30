@@ -3,9 +3,17 @@ package com.example.phone.nowcast
 import android.Manifest
 import android.app.AlarmManager
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.view.View
+import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
+import com.example.R
 import com.example.phone.nowcast.NowcastRules.MINUTE
+import com.example.phone.weather.HourlyRain
+import com.example.phone.weather.SmnAlert
+import com.example.phone.weather.SmnAlertText
 import com.example.phone.weather.WeatherPoint
 import java.io.File
 import java.time.LocalDateTime
@@ -16,6 +24,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -180,6 +189,41 @@ class RainNowcastSchedulerTest {
     state.writeText(free.copy(keyRejected = true).encode())
     assertEquals(null, ask(rosario, own = false))
     assertEquals(5, requests)
+    RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `the notice takes the new channel, both its views inflate and an example leaves no trace`() = runBlocking<Unit> {
+    val manager = app.getSystemService(NotificationManager::class.java)
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    // The person had silenced the notice of 1.114.1.
+    manager.createNotificationChannel(NotificationChannel(RainNoticeChannel.OLD_ID, "viejo", NotificationManager.IMPORTANCE_LOW))
+    key = "clave"
+    val alert = SmnAlert("1", "tormentas fuertes con ráfagas y lluvias intensas", null, now, emptyList())
+    RainNowcastScheduler.signalsFor = { RainNowcastScheduler.Signals(alerts = listOf(alert)) }
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.tick(app)
+
+    val notice = manager.activeNotifications.single().notification
+    assertEquals(RainNoticeChannel.ID, notice.channelId)
+    val channel = manager.getNotificationChannel(RainNoticeChannel.ID)
+    assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+    assertEquals("android.resource://${app.packageName}/raw/insto_rain", channel.sound.toString())
+    assertNull(manager.getNotificationChannel(RainNoticeChannel.OLD_ID))
+    listOf(notice.contentView, notice.bigContentView).forEach { views ->
+      val view = views.apply(app, FrameLayout(app))
+      assertEquals(View.VISIBLE, view.findViewById<View>(R.id.notification_rain_moderate).visibility)
+      assertEquals(View.GONE, view.findViewById<View>(R.id.notification_rain_heavy).visibility)
+    }
+    assertTrue(notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString().endsWith(SmnAlertText.line(alert)))
+
+    val before = Triple(RainNowcastScheduler.state(app), RainNowcastScheduler.log(app), requests)
+    val armed = alarms()
+    assertNull(RainNowcastScheduler.example(app, HourlyRain.Intensity.HEAVY))
+    assertEquals(before, Triple(RainNowcastScheduler.state(app), RainNowcastScheduler.log(app), requests))
+    assertEquals(armed, alarms())
+    assertEquals(setOf(RainNowcastScheduler.NOTICE_NOTIFICATION, RainNowcastScheduler.EXAMPLE_NOTIFICATION), manager.activeNotifications.map { it.id }.toSet())
+    shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    assertEquals(NowcastText.EXAMPLE_NOT_ALLOWED, RainNowcastScheduler.example(app, HourlyRain.Intensity.LIGHT))
     RainNowcastScheduler.setOn(app, false)
   }
 }

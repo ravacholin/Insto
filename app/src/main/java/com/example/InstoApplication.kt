@@ -104,6 +104,8 @@ open class InstoApplication:Application() {
    { com.example.phone.DotRepliesLeftovers.clean(app) },
    // 1.91.0: the files of the experiments the interpretation layer no longer has, the same way.
    { com.example.phone.InterpretationLeftovers.clean(app.noBackupFilesDir) },
+   // 1.115.0: the channel of «Lluvia inminente», with its own sound, in place of the old one.
+   { com.example.phone.nowcast.RainNoticeChannel.migrate(app) },
   )
  }
  /**
