@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import okhttp3.Interceptor
 import okhttp3.Response
 
@@ -33,6 +34,17 @@ internal object ConnectionFreshness : Interceptor {
 
   /** The next call opens a new connection. Never blocks: a cancellation may come from the main thread. */
   fun suspect() = suspected.set(true)
+
+  private val network = AtomicLong()
+
+  /** Which default network this is, counted since the process started ([ProviderCircuit]). */
+  val networkEpoch: Long get() = network.get()
+
+  /** 1.114.1: the default network is another one: what failed on the previous one says nothing about the providers. */
+  fun networkChanged() {
+    network.incrementAndGet()
+    suspect()
+  }
 
   override fun intercept(chain: Interceptor.Chain): Response {
     val host = chain.request().url.let { "${it.host}:${it.port}" }

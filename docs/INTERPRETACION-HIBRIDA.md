@@ -67,6 +67,11 @@ como en la 1.113.
   (`AiRecoveryPolicy.allowsNext`), se cancela Groq y se informa ese error.
 - **Circuito:** perder la carrera no cuenta como falla de Gemini; vencer sus 4 u 8 s, sí. La llamada que vuelve a probar a Gemini
   después de una suspensión no corre en paralelo: se la espera hasta 4 s.
+- **Conexión nueva (1.114.1):** al consultar a Groq por demora se renuevan antes las conexiones ociosas. Si la de Gemini murió en
+  silencio, la de Groq pudo morir con ella, y sin esto fallaban los dos (`ConnectionFreshnessTest`).
+- **Cambio de red (1.114.1):** los circuitos olvidan las demoras y los errores de conexión contados en la red anterior
+  (`ConnectionFreshness.networkEpoch`), pero no una cuota ni una clave rechazada.
+- **Motivo (1.114.1):** la tarjeta y el error dicen por qué no contestó el proveedor principal (`External.mainFailure`).
 - `ai.fallback` observa solo lo que Groq contestó tras una falla. Las consultas por demora tienen sus contadores en el Centro de
   salud: `ai.parallel.asked` y `ai.parallel.won`.
 

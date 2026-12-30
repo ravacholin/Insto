@@ -135,6 +135,30 @@ class ConnectionFreshnessTest {
     assertEquals(3, relay.posts.get())
   }
 
+  /** 1.114.1: Groq asked while Gemini is still silent must not take a connection that died with Gemini's. */
+  @Test fun groqAskedInParallelLeavesOnANewConnection() = runBlocking {
+    val gemini = Relay(server().port)
+    val groq = Relay(server().port)
+    prime(gemini.url); prime(groq.url)
+    gemini.freeze(); groq.freeze()
+    fun reader(provider: AiProvider, url: String, service: GeminiTransport.Provider) = object : RequestReader {
+      override fun ready() = true
+      override suspend fun attempts(request: InterpretationRequest) = listOf(ReadAttempt(provider, "m") {
+        post(url, 8_000, service)
+        RequestContract.parse(org.json.JSONObject("""{"kind":"plan","unrepresented":[],"steps":[{"id":"s1","command":{"type":"torch","enabled":true}}]}"""))
+      })
+    }
+    val router = HybridPhoneRouter({ true }, DecisionClassifier { error("Decisions") })
+    val stage = ModelFirstStage(LocalInterpretationStage(router, null, null, { null }, { null }, { null }, { _, _ -> false }),
+      listOf(reader(AiProvider.GEMINI, gemini.url, GeminiTransport.Provider.GEMINI), reader(AiProvider.GROQ, groq.url, GeminiTransport.Provider.GROQ)),
+      DecisionsCircuitBreaker())
+    val began = System.nanoTime()
+    val outcome = stage.interpret(InterpretationRequest("necesito luz acá"), PhoneRoute.Instinct) {}
+    assertTrue("${outcome.failure}", outcome.result is InterpretationResult.Direct)
+    assertTrue("Groq answers before Gemini's time ends", (System.nanoTime() - began) / 1_000_000 < 4_000)
+    assertEquals("A new connection", 2, groq.connections)
+  }
+
   @Test fun geminiTimesOutOnADeadConnectionAndGroqAnswersInTheSameRequest() = runBlocking {
     val gemini = Relay(server().port)
     val groq = Relay(server().port)

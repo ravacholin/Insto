@@ -60,7 +60,7 @@ class ModelFirstDestinationTest {
   }
 
   @Test fun theBackupsReadingAsksAndIsTheOnlyOneThatSaysSo() {
-    val said = "Lo sugirió el intérprete de respaldo; confirmá el destino."
+    val said = "Gemini tuvo un problema en su servidor. Lo sugirió el intérprete de respaldo; confirmá el destino."
     assertAsks("Averiguá cuánto sale inscribir una película en Berlinale", ExternalChoices.DELEGATED_TASK, said, backup = true)
     assertAsks("Quién dirigió Zama", ExternalChoices.GENERAL_QUERY, said, backup = true)
   }

@@ -405,7 +405,10 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     runCatching { network?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
       private var validated: Boolean? = null
       // 1.87.0: the pool's idle connections belong to the network that is gone.
-      private val change = DefaultNetworkChange { scope.launch { runCatching { ProviderHttp.dropIdleConnections() } } }
+      private val change = DefaultNetworkChange {
+        ConnectionFreshness.networkChanged()
+        scope.launch { runCatching { ProviderHttp.dropIdleConnections() } }
+      }
       // 1.95.0: the suggested scenes and the rain notice hear of the network from here too, while the process lives.
       private val moves = network?.activeNetwork.let { now ->
         val capabilities = now?.let { runCatching { network?.getNetworkCapabilities(it) }.getOrNull() }

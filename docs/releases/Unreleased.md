@@ -1,3 +1,18 @@
+# Insto 1.114.1
+
+Versión Android 153.
+
+- **Groq ya no falla junto con Gemini por una conexión caída.** Desde la 1.114.0 Groq salía antes de que Gemini terminara de fallar y
+  podía usar una conexión igual de muerta: «Groq tardó demasiado» con Internet andando. Ahora sale siempre por una conexión nueva.
+- **«¿Llueve pronto?» se entiende en el teléfono**, sin preguntarle a ningún modelo: también «¿va a llover ya?», «¿llueve en breve?» o
+  «¿llueve pronto en Rosario?». Abre la misma tarjeta que «¿Cuándo llueve?».
+- **Una pregunta por el clima dicha de otra forma** ya no debería ofrecerse para ChatGPT: Gemini y Groq tienen la indicación expresa de
+  leerla como clima.
+- **Cambiar de red no arrastra las fallas de la anterior.** Dos demoras en un wifi malo dejaban a Gemini en pausa 30 segundos también
+  después de pasar a datos móviles. Una cuota agotada sí se respeta.
+- **Insto dice por qué no contestó Gemini.** «Gemini alcanzó su cuota. Lo sugirió el intérprete de respaldo», o «Groq tardó demasiado…
+  Antes, Gemini no se pudo conectar.» Antes solo se veía la última falla.
+
 # Insto 1.114.0
 
 Versión Android 152.

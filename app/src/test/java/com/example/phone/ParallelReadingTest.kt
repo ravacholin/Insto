@@ -234,4 +234,17 @@ class ParallelReadingTest {
   }
 
   private companion object { const val NEVER = -1L }
+
+  /** 1.114.1: the card and the error say why Gemini did not decide. */
+  @Test fun theReasonGeminiDidNotAnswerIsSaid() = runTest {
+    suspend fun read(stage: ModelFirstStage) = stage.interpret(InterpretationRequest("necesito luz acá", now = now()), PhoneRoute.Instinct) {}
+    val quota = Reader(this, AiProvider.GEMINI, 10, fails(GeminiFailureKind.QUOTA))
+    val stage = stage(quota, Reader(this, AiProvider.GROQ, 10, says(ExternalChoices.GENERAL_QUERY)))
+    assertEquals("Gemini alcanzó su cuota", (read(stage).result as InterpretationResult.External).mainFailure)
+    // The quota suspends Gemini: the next request says it was not asked, and why.
+    assertEquals("Gemini está en pausa (Gemini alcanzó su cuota)", (read(stage).result as InterpretationResult.External).mainFailure)
+    assertEquals(1, quota.calls)
+    val both = read(stage(Reader(this, AiProvider.GEMINI, 10, fails(GeminiFailureKind.NETWORK)), Reader(this, AiProvider.GROQ, 10, fails(GeminiFailureKind.TIMEOUT))))
+    assertEquals("falla Antes, Gemini no se pudo conectar.", both.failure!!.message)
+  }
 }
