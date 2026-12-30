@@ -51,6 +51,8 @@ class InicioCoverTest {
     assertNull(InicioCover.range(null, null))
     assertEquals("Buenos Aires", InicioCover.shortPlace("Ciudad Autónoma de Buenos Aires"))
     assertEquals("Rosario", InicioCover.shortPlace("Rosario, Santa Fe"))
+    assertEquals("Mar del Plata", InicioCover.shortPlace("Zona de Mar del Plata, Buenos Aires"))
+    assertEquals("Buenos Aires", InicioCover.shortPlace("Zona de Buenos Aires"))
     assertNull(InicioCover.shortPlace(" "))
   }
 

@@ -96,10 +96,10 @@ internal object InicioCover {
     }
   }
 
-  /** The place under the temperature, short: «Ciudad Autónoma de Buenos Aires» → «Buenos Aires». */
+  /** The place under the temperature, short: «Zona de Mar del Plata, Buenos Aires» → «Mar del Plata». */
   fun shortPlace(place: String?): String? {
     val trimmed = place?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    return trimmed.removePrefix("Ciudad Autónoma de ").substringBefore(',').trim().ifEmpty { trimmed }
+    return trimmed.removePrefix("Zona de ").removePrefix("Ciudad Autónoma de ").substringBefore(',').trim().ifEmpty { trimmed }
   }
 
   /**

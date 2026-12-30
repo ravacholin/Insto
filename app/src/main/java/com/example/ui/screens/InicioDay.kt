@@ -374,7 +374,8 @@ internal fun DayHeader(
           size = numberSize * TEMPERATURE_RATIO)
         place?.let {
           Text(it.uppercase(java.util.Locale.forLanguageTag("es")), style = type.labelMedium.copy(letterSpacing = KICKER_SPACING),
-            color = InicioInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = InicioInk.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
             modifier = Modifier.padding(top = InicioSpacing.inline).widthIn(max = 180.dp).testTag("inicio_weather_place"))
         }
         range?.let {
