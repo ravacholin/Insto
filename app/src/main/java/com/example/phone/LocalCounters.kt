@@ -220,6 +220,9 @@ object LocalCounters {
     CONTEXT_AI("context.ai", "Context: extracciones con Gemini"),
     CONTEXT_AI_REUSED("context.ai_reused", "Context: extracciones reutilizadas sin llamar a la IA"),
     CONTEXT_AI_FAILED("context.ai_failed", "Context: extracciones con Gemini fallidas"),
+    // 1.114.0 (docs/INTERPRETACION-HIBRIDA.md): Groq asked because Gemini was slow, not because it failed. Counts only.
+    AI_PARALLEL_ASKED("ai.parallel.asked", "Consultas a Groq en paralelo porque Gemini tardaba"),
+    AI_PARALLEL_WON("ai.parallel.won", "Consultas en paralelo en las que se usó la respuesta de Groq"),
     AI_CALL_USEFUL("ai.call.useful", "Llamadas a IA útiles (respondieron y se usaron)"),
     AI_CALL_RECEIVED("ai.call.received", "Llamadas a IA respondidas sin uso registrado"),
     AI_CALL_DISCARDED("ai.call.discarded", "Llamadas a IA descartadas (la respuesta no pasó la validación)"),

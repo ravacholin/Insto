@@ -92,8 +92,11 @@ object DayBriefing {
     val date = dateOf(day, now, zone)
     val from = maxOf(now, bounds(date, here).first)
     return byState.filter { it.second > from }.map { it.first } +
-      timed.mapNotNull { reminder -> reminder.occurrence(date, here)?.takeIf { it >= now }?.let { reminder to it } }.sortedBy { it.second }
-        .map { (reminder, _) -> "${reminder.text} a las " + reminder.local(here).let { ClockTime.Exact(it.hour, it.minute).canonical() } }
+      timed.mapNotNull { reminder -> reminder.occurrences(date, here).filter { it >= now }.takeIf { it.isNotEmpty() }?.let { reminder to it } }.sortedBy { it.second.first() }
+        .map { (reminder, told) ->
+          val hours = told.map { java.time.Instant.ofEpochMilli(it).atZone(here).run { ClockTime.Exact(hour, minute) } }
+          "${reminder.text} " + if (reminder.repeats && hours.size > 1) TimeReminderText.hours(hours) else "a las ${hours.first().canonical()}"
+        }
   }
 
   private val openCalendar = InfoAction.Run("Abrir calendario", PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA))

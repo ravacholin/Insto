@@ -54,8 +54,9 @@ class CommandDraft internal constructor(
     if (type == "alarm" && o.has("hour") && o.getInt("hour") in 1..12) required += "period"
     // The days it repeats on say when it begins.
     if (type == "calendar" && (o.optJSONArray("days")?.length() ?: 0) > 0) required -= "date"
+    if (type == "calendar" && wholeDays(o)) required -= "time"
     if (type == "calendar" && o.has("time") && ClockTime.parse(ClockTime.reply(o.getString("time"))) == ClockTime.Ambiguous) required += "period"
-    if (type == "reminder" && o.has("time") && ClockTime.parse(ClockTime.reply(o.getString("time"))) == ClockTime.Ambiguous) required += "period"
+    if (type == "reminder" && o.has("time") && ClockTime.Ambiguous in ReminderRhythm.clocks(ContractCommands.spokenHours(o))) required += "period"
     if (type == "brightness" && o.optString("operation") == "SET") required += "percent"
     if (type == "weather" && o.optString("query") == "DAY") required += "date"
     if (type == "timer_control" && o.optString("operation") == "ADD") required += "seconds"
@@ -67,6 +68,24 @@ class CommandDraft internal constructor(
     }
     return required.filterNot(o::has).toSet()
   }
+  private fun wholeDays(o: JSONObject) = o.optBoolean("allDay") || o.has("lastDate")
+
+  /** 1.114.0: whole days have no hour, length nor repetition; one said together with them is asked, never dropped. */
+  private fun wholeDays(o: JSONObject, now: Calendar): PhoneCommand {
+    if ((o.optJSONArray("days")?.length() ?: 0) > 0) throw UnusableDatum(CalendarRequestParser.ALL_DAY_REPEATS)
+    val days = EventDays { now.clone() as Calendar }
+    val first = days.day(o.getString("date")) ?: throw UnusableDatum(CalendarRequestParser.NO_SUCH_DATE)
+    val last = if (o.has("lastDate")) days.day(o.getString("lastDate")) ?: throw UnusableDatum(EventDays.NO_SUCH_DAY) else first
+    if (o.has("time")) throw UnusableDatum(CalendarRequestParser.whichPrompt(first, last, ClockTime.reply(o.getString("time")), null))
+    if (o.has("durationSeconds")) throw UnusableDatum("Un evento de todo el día no lleva duración. No preparé nada.")
+    return when (val route = CalendarRequestParser { now }.createAllDay(o.getString("title"), first, last, o.optString("description").takeIf(String::isNotEmpty))) {
+      is PhoneRoute.Local -> route.command
+      is PhoneRoute.Clarify -> throw UnusableDatum(route.prompt)
+      is PhoneRoute.Unsupported -> throw UnusableDatum(route.message)
+      else -> error("Ruta inesperada para un evento")
+    }
+  }
+
   fun complete(now: Calendar): PhoneCommand? {
     if (missing().isNotEmpty()) return null
     val o = json()
@@ -78,6 +97,7 @@ class CommandDraft internal constructor(
       return PhoneCommandCodec.decode(PhoneCommandCodec.encode(selection.command(action)))
     }
     if (type in ContractCommands.types) return ContractCommands.build(type, o, now)?.let { PhoneCommandCodec.decode(PhoneCommandCodec.encode(it)) }
+    if (type == "calendar" && wholeDays(o)) return wholeDays(o, now)
     if (type == "calendar") {
       val repeats = o.optJSONArray("days")?.let { days -> List(days.length()) { days.getInt(it) } }.orEmpty()
       val route = CalendarRequestParser { now }.create(o.getString("title"), o.optString("date"),
@@ -104,7 +124,7 @@ class CommandDraft internal constructor(
         val rings = ClockTime.Exact(it.hour, it.minute).onDate((now.clone() as Calendar).apply { set(date.year, date.monthValue - 1, date.dayOfMonth) })
         if (rings == null || rings <= now.timeInMillis) throw UnusableDatum("Ese horario ya pasó. Indicá una fecha y hora futuras para la alarma.")
       }
-      require(it !is PhoneCommand.CalendarEvent || it.beginMillis > now.timeInMillis)
+      require(it !is PhoneCommand.CalendarEvent || !AllDay.passed(it, now.timeInMillis, now.timeZone))
     }
   }
   fun patch(fields: JSONObject): CommandDraft {
@@ -129,7 +149,7 @@ data class DraftPlan(
     if (pendingEdit != null) return "¿Qué paso querés corregir? Indicá su número."
     val index = steps.indexOfFirst { it.missing().isNotEmpty() }.coerceAtLeast(0)
     val field = steps[index].missing().firstOrNull()
-    val question = when (field) {
+    val question = if (field == "time" && steps[index].type == "calendar" && !steps[index].json().has("days")) CalendarRequestParser.HOUR_PROMPT else when (field) {
       "seconds" -> "¿Durante cuánto tiempo?"
       "hour", "time" -> "¿A qué hora? Indicá mañana/tarde o una hora de 24 horas."
       "period" -> "¿De la mañana o de la tarde?"
@@ -208,8 +228,19 @@ data class DraftPlan(
       }
       "calendar" -> {
         val answer = ClockTime.reply(text)
+        val range = EventDays { now }.range(s)?.takeIf { it.range == s.indices }
+        val lasts = o.optString("lastDate").takeIf(String::isNotEmpty)
+        fun day(value: String) = EventDays { now }.day(value)
         when {
           !o.has("title") -> patch.put("title", text.trim())
+          // «Todo el día» and a range of days answer the hour that was missing; one already said is not dropped.
+          range != null || EventDays.wholeDay(s)?.value == s -> {
+            if (o.has("days")) return InterpretationResult.Rejected(CalendarRequestParser.ALL_DAY_REPEATS, RejectionReason.UNAVAILABLE)
+            if (o.has("time")) return null
+            range?.problem?.let { return InterpretationResult.Incomplete(this, it) }
+            if (range != null) patch.put("date", ContractDates.forCalendar(range.first.toString())).put("lastDate", ContractDates.forCalendar(range.last.toString()))
+            patch.put("allDay", true)
+          }
           EventRepetition.unsupported(s) -> return InterpretationResult.Rejected(EventRepetition.UNSUPPORTED, RejectionReason.UNAVAILABLE)
           EventRepetition.find(s)?.value == s -> patch.put("date", s).put("days", JSONArray(WeekdayRepetition.days(s)!!))
           Regex("^" + CalendarSelectionParser { now }.datePattern + "$").matches(s) -> {
@@ -218,17 +249,31 @@ data class DraftPlan(
               return InterpretationResult.Rejected(EventRepetition.otherDay(List(days.length()) { days.getInt(it) }))
             }
             patch.put("date", s.removePrefix("el "))
+            // The range moves whole.
+            val first = day(o.optString("date"))
+            if (lasts != null && first != null) day(s)?.let { moved ->
+              patch.put("lastDate", ContractDates.forCalendar(day(lasts)!!.plusDays(java.time.temporal.ChronoUnit.DAYS.between(first, moved)).toString())) }
           }
           ClockTime.isPeriod(answer) && o.has("time") -> patch.put("time", ClockTime.replacePeriod(ClockTime.reply(o.getString("time")), answer))
           s.startsWith("durante ") || s.startsWith("que dure ") -> patch.put("durationSeconds", CommandDuration.seconds(s.removePrefix("durante ").removePrefix("que dure ")) ?: return null)
-          ClockTime.parse(answer) != ClockTime.Invalid -> patch.put("time", answer)
+          ClockTime.parse(answer) != ClockTime.Invalid -> {
+            if (lasts != null) return InterpretationResult.Incomplete(this, CalendarRequestParser.whichPrompt(day(o.getString("date"))!!, day(lasts), answer, null))
+            patch.put("time", answer)
+            if (o.has("allDay")) patch.put("allDay", false)
+          }
           else -> return null
         }
       }
       "reminder" -> {
         val answer = ClockTime.reply(text)
         when {
-          ClockTime.isPeriod(answer) && o.has("time") -> patch.put("time", ClockTime.replacePeriod(ClockTime.reply(o.getString("time")), answer))
+          ClockTime.isPeriod(answer) && o.has("time") -> {
+            val hours = ContractCommands.spokenHours(o)
+            // The half of the day goes to every hour that lacks it.
+            val said = hours.zip(ReminderRhythm.clocks(hours)).map { (hour, clock) -> if (clock is ClockTime.Exact && hours.size > 1) hour else ClockTime.replacePeriod(hour, answer) }
+            patch.put("time", said.first())
+            if (said.size > 1) patch.put("times", JSONArray(said.drop(1)))
+          }
           !o.has("text") -> patch.put("text", text.trim())
           ClockTime.parse(answer) != ClockTime.Invalid -> patch.put("time", answer)
           else -> return null
@@ -295,7 +340,11 @@ data class DraftPlan(
         fields.remove("approximate")
         fields.remove("deadlineMillis")
       }
-      if (command is PhoneCommand.CalendarEvent) {
+      if (command is PhoneCommand.CalendarEvent && command.allDay) {
+        fields.remove("beginMillis"); fields.remove("endMillis")
+        fields.put("date", ContractDates.forCalendar(AllDay.first(command).toString()))
+        if (AllDay.last(command) != AllDay.first(command)) fields.put("lastDate", ContractDates.forCalendar(AllDay.last(command).toString()))
+      } else if (command is PhoneCommand.CalendarEvent) {
         val date = java.util.Date(command.beginMillis)
         fields.remove("beginMillis"); fields.remove("endMillis")
         fields.put("date", java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.ROOT).apply { timeZone = now.timeZone }.format(date))

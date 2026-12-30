@@ -7,11 +7,15 @@ import java.util.Calendar
  * of waiting for a model that would ask the same. The request is read with both answers: only when both readings are
  * complete ([CompleteReading]) and say the same but for those twelve hours. Two orders, a condition, a correction or a
  * doubtful text fail that and go to the model as always. It never supposes one of the two.
+ *
+ * 1.114.0: the same for an event said by its days («rodaje del 10 al 14 de enero a las 9», «reunión mañana»): what it
+ * lacks is known, so it is asked here.
  */
 internal object PeriodQuestion {
   /** Whether only the half of the day is missing from [text], an event or an alarm. */
   fun only(text: String, now: Calendar): Boolean {
     if (doubtful(text)) return false
+    if (eventDays(text, now)) return true
     val folded = FoldedRequest.of(text).text.trimEnd('.', '!', ' ')
     val hour = hours.findAll(folded).filter { ClockTime.parse(it.groupValues[1]) == ClockTime.Ambiguous }.toList().singleOrNull() ?: return false
     if (ClockTime.shown(hour.groupValues[1])?.first == 12) return false
@@ -24,12 +28,19 @@ internal object PeriodQuestion {
     return halfDayApart(morning, afternoon)
   }
 
+  /** Whether [text] is an event read whole by its days that still lacks its hour, its day, or which of the two it is. */
+  private fun eventDays(text: String, now: Calendar): Boolean {
+    val said = CalendarRequestParser { now.clone() as Calendar }.days(FoldedRequest.of(text).withCommandHead()) ?: return false
+    return !said.complete && CompoundRequestParser.split(text) == null &&
+      !CompleteReading.hides(PhoneCommand.CalendarEvent(said.title, 0, 0, said.description))
+  }
+
   /**
    * Whether [question] about a reminder at a time lacks only its hour, or only the half of the day: what to remember
    * and the rest of the moment were read whole.
    */
   fun only(text: String, question: TimeReminderQuestion): Boolean {
-    val lacks = if (question.moment.time != null) question.prompt == CalendarRequestParser.PERIOD_PROMPT
+    val lacks = question.prompt == TimeReminderParser.ASK_MONTH_DAY || if (question.moment.time != null) question.prompt == CalendarRequestParser.PERIOD_PROMPT
       else question.prompt == TimeReminderParser.ASK_HOUR && question.moment.hasDay
     return lacks && !doubtful(text) && CompoundRequestParser.split(text) == null && CompleteReading.reminder(TimeReminderDraft(question.text,
       java.time.LocalDate.MIN, ClockTime.Exact(0, 0)))

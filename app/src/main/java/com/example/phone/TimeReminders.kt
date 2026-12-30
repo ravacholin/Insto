@@ -48,9 +48,15 @@ internal object TimeReminders {
     val zone = TimeZone.getDefault()
     val local = reminder.local(zone.toZoneId())
     val time = "a las " + ClockTime.Exact(local.hour, local.minute).canonical()
+    if (reminder.monthDay != null || reminder.times.isNotEmpty())
+      return "${reminder.text.replaceFirstChar(Char::titlecase)} · ${TimeReminderText.rule(reminder.days, reminder.monthDay, reminder.hours)}"
     return "${reminder.text} · " + if (reminder.repeats) "${TimeReminderText.repetition(reminder.days)} $time"
       else "${TimeReminderText.day(local.toLocalDate(), now, zone)} $time" + reminder.event?.let { " (${EventReminders.describe(it)})" }.orEmpty()
   }
+
+  /** 1.114.0: «Próximo aviso: hoy a las 16:00», for those whose rule does not say it. */
+  fun next(reminder: TimeReminder, now: Long = clock()): String? = if (reminder.monthDay == null && reminder.times.isEmpty()) null
+    else "Próximo aviso: ${TimeReminderText.moment(reminder.date, reminder.time, now, TimeZone.getDefault())}."
 
   /** What keeps every reminder from being shown, and how to fix it. */
   fun blocker(app: Context): String? {
@@ -69,21 +75,22 @@ internal object TimeReminders {
 
   /** Saves [draft] once the person confirmed it. Null when saved; else why not. */
   fun save(context: Context, draft: TimeReminderDraft): String? =
-    save(context, TimeReminder(UUID.randomUUID().toString(), draft.text, draft.date, draft.time, draft.days))
+    save(context, draft.reminders { UUID.randomUUID().toString() })
 
   /** 1.106.0: one that hangs from an event of the calendar. */
   fun save(context: Context, draft: EventReminderDraft): String? =
-    save(context, draft.reminder(UUID.randomUUID().toString(), ZoneId.systemDefault()))
+    save(context, listOf(draft.reminder(UUID.randomUUID().toString(), ZoneId.systemDefault())))
 
-  private fun save(context: Context, reminder: TimeReminder): String? {
+  /** All of [reminders] or none. */
+  private fun save(context: Context, reminders: List<TimeReminder>): String? {
     val app = context.applicationContext
     blocker(app)?.let { return it }
-    if (!reminder.repeats && reminder.instant(ZoneId.systemDefault()) <= clock()) return "Esa hora ya pasó. No guardé el recordatorio."
-    val saved = runCatching { book(app).add(reminder) }.onFailure(::storage).getOrElse { return NOT_SAVED }
+    if (reminders.any { !it.repeats && it.instant(ZoneId.systemDefault()) <= clock() }) return "Esa hora ya pasó. No guardé el recordatorio."
+    val saved = runCatching { book(app).add(reminders) }.onFailure(::storage).getOrElse { return NOT_SAVED }
     if (!saved) return "$NOT_SAVED El máximo es ${TimeReminderBook.MAX} recordatorios con hora."
     counted(app)
     // The event may have moved while the person looked at the card.
-    if (reminder.event != null) refreshSoon(app)
+    if (reminders.any { it.event != null }) refreshSoon(app)
     return null
   }
 
@@ -119,12 +126,14 @@ internal object TimeReminders {
       ACTION_DONE -> if (id != null) {
         cancel(app, id)
         runCatching { book(app).told(id, due) }.onFailure(::storage)
+        // Another hour of the same one may have come meanwhile.
+        refresh(app)
       }
       ACTION_SNOOZE -> {
         val text = intent.getStringExtra(UserReminders.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
         // Saved first: if it cannot be, the notice stays.
         if (id != null && text != null) runCatching { book(app).snooze(id, text, due, UserReminders.SNOOZE_MINUTES) }
-          .onFailure(::storage).onSuccess { cancel(app, id); counted(app) }
+          .onFailure(::storage).onSuccess { cancel(app, id); counted(app); refresh(app) }
       }
       else -> {
         runCatching { Punctuality.observe(app, intent, Punctuality.Kind.REMINDER) }

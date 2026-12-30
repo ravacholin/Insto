@@ -82,9 +82,10 @@ sealed interface PhoneCommand {
   data class MapSearch(val query: String) : PhoneCommand
   data class SavePlace(val alias: String, val address: String) : PhoneCommand
   data class Dial(val target: String) : PhoneCommand
-  /** [days]: the days of the week it repeats on (1 is Sunday, Monday first), from [beginMillis] on; empty for a single event. */
+  /** [days]: the days of the week it repeats on (1 is Sunday, Monday first), from [beginMillis] on; empty for a single event.
+   * [allDay] (1.114.0): whole days, whose millis are the calendar's UTC midnights and are only read through [AllDay]. */
   data class CalendarEvent(val title: String, val beginMillis: Long, val endMillis: Long, val description: String? = null,
-    val days: List<Int> = emptyList()) : PhoneCommand
+    val days: List<Int> = emptyList(), val allDay: Boolean = false) : PhoneCommand
   data class Camera(val video: Boolean = false) : PhoneCommand
   data class YouTubeSearch(val query: String) : PhoneCommand
   data class SpotifySearch(val query: String) : PhoneCommand

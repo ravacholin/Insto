@@ -50,8 +50,9 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     }
     val isCalendar = Regex("^(?:agenda|agendar|agendame|programa(?! (?:un |una |el |la )?(?:alarma|despertador|timer|temporizador)\\b)|crea (?:un |una )?(?:evento|clase|reunion|turno|cita)|agrega (?:un |una )?(?:evento|clase|reunion|turno|cita))\\b").containsMatchIn(normalized)
     val correcting = Regex("^(?:mejor|cambia|cambialo|que dure|durante|a las?|de la|en vez|para |el |hoy|manana|pasado manana)").containsMatchIn(normalized)
-    val calendarOrder = isCalendar && !CalendarRequestParser(now).repeatsSomethingElse(FoldedRequest.of(text).withCommandHead())
-    if (calendarOrder || calendarDraft != null && (correcting || ClockTime.isClockReply(ClockTime.reply(text)) || ClockRange.find(normalized)?.range?.first == 0)) {
+    val calendarOrder = isCalendar && !CalendarRequestParser(now).repeatsSomethingElse(FoldedRequest.of(text).withCommandHead()) ||
+      CalendarRequestParser(now).days(FoldedRequest.of(text).withCommandHead()) != null
+    if (calendarOrder || calendarDraft != null && (correcting || answersDays(normalized) || ClockTime.isClockReply(ClockTime.reply(text)) || ClockRange.find(normalized)?.range?.first == 0)) {
       return calendar(text, calendarOrder)
     }
     if (calendarDraft != null && allowSemantic && parser.parse(text) == PhoneRoute.Instinct) {
@@ -62,6 +63,8 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
       if (known.time.isNotBlank()) fields.put("time", known.time)
       CommandDuration.seconds(known.duration)?.let { fields.put("durationSeconds", it) }
       known.description?.let { fields.put("description", it) }
+      known.last?.let { fields.put("lastDate", ContractDates.forCalendar(it.toString())) }
+      if (known.whole || known.last != null) fields.put("allDay", true)
       return ConversationResult.Semantic(DraftPlan(listOf(CommandDraft("s1", fields))))
     }
     if (normalized.startsWith("mejor ") && lastPlan?.size == 1) {
@@ -129,6 +132,11 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
       is PhoneRoute.Local -> {
         clear()
         val event=route.command as? PhoneCommand.CalendarEvent
+        if(event!=null && event.allDay) {
+          calendarDraft=CalendarDraft(event.title,ContractDates.forCalendar(AllDay.first(event).toString()),description=event.description,
+            last=AllDay.last(event).takeIf {it!=AllDay.first(event)},whole=true)
+          return ConversationResult.Plan(listOf(event)).also {lastPlan=it.commands}
+        }
         if(event!=null) {
           // The days it repeats on stay in the draft, so «mejor a las 19» keeps them.
           val repeats=event.days.takeIf {it.isNotEmpty()}?.let {FoldedRequest.of(TimeReminderText.repetition(it.toSet())).text}
@@ -145,7 +153,14 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
 
   private data class CalendarDraft(var title: String = "", var date: String = "", var time: String = "", var duration: String = "una hora", var description: String? = null,
     /** The end of «de 15 a 17», null without a range; empty while it is still to be said. */
-    var end: String? = null)
+    var end: String? = null,
+    /** 1.114.0: the last day of a range, and whether «todo el día» was said. Either together with an hour is asked. */
+    var last: java.time.LocalDate? = null, var whole: Boolean = false,
+    /** «Del 10 al 14», still without its month. */
+    var openRange: String? = null) {
+    val hasHour: Boolean get() = time.isNotBlank() || end != null
+    val undecided: Boolean get() = hasHour && (whole || last != null)
+  }
   private fun calendar(input: String, fresh: Boolean): ConversationResult {
     val raw = input.trim().trimStart('¿', '¡').trim()
     val folded = FoldedRequest.of(raw)
@@ -156,6 +171,28 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
       if (fresh) clear()
       return ConversationResult.Prompt(refusal, RejectionReason.UNAVAILABLE)
     }
+    if (events.wholeDayRepeated(folded.text) || !fresh && EventDays.wholeDay(folded.text) != null && WeekdayRepetition.days(draft.date) != null) {
+      if (fresh) clear()
+      return ConversationResult.Prompt(CalendarRequestParser.ALL_DAY_REPEATS, RejectionReason.UNAVAILABLE)
+    }
+    if (fresh) events.days(folded.withCommandHead())?.let { said ->
+      draft.title = said.title; draft.description = said.description
+      draft.date = said.first?.let { ContractDates.forCalendar(it.toString()) }.orEmpty()
+      draft.last = said.last; draft.whole = said.whole
+      draft.time = said.clock?.begin.orEmpty(); draft.end = said.clock?.end
+      draft.duration = "${said.durationSeconds} segundos"
+      if (said.problem != null) {
+        draft.openRange = folded.text.takeIf { said.problem == EventDays.ASK_MONTH }
+        return ConversationResult.Prompt(said.problem)
+      }
+      return finish(draft)
+    }
+    if (fresh && events.saysDays(folded.text)) {
+      clear()
+      return ConversationResult.Prompt(CalendarRequestParser.DAYS_UNCLEAR)
+    }
+    if (!fresh) daysReply(draft, folded.text.trimEnd('.', '!', '?', ' '))?.let { return it }
+    val undecided = draft.undecided
     if (fresh) events.takeUnless { it.readsInOrder(folded.withCommandHead()) }?.read(folded.withCommandHead())?.let { said ->
       draft.title = said.title; draft.date = said.date; draft.time = said.begin; draft.end = said.end
       draft.duration = "${said.durationSeconds} segundos"; draft.description = said.description
@@ -178,6 +215,11 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
       dates.mismatch(date.value)?.let { return ConversationResult.Prompt(it) }
       val resolved = dates.date(date.value)
         ?: return ConversationResult.Prompt("Indicá una fecha válida para el evento.")
+      // Another first day moves the whole range; answering which one it is, it is that day alone.
+      val moved = java.time.LocalDate.parse(CalendarSelection.iso(resolved))
+      draft.last = if (undecided) null else draft.last?.let { last ->
+        EventDays(now).day(draft.date)?.let { last.plusDays(java.time.temporal.ChronoUnit.DAYS.between(it, moved)) } }
+      if (undecided) draft.whole = false
       // «El martes» on a Tuesday stays as said: whether it is today depends on the time.
       draft.date = if (dates.isTodayByName(date.value, now())) date.value else "%02d/%02d/%04d".format(java.util.Locale.ROOT,
         resolved.get(Calendar.DAY_OF_MONTH), resolved.get(Calendar.MONTH) + 1, resolved.get(Calendar.YEAR))
@@ -188,11 +230,13 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
         val timeStart=Regex("\\ba las?\\b").find(syntax)?.range?.first
         val end = listOfNotNull(date?.range?.first,timeStart).minOrNull() ?: syntax.length
         draft.title = folded.capture(head.range.last + 1 until end)
-          .replace(Regex("\\s+${if (repeats != null) "de" else "para"}$", RegexOption.IGNORE_CASE), "")
+          .replace(Regex("\\s+${if (repeats != null) "de" else "(?:para|del?)"}$", RegexOption.IGNORE_CASE), "")
           .removeSurrounding("\"").removeSurrounding("“", "”").removeSurrounding("«", "»")
       }
     }
     val duration = Regex("(?:que dure |durante |y (?:que dure )?)(${CommandDuration.PATTERN})$").find(syntax)
+    if (duration != null && !draft.hasHour && (draft.whole || draft.last != null || draft.date.isNotBlank() && EventDays.listed(draft.title)))
+      return ConversationResult.Prompt("Un evento de todo el día no lleva duración. Decime a qué hora empieza, o dejalo como está.")
     if (duration != null) { draft.duration = duration.groupValues[1]; draft.end = null }
     val timeSyntax = syntax.substring(0, duration?.range?.first ?: syntax.length).trimEnd()
     val explicitTime = Regex("(?:\\ba las? |^mejor (?:a las? )?)(${ClockTime.PATTERN})(?=$|[ ,.!?])").findAll(timeSyntax)
@@ -208,6 +252,9 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
       draft.time = if (!fresh && oldPeriod != null && ClockTime.parse(replacement) == ClockTime.Ambiguous) {
         "$replacement $oldPeriod"
       } else replacement
+      // «A las 9» answers that it is not of whole days, or gives one day its hour. Several days with an hour are asked.
+      if (undecided) draft.last = null
+      if (!fresh && (undecided || draft.last == null)) draft.whole = false
     }
     val periodAnswer = ClockTime.reply(input)
     val periodOnly = time == null && ClockTime.isPeriod(periodAnswer)
@@ -230,10 +277,58 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     return finish(draft)
   }
 
+  private val onlyDay = Regex("^(?:(?:no,? )?(?:es )?(?:solo|solamente|nada mas) )(?:(?:el|ese) )?(?:primer dia|dia|primero|([0-9]{1,2}))(?: a las? (${ClockTime.EMBEDDED}))?$|" +
+    "^(?:mejor )?el ([0-9]{1,2})(?: a las? (${ClockTime.EMBEDDED}))?$")
+  private val wholeAnswer = Regex("^(?:(?:mejor|si,?|no,?|que sea|es|son|de|durante) )*(.+)$")
+  private fun answersDays(reply: String): Boolean = EventDays.wholeDay(reply) != null || onlyDay.matches(reply.trimEnd('.', '!', ' ')) ||
+    reply.startsWith("solo ") || EventDays(now).range(reply)?.range?.first?.let { it <= "mejor ".length } == true ||
+    calendarDraft?.openRange != null && EventDays(now).month(reply)
+
+  /** «Todo el día», «solo el 10», «del 10 al 15 de enero», «enero»: what an answer says of the days; null for any other. */
+  private fun daysReply(draft: CalendarDraft, reply: String): ConversationResult? {
+    val days = EventDays(now)
+    val open = draft.openRange
+    val text = if (open != null && days.month(reply)) days.range(open)?.let { open.substring(it.range) + " de " + reply.removePrefix("de ").removePrefix("en ") } ?: return null
+      else reply
+    val undecided = draft.undecided
+    val body = wholeAnswer.matchEntire(text)?.groupValues?.get(1) ?: text
+    days.range(text)?.let { range ->
+      val rest = text.removeRange(range.range).let { EventDays.wholeDay(it)?.let { whole -> it.removeRange(whole.range) } ?: it }
+      if (rest.trim(' ', ',').let { it.isNotEmpty() && it !in setOf("mejor", "es", "si", "no") }) return null
+      if (WeekdayRepetition.days(draft.date) != null) return null
+      range.problem?.let { problem ->
+        draft.openRange = text.takeIf { problem == EventDays.ASK_MONTH }
+        return ConversationResult.Prompt(problem)
+      }
+      draft.openRange = null
+      draft.date = ContractDates.forCalendar(range.first.toString()); draft.last = range.last
+      // It answers «¿todo el día del 10 al 14, o solo el 10…?»; otherwise the hour already said is asked.
+      if (undecided) { draft.time = ""; draft.end = null }
+      return finish(draft)
+    }
+    EventDays.wholeDay(body)?.takeIf { it.range.first == 0 && it.range.last == body.lastIndex }?.let {
+      draft.whole = true; draft.time = ""; draft.end = null
+      return finish(draft)
+    }
+    val only = onlyDay.matchEntire(reply) ?: return null
+    val first = draft.date.takeIf(String::isNotEmpty)?.let(days::day) ?: return null
+    val last = draft.last ?: first
+    val number = only.groupValues[1].ifEmpty { only.groupValues[3] }.toIntOrNull()
+    // «Solo el 12», of the range that was asked about.
+    val chosen = if (number == null) first else generateSequence(first) { it.plusDays(1) }.takeWhile { !it.isAfter(last) }.firstOrNull { it.dayOfMonth == number }
+      ?: return null
+    draft.date = ContractDates.forCalendar(chosen.toString()); draft.last = null
+    only.groupValues[2].ifEmpty { only.groupValues[4] }.takeIf(String::isNotEmpty)?.let { draft.time = it; draft.end = null }
+    if (undecided || draft.hasHour) draft.whole = false
+    return finish(draft)
+  }
+
   /** «De 15 a 17», «hasta las 17» or «de la tarde» for an event with a range; null for any other reply. */
   private fun rangeReply(draft: CalendarDraft, reply: String): ConversationResult? {
     val said = ClockRange.find(reply)?.takeIf { it.range.first == 0 && it.range.last == reply.lastIndex }
     if (said != null) {
+      if (draft.undecided) draft.last = null
+      if (draft.last == null) draft.whole = false
       if (said.begin.isNotEmpty()) draft.time = said.begin
       draft.end = said.end.ifEmpty { draft.end.orEmpty() }
       return finish(draft)
@@ -256,11 +351,16 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
   private fun finish(draft: CalendarDraft): ConversationResult {
     if (draft.title.isBlank()) return ConversationResult.Prompt("¿Qué título le pongo al evento?")
     if (draft.date.isBlank()) return ConversationResult.Prompt("¿Qué día? Podés decir mañana o una fecha completa.")
-    if (draft.time.isBlank() && draft.end == null) return ConversationResult.Prompt("¿A qué hora? Conservé el título y la fecha.")
+    val first = if (draft.last != null || draft.whole || !draft.hasHour && EventDays.listed(draft.title) && WeekdayRepetition.days(draft.date) == null)
+      EventDays(now).day(draft.date) ?: return ConversationResult.Prompt(CalendarRequestParser.NO_SUCH_DATE) else null
+    if (draft.undecided) return ConversationResult.Prompt(CalendarRequestParser.whichPrompt(first!!, draft.last, draft.time, draft.end))
+    if (!draft.hasHour && first == null) return ConversationResult.Prompt(
+      if (WeekdayRepetition.days(draft.date) != null) "¿A qué hora? Conservé el título y la fecha." else CalendarRequestParser.HOUR_PROMPT)
     // CalendarRequestParser validates the full date/time, DST and duration before a plan is offered.
     val seconds = CommandDuration.seconds(draft.duration)
       ?: return ConversationResult.Prompt("Indicá una duración válida para el evento.")
-    val route = CalendarRequestParser(now).create(draft.title, draft.date, draft.time, seconds, draft.description, draft.end)
+    val route = if (first != null) CalendarRequestParser(now).createAllDay(draft.title, first, draft.last ?: first, draft.description)
+      else CalendarRequestParser(now).create(draft.title, draft.date, draft.time, seconds, draft.description, draft.end)
     return when (route) {
       is PhoneRoute.Local -> ConversationResult.Plan(listOf(route.command)).also { lastPlan = it.commands }
       is PhoneRoute.Clarify -> ConversationResult.Prompt(

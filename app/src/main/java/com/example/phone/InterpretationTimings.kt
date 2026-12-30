@@ -35,6 +35,12 @@ class InterpretationTimings : AbstractCoroutineContextElement(Key) {
   fun providerMillis(): Long = millis.entries.filter { it.key != InterpretationStage.LOCAL }.sumOf { it.value }
 
   fun snapshot(): Map<InterpretationStage, Long> = HashMap(millis)
+
+  private val unused = java.util.concurrent.ConcurrentHashMap.newKeySet<InterpretationStage>()
+  /** [stage] ran beside another one that answered first (1.114.0): its time counts, but it resolved nothing. */
+  fun lost(stage: InterpretationStage) { unused += stage }
+  /** The stages that may have resolved the request ([AiStage.of]). */
+  fun resolving(): Set<InterpretationStage> = millis.keys.toSet() - unused
 }
 
 /** Runs [block] and adds its duration to [stage] when the caller asked for timings. */

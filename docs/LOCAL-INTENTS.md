@@ -16,6 +16,14 @@ Las [órdenes de Instinct](INSTINCT-PROPUESTAS.md) (`#insto <orden>`, desde 1.13
 
 Una capacidad sin integración se reconoce y explica su limitación localmente. No se anuncia como implementada ni se ejecuta una alternativa. `instinct` y `unsupported` son salidas de derivación y no acciones Android.
 
+### Eventos de todo el día y recordatorios que se repiten (1.114.0)
+
+Se leen en el teléfono, sin IA:
+
+- **Eventos:** «agendá rodaje del 10 al 14 de enero», «desde el 10 hasta el 14 de enero», «del 28 de enero al 3 de febrero», «agendá feria mañana todo el día». Sin hora, son de todo el día los títulos que empiezan con cumpleaños, aniversario, feriado, vacaciones, viaje, rodaje o festival; con otro título se pregunta. Un rango con hora también se pregunta (`EventDays`).
+- **Recordatorios:** «el 5 de cada mes a las 10 de la mañana pagar el alquiler», «todos los meses el 5», «el último día de cada mes», «todos los días a las 9 y a las 21», «cada 8 horas desde las 8 de la mañana», «cada 2 horas de 9 a 21». Los intervalos son de 1, 2, 3, 4, 6, 8 o 12 horas (`ReminderRhythm`).
+- **No se guardan, y se dice cuál:** «durante 7 días», «hasta el viernes», «cada 15 días», «cada dos semanas», «el primer lunes de cada mes», «cada 5 horas». «Recordame en 8 horas» sigue siendo un temporizador.
+
 Total de entradas: 96.
 
 ## `timer` · CLOCK
@@ -188,7 +196,7 @@ Reanudar un temporizador.
 Crear evento con título, fecha, hora y duración.
 
 - Equivalentes: agendá reunión mañana a las 17:00 / creá reunión mañana a las 17:00
-- Parámetros: title (texto, obligatorio): valor explícito del usuario; beginMillis (fecha futura en zona del teléfono, obligatorio): valor explícito del usuario; endMillis (fecha posterior al inicio, opcional): duración predeterminada de una hora si no se indica otra
+- Parámetros: title (texto, obligatorio): valor explícito del usuario; beginMillis (fecha futura en zona del teléfono, obligatorio): valor explícito del usuario; endMillis (fecha posterior al inicio, opcional): duración predeterminada de una hora si no se indica otra; allDay (sí o no, opcional): todo el día, con las fechas en medianoche UTC y el fin en el día siguiente al último
 - Permisos: sin acceso especial adicional
 - Ejecución: Intent.ACTION_INSERT CalendarContract.Events
 - Resultado: Borrador entregado a Calendario para revisión y guardado

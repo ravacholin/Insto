@@ -70,6 +70,9 @@ object CapabilityCatalog {
    */
   val contractSpecs: Map<String, Spec> = specs + listOf(
     spec("volume", "operation", "operation" to text("UP", "DOWN", "SET"), "percent" to integer(0, 100), "points" to integer(1, 100)),
+    // 1.114.0: whole days; [CommandDraft.missing] does not ask an hour of them.
+    spec("calendar", "title date time", *specs.getValue("calendar").fields.map { it.key to it.value }.toTypedArray(),
+      "allDay" to Field("boolean"), "lastDate" to text()),
     spec("media", "operation", "operation" to text(*MediaOp.entries.map { it.name }.toTypedArray()),
       "packageName" to text(*MediaApp.entries.map { it.packageName }.toTypedArray()), "seconds" to integer(1, 3600)),
     spec("platform", "action", "action" to text(*ContractCommands.plainActions.map { it.name }.toTypedArray())),
@@ -79,7 +82,8 @@ object CapabilityCatalog {
     spec("message", "contact content", "contact" to text(), "content" to text()),
     spec("message_reply", "contact content", "contact" to text(), "content" to text()),
     spec("call_direct", "number", "number" to text()),
-    spec("reminder", "text time", "text" to text(), "date" to text(), "time" to text(), "days" to Field("array")),
+    spec("reminder", "text time", "text" to text(), "date" to text(), "time" to text(), "days" to Field("array"),
+      "times" to texts, "monthDay" to integer(1, 31)),
     spec("reminder_when", "text condition", "text" to text(), "condition" to text(), "repeat" to Field("boolean"),
       "forDays" to integer(1, ContextRuleSpec.MAX_DAYS.toLong())),
     spec("reminder_event", "event", "text" to text(), "event" to text(), "minutes" to integer(0, EventAnchor.MAX_MINUTES.toLong()),

@@ -8,8 +8,14 @@ import org.json.JSONObject
 
 /** What an order about the person's reminders asks: the words said, never a stored reminder ([PhoneCommand.Reminder]). */
 sealed interface ReminderOrder {
-  /** At a time. [date] is ISO and null only with [days] (1 is Sunday). */
-  data class At(val text: String, val date: String?, val hour: Int, val minute: Int, val days: List<Int> = emptyList()) : ReminderOrder
+  /**
+   * At a time. [date] is ISO and null only when it repeats: on [days] (1 is Sunday) or, 1.114.0, on [monthDay] of every
+   * month (31 is the last day). [times] are all its hours («08:00»), in the order they were said, when it has several.
+   */
+  data class At(val text: String, val date: String?, val hour: Int, val minute: Int, val days: List<Int> = emptyList(),
+    val monthDay: Int? = null, val times: List<String> = emptyList()) : ReminderOrder {
+    val repeats: Boolean get() = days.isNotEmpty() || monthDay != null
+  }
   /** By place or state: [condition] as [UserReminderParser.condition] reads it («llegue a casa»). */
   data class When(val text: String, val condition: String, val repeat: Boolean = false, val forDays: Int = UserReminderParser.DEFAULT_DAYS) : ReminderOrder
   /** 1.106.0: on an event of the calendar named by the person: [minutes] from its beginning or, [fromEnd], its end; negative before. */
@@ -43,7 +49,8 @@ internal object StoreCommands {
   fun encode(command: PhoneCommand.Reminder): JSONObject = JSONObject().put("type", "reminder").apply {
     when (val c = command.order) {
       is ReminderOrder.At -> { put("operation", "at"); put("text", c.text); c.date?.let { put("date", it) }
-        put("hour", c.hour); put("minute", c.minute); if (c.days.isNotEmpty()) put("days", JSONArray(c.days)) }
+        put("hour", c.hour); put("minute", c.minute); if (c.days.isNotEmpty()) put("days", JSONArray(c.days))
+        c.monthDay?.let { put("monthDay", it) }; if (c.times.isNotEmpty()) put("times", JSONArray(c.times)) }
       is ReminderOrder.When -> { put("operation", "when"); put("text", c.text); put("condition", c.condition)
         put("repeat", c.repeat); put("forDays", c.forDays) }
       is ReminderOrder.Event -> { put("operation", "event"); put("text", c.text); put("event", c.event); put("fromEnd", c.fromEnd)
@@ -74,16 +81,20 @@ internal object StoreCommands {
   }
 
   fun decodeReminder(o: JSONObject): PhoneCommand.Reminder {
-    only(o, "operation", "text", "date", "hour", "minute", "days", "condition", "repeat", "forDays", "query", "event", "fromEnd", "minutes")
+    only(o, "operation", "text", "date", "hour", "minute", "days", "condition", "repeat", "forDays", "query", "event", "fromEnd", "minutes", "monthDay", "times")
     return PhoneCommand.Reminder(when (o.getString("operation")) {
       "at" -> {
         val days = o.optJSONArray("days")?.let { a -> List(a.length()) { a.getInt(it) } }.orEmpty().distinct()
         require(days.all { it in 1..7 })
         val date = if (o.has("date")) LocalDate.parse(o.getString("date")).toString() else null
-        require(date != null || days.isNotEmpty())
+        val monthDay = if (o.has("monthDay")) o.getInt("monthDay").also { require(it in 1..31 && days.isEmpty()) } else null
+        require(date != null || days.isNotEmpty() || monthDay != null)
         val hour = o.getInt("hour"); val minute = o.getInt("minute")
         require(hour in 0..23 && minute in 0..59)
-        ReminderOrder.At(text(o, "text", UserReminderParser.MAX_TEXT), date, hour, minute, days)
+        val times = o.optJSONArray("times")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+        require(times.isEmpty() || times.size in 2..24 && times.toSet().size == times.size && ClockTime.Exact(hour, minute).canonical() in times &&
+          times.all { (ClockTime.parse(it) as? ClockTime.Exact)?.canonical() == it })
+        ReminderOrder.At(text(o, "text", UserReminderParser.MAX_TEXT), date, hour, minute, days, monthDay, times)
       }
       "when" -> ReminderOrder.When(text(o, "text", UserReminderParser.MAX_TEXT), text(o, "condition", 200), o.optBoolean("repeat"),
         o.optInt("forDays", UserReminderParser.DEFAULT_DAYS).also { require(it in 1..ContextRuleSpec.MAX_DAYS) }).also { requireNotNull(stateDraft(it)) }
@@ -102,15 +113,18 @@ internal object StoreCommands {
   private fun text(o: JSONObject, name: String, max: Int): String =
     (o.get(name) as String).also { require(it.isNotBlank() && it.length <= max) { "Texto inválido: $name" } }
 
+  private fun hours(order: ReminderOrder.At): List<ClockTime.Exact> =
+    order.times.map { ClockTime.parse(it) as ClockTime.Exact }.ifEmpty { listOf(ClockTime.Exact(order.hour, order.minute)) }
+
   /** The reminder at a time as the card and the store take it. */
   fun timeDraft(order: ReminderOrder.At, now: Calendar): TimeReminderDraft {
     val time = ClockTime.Exact(order.hour, order.minute)
-    val days = order.days.toSet()
-    val zone = now.timeZone.toZoneId()
-    val today = java.time.Instant.ofEpochMilli(now.timeInMillis).atZone(zone).toLocalDate()
-    val date = if (days.isEmpty()) LocalDate.parse(order.date) else (0L..7L).map(today::plusDays).first {
-      it.dayOfWeek.value % 7 + 1 in days && it.atTime(time.hour, time.minute).atZone(zone).toInstant().toEpochMilli() > now.timeInMillis }
-    return TimeReminderDraft(order.text, date, time, days)
+    val hours = hours(order)
+    if (!order.repeats) return TimeReminderDraft(order.text, LocalDate.parse(order.date), time, times = hours.takeIf { it.size > 1 }.orEmpty())
+    val draft = ReminderRhythm.repeating(order.text, hours, order.days.toSet(), order.monthDay, now.timeInMillis, now.timeZone.toZoneId())
+    // «Desde las 8 de la noche»: the first one was said.
+    val first = order.date?.let(LocalDate::parse)?.let { draft.copy(date = it, time = time) }
+    return first?.takeIf { it.reminders { "" }.single().instant(now.timeZone.toZoneId()) > now.timeInMillis } ?: draft
   }
 
   /** The reminder by state, or null when Insto does not know its condition. */
@@ -167,9 +181,10 @@ internal object StoreCommands {
   }
 
   fun summary(command: PhoneCommand.Reminder): String = when (val c = command.order) {
-    is ReminderOrder.At -> "Recordatorio: ${c.text} · " + (if (c.days.isNotEmpty()) TimeReminderText.repetition(c.days.toSet())
-      else LocalDate.parse(c.date).let { "%d/%d/%d".format(java.util.Locale.ROOT, it.dayOfMonth, it.monthValue, it.year) }) +
-      " a las ${ClockTime.Exact(c.hour, c.minute).canonical()}"
+    is ReminderOrder.At -> "Recordatorio: ${c.text} · " + if (c.monthDay != null || c.repeats && c.times.isNotEmpty()) TimeReminderText.rule(c.days.toSet(), c.monthDay, hours(c))
+      else (if (c.days.isNotEmpty()) TimeReminderText.repetition(c.days.toSet())
+        else LocalDate.parse(c.date).let { "%d/%d/%d".format(java.util.Locale.ROOT, it.dayOfMonth, it.monthValue, it.year) }) + " " +
+        if (c.times.isEmpty()) "a las ${ClockTime.Exact(c.hour, c.minute).canonical()}" else TimeReminderText.hours(hours(c))
     is ReminderOrder.When -> "Recordatorio: ${c.text} · ${if (c.repeat) "cada vez que" else "la próxima vez que"} " +
       (stateDraft(c)?.let { UserReminderParser.describe(it.conditions) } ?: c.condition)
     is ReminderOrder.Event -> "Recordatorio: ${c.text.ifEmpty { c.event }} · " + EventReminders.describe(EventAnchor(0, 0, 0, 0, c.event, fromEnd = c.fromEnd, minutes = c.minutes))

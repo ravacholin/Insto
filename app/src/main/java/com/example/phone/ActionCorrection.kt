@@ -249,6 +249,14 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
   }
 
   private fun event(body: String, marked: Boolean, last: PhoneCommand.CalendarEvent, zone: TimeZone): PhoneCommand? {
+    if (last.days.isEmpty() && marked) {
+      // «No, todo el día» for one with its hour: the same day, whole.
+      if (!last.allDay && EventDays.wholeDay(body)?.value == body)
+        return java.time.Instant.ofEpochMilli(last.beginMillis).atZone(zone.toZoneId()).toLocalDate().let { AllDay.event(last.title, it, it, last.description) }
+      if (last.allDay) return days(body, last, zone)
+    }
+    // Whole days have no hour to change: «a las 9» is a new request.
+    if (last.allDay) return null
     val original = Calendar.getInstance(zone).apply { timeInMillis = last.beginMillis }
     // «No, mejor los jueves»: other days for one that repeats. A single date is never taken for it ([CommandEditor]).
     if (marked && last.days.isNotEmpty()) WeekdayRepetition.days(body.removePrefix("para "))?.let { days ->
@@ -270,6 +278,24 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
       original.get(Calendar.HOUR_OF_DAY)) ?: return null
     return edit(last, mapOf("time" to "%02d:%02d".format(Locale.ROOT, hour, minute)), zone)
   }
+
+  /** «No, el 4» moves the event, as long as it is; «no, del 10 al 15» gives it other days. A bare day is of the same month. */
+  private fun days(body: String, last: PhoneCommand.CalendarEvent, zone: TimeZone): PhoneCommand? {
+    val days = EventDays { now().apply { timeZone = zone } }
+    val begin = AllDay.first(last)
+    val month = " de ${ofMonth[begin.monthValue - 1]}"
+    fun range(text: String) = days.range(text)?.takeIf { it.range == text.indices }
+    range(body)?.let { said ->
+      val range = if (said.problem == EventDays.ASK_MONTH) range(body + month) else said
+      if (range == null || range.problem != null) return null
+      return AllDay.event(last.title, range.first!!, range.last!!, last.description)
+    }
+    val said = body.removePrefix("para ")
+    val first = (if (Regex("el [0-9]{1,2}").matches(said)) days.day(said + month) else dateValue.matchEntire(body)
+      ?.takeIf { it.groupValues[2].isEmpty() }?.let { days.day(it.groupValues[1]) }) ?: return null
+    return AllDay.event(last.title, first, first.plusDays(java.time.temporal.ChronoUnit.DAYS.between(begin, AllDay.last(last))), last.description)
+  }
+  private val ofMonth = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 
   /** A new level for a percentage: «al 8», «un poco más», «más bajo». Null when it is none. */
   private fun level(body: String, current: Int): Int? {
@@ -348,7 +374,8 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
         if (previous.seconds != command.seconds) "Modo temporal cambiado: ${duration(previous.seconds)} → ${duration(command.seconds)}"
         else "Modo temporal cambiado: ${previous.percent} % → ${command.percent} %"
       previous is PhoneCommand.CalendarEvent && command is PhoneCommand.CalendarEvent ->
-        if (previous.days == command.days && previous.days.isEmpty())
+        if (previous.allDay || command.allDay) "Evento cambiado: ${event(previous, zone, now)} → ${event(command, zone, now)}"
+        else if (previous.days == command.days && previous.days.isEmpty())
           "Evento cambiado: ${moment(previous.beginMillis, zone, now)} → ${moment(command.beginMillis, zone, now)}"
         else "Evento cambiado: ${PhoneCommandCodec.eventRepetition(previous, zone)} → ${PhoneCommandCodec.eventRepetition(command, zone)} · " +
           "empieza el ${UserReminderParser.day(command.beginMillis, zone)}"
@@ -382,6 +409,9 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
     }
 
     private val weekdays = listOf("dom", "lun", "mar", "mié", "jue", "vie", "sáb")
+
+    private fun event(event: PhoneCommand.CalendarEvent, zone: TimeZone, now: Long): String = if (event.allDay)
+      AllDay.shown(event, java.time.Instant.ofEpochMilli(now).atZone(zone.toZoneId()).toLocalDate()) else moment(event.beginMillis, zone, now)
 
     /** «vie 15/1 9:00», with the year only when it is not the current one. */
     private fun moment(millis: Long, zone: TimeZone, now: Long): String {

@@ -127,7 +127,7 @@ internal class PanelInterpreter(
       withContext(timings) { coordinator.interpret(request, local, stage) }
     }
     val latency = clock() - began
-    val aiStage = AiStage.of(timings.snapshot().keys)
+    val aiStage = AiStage.of(timings.resolving())
     LocalCounters.add(LocalCounters.Key.REQUESTS_INTERPRETED)
     if (aiStage != null) LocalCounters.add(LocalCounters.Key.REQUESTS_NEEDED_AI)
     outcomes.interpreted(request, result, aiStage, latency, origin())

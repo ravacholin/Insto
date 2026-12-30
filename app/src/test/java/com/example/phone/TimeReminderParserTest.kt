@@ -112,7 +112,7 @@ class TimeReminderParserTest {
   )
 
   @Test fun whatInstoCannotKeepIsSaidAndNotSaved() {
-    for (text in listOf("recordame cada 2 horas tomar agua", "recordame a las 8 de la noche", "recordame el 31 de febrero a las 20:00 pagar"))
+    for (text in listOf("recordame cada 5 horas tomar agua", "recordame a las 8 de la noche", "recordame el 31 de febrero a las 20:00 pagar"))
       parser.parse(text).let { assertTrue("$text -> $it", it is TimeReminderRequest.Unclear) }
   }
 
