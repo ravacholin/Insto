@@ -103,24 +103,29 @@ internal object ContractCommands {
 
   /** Without a day, the next time the clock shows that hour; the card says which day it is. */
   private fun reminder(o: JSONObject, now: Calendar): PhoneCommand? {
-    val time = when (val clock = ClockTime.parse(ClockTime.reply(o.getString("time")))) {
-      is ClockTime.Exact -> clock
-      ClockTime.Ambiguous -> return null
-      ClockTime.Invalid -> throw UnusableDatum("La hora del recordatorio no es válida. Usá, por ejemplo, 17:30.")
-    }
+    val read = ReminderRhythm.clocks(spokenHours(o))
+    if (ClockTime.Invalid in read) throw UnusableDatum("La hora del recordatorio no es válida. Usá, por ejemplo, 17:30.")
+    if (ClockTime.Ambiguous in read) return null
+    val hours = read.filterIsInstance<ClockTime.Exact>().distinct()
     val days = o.optJSONArray("days")?.let { a -> List(a.length()) { a.getInt(it) } }.orEmpty().distinct()
+    val monthDay = if (o.has("monthDay")) o.getInt("monthDay") else null
+    usable(monthDay == null || days.isEmpty(), "Un recordatorio se repite por día del mes o por días de la semana, no las dos cosas. No guardé nada.")
+    val text = clean(o.getString("text"))
+    val date = if (o.has("date")) ContractDates.date(o.getString("date")) else null
+    val times = hours.takeIf { it.size > 1 }?.map { it.canonical() }.orEmpty()
+    // The day of the first notice is only kept for several hours a day («desde las 8 de la noche»): see [StoreCommands.timeDraft].
+    if (days.isNotEmpty() || monthDay != null) return PhoneCommand.Reminder(ReminderOrder.At(text, date?.toString().takeIf { times.isNotEmpty() && monthDay == null },
+      hours.first().hour, hours.first().minute, days, monthDay, times))
     val zone = now.timeZone.toZoneId()
     val today = java.time.Instant.ofEpochMilli(now.timeInMillis).atZone(zone).toLocalDate()
-    fun instant(date: java.time.LocalDate) = date.atTime(time.hour, time.minute).atZone(zone).toInstant().toEpochMilli()
-    val date = when {
-      days.isNotEmpty() -> null
-      o.has("date") -> ContractDates.date(o.getString("date"))
-      instant(today) > now.timeInMillis -> today
-      else -> today.plusDays(1)
-    }
-    usable(date == null || instant(date) > now.timeInMillis, "Ese horario ya pasó. Indicá una fecha y hora futuras para el recordatorio.")
-    return PhoneCommand.Reminder(ReminderOrder.At(clean(o.getString("text")), date?.toString(), time.hour, time.minute, days))
+    fun instant(on: java.time.LocalDate, time: ClockTime.Exact) = on.atTime(time.hour, time.minute).atZone(zone).toInstant().toEpochMilli()
+    val all = hours.map { time -> (date ?: if (instant(today, time) > now.timeInMillis) today else today.plusDays(1)) to time }.sortedBy { (on, time) -> instant(on, time) }
+    usable(all.all { (on, time) -> instant(on, time) > now.timeInMillis }, "Ese horario ya pasó. Indicá una fecha y hora futuras para el recordatorio.")
+    return all.first().let { (on, time) -> PhoneCommand.Reminder(ReminderOrder.At(text, on.toString(), time.hour, time.minute, times = if (times.isEmpty()) times else all.map { it.second.canonical() })) }
   }
+
+  /** All the hours of a reminder as they were said, the first one first. */
+  fun spokenHours(o: JSONObject): List<String> = listOf(o.getString("time")).plus(o.optJSONArray("times")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()).map(ClockTime::reply)
 }
 
 /** A datum that was understood but cannot be used (a date that does not exist or already passed): [message] is for the person. */

@@ -64,6 +64,7 @@ internal fun UserRemindersSettingsSection() {
       "Funcionan aunque ${com.example.phone.AgentIdentity.current} esté apagado y no se le cuentan a ${com.example.phone.AgentIdentity.current}.")
     timed.forEach { reminder ->
       Text(TimeReminders.title(reminder), style = MaterialTheme.typography.bodyLarge)
+      TimeReminders.next(reminder)?.let { SettingsDescription(it) }
       problem?.let { SettingsDescription(it) }
       TextButton(onClick = {
         scope.launch {

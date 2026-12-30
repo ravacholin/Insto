@@ -40,7 +40,7 @@ internal object PeriodQuestion {
    * and the rest of the moment were read whole.
    */
   fun only(text: String, question: TimeReminderQuestion): Boolean {
-    val lacks = if (question.moment.time != null) question.prompt == CalendarRequestParser.PERIOD_PROMPT
+    val lacks = question.prompt == TimeReminderParser.ASK_MONTH_DAY || if (question.moment.time != null) question.prompt == CalendarRequestParser.PERIOD_PROMPT
       else question.prompt == TimeReminderParser.ASK_HOUR && question.moment.hasDay
     return lacks && !doubtful(text) && CompoundRequestParser.split(text) == null && CompleteReading.reminder(TimeReminderDraft(question.text,
       java.time.LocalDate.MIN, ClockTime.Exact(0, 0)))

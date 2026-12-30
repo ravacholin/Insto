@@ -13,6 +13,9 @@ import org.json.JSONObject
  * zone moves the instant and not the hour. [date] is the occurrence still to be told; with [days] (1 is Sunday) it goes
  * on to the next one. [at] is for «Recordarme en 10 min» (ten minutes are the same in every zone) and, 1.106.0, for one
  * that hangs from an [event] of the calendar, which has its instant too.
+ *
+ * 1.114.0: it may also repeat on a day of every month and at several hours of its days. [date] and [time] together are the
+ * occurrence still to be told, and the rest of the rule says which one comes after it.
  */
 internal data class TimeReminder(
   val id: String,
@@ -23,67 +26,93 @@ internal data class TimeReminder(
   val at: Long? = null,
   /** Told once, before, at or after this event, and moved with it. */
   val event: EventAnchor? = null,
+  /** The day of every month, 1 to 31; a month without it is told on its last day. */
+  val monthDay: Int? = null,
+  /** All its hours, in the order they were said, when it has more than one; [time] is one of them. */
+  val times: List<ClockTime.Exact> = emptyList(),
 ) {
-  val repeats: Boolean get() = days.isNotEmpty()
+  val repeats: Boolean get() = days.isNotEmpty() || monthDay != null
+  val hours: List<ClockTime.Exact> get() = times.ifEmpty { listOf(time) }
 
   /** An hour skipped by a clock change is told right after it; a repeated one, the first time. */
-  fun instant(zone: ZoneId, on: LocalDate = date): Long =
-    at ?: on.atTime(time.hour, time.minute).atZone(zone).toInstant().toEpochMilli()
+  fun instant(zone: ZoneId): Long = at ?: date.atTime(time.hour, time.minute).atZone(zone).toInstant().toEpochMilli()
 
   fun local(zone: ZoneId): LocalDateTime =
     at?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), zone) } ?: date.atTime(time.hour, time.minute)
 
-  private fun repeatsOn(day: LocalDate): Boolean = calendarDay(day) in days
+  private fun repeatsOn(day: LocalDate): Boolean =
+    if (monthDay != null) day.dayOfMonth == minOf(monthDay, day.lengthOfMonth()) else calendarDay(day) in days
 
+  /** Every occurrence of the rule on [day], in the order they are told, whichever is the pending one. */
+  private fun on(day: LocalDate, zone: ZoneId): List<TimeReminder> =
+    if (!repeatsOn(day)) emptyList() else hours.map { copy(date = day, time = it) }.sortedBy { it.instant(zone) }
+
+  fun occurrencesOf(day: LocalDate, zone: ZoneId): List<Long> = on(day, zone).map { it.instant(zone) }
   /**
-   * When it is told on [day], or null. One that repeats has an occurrence on each of its days from [date] on: [date] is
-   * only the next one.
+   * When it is told on [day]. One that repeats has its occurrences from the pending one on: [date] and [time] are only
+   * the next one.
    */
-  fun occurrence(day: LocalDate, zone: ZoneId): Long? = when {
-    repeats -> if (day >= date && repeatsOn(day)) instant(zone, day) else null
-    else -> instant(zone).takeIf { local(zone).toLocalDate() == day }
+  fun occurrences(day: LocalDate, zone: ZoneId): List<Long> = when {
+    repeats -> if (day < date) emptyList() else occurrencesOf(day, zone).filter { it >= instant(zone) }
+    else -> listOf(instant(zone)).filter { local(zone).toLocalDate() == day }
   }
 
-  /** The first occurrence after [now] of one that repeats. */
-  fun nextDate(now: Long, zone: ZoneId): LocalDate {
-    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    return (0L..7L).map(today::plusDays).first { repeatsOn(it) && instant(zone, it) > now }
+  /** This one that repeats at its first occurrence after [after]. */
+  fun next(after: Long, zone: ZoneId): TimeReminder {
+    val today = Instant.ofEpochMilli(after).atZone(zone).toLocalDate()
+    return (0L..HORIZON).asSequence().flatMap { on(today.plusDays(it), zone) }.first { it.instant(zone) > after }
   }
 
-  /** The latest occurrence not after [now], from [date] on: a phone off for three days tells one, not three. */
-  fun lastDue(now: Long, zone: ZoneId): LocalDate {
-    if (!repeats) return date
+  /** At its latest occurrence not after [now], from the pending one on: a phone off for three days tells one, not three. */
+  fun lastDue(now: Long, zone: ZoneId): TimeReminder {
+    if (!repeats) return this
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    return (0L..7L).map(today::minusDays).firstOrNull { it > date && repeatsOn(it) && instant(zone, it) <= now } ?: date
+    val pending = instant(zone)
+    return (0L..HORIZON).asSequence().map(today::minusDays).takeWhile { it >= date }.flatMap { on(it, zone).asReversed() }
+      .firstOrNull { it.instant(zone) in pending..now } ?: this
   }
 
   /** The same reminder saved twice; for one that repeats, which occurrence is next does not matter. */
-  fun sameAs(other: TimeReminder): Boolean = copy(id = "", date = if (repeats) LocalDate.MIN else date, event = event?.unlinked()) ==
-    other.copy(id = "", date = if (other.repeats) LocalDate.MIN else other.date, event = other.event?.unlinked())
+  fun sameAs(other: TimeReminder): Boolean = rule() == other.rule()
+
+  private fun rule(): TimeReminder {
+    val sorted = hours.sortedBy { it.canonical() }
+    return copy(id = "", date = if (repeats) LocalDate.MIN else date, time = sorted.first(), times = sorted, event = event?.unlinked())
+  }
 
   /** This one on [anchor], where its event is now. */
   fun movedTo(anchor: EventAnchor, zone: ZoneId): TimeReminder = LocalDateTime.ofInstant(Instant.ofEpochMilli(anchor.at), zone).let {
     if (anchor == event) this else copy(date = it.toLocalDate(), time = ClockTime.Exact(it.hour, it.minute), at = anchor.at, event = anchor)
   }
 
-  /** This reminder once told: null when it was the only time. */
-  fun afterTelling(now: Long, zone: ZoneId): TimeReminder? = if (repeats) copy(date = nextDate(now, zone)) else null
+  /** This reminder once the occurrence at [due] was told: null when it was the only time. */
+  fun afterTelling(due: Long, zone: ZoneId): TimeReminder? = if (repeats) next(due, zone) else null
 
   fun encode(): JSONObject = JSONObject().put("id", id).put("text", text).put("date", date.toString()).put("time", time.canonical())
-    .put("days", JSONArray(days.sorted())).apply { at?.let { put("at", it) }; event?.let { put("event", it.encode()) } }
+    .put("days", JSONArray(days.sorted())).apply { at?.let { put("at", it) }; event?.let { put("event", it.encode()) }
+      // Only with what they say: a reminder without them is written as always.
+      monthDay?.let { put("monthDay", it) }; if (times.isNotEmpty()) put("times", JSONArray(times.map { it.canonical() })) }
 
   companion object {
+    /** Days to look ahead or behind: a month has at most 31. */
+    private const val HORIZON = 62L
+    private val clock = Regex("([01][0-9]|2[0-3]):([0-5][0-9])")
+    private fun clock(text: String) = clock.matchEntire(text)!!.let { ClockTime.Exact(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
     private fun calendarDay(date: LocalDate) = date.dayOfWeek.value % 7 + 1
 
     /** Throws on anything Insto would not have saved. */
     fun decode(json: JSONObject): TimeReminder {
-      val time = Regex("([01][0-9]|2[0-3]):([0-5][0-9])").matchEntire(json.getString("time"))!!
       val days = json.getJSONArray("days").let { array -> List(array.length()) { array.getInt(it) } }
       val reminder = TimeReminder(json.getString("id"), json.getString("text"), LocalDate.parse(json.getString("date")),
-        ClockTime.Exact(time.groupValues[1].toInt(), time.groupValues[2].toInt()), days.toSet(),
-        if (json.has("at")) json.getLong("at") else null, if (json.has("event")) EventAnchor.decode(json.getJSONObject("event")) else null)
+        clock(json.getString("time")), days.toSet(),
+        if (json.has("at")) json.getLong("at") else null, if (json.has("event")) EventAnchor.decode(json.getJSONObject("event")) else null,
+        if (json.has("monthDay")) json.getInt("monthDay") else null,
+        if (json.has("times")) json.getJSONArray("times").let { array -> List(array.length()) { clock(array.getString(it)) } } else emptyList())
       require(reminder.id.isNotBlank() && reminder.text.isNotBlank() && reminder.text.length <= UserReminderParser.MAX_TEXT)
       require(reminder.days.all { it in 1..7 } && (reminder.at == null || !reminder.repeats))
+      require(reminder.monthDay == null || reminder.monthDay in 1..31 && reminder.days.isEmpty())
+      require(reminder.times.isEmpty() || reminder.repeats && reminder.times.size in 2..24 &&
+        reminder.times.toSet().size == reminder.times.size && reminder.time in reminder.times)
       require(reminder.event == null || reminder.at != null)
       require(reminder.date.year in 2000..9999)
       return reminder
@@ -95,7 +124,7 @@ internal data class TimeReminder(
      * its title and time, and keeps its hour when it is not there.
      */
     fun restorable(items: List<TimeReminder>, now: Long, zone: ZoneId): List<TimeReminder> = items.mapNotNull { item ->
-      if (item.repeats) item.copy(date = item.nextDate(now, zone)) else item.takeIf { it.instant(zone) > now }?.copy(event = item.event?.unlinked())
+      if (item.repeats) item.next(now, zone) else item.takeIf { it.instant(zone) > now }?.copy(event = item.event?.unlinked())
     }
   }
 }
@@ -131,7 +160,10 @@ internal class TimeReminderBook(
   fun all(): List<TimeReminder> = synchronized(DurableFiles.lockFor(file)) { DurableRecords.read(file, ::decode) }
 
   /** False when there is no room for another. Throws when it could not be written. */
-  fun add(reminder: TimeReminder): Boolean = change { list -> if (list.size >= MAX) null else list + reminder }
+  fun add(reminder: TimeReminder): Boolean = add(listOf(reminder))
+
+  /** All of [reminders] or none. */
+  fun add(reminders: List<TimeReminder>): Boolean = change { list -> (list + reminders).takeIf { it.size <= MAX } }
 
   fun remove(id: String): Boolean = change { list -> list.filter { it.id != id }.takeIf { it.size < list.size } }
 
@@ -152,17 +184,18 @@ internal class TimeReminderBook(
     change { list ->
       val at = now + minutes * 60_000L
       val local = LocalDateTime.ofInstant(Instant.ofEpochMilli(at), zone())
-      val told = tell(list, id, due, now)
+      val told = tell(list, id, due)
       if (told.any { it.id == snoozed }) told
       else told + TimeReminder(snoozed, text, local.toLocalDate(), ClockTime.Exact(local.hour, local.minute), at = at)
     }
   }
 
   /** The person closed the notice of [id] at [due]: it was told, even if the process died before writing it. */
-  fun told(id: String, due: Long) { change { list -> tell(list, id, due, clock()).takeIf { it != list } } }
+  fun told(id: String, due: Long) { change { list -> tell(list, id, due).takeIf { it != list } } }
 
-  private fun tell(list: List<TimeReminder>, id: String, due: Long, now: Long): List<TimeReminder> =
-    list.mapNotNull { if (it.id == id && (it.event != null || it.instant(zone()) <= due)) it.afterTelling(now, zone()) else it }
+  /** Only the occurrence at [due] is over: one of a later hour is still to be told. */
+  private fun tell(list: List<TimeReminder>, id: String, due: Long): List<TimeReminder> =
+    list.mapNotNull { if (it.id == id && (it.event != null || it.instant(zone()) <= due)) it.afterTelling(due, zone()) else it }
 
   /**
    * Tells what is due and arms the next one: on the alarm, after a boot, an update, a clock, zone or permission change
@@ -195,12 +228,12 @@ internal class TimeReminderBook(
           if (reminder != stored) keep(list.map { if (it.id == stored.id) reminder else it })
         }
         if (reminder.instant(here) > now) {
-          // The clock was far ahead for a while and came back: the next occurrence is never more than a week away.
-          if (reminder.repeats && reminder.date > Instant.ofEpochMilli(now).atZone(here).toLocalDate().plusDays(7))
-            keep(list.map { if (it.id == reminder.id) it.copy(date = it.nextDate(now, here)) else it })
+          // The clock was far ahead for a while and came back: the next occurrence is never more than a week away, or a month.
+          if (reminder.repeats && reminder.date > Instant.ofEpochMilli(now).atZone(here).toLocalDate().plusDays(if (reminder.monthDay != null) 31 else 7))
+            keep(list.map { if (it.id == reminder.id) it.next(now, here) else it })
           continue
         }
-        val occurrence = reminder.copy(date = reminder.lastDue(now, here))
+        val occurrence = reminder.lastDue(now, here)
         val due = occurrence.instant(here)
         if (!notices.showing(occurrence, due)) {
           if (!(if (place == EventPlace.Gone) notices.showWithoutEvent(occurrence, due) else notices.show(occurrence, due))) continue
@@ -216,7 +249,7 @@ internal class TimeReminderBook(
 
   /** One that repeats and could not be shown still has its next occurrence. */
   private fun next(list: List<TimeReminder>, now: Long, here: ZoneId): Long? = list.mapNotNull { reminder ->
-    reminder.instant(here).takeIf { it > now } ?: if (reminder.repeats) reminder.instant(here, reminder.nextDate(now, here)) else null
+    reminder.instant(here).takeIf { it > now } ?: if (reminder.repeats) reminder.next(now, here).instant(here) else null
   }.minOrNull()
 
   /** Reads, applies [edit] and writes; false when it returns null. The alarm follows what was written. */

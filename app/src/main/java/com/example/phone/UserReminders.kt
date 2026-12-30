@@ -132,7 +132,7 @@ internal object UserReminders {
     val timed = TimeReminders.all(app)
     if (live.isEmpty() && timed.isEmpty()) return "No tenés recordatorios guardados. Probá con «recordame a las 8 de la noche sacar la basura» " +
       "o «recordame sacar la ropa cuando desbloquee el teléfono»."
-    return (timed.map { "• ${TimeReminders.title(it)}" + (TimeReminders.problem(app)?.let { problem -> " ($problem)" } ?: "") } +
+    return (timed.map { "• ${TimeReminders.title(it)}" + TimeReminders.next(it)?.let { next -> ". $next" }.orEmpty() + (TimeReminders.problem(app)?.let { problem -> " ($problem)" } ?: "") } +
       live.map { "• ${title(it)} (${state(app, it, now)})" }).joinToString("\n")
   }
 

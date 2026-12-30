@@ -56,7 +56,7 @@ class CommandDraft internal constructor(
     if (type == "calendar" && (o.optJSONArray("days")?.length() ?: 0) > 0) required -= "date"
     if (type == "calendar" && wholeDays(o)) required -= "time"
     if (type == "calendar" && o.has("time") && ClockTime.parse(ClockTime.reply(o.getString("time"))) == ClockTime.Ambiguous) required += "period"
-    if (type == "reminder" && o.has("time") && ClockTime.parse(ClockTime.reply(o.getString("time"))) == ClockTime.Ambiguous) required += "period"
+    if (type == "reminder" && o.has("time") && ClockTime.Ambiguous in ReminderRhythm.clocks(ContractCommands.spokenHours(o))) required += "period"
     if (type == "brightness" && o.optString("operation") == "SET") required += "percent"
     if (type == "weather" && o.optString("query") == "DAY") required += "date"
     if (type == "timer_control" && o.optString("operation") == "ADD") required += "seconds"
@@ -267,7 +267,13 @@ data class DraftPlan(
       "reminder" -> {
         val answer = ClockTime.reply(text)
         when {
-          ClockTime.isPeriod(answer) && o.has("time") -> patch.put("time", ClockTime.replacePeriod(ClockTime.reply(o.getString("time")), answer))
+          ClockTime.isPeriod(answer) && o.has("time") -> {
+            val hours = ContractCommands.spokenHours(o)
+            // The half of the day goes to every hour that lacks it.
+            val said = hours.zip(ReminderRhythm.clocks(hours)).map { (hour, clock) -> if (clock is ClockTime.Exact && hours.size > 1) hour else ClockTime.replacePeriod(hour, answer) }
+            patch.put("time", said.first())
+            if (said.size > 1) patch.put("times", JSONArray(said.drop(1)))
+          }
           !o.has("text") -> patch.put("text", text.trim())
           ClockTime.parse(answer) != ClockTime.Invalid -> patch.put("time", answer)
           else -> return null

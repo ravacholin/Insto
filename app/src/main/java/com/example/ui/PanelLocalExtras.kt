@@ -153,7 +153,7 @@ internal class PanelLocalExtras(private val host: Host) {
     TimeReminderParser().parse(text)?.let { reminder ->
       val aboutTheEvent = reminder is TimeReminderRequest.Ask && reminder.question.moment.isEmpty && host.eventInView()
       val whole = reminder is TimeReminderRequest.Create && CompleteReading.reminder(reminder.draft)
-      val final = whole || reminder is TimeReminderRequest.Refused && reminder.reason in FINAL ||
+      val final = whole || reminder is TimeReminderRequest.Unclear && reminder.final || reminder is TimeReminderRequest.Refused && reminder.reason in FINAL ||
         reminder is TimeReminderRequest.Ask && com.example.phone.PeriodQuestion.only(text, reminder.question)
       if (!aboutTheEvent && (final || !waits)) {
         if (reminder is TimeReminderRequest.Create) host.offerReminder(reminder.draft, notice(whole)) else host.timeReminder(reminder)

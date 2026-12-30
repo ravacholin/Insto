@@ -43,10 +43,10 @@ internal object LabPanelGrammars {
     }
     return when (val timed = TimeReminderParser { now.clone() as Calendar }.parse(text)) {
       is TimeReminderRequest.Create -> (timed.draft as? TimeReminderDraft)?.takeIf { !waits || CompleteReading.reminder(it) }?.let {
-        InterpretationResult.Direct(PhoneCommand.Reminder(ReminderOrder.At(it.text, it.date.toString().takeIf { _ -> it.days.isEmpty() }, it.time.hour, it.time.minute, it.days.toList())))
+        InterpretationResult.Direct(PhoneCommand.Reminder(it.order()))
       }
       is TimeReminderRequest.Ask -> if (waits && !PeriodQuestion.only(text, timed.question)) null else InterpretationResult.Clarification(timed.question.prompt, "reminder")
-      is TimeReminderRequest.Unclear -> if (waits) null else InterpretationResult.Clarification(timed.message, "reminder")
+      is TimeReminderRequest.Unclear -> if (waits && !timed.final) null else InterpretationResult.Clarification(timed.message, "reminder")
       is TimeReminderRequest.Refused -> if (waits && timed.reason !in final) null else InterpretationResult.Rejected(timed.message, timed.reason)
       else -> null
     }

@@ -29,6 +29,8 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
 
   /** The turn, and what it completes: a draft's own data were already said. */
   private val spoken = request.text
+  /** The request itself for the phone's own grammar of days and rhythms, never a quoted text. */
+  private val spokenDays = FoldedRequest.of(RequestSafetyPolicy.withoutQuotedText(spoken)).text
   private val source = listOfNotNull(request.text, request.sourceContext?.text, request.draft?.steps?.joinToString(" ") { values(it.json()) }).joinToString(" . ")
   private val said = PhoneCommandParser.normalizeForClock(source)
   private val words = PhoneCommandParser.normalize(source).split(' ').filter(String::isNotEmpty)
@@ -40,7 +42,7 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     for (step in proposed.steps) invented(step)?.let {
       return Verdict.Refused("La propuesta cambió un dato del pedido: «$it» no figura en lo que pediste. No se ejecutó.")
     }
-    val settled = try { ownHours(proposed.steps.map(::settle)) } catch (unusable: UnusableDatum) { return Verdict.Refused(unusable.message!!) }
+    val settled = try { paceHours(proposed.steps).let { paced -> ownHours(proposed.steps.map { paced[it.id] ?: settle(it) }) } } catch (unusable: UnusableDatum) { return Verdict.Refused(unusable.message!!) }
     val plan = proposed.copy(steps = settled)
     val texts = settled.flatMap { texts(it.json()) }
     val outside = without(spoken, texts)
@@ -73,7 +75,7 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
 
   /** The fields whose value the contract sets, never the person's words. */
   private val scalars = setOf("type", "date", "lastDate", "time", "from", "until", "at", "orAt", "newDate", "newTime", "period", "operation", "mode", "kind",
-    "action", "app", "packageName", "alias")
+    "action", "app", "packageName", "alias", "times")
 
   private fun texts(o: JSONObject): List<String> = o.keys().asSequence().filter { it !in scalars && !(it == "query" && o.optString("type") == "weather") }.flatMap { name ->
     when (val value = o.get(name)) {
@@ -124,6 +126,13 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     if (mine("forDays") && o.getInt("forDays") !in numbers && !Regex("\\b(?:semana|mes)").containsMatchIn(said)) o.remove("forDays")
     if (o.optString("type") == "alarm") { if (mine("hour") || mine("minute")) settleAlarm(o) }
     else for (name in listOf("time", "at", "orAt", "newTime")) if (mine(name)) settleTime(o, name)
+    if (o.optString("type") == "reminder") {
+      if (mine("times")) settleTimes(o)
+      if (mine("monthDay") && o.getInt("monthDay") != monthly?.day) throw UnusableDatum(
+        if (monthly != null && monthly.day == null) "${TimeReminderParser.ASK_MONTH_DAY} Pedilo completo; no guardé nada." else "La interpretación cambió qué día del mes avisarte. No guardé nada.")
+      // Which month comes first is the phone's to say.
+      if (o.has("monthDay")) o.remove("date")
+    }
     if (o.has("days") && mine("days")) {
       val wanted = repetitionSaid().takeIf(String::isNotEmpty)?.let(WeekdayRepetition::days)
       val given = List(o.getJSONArray("days").length()) { i -> o.getJSONArray("days").getInt(i) }.toSet()
@@ -140,6 +149,49 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     settleMove(o, ::mine)
     return CommandDraft(step.id, o)
   }
+
+  /** Each of the other hours must have been said; one without its half of the day is left as said, to ask. */
+  private fun settleTimes(o: JSONObject) {
+    val times = o.getJSONArray("times")
+    o.put("times", JSONArray(List(times.length()) { times.getString(it) }.map { said ->
+      val time = ClockTime.parse(ClockTime.reply(said)) as? ClockTime.Exact
+      when (time?.let { saidClock(it.hour, it.minute) }) {
+        true -> said
+        false -> spokenTime(time)
+        null -> throw UnusableDatum("La interpretación cambió las horas del recordatorio. No guardé nada.")
+      }
+    }))
+  }
+
+  /**
+   * 1.114.0: «cada 8 horas» is only a way of saying hours, and the phone works them out from the words said: whatever
+   * hours a model wrote, the reminder takes these. Only when one reminder can be the one that repeats.
+   */
+  private val pace: ReminderRhythm.Every? = if (request.draft != null) null else ReminderRhythm.findEvery(spokenDays)
+  private val monthly: ReminderRhythm.Monthly? = ReminderRhythm.findMonthly(spokenDays)
+
+  private fun paceHours(steps: List<CommandDraft>): Map<String, CommandDraft> {
+    val said = pace ?: return emptyMap()
+    val phrase = spokenDays.substring(said.range)
+    val reminders = steps.filter { it.type == "reminder" }
+    if (reminders.isEmpty() || reminders.any { phrase in PhoneCommandParser.normalize(it.json().optString("text")) }) return emptyMap()
+    val step = reminders.singleOrNull() ?: reminders.singleOrNull { it.json().has("times") }
+      ?: throw UnusableDatum("No pude saber cuál de los recordatorios se repite «$phrase». Pedilos de a uno. No guardé nada.")
+    val days = repetitionSaid().let { if (it.isEmpty()) "" else "$it " }
+    val away = if (said.from == null) ReminderRhythm.spanAtEnd(spokenDays.substring(said.range.last + 1).trimEnd('.', '!', ' ')) else null
+    val hours = away?.let { (at, _, _) -> " " + spokenDays.substring(said.range.last + 1).substring(at) }.orEmpty()
+    return when (val read = TimeReminderParser { now.clone() as java.util.Calendar }.parse("recordame $days$phrase$hours tomar agua")) {
+      is TimeReminderRequest.Create -> (read.draft as TimeReminderDraft).let { draft -> mapOf(step.id to CommandDraft(step.id, step.json().apply {
+        put("time", draft.time.canonical()); put("times", JSONArray(rotated(draft))); put("days", JSONArray(draft.days.sorted())); put("date", draft.date.toString())
+        remove("monthDay")
+      })) }
+      is TimeReminderRequest.Unclear -> throw UnusableDatum(read.message)
+      else -> throw UnusableDatum("¿Desde qué hora «$phrase»? Decime si es de la mañana o de la tarde. No guardé nada.")
+    }
+  }
+
+  /** The hours after the first one, in the order they come. */
+  private fun rotated(draft: TimeReminderDraft): List<String> = draft.times.map { it.canonical() }.let { all -> all.indexOf(draft.time.canonical()).let { all.drop(it + 1) + all.take(it) } }
 
   /**
    * «Agendá dentista el jueves a las 15 y recordame llevar los estudios»: the hour is the event's. A reminder whose own
@@ -293,8 +345,6 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
   }
 
   private val eventDays = EventDays { now.clone() as java.util.Calendar }
-  /** What the phone reads of the days of an event in the request itself, never in a quoted text. */
-  private val spokenDays = FoldedRequest.of(RequestSafetyPolicy.withoutQuotedText(spoken)).text
   private val range = eventDays.range(spokenDays)
   private val wholeDay = EventDays.wholeDay(spokenDays)
 
@@ -362,10 +412,17 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     val temporal = fields.any { it.optString("type") in setOf("weather", "calendar_query", "calendar_update", "calendar_delete") }
     val lost = ArrayList<String>()
     val clocks = fields.flatMap(::clocks)
+    val reminding = fields.any { it.optString("type") == "reminder" }
+    val paced = reminding && pace != null
+    val pacePhrase = if (pace == null) "" else spokenDays.substring(pace.range)
+    // What Insto now keeps is not lost; what it still does not is said by its name.
+    val represented = if (!reminding) emptyList() else listOfNotNull(pacePhrase.takeIf(String::isNotEmpty),
+      monthly?.takeIf { fields.any { o -> o.has("monthDay") } }?.let { spokenDays.substring(it.range) })
+    val unkept = if (reminding) without(spokenDays, texts).let { rest -> ReminderRhythm.unkept(rest)?.let { rest.substring(it.range) } } else null
     // A step that still asks its hour or length has not lost it.
     val asks = steps.flatMap { it.missing() }.toSet()
     for (duration in SemanticCommandGuard.durations(said)) {
-      if (literal(duration.phrase) || temporal || fields.any { o -> o.optInt("seconds") == duration.seconds || o.optInt("durationSeconds") == duration.seconds || o.optInt("minutes") * 60 == duration.seconds }) continue
+      if (literal(duration.phrase) || temporal || paced && duration.phrase in pacePhrase || fields.any { o -> o.optInt("seconds") == duration.seconds || o.optInt("durationSeconds") == duration.seconds || o.optInt("minutes") * 60 == duration.seconds }) continue
       val at = java.time.Instant.ofEpochMilli(now.timeInMillis + duration.seconds * 1000L).atZone(zone)
       if (clocks.any { (h, m) -> kotlin.math.abs((h * 60 + m) - (at.hour * 60 + at.minute)) <= 1 }) continue
       // «Dos horas y media» may be read in pieces; a longer said length covers it.
@@ -375,7 +432,7 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     for (percent in SemanticCommandGuard.percents(PhoneCommandParser.normalize(spoken)))
       if (!literal(percent.phrase) && fields.none { it.optInt("percent", -1) == percent.value || it.optInt("points", -1) == percent.value }) lost += percent.phrase
     if (!temporal && "hour" !in asks && "time" !in asks) for (time in SemanticCommandGuard.times(said)) {
-      if (literal(time.phrase)) continue
+      if (literal(time.phrase) || paced && time.phrase in pacePhrase) continue
       val shown = ClockTime.shown(time.phrase) ?: (time.clock as? ClockTime.Exact)?.let { it.hour to it.minute } ?: continue
       val ends = fields.mapNotNull { o -> clocks(o).firstOrNull()?.let { (h, m) -> (h * 60 + m + o.optInt("durationSeconds") / 60) % 1440 } }.map { it / 60 to it % 60 }
       val until = fields.filter { it.has("seconds") }.map { o -> java.time.Instant.ofEpochMilli(now.timeInMillis + o.getInt("seconds") * 1000L).atZone(zone) }.map { it.hour to it.minute }
@@ -389,7 +446,9 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
     if (fields.none { it.has("days") || it.optString("type") in setOf("calendar_query", "reminder_when") })
       repetitionSaid().takeIf { it.isNotEmpty() && !literal(it) }?.let { lost += it }
     if (fields.any { it.optString("type") in setOf("reminder", "calendar", "alarm") } && fields.none { it.optString("type") == "calendar" && it.has("days") } &&
-      EventRepetition.unsupported(PhoneCommandParser.normalize(without(spoken, texts)))) lost += "la repetición"
+      !(reminding && unkept != null) && EventRepetition.unsupported(PhoneCommandParser.normalize(without(spoken, texts + represented)))) lost += "la repetición"
+    if (reminding && unkept != null) lost += unkept
+    if (reminding && monthly != null && fields.none { it.has("monthDay") } && !literal(spokenDays.substring(monthly.range))) lost += spokenDays.substring(monthly.range)
     if (fields.any { it.optString("type") == "calendar" }) {
       range?.takeIf { fields.none(::ranges) }?.let { spokenDays.substring(it.range) }?.takeUnless(::literal)?.let { lost += it }
       wholeDay?.takeIf { fields.none { o -> o.optBoolean("allDay") } }?.value?.takeUnless(::literal)?.let { lost += it }
@@ -398,6 +457,8 @@ internal class ModelProposalCheck(private val request: InterpretationRequest) {
   }
 
   private fun clocks(o: JSONObject): List<Pair<Int, Int>> = listOfNotNull(o.takeIf { it.has("hour") }?.let { it.getInt("hour") to it.optInt("minute") }) +
+    o.optJSONArray("times")?.let { a -> List(a.length()) { ClockTime.reply(a.getString(it)) } }.orEmpty().mapNotNull { said ->
+      (ClockTime.parse(said) as? ClockTime.Exact)?.let { it.hour to it.minute } ?: ClockTime.shown(said) } +
     listOf("time", "at", "orAt", "newTime").filter(o::has).mapNotNull { name -> ClockTime.reply(o.getString(name)).let { said ->
       (ClockTime.parse(said) as? ClockTime.Exact)?.let { it.hour to it.minute } ?: ClockTime.shown(said) } }
 

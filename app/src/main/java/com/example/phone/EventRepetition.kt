@@ -51,7 +51,7 @@ internal object EventRepetition {
   /** The next of [days] whose [time] is still to come. */
   fun first(days: Collection<Int>, time: ClockTime.Exact, now: java.util.Calendar): java.util.Calendar =
     CalendarSelection.day(TimeReminder("", "", java.time.LocalDate.MIN, time, days.toSet())
-      .nextDate(now.timeInMillis, now.timeZone.toZoneId()).toString(), now)
+      .next(now.timeInMillis, now.timeZone.toZoneId()).date.toString(), now)
 
   /** Whether [millis] falls on one of [days]. */
   fun fallsOn(days: Collection<Int>, millis: Long, zone: java.util.TimeZone): Boolean =
