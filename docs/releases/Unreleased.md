@@ -1,3 +1,10 @@
+# Insto 1.113.2
+
+Versión Android 151.
+
+- **El lugar del clima, por su nombre.** En la portada de Insto Main dice «Mar del Plata», sin «Zona de». Si el nombre es largo, sigue en
+  una segunda línea en vez de cortarse.
+
 # Insto 1.113.1
 
 Versión Android 150.
