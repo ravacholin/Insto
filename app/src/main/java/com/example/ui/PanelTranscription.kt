@@ -4,7 +4,8 @@ import android.app.Application
 import com.example.data.AssistantPreferences
 import com.example.data.LearnedPhraseStore
 import com.example.phone.GeminiSettings
-import com.example.phone.internetValidated
+import com.example.phone.NetworkAccess
+import com.example.phone.networkAccess
 import com.example.speech.AudioTranscriber
 import com.example.speech.GeminiLiveTranscriber
 import com.example.speech.GroqKeyStore
@@ -59,8 +60,8 @@ internal class PanelTranscription(
     }
   /** The local recognizer used when Groq fails («Transcripción de respaldo»). A seam for tests. */
   internal var localTranscriber: com.example.speech.LocalTranscriber = com.example.speech.VoskLocalTranscriber(application)
-  /** Validated Internet now. A seam for tests. */
-  internal var networkAvailable: () -> Boolean = { application.internetValidated() }
+  /** The phone's network now. A seam for tests. */
+  internal var network: () -> NetworkAccess = { application.networkAccess() }
   /** Gemini is switched on with a usable key: Gemini Transcribe 1 can be called. A seam for tests. */
   internal var geminiTranscriptionConfigured: () -> Boolean = { GeminiSettings(application).isEnabled() }
   private val groqTranscription = com.example.speech.RemoteTranscriptionProvider(
@@ -101,7 +102,7 @@ internal class PanelTranscription(
       override suspend fun transcribe(file: java.io.File) = withContext(audioDispatcher) { localTranscriber.transcribe(file) }
     },
     enabled = { livePreferences().effectiveLocalFallback },
-    online = { networkAvailable() },
+    network = { network() },
     clock = monotonicClock,
     onLocal = {
       // Discreet: the pill's status says which recognizer is listening.
@@ -119,7 +120,7 @@ internal class PanelTranscription(
     com.example.speech.GeminiLiveTranscriber(
       key = { GeminiSettings(application).readKey() }, vocabulary = vocabularyHints::cachedLiveTerms,
       settings = { com.example.speech.GeminiTranscriptionSettings.of(livePreferences().groqLanguageAuto) },
-      configured = { geminiTranscriptionConfigured() }, online = { networkAvailable() }, clock = monotonicClock,
+      configured = { geminiTranscriptionConfigured() }, online = { network() != NetworkAccess.NONE }, clock = monotonicClock,
     )
   /** The panel's Live session, bound to the capture's generation; independent of other panel work. */
   val live = com.example.speech.LiveTranscriptionController(

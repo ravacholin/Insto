@@ -26,6 +26,11 @@ enum class AiFailure(val label: String) {
   CONNECTION("Conexión"),
   /** The attempt ran out of time. Another model of the same provider would only have what is left. */
   TIMEOUT("Tiempo de espera"),
+  /**
+   * It ran out of time on a connection that was already open and gave no answer at all: probably the connection died
+   * in silence. Another provider may answer, and no circuit counts it. On a new connection it is [TIMEOUT].
+   */
+  STALE_CONNECTION("Conexión anterior caída"),
   /** The provider rejected this model by name (404, «model not found»): the only cause proven to be per model. */
   MODEL_MISSING("Modelo inexistente"),
   /** The answer did not fit the contract (schema, JSON, values out of range). */
@@ -60,7 +65,7 @@ enum class AiFailure(val label: String) {
     SEMANTIC_REJECTION -> AiFailureClass.SEMANTIC
     SAFETY_BLOCK -> AiFailureClass.SAFETY
     INVALID_INPUT, DISABLED, BUDGET_EXHAUSTED, CANCELLED -> AiFailureClass.LOCAL
-    AUTH, QUOTA, CONNECTION, TIMEOUT, MODEL_MISSING, REQUEST_REJECTED, SERVER, CIRCUIT_OPEN -> AiFailureClass.TRANSPORT
+    AUTH, QUOTA, CONNECTION, TIMEOUT, STALE_CONNECTION, MODEL_MISSING, REQUEST_REJECTED, SERVER, CIRCUIT_OPEN -> AiFailureClass.TRANSPORT
   }
 
   companion object {
@@ -68,6 +73,7 @@ enum class AiFailure(val label: String) {
     internal fun of(kind: GeminiFailureKind, code: HealthCode? = null): AiFailure = when {
       code == HealthCode.MODEL -> MODEL_MISSING
       code == HealthCode.GENERATION -> INTERRUPTED
+      code == HealthCode.STALE_CONNECTION -> STALE_CONNECTION
       code == HealthCode.DISABLED -> DISABLED
       code == HealthCode.CIRCUIT_OPEN -> CIRCUIT_OPEN
       code == HealthCode.BUDGET_EXHAUSTED -> BUDGET_EXHAUSTED
@@ -106,7 +112,8 @@ enum class AiFailure(val label: String) {
       is DecisionException -> of(error.kind, error.operationalCode)
       is com.example.phone.GeminiTransport.ModelUnavailable -> MODEL_MISSING
       is AiBudgetExhausted -> BUDGET_EXHAUSTED
-      is com.example.speech.TranscriptionException -> error.failureKind?.let(::of) ?: INVALID_FORMAT
+      is com.example.speech.TranscriptionException -> if (error.healthCode == HealthCode.STALE_CONNECTION) STALE_CONNECTION
+        else error.failureKind?.let(::of) ?: INVALID_FORMAT
       else -> INVALID_FORMAT
     }
   }
@@ -272,7 +279,8 @@ object AiBudgets {
  *   which also observes extraction, so one Gemini failure never opens two circuits;
  * - Groq's chat circuit opens on a rejected key (5 min) and on a model it does not serve (1 min), since nothing else
  *   observes Groq; network, timeout and 5xx count towards opening after two in a row, or open for a `Retry-After`;
- * - transcription keeps a rejected key open until the key changes, and is neutral on a request it rejected.
+ * - transcription keeps a rejected key open until the key changes, and is neutral on a request it rejected;
+ * - none counts [AiFailure.STALE_CONNECTION]: the next request leaves on a new connection, where a slow provider counts.
  */
 internal object AiCircuitPolicy {
   enum class Service { DECISIONS, GEMINI_CHAT, GROQ_CHAT, TRANSCRIPTION }
@@ -297,8 +305,8 @@ internal object AiCircuitPolicy {
         AiFailure.MODEL_MISSING, AiFailure.DISABLED, AiFailure.CIRCUIT_OPEN -> ProviderCircuit.Outcome.Open(recoveryMillis)
         AiFailure.CONNECTION, AiFailure.SERVER, AiFailure.TIMEOUT, AiFailure.INVALID_FORMAT, AiFailure.INTERRUPTED ->
           ProviderCircuit.Outcome.Failure
-        // What earlier stages spent says nothing about Gemini: neither a failure nor an answer.
-        AiFailure.BUDGET_EXHAUSTED -> ProviderCircuit.Outcome.Neutral
+        // What earlier stages spent, or a dead connection, says nothing about Gemini: neither a failure nor an answer.
+        AiFailure.BUDGET_EXHAUSTED, AiFailure.STALE_CONNECTION -> ProviderCircuit.Outcome.Neutral
         else -> ProviderCircuit.Outcome.Success
       }
       Service.GEMINI_CHAT -> when (failure) {
@@ -320,7 +328,7 @@ internal object AiCircuitPolicy {
         AiFailure.AUTH -> ProviderCircuit.Outcome.Open(ProviderCircuit.UNTIL_RESET)
         AiFailure.QUOTA -> ProviderCircuit.Outcome.Open(retry ?: quotaMillis)
         AiFailure.MODEL_MISSING -> ProviderCircuit.Outcome.Open(unavailableMillis)
-        AiFailure.REQUEST_REJECTED, AiFailure.CANCELLED, AiFailure.SAFETY_BLOCK -> ProviderCircuit.Outcome.Neutral
+        AiFailure.REQUEST_REJECTED, AiFailure.CANCELLED, AiFailure.SAFETY_BLOCK, AiFailure.STALE_CONNECTION -> ProviderCircuit.Outcome.Neutral
         else -> ProviderCircuit.Outcome.Failure
       }
     }

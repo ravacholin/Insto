@@ -93,7 +93,7 @@ class DoubtfulTranscriptionFlowTest {
       hybridRouter = localActionDecisions(), learnedPhrases = emptyLearnedPhrasesForTest())
     var fallbacks = 0
     val health = mutableListOf<HealthCode>()
-    vm.networkAvailable = { true }
+    vm.network = { com.example.phone.NetworkAccess.VALIDATED }
     vm.localTranscriber = object : com.example.speech.LocalTranscriber {
       override fun isReady() = true
       override suspend fun transcribe(file: File): com.example.speech.LocalTranscription {

@@ -50,12 +50,13 @@ class GroqTranscriber(
     // The fields, their order and their values are those of Insto 1.46.0 (before #177); only the model may differ,
     // when the person chose Large V3, and the language, when they asked for automatic detection.
     val body = requestBody(model, config.language, hint, file)
+    val exchange = currentCoroutineContext()[ProviderHttp.Exchange] ?: ProviderHttp.Exchange()
     val started = System.nanoTime()
     fun elapsed() = (System.nanoTime() - started) / 1_000_000L
     return try { withTimeout(ProviderHttp.Limits.UPLOAD.callMillis - ProviderHttp.Limits.GRACE_MILLIS) {
       try {
         ProviderHttp.postReadingHeaders(TRANSCRIPTIONS_URL, mapOf("Authorization" to "Bearer $token"), body,
-          ProviderHttp.Limits.UPLOAD, transport) { code, header, input ->
+          ProviderHttp.Limits.UPLOAD, transport, exchange) { code, header, input ->
           ProviderHttp.classifyStatus(code)?.let { kind ->
             diag { failed(model, hint, "HTTP $code") }
             val body = if (code == 429) try {
@@ -101,7 +102,7 @@ class GroqTranscriber(
       } catch (error: Exception) {
         val kind = ProviderHttp.classify(error)
         val code = when (kind) {
-          ProviderHttp.FailureKind.TIMEOUT -> HealthCode.TIMEOUT
+          ProviderHttp.FailureKind.TIMEOUT -> exchange.timeoutHealth
           ProviderHttp.FailureKind.NETWORK -> HealthCode.NETWORK
           else -> HealthCode.RESPONSE
         }

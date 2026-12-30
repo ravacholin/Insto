@@ -39,7 +39,8 @@ internal val HealthCode.outcome: HealthOutcome? get() = when (this) {
   HealthCode.HANDOFF -> HealthOutcome.UNVERIFIED
   HealthCode.LIMITED, HealthCode.PARTIAL, HealthCode.CLARIFICATION -> HealthOutcome.PARTIAL
   HealthCode.SEMANTIC_REJECTION, HealthCode.SAFETY_BLOCK -> HealthOutcome.SEMANTIC
-  HealthCode.OFFLINE, HealthCode.NETWORK, HealthCode.DNS, HealthCode.CONNECT, HealthCode.TLS, HealthCode.HTTP_RESPONSE ->
+  HealthCode.OFFLINE, HealthCode.NETWORK, HealthCode.DNS, HealthCode.CONNECT, HealthCode.TLS, HealthCode.HTTP_RESPONSE,
+  HealthCode.STALE_CONNECTION ->
     HealthOutcome.NETWORK
   HealthCode.TIMEOUT -> HealthOutcome.TIMEOUT
   HealthCode.CREDENTIAL_REJECTED, HealthCode.SCOPES, HealthCode.PROVIDER_UNTRUSTED -> HealthOutcome.AUTH

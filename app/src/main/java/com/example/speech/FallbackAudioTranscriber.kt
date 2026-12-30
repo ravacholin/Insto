@@ -1,12 +1,14 @@
 package com.example.speech
 
 import com.example.phone.HealthCode
+import com.example.phone.NetworkAccess
 import com.example.phone.ProviderHttp
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 /**
@@ -81,6 +83,14 @@ object TranscriptionFallbackPolicy {
   /** Less than this left of the global budget: the next remote provider is not even called. */
   const val MIN_ATTEMPT_MILLIS = 2_000L
 
+  /**
+   * Every remote attempt together on a network Android has not validated ([NetworkAccess.UNVALIDATED]) when the local
+   * recognizer is ready: long enough for a network that works, short enough for one that does not. The providers share
+   * it equally, and none starts with less than [UNVALIDATED_MIN_ATTEMPT_MILLIS].
+   */
+  const val UNVALIDATED_MILLIS = 4_000L
+  const val UNVALIDATED_MIN_ATTEMPT_MILLIS = 1_000L
+
   // ---- Gemini Transcribe Live 1 (docs/TRANSCRIPCION-GEMINI-LIVE.md): its own limits, inside the global budget. ----
 
   /** From the microphone opening to `setupComplete`: past it, Live is abandoned and the recording takes the chain. */
@@ -145,7 +155,8 @@ class RemoteTranscriptionProvider(
  * fallback is on and the model is ready. With a single provider and no ready local model it is exactly that
  * provider: same call, same limits, same errors (Groq as before Gemini). Otherwise:
  *
- * 1. no validated network and a ready local model → straight to [local], no upload;
+ * 1. no network and a ready local model → straight to [local], no upload. With a network Android has not validated, the
+ *    remote providers are tried within [TranscriptionFallbackPolicy.UNVALIDATED_MILLIS] altogether, then [local];
  * 2. each remote provider in turn: skipped without a call when it has no key ([RemoteTranscriptionProvider.configured])
  *    or its own circuit is open; else called within its share of one global budget
  *    ([TranscriptionFallbackPolicy.chainBudgetMillis]), so waits never add up;
@@ -160,7 +171,7 @@ class FallbackAudioTranscriber(
   private val chain: () -> List<RemoteTranscriptionProvider>,
   private val local: LocalTranscriber,
   private val enabled: () -> Boolean,
-  private val online: () -> Boolean,
+  private val network: () -> NetworkAccess,
   private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
   /** Called once when this request switches to the local recognizer (the pill shows «Reconocimiento local»). */
   private val onLocal: (FallbackReason) -> Unit = {},
@@ -176,7 +187,7 @@ class FallbackAudioTranscriber(
     remote: AudioTranscriber,
     local: LocalTranscriber,
     enabled: () -> Boolean,
-    online: () -> Boolean,
+    network: () -> NetworkAccess,
     /** Hash of the current Groq key (0 when there is none), to reopen a circuit closed by a rejected key. */
     keyFingerprint: () -> Int = { 0 },
     breaker: TranscriptionCircuitBreaker = TranscriptionCircuitBreaker(),
@@ -184,7 +195,7 @@ class FallbackAudioTranscriber(
     onLocal: (FallbackReason) -> Unit = {},
     onCircuitOpened: () -> Unit = {},
   ) : this({ listOf(RemoteTranscriptionProvider(TranscriptionSource.GROQ, remote, breaker, keyFingerprint)) },
-    local, enabled, online, clock, onLocal, { onCircuitOpened() })
+    local, enabled, network, clock, onLocal, { onCircuitOpened() })
 
   override suspend fun transcribe(file: File): String = transcribeDetailed(file).text
 
@@ -217,10 +228,15 @@ class FallbackAudioTranscriber(
         throw error
       }
     }
-    if (fallback && !online()) return localAfter(file, FallbackReason.OFFLINE, prior.lastOrNull()?.failure, null, prior)
-    val offline = !fallback && !online()
+    val access = network()
+    if (fallback && access == NetworkAccess.NONE) return localAfter(file, FallbackReason.OFFLINE, prior.lastOrNull()?.failure, null, prior)
+    val offline = !fallback && access == NetworkAccess.NONE
+    // Without the phone's recognizer there is nothing to hurry for: the usual limits apply.
+    val brief = fallback && access == NetworkAccess.UNVALIDATED
+    val floor = if (brief) TranscriptionFallbackPolicy.UNVALIDATED_MIN_ATTEMPT_MILLIS else TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS
     val started = clock() - spentMillis.coerceAtLeast(0)
     val budget = TranscriptionFallbackPolicy.chainBudgetMillis(file.length(), providers.size, fallback)
+      .let { if (brief) minOf(it, TranscriptionFallbackPolicy.UNVALIDATED_MILLIS) else it }
     val attempts = prior.toMutableList()
     var lastFailure: TranscriptionException? = prior.lastOrNull()?.failure
     var remoteMillis: Long? = null
@@ -234,7 +250,7 @@ class FallbackAudioTranscriber(
         offline -> FallbackReason.OFFLINE
         provider.source in skip -> skip.getValue(provider.source)
         !provider.configured() -> FallbackReason.NO_KEY
-        budget - (clock() - started) < TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS -> FallbackReason.TIMEOUT
+        budget - (clock() - started) < floor -> FallbackReason.TIMEOUT
         else -> null
       }
       if (skip != null) { attempts += RemoteAttempt(provider.source, skipped = skip); continue }
@@ -248,13 +264,15 @@ class FallbackAudioTranscriber(
       val share = when {
         unconditional -> left.coerceAtLeast(TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS)
         last -> left
+        brief -> (left / (providers.size - index)).coerceAtLeast(floor)
         else -> minOf(TranscriptionFallbackPolicy.primaryBudgetMillis(file.length()), left - TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS)
           .coerceAtLeast(TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS)
       }
       attempts.lastOrNull()?.let { onNextRemote(provider.source, it.reason) }
       val attemptStarted = clock()
+      val exchange = ProviderHttp.Exchange()
       val text = try {
-        withTimeout(share) { provider.transcriber.transcribe(file) }
+        withTimeout(share) { withContext(exchange) { provider.transcriber.transcribe(file) } }
       } catch (error: Exception) {
         if (error is CancellationException && (error !is TimeoutCancellationException || !currentCoroutineContext().isActive)) {
           attempt?.let(provider.breaker::abandon)
@@ -266,7 +284,7 @@ class FallbackAudioTranscriber(
         val kind = TranscriptionFallbackPolicy.kindOf(error)
         val failure = error as? TranscriptionException ?: when (kind) {
           ProviderHttp.FailureKind.TIMEOUT -> TranscriptionException(
-            "${provider.source.label} tardó demasiado. El audio se conserva para reintentar.", false, HealthCode.TIMEOUT, kind)
+            "${provider.source.label} tardó demasiado. El audio se conserva para reintentar.", false, exchange.timeoutHealth, kind)
           else -> TranscriptionException(error.message ?: "No se pudo transcribir. El audio se conserva.", false,
             HealthCode.INTERPRETATION, kind)
         }
@@ -283,7 +301,10 @@ class FallbackAudioTranscriber(
         }
         // 1.43.0: the failure is not shown when another recognizer transcribes instead; it is counted (class only).
         com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.VOZ, error)
-        if (attempt != null && provider.breaker.complete(attempt, kind, failure.retryAfterMillis, fingerprint, failure)) {
+        if (attempt != null && brief && (kind == ProviderHttp.FailureKind.TIMEOUT || kind == ProviderHttp.FailureKind.NETWORK)) {
+          // A short limit on a doubtful network says nothing about the provider: it is not suspended for when it works.
+          provider.breaker.abandon(attempt)
+        } else if (attempt != null && provider.breaker.complete(attempt, kind, failure.retryAfterMillis, fingerprint, failure)) {
           onCircuitOpened(provider.source)
         }
         attempts += RemoteAttempt(provider.source, millis, failure)
@@ -308,11 +329,12 @@ class FallbackAudioTranscriber(
     if (localOnly()) throw TranscriptionException.skipped(FallbackReason.SELECTED)
     val providers = chain()
     val fallback = active()
-    if (fallback && !online()) throw TranscriptionException.skipped(FallbackReason.OFFLINE)
+    // On a network not validated yet, only the final recording is uploaded, once and with its short limit.
+    if (fallback && network() != NetworkAccess.VALIDATED) throw TranscriptionException.skipped(FallbackReason.OFFLINE)
     val provider = providers.withIndex().firstOrNull { (index, provider) ->
       val unconditional = index == providers.lastIndex && !fallback
       unconditional || provider.configured() && !provider.breaker.isOpen()
-    }?.value ?: throw TranscriptionException.skipped(if (online()) FallbackReason.CIRCUIT_OPEN else FallbackReason.OFFLINE)
+    }?.value ?: throw TranscriptionException.skipped(if (network() == NetworkAccess.NONE) FallbackReason.OFFLINE else FallbackReason.CIRCUIT_OPEN)
     return provider.transcriber.transcribe(file)
   }
 

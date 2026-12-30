@@ -165,9 +165,12 @@ internal object GeminiTransport {
       throw error
     } catch (error: Exception) {
       currentCoroutineContext().ensureActive()
-      val classified = error as? DecisionException ?: failure(service, ProviderHttp.classify(error)).let { failure ->
+      val thrown = error as? DecisionException ?: failure(service, ProviderHttp.classify(error)).let { failure ->
         ProviderHttp.networkHealth(error, exchange)?.let { DecisionException(failure.message ?: service, failure.kind, it) } ?: failure
       }
+      // Whichever limit ended first: the provider may never have seen a request sent on a connection that was already dead.
+      val classified = if (thrown.operationalCode != HealthCode.TIMEOUT || exchange.timeoutHealth == HealthCode.TIMEOUT) thrown
+        else DecisionException(thrown.message ?: service, thrown.kind, exchange.timeoutHealth)
       // The shared table ([com.example.ai.AiCircuitPolicy]): Groq's chat circuit counts outages, Gemini's only quotas.
       val service = if (provider == Provider.GROQ) com.example.ai.AiCircuitPolicy.Service.GROQ_CHAT
         else com.example.ai.AiCircuitPolicy.Service.GEMINI_CHAT

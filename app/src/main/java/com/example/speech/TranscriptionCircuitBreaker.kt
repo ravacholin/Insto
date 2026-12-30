@@ -1,6 +1,7 @@
 package com.example.speech
 
 import com.example.phone.CircuitAttempt
+import com.example.phone.HealthCode
 import com.example.phone.ProviderCircuit
 import com.example.phone.ProviderHttp
 
@@ -14,6 +15,7 @@ import com.example.phone.ProviderHttp
  * - [ProviderHttp.FailureKind.QUOTA] opens for the `Retry-After` the provider sent, else [quotaMillis];
  * - [ProviderHttp.FailureKind.UNAVAILABLE] opens for [unavailableMillis] (by default [recoveryMillis]) at once;
  * - network, timeout, server and invalid answers open after [failureLimit] in a row (or a failed probe);
+ * - a timeout on a reused connection that gave no answer ([HealthCode.STALE_CONNECTION]) does not count;
  * - anything else (a rejected request, a doubtful but valid answer) says nothing about the provider's health.
  */
 class TranscriptionCircuitBreaker(
@@ -49,7 +51,8 @@ class TranscriptionCircuitBreaker(
   ): Boolean {
     // The shared table (docs/MODELOS-IA.md, «Respaldo y plazos»), with this breaker's own windows.
     val outcome = com.example.ai.AiCircuitPolicy.outcome(com.example.ai.AiCircuitPolicy.Service.TRANSCRIPTION,
-      failure?.let { com.example.ai.AiFailure.of(it) }, retryAfterMillis, recoveryMillis, quotaMillis, unavailableMillis)
+      failure?.let { if (error?.healthCode == HealthCode.STALE_CONNECTION) com.example.ai.AiFailure.STALE_CONNECTION
+        else com.example.ai.AiFailure.of(it) }, retryAfterMillis, recoveryMillis, quotaMillis, unavailableMillis)
     val opened = circuit.complete(attempt, outcome)
     when (failure) {
       null -> { lastFailure = null; rejectedKey = null }

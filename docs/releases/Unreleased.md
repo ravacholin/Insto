@@ -1,3 +1,16 @@
+# Insto 1.113.1
+
+Versión Android 150.
+
+- **Menos pedidos que terminan en la interpretación local teniendo Internet.** Insto reutilizaba conexiones que habían muerto mientras
+  el teléfono dormía o que la red había cortado sin avisar. Ahora las renueva antes de usarlas. Si Gemini falla por eso, Groq sale por una conexión nueva
+  en el mismo pedido.
+- **Una conexión caída no suspende al proveedor.** Antes, dos seguidas dejaban a Gemini o a Groq en pausa por 30 segundos. Un proveedor
+  lento de verdad se sigue suspendiendo.
+- **El Centro de salud lo dice por su nombre:** «Una conexión que había quedado abierta dejó de responder».
+- **La voz prueba Internet aunque Android todavía no haya confirmado la red.** Lo intenta hasta 4 segundos y después transcribe en el
+  teléfono. Sin red, va directo al teléfono. El audio se conserva siempre y «Solo local» no sube nada.
+
 # Insto 1.113.0
 
 Versión Android 149.

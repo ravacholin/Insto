@@ -76,6 +76,9 @@ internal enum class HealthCode(
   MODEL(HealthState.PROVIDER_UNREACHABLE, "El endpoint o modelo solicitado no está disponible.", "Revisá el modelo configurado."),
   PROVIDER_DOWN(HealthState.PROVIDER_UNREACHABLE, "El proveedor no respondió correctamente.", transient = true),
   TIMEOUT(HealthState.DEGRADED, "Se agotó el tiempo de espera.", confirmed = false, transient = true),
+  /** Nothing came back on a connection that was already open: it says nothing of the provider, and no circuit counts it. */
+  STALE_CONNECTION(HealthState.DEGRADED, "Una conexión que había quedado abierta dejó de responder.",
+    "Volvé a probar: Insto ya usa una conexión nueva.", confirmed = false, transient = true),
   PUBLICATION_STORAGE(HealthState.DEGRADED, "No se pudo guardar el estado de publicación de la bitácora.", transient = true),
   /** 1.73.0: [com.example.data.AssistantPreferencesCache] keeps the last valid preferences and retries by itself. */
   PREFERENCES_UNREADABLE(HealthState.DEGRADED, "No se pudieron leer las preferencias guardadas: se usan las últimas válidas o las predeterminadas.",

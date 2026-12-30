@@ -64,7 +64,7 @@ class DestinationRoutingFlowTest {
 
   private fun viewModel(choice: String) = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(),
     hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier { decisions++; SemanticDecision(choice, .99, .99, .99, .99) }),
-    groqFallback = StructuredCommandExtractor { error("No fallback expected") }).also { it.networkAvailable = { true } }
+    groqFallback = StructuredCommandExtractor { error("No fallback expected") }).also { it.network = { com.example.phone.NetworkAccess.VALIDATED } }
 
   @Test fun anExplicitDestinationSendsItsBodyOnceWithoutAskingGemini() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))

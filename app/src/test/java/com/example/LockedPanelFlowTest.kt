@@ -85,7 +85,7 @@ class LockedPanelFlowTest {
     var decisions = 0
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(),
       hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier { decisions++; SemanticDecision("ambiguous", .99, .99, .99, .99) }),
-      groqFallback = StructuredCommandExtractor { error("No fallback expected") }).also { it.networkAvailable = { true } }
+      groqFallback = StructuredCommandExtractor { error("No fallback expected") }).also { it.network = { com.example.phone.NetworkAccess.VALIDATED } }
     try {
       advanceUntilIdle()
       // The router's own delivery: held before the activity records it.

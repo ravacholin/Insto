@@ -125,7 +125,7 @@ class GeminiLiveTranscriptionFlowTest {
         dispatcher = StandardTestDispatcher(scope.testScheduler)),
     ).also {
       it.localTranscriber = local
-      it.networkAvailable = { true }
+      it.network = { com.example.phone.NetworkAccess.VALIDATED }
       it.geminiTranscriptionConfigured = { true }
     }
 

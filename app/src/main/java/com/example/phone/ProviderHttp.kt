@@ -6,10 +6,13 @@ import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -34,6 +37,7 @@ import okio.BufferedSink
  * - no redirects and no automatic retries: a POST is sent at most once, its outcome is never guessed;
  * - when the TCP connection to one address fails, the host's next address is tried within the same connect limit, before
  *   anything is sent ([AddressFallback]);
+ * - idle connections that may have died in silence are closed before a call can take one ([ConnectionFreshness]);
  * - finite connect, write and read limits per I/O operation, plus a whole-call deadline;
  * - bounded response bodies;
  * - cancelling the calling coroutine cancels the call and drops the late answer.
@@ -54,10 +58,14 @@ internal object ProviderHttp {
       /**
        * A JSON request inside a caller deadline of [budgetMillis]. The caller's coroutine deadline decides first;
        * the call deadline is a backstop with [GRACE_MILLIS] of slack, so OkHttp threads never outlive it unbounded.
+       *
+       * The read limit ends [READ_MARGIN_MILLIS] before the budget (a fifth of a short one): only a read that times out
+       * makes OkHttp ping an HTTP/2 connection and stop using it if nothing comes back. A cancelled call does not.
        */
       fun json(budgetMillis: Long): Limits {
         val budget = budgetMillis.coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
-        return Limits(minOf(5_000, budget), minOf(5_000, budget), minOf(8_000, budget), budget + GRACE_MILLIS)
+        val read = (budget - minOf(READ_MARGIN_MILLIS, budget / 5)).coerceIn(1, 8_000)
+        return Limits(minOf(5_000, budget), minOf(5_000, budget), read, budget + GRACE_MILLIS)
       }
 
       /** Audio upload: up to 24 MB on a mobile link. Each write may stall 30 s; the whole call ends at 60 s. */
@@ -67,6 +75,7 @@ internal object ProviderHttp {
       val DEFAULT = Limits(connectMillis = 10_000, writeMillis = 10_000, readMillis = 10_000, callMillis = 30_000)
 
       const val GRACE_MILLIS = 1_000L
+      const val READ_MARGIN_MILLIS = 250
     }
   }
 
@@ -108,13 +117,26 @@ internal object ProviderHttp {
     else -> null
   }
 
-  /** Used only by interpretation. Contains no addresses, headers or payload. */
-  class Exchange {
+  /**
+   * How far one exchange got. Contains no addresses, headers or payload. It can also travel in the coroutine context:
+   * whoever cuts the exchange from outside (the transcription chain) still knows what it was waiting on.
+   */
+  class Exchange : AbstractCoroutineContextElement(Exchange) {
+    companion object Key : CoroutineContext.Key<Exchange>
     @Volatile var failurePhase: HealthCode? = null
+    /** The request left on a connection that was already open. */
+    @Volatile var reused = false
+    /** The final response headers arrived. */
+    @Volatile var answered = false
+
+    /** What a timeout of this exchange says: silence on a reused connection may be the connection's, not the provider's. */
+    val timeoutHealth: HealthCode get() = if (reused && !answered) HealthCode.STALE_CONNECTION else HealthCode.TIMEOUT
   }
 
-  private class Timings : EventListener() {
+  /** [metrics]: false for data requests (SMN), which never reach Gemini/Groq diagnostics. */
+  private class Timings(private val metrics: Boolean) : EventListener() {
     private var setupStarted: Long? = null
+    @Volatile private var answered = false
     private fun phase(call: Call, code: HealthCode) {
       call.request().tag(Exchange::class.java)?.failurePhase = code
     }
@@ -134,10 +156,31 @@ internal object ProviderHttp {
     override fun requestBodyEnd(call: Call, byteCount: Long) = phase(call, HealthCode.HTTP_RESPONSE)
     override fun responseHeadersStart(call: Call) = phase(call, HealthCode.HTTP_RESPONSE)
 
+    // OkHttp reports the start before reading: only the end proves that something arrived.
+    override fun responseHeadersEnd(call: Call, response: Response) {
+      answered = true
+      call.request().tag(Exchange::class.java)?.answered = true
+    }
+
+    /** Runs inside [Call.cancel], so the mark is there before whoever cancelled can ask another provider. */
+    override fun canceled(call: Call) {
+      if (!answered) ConnectionFreshness.suspect()
+    }
+
+    /**
+     * Runs once the connection is released and before the caller hears of the failure. It repeats the mark of
+     * [canceled]: closing the idle connections in between would have found this one still in use.
+     */
+    override fun callFailed(call: Call, ioe: IOException) {
+      if (ioe is InterruptedIOException || !answered && call.isCanceled()) ConnectionFreshness.suspect()
+    }
+
     private fun beginSetup() {
       if (setupStarted == null) setupStarted = System.nanoTime()
     }
     override fun connectionAcquired(call: Call, connection: Connection) {
+      call.request().tag(Exchange::class.java)?.reused = setupStarted == null
+      if (!metrics) return
       // Solo los proveedores de interpretación alimentan sus métricas; otro host no se etiqueta como Gemini.
       if (call.request().method != "POST" || call.request().url.encodedPath.endsWith("/audio/transcriptions")) return
       val provider = providerFor(call.request().url.host) ?: return
@@ -163,7 +206,7 @@ internal object ProviderHttp {
     .writeTimeout(Limits.DEFAULT.writeMillis.toLong(), TimeUnit.MILLISECONDS)
     .readTimeout(Limits.DEFAULT.readMillis.toLong(), TimeUnit.MILLISECONDS)
     .callTimeout(Limits.DEFAULT.callMillis, TimeUnit.MILLISECONDS)
-    .eventListenerFactory { Timings() }
+    .eventListenerFactory { Timings(metrics = true) }
     .addNetworkInterceptor { chain ->
       AddressFallback.requestStarted()
       val response = chain.proceed(chain.request())
@@ -173,6 +216,7 @@ internal object ProviderHttp {
         response.newBuilder().removeHeader("Retry-After").build()
       else response
     }
+    .addInterceptor(ConnectionFreshness)
     .addInterceptor { chain ->
       val limits = chain.request().tag(Limits::class.java) ?: return@addInterceptor chain.proceed(chain.request())
       chain.withConnectTimeout(limits.connectMillis, TimeUnit.MILLISECONDS)
@@ -184,10 +228,10 @@ internal object ProviderHttp {
     .build()
 
   /**
-   * Same pool, dispatcher, redirect policy and timeouts as [client], without the provider timing listener:
+   * Same pool, dispatcher, redirect policy and timeouts as [client], without the provider timings:
    * data requests (SMN) never reach Gemini/Groq diagnostics.
    */
-  private val dataClient: OkHttpClient by lazy { client.newBuilder().eventListener(EventListener.NONE).build() }
+  private val dataClient: OkHttpClient by lazy { client.newBuilder().eventListenerFactory { Timings(metrics = false) }.build() }
 
   /**
    * The base every other OkHttp client of the app derives from with `newBuilder()`: they share this connection
@@ -202,6 +246,9 @@ internal object ProviderHttp {
    * main thread.
    */
   fun dropIdleConnections() = client.connectionPool.evictAll()
+
+  /** A connection attempt was abandoned without an answer: the next call leaves on a new connection ([ConnectionFreshness]). */
+  fun suspectConnections() = ConnectionFreshness.suspect()
 
   /** A test transport runs after the limits interceptor, so it observes the effective limits of the chain. */
   private fun OkHttpClient.with(transport: Interceptor?): OkHttpClient =
@@ -262,7 +309,7 @@ internal object ProviderHttp {
       launch {
         withTimeoutOrNull(5_000) {
           try {
-            val limits = Limits(5_000, 5_000, 5_000, 5_000)
+            val limits = Limits.json(5_000)
             val request = Request.Builder().url("https://$host/").head().tag(Limits::class.java, limits).build()
             execute(client, request, limits) { }
           } catch (_: IOException) { }
@@ -318,7 +365,7 @@ internal object ProviderHttp {
     com.example.ai.AiModelCenter.requireRemote()
     val request = Request.Builder().url(url).post(body)
       .tag(Limits::class.java, limits)
-      .tag(Exchange::class.java, exchange)
+      .tag(Exchange::class.java, exchange ?: currentCoroutineContext()[Exchange])
       .apply { headers.forEach { (name, value) -> header(name, value) } }
       .build()
     return execute(client.with(transport), request, limits) { response ->

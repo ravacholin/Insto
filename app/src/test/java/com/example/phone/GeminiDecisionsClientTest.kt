@@ -28,10 +28,10 @@ class GeminiDecisionsClientTest {
     assertFalse(request.has("generationConfig"))
     assertFalse(request.toString().contains("personal-key"))
     assertTrue(http.closed)
-    // Decisions has a 4 s budget: every limit is finite and inside it.
+    // Decisions has a 4 s budget: every limit is finite and inside it. The read ends 250 ms earlier (Limits.json).
     assertEquals(4000, http.last.connectMillis)
     assertEquals(4000, http.last.writeMillis)
-    assertEquals(4000, http.last.readMillis)
+    assertEquals(3750, http.last.readMillis)
   }
   @Test fun rejectsMissingFieldsWrongTypesAndContradictoryProbabilities() = runBlocking {
     val wrongChoice = response().apply { getJSONObject("answers").getJSONObject("action").put("choice", "evil") }

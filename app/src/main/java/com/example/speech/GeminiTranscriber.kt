@@ -67,13 +67,14 @@ class GeminiTranscriber(
       ProviderHttp.FailureKind.INVALID_REQUEST)
     val terms = vocabulary()
     val body = requestBody(settings(), terms, file)
+    val exchange = currentCoroutineContext()[ProviderHttp.Exchange] ?: ProviderHttp.Exchange()
     val started = System.nanoTime()
     fun elapsed() = (System.nanoTime() - started) / 1_000_000L
     fun diag(block: TranscriptionDiagnostics.() -> Unit) { if (diagnostics) TranscriptionDiagnostics.safely(block) }
     return try { withTimeout(ProviderHttp.Limits.UPLOAD.callMillis - ProviderHttp.Limits.GRACE_MILLIS) {
       try {
         ProviderHttp.postReadingHeaders(INTERACTIONS_URL, mapOf("x-goog-api-key" to token), body,
-          ProviderHttp.Limits.UPLOAD, transport) { code, header, input ->
+          ProviderHttp.Limits.UPLOAD, transport, exchange) { code, header, input ->
           val status = ProviderHttp.classifyStatus(code)
           if (status != null) {
             val detail = try {
@@ -111,7 +112,7 @@ class GeminiTranscriber(
       } catch (error: Exception) {
         val kind = ProviderHttp.classify(error)
         val code = when (kind) {
-          ProviderHttp.FailureKind.TIMEOUT -> HealthCode.TIMEOUT
+          ProviderHttp.FailureKind.TIMEOUT -> exchange.timeoutHealth
           ProviderHttp.FailureKind.NETWORK -> HealthCode.NETWORK
           else -> HealthCode.RESPONSE
         }

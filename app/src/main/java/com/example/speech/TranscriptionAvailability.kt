@@ -3,7 +3,8 @@ package com.example.speech
 import android.content.Context
 import com.example.alarmvoice.AlarmVoiceModel
 import com.example.phone.GeminiSettings
-import com.example.phone.internetValidated
+import com.example.phone.NetworkAccess
+import com.example.phone.networkAccess
 
 /**
  * What Ajustes → Transcripción shows about each recognizer right now: read locally, without calling any provider.
@@ -35,7 +36,7 @@ internal data class TranscriptionAvailability(
 
   companion object {
     fun read(context: Context) = TranscriptionAvailability(
-      online = runCatching { context.internetValidated() }.getOrDefault(false),
+      online = runCatching { context.networkAccess() != NetworkAccess.NONE }.getOrDefault(false),
       geminiConfigured = runCatching { GeminiSettings(context).isEnabled() }.getOrDefault(false),
       geminiCircuitOpen = TranscriptionCircuitBreaker.gemini.isOpen(),
       liveCircuitOpen = TranscriptionCircuitBreaker.geminiLive.isOpen(),

@@ -85,9 +85,10 @@ class ProviderHttpTest {
       val limits = ProviderHttp.Limits.json(budget)
       assertTrue(limits.connectMillis in 1..budget.toInt())
       assertTrue(limits.writeMillis in 1..budget.toInt())
-      assertTrue(limits.readMillis in 1..budget.toInt())
+      assertTrue("The read ends first: OkHttp then checks the connection", limits.readMillis in 1..budget.toInt() - 250)
       assertEquals(budget + ProviderHttp.Limits.GRACE_MILLIS, limits.callMillis)
     }
+    assertEquals("The shortest attempt keeps most of its time", 400, ProviderHttp.Limits.json(500).readMillis)
     for (limits in listOf(ProviderHttp.Limits.UPLOAD, ProviderHttp.Limits.DEFAULT)) {
       assertTrue(limits.connectMillis > 0 && limits.writeMillis > 0 && limits.readMillis > 0 && limits.callMillis > 0)
     }
