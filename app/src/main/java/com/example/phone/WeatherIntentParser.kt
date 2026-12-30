@@ -220,6 +220,12 @@ object WeatherIntentParser {
   private const val HOW_LONG = "(?:(?:cuanto|cuanto tiempo) falta|falta mucho|falta poco)"
   private val soonRain = Regex("^(?:esta por llover|en cuanto(?: tiempo)? (?:llueve|(?:empieza|comienza|arranca) (?:a llover|la lluvia)|va a (?:llover|empezar a llover))|" +
     "$HOW_LONG para (?:que (?:llueva|empiece a llover|empiece la lluvia)|la lluvia))$IN_PLACE$")
+  // 1.114.1: «¿llueve pronto?», «¿va a llover en breve en Rosario?», «¿llueve en Rosario pronto?», «¿pronto llueve?».
+  private const val SOON = "(?:pronto|ya|enseguida|en seguida|dentro de poco|en breve|en cualquier momento)"
+  private const val SOON_VERB = "(?:va a (?:llover|empezar a llover|largarse a llover)|llueve|llovera|hay lluvia|empieza a llover|se larga(?: a llover)?|viene (?:la )?lluvia|se viene la lluvia)"
+  private val shortlyRain = Regex("^$SOON_VERB $SOON$IN_PLACE$")
+  private val shortlyRainAt = Regex("^$SOON_VERB en ($PLACE_WORDS?) $SOON$")
+  private val shortlyFirst = Regex("^$SOON $SOON_VERB$IN_PLACE$")
   private val soonDry = Regex("^(?:en cuanto(?: tiempo)? (?:para|deja|va a parar|va a dejar) de llover|" +
     "$HOW_LONG para que (?:(?:pare|deje|termine) de llover|(?:pare|termine|se vaya) la lluvia))$IN_PLACE$")
   private val untilDry = Regex("^(?:y )?$HOW_LONG para que (?:pare|termine)$")
@@ -246,7 +252,8 @@ object WeatherIntentParser {
       val content = place?.takeIf { it.isNotEmpty() }?.let { content(it, text) ?: return null }
       return PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument, content = content))
     }
-    for ((grammar, argument) in listOf(startRain to "start", stopRain to "stop", soonRain to "start", soonDry to "stop", amountRain to "amount", laundry to "laundry",
+    for ((grammar, argument) in listOf(startRain to "start", stopRain to "stop", soonRain to "start", shortlyRain to "start",
+      shortlyRainAt to "start", shortlyFirst to "start", soonDry to "stop", amountRain to "amount", laundry to "laundry",
       table to "hourly", storms to "storms", alerts to "alerts")) {
       grammar.matchEntire(s)?.let { return local(argument, it.groupValues[1]) }
     }

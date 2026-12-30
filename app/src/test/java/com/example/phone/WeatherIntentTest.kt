@@ -127,6 +127,20 @@ class WeatherIntentTest {
     }
   }
 
+  /** 1.114.1. */
+  @Test fun lluevePronto() {
+    fun rain(place: String? = null) = PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "start", content = place))
+    for ((text, expected) in listOf(
+      "llueve pronto?" to rain(), "¿Va a llover pronto?" to rain(), "¿va a llover ya?" to rain(), "¿llueve en breve?" to rain(),
+      "¿llueve dentro de poco?" to rain(), "¿se larga a llover en cualquier momento?" to rain(), "¿pronto va a llover?" to rain(),
+      "¿llueve pronto en Rosario?" to rain("rosario"), "¿llueve en Rosario pronto?" to rain("rosario"), "decime si llueve pronto" to rain(),
+    )) assertEquals(text, expected, parser.parse(text))
+    for (text in listOf("si llueve pronto, avisame", "llueve pronto, cerrá las ventanas", "escribí que llueve pronto")) {
+      val command = (parser.parse(text) as? PhoneRoute.Local)?.command as? PhoneCommand.Platform
+      assertFalse("$text -> $command", command?.action == PlatformAction.WEATHER_RAIN)
+    }
+  }
+
   /** What the rain notice opens: it can be run and kept, and nobody can say it, teach it or have it suggested. */
   @Test fun laPreguntaDelAvisoEsInterna() {
     for (argument in listOf(WeatherIntentParser.START_HERE, WeatherIntentParser.STOP_HERE)) {

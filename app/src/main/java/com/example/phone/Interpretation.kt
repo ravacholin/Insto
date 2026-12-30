@@ -60,6 +60,8 @@ sealed interface InterpretationResult {
     val confidence: Double? = null,
     val reason: ExternalReason = if (destination == null) ExternalReason.AMBIGUOUS else ExternalReason.CLASSIFIED,
     val failure: Failure? = null,
+    /** 1.114.1: why the main provider did not decide, when the backup suggested this destination ([ModelFirstStage]). */
+    val mainFailure: String? = null,
   ) : InterpretationResult {
     init {
       require(destination != null || mode == DeliveryMode.CHOOSE) { "Sin destino solo se puede elegir" }

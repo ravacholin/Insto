@@ -12,6 +12,8 @@ internal class ProviderCircuit(
   private val failureLimit: Int,
   private val recoveryMillis: Long,
   private val clock: () -> Long,
+  /** Changes with the phone's default network: outages counted on the previous one are forgotten; a quota is not. */
+  private val network: () -> Long = { ConnectionFreshness.networkEpoch },
 ) {
   init { require(failureLimit > 0 && recoveryMillis > 0) }
 
@@ -31,12 +33,24 @@ internal class ProviderCircuit(
   private var failures = 0
   private var retryAt: Long? = null
   private var probing = false
+  private var seenNetwork = network()
+  /** The provider itself asked to wait or refused ([Outcome.Open]): another network does not change that. */
+  private var refused = false
   /** How many times the circuit opened since the process started. Counts only. */
   var openings = 0L
     @Synchronized get
     private set
 
+  /** The epoch moves too, so a call that left on the previous network does not count when it fails later. */
+  private fun syncNetwork() {
+    val now = network()
+    if (now == seenNetwork) return
+    seenNetwork = now
+    if (!refused) reset()
+  }
+
   @Synchronized fun acquire(): CircuitAttempt? {
+    syncNetwork()
     val deadline = retryAt ?: return CircuitAttempt(epoch, false)
     if (clock() < deadline || probing) return null
     probing = true
@@ -45,14 +59,16 @@ internal class ProviderCircuit(
 
   /** Returns true when this outcome opened the circuit. */
   @Synchronized fun complete(attempt: CircuitAttempt, outcome: Outcome): Boolean {
+    syncNetwork()
     if (attempt.epoch != epoch) return false
     probing = false
     return when (outcome) {
-      is Outcome.Open -> { open(outcome.millis); true }
+      is Outcome.Open -> { open(outcome.millis); refused = true; true }
       Outcome.Failure -> if (attempt.probe || ++failures >= failureLimit) { open(recoveryMillis); true } else false
       Outcome.Success -> {
         failures = 0
         retryAt = null
+        refused = false
         if (attempt.probe) epoch++
         false
       }
@@ -65,13 +81,22 @@ internal class ProviderCircuit(
   }
 
   /** A call this circuit only observes: same failure rules, no gating, no probe. */
-  @Synchronized fun record(outcome: Outcome): Boolean = complete(CircuitAttempt(epoch, false), outcome)
+  @Synchronized fun record(outcome: Outcome): Boolean {
+    syncNetwork()
+    return complete(CircuitAttempt(epoch, false), outcome)
+  }
 
   /** Failed recently: the next call is likely to fail too. */
-  @Synchronized fun degraded(): Boolean = failures > 0 || retryAt != null
+  @Synchronized fun degraded(): Boolean {
+    syncNetwork()
+    return failures > 0 || retryAt != null
+  }
 
   /** Open and its recovery window is still running. */
-  @Synchronized fun openRecently(): Boolean = retryAt?.let { clock() < it } == true
+  @Synchronized fun openRecently(): Boolean {
+    syncNetwork()
+    return retryAt?.let { clock() < it } == true
+  }
 
   @Synchronized fun abandon(attempt: CircuitAttempt) {
     if (attempt.epoch == epoch && attempt.probe && probing) {
@@ -86,11 +111,13 @@ internal class ProviderCircuit(
     failures = 0
     retryAt = null
     probing = false
+    refused = false
   }
 
   private fun open(delay: Long) {
     epoch++
     openings++
+    refused = false
     val now = clock()
     retryAt = if (delay >= Long.MAX_VALUE - now) Long.MAX_VALUE else now + delay
   }

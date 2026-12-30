@@ -40,4 +40,22 @@ class DefaultNetworkChangeTest {
       assertNotEquals(ports[1], ports[2])
     } finally { server.stop(0) }
   }
+
+  /** 1.114.1: a bad Wi-Fi does not leave the provider suspended on mobile data; a quota does. */
+  @Test fun `another network forgets outages and keeps a quota`() {
+    var network = 0L
+    val circuit = ProviderCircuit(2, 30_000, { 0 }, { network })
+    repeat(2) { circuit.record(ProviderCircuit.Outcome.Failure) }
+    assertEquals(null, circuit.acquire())
+    network++
+    val attempt = checkNotNull(circuit.acquire())
+    assertEquals(false, attempt.probe)
+    // Calls that left on the previous network and fail after the change do not count.
+    network++
+    repeat(2) { circuit.complete(attempt, ProviderCircuit.Outcome.Failure) }
+    assertNotEquals(null, circuit.acquire())
+    circuit.record(ProviderCircuit.Outcome.Open(60_000))
+    network++
+    assertEquals(null, circuit.acquire())
+  }
 }

@@ -1,5 +1,6 @@
 package com.example.phone
 
+import com.example.ai.AiFailure
 import com.example.ai.AiRecoveryPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -38,7 +39,38 @@ internal class ModelFirstStage(
     return when {
       other == null -> alone(request, route, main, attempts.drop(1), backup = false)
       circuit == null -> alone(request, route, other, attempts.filter { it.provider != main.provider && it !== other }, backup = true)
+        .let { explained(it, "${main.provider.label} está en pausa" + (lastFailure?.let { why -> " ($why)" } ?: "")) }
       else -> try { both(request, route, main, other, circuit) } finally { breaker.abandon(circuit) }
+    }
+  }
+
+  /** The last failure of the main provider: while its circuit is open, the reason it is not asked. */
+  @Volatile private var lastFailure: String? = null
+
+  /** «Gemini tardó demasiado»: the main provider's failure in a few words, never its text. */
+  private fun said(provider: com.example.ai.AiProvider, error: DecisionException): String = provider.label + " " + when (AiFailure.of(error)) {
+    AiFailure.QUOTA -> "alcanzó su cuota"
+    AiFailure.AUTH -> "rechazó la clave"
+    AiFailure.TIMEOUT, AiFailure.BUDGET_EXHAUSTED -> "tardó demasiado"
+    AiFailure.STALE_CONNECTION -> "no contestó por una conexión caída"
+    AiFailure.CONNECTION -> "no se pudo conectar"
+    AiFailure.SERVER -> "tuvo un problema en su servidor"
+    AiFailure.MODEL_MISSING -> "no tiene disponible el modelo elegido"
+    AiFailure.INVALID_FORMAT, AiFailure.INTERRUPTED -> "contestó algo que no se pudo leer"
+    AiFailure.REQUEST_REJECTED -> "rechazó la solicitud"
+    AiFailure.CIRCUIT_OPEN -> "está en pausa"
+    else -> "no contestó"
+  }
+
+  /** [outcome] of the backup, saying also why the main provider did not answer. */
+  private fun explained(outcome: Outcome, why: String?): Outcome {
+    if (why == null) return outcome
+    val external = outcome.result as? InterpretationResult.External
+    return when {
+      external != null && external.basis == DestinationBasis.FALLBACK -> Outcome(external.copy(mainFailure = why), calls = outcome.calls)
+      outcome.failure != null && outcome.failure.healthCode() != HealthCode.SAFETY_BLOCK ->
+        Outcome(null, outcome.failure.copy(message = "${outcome.failure.message} Antes, $why."), outcome.calls)
+      else -> outcome
     }
   }
 
@@ -88,8 +120,11 @@ internal class ModelFirstStage(
   private suspend fun both(request: InterpretationRequest, route: PhoneRoute, main: ReadAttempt, other: ReadAttempt, circuit: CircuitAttempt): Outcome = coroutineScope {
     val patience = ProviderPatience(PRIMARY_MILLIS, FALLBACK_MILLIS)
     val mainCall = async { read(main, request, route, FALLBACK_MILLIS, backup = false, patience = patience) }
+    var why: String? = null
     fun failed(error: DecisionException): Boolean {
       breaker.complete(circuit, error)
+      why = said(main.provider, error)
+      lastFailure = why
       return AiRecoveryPolicy.allowsNext(error, main.provider, other.provider)
     }
     var mainFailed = false
@@ -101,7 +136,12 @@ internal class ModelFirstStage(
       mainFailed = true
     }
     val parallel = !mainFailed
-    if (parallel) LocalCounters.add(LocalCounters.Key.AI_PARALLEL_ASKED)
+    if (parallel) {
+      LocalCounters.add(LocalCounters.Key.AI_PARALLEL_ASKED)
+      // 1.114.1: the silence may be the connection's, and the backup's idle one may have died with it. Until 1.113 the
+      // backup left after the main call failed, which already renewed it; asked earlier, it has to be renewed here.
+      ProviderHttp.suspectConnections()
+    }
     val began = System.nanoTime()
     val otherCall = async { read(other, request, route, FALLBACK_MILLIS, backup = true) }
     var backup: Ended? = null
@@ -109,7 +149,7 @@ internal class ModelFirstStage(
       // «ai.fallback» is what answered after a failure: a race the backup won says nothing of it.
       if (mainFailed) fallbackEnded(ended, began)
       if (parallel && ended.result != null) LocalCounters.add(LocalCounters.Key.AI_PARALLEL_WON)
-      return Outcome(ended.result, ended.error?.asFailure(), MAX_CALLS)
+      return explained(Outcome(ended.result, ended.error?.asFailure(), MAX_CALLS), why)
     }
     try {
       while (true) {

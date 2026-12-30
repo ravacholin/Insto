@@ -47,7 +47,8 @@ internal object ExternalDelivery {
 
   private fun reasonOf(result: InterpretationResult.External): String? = when (result.reason) {
     ExternalReason.TECHNICAL_FAILURE -> null // the failure's own message is shown
-    ExternalReason.FALLBACK -> "Lo sugirió el intérprete de respaldo; confirmá el destino."
+    ExternalReason.FALLBACK -> (result.mainFailure?.let { "$it. Lo sugirió" } ?: "Lo sugirió") +
+      " el intérprete de respaldo; confirmá el destino."
     ExternalReason.UNVERIFIED_SAFETY -> "No quedó claro que sea un pedido para hacer ahora."
     ExternalReason.OFFLINE -> null
     else -> null
