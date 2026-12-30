@@ -617,7 +617,9 @@ trasladan. El archivo se hizo con `scripts/make-rain-sound.py` (sintetizado, sin
 detalle y la línea del SMN sin cortar). RemoteViews admite pocas vistas; el movimiento sale de un `ProgressBar` indeterminado cuyo dibujo es
 un `animated-vector` en bucle (`notification_rain_light`, `_moderate` y `_heavy`). La variante usa la misma categoría que el texto
 (`HourlyRain.intensityOf`). Cada grupo de gotas se repite cada cierta distancia y baja exactamente eso: el bucle no salta y el primer
-cuadro, el que queda con las animaciones apagadas, ya es lluvia. El título, el detalle y el texto con el SMN siguen en los extras. Si no se
+cuadro, el que queda con las animaciones apagadas, ya es lluvia. El dibujo es blanco y el layout lo tiñe con `notification_primary`
+(las gotas, al 83 %, equivalen a `notification_secondary`): con los colores escritos en el vector, al pasar a modo oscuro quedaban los del
+claro. Cerrada, el título y el detalle se achican para no cortar la hora ni pasar de 48 dp con cualquier tamaño de letra. El título, el detalle y el texto con el SMN siguen en los extras. Si no se
 pueden armar las vistas, sale la notificación anterior y queda anotado en `SwallowedFailures`.
 
 **«Ver ejemplo» (1.115.0).** Con el aviso encendido, muestra la misma notificación por el mismo canal, con «Ejemplo · » en el título, otro id

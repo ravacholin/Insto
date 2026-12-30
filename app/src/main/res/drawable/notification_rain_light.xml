@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 1.115.0: Light rain: two slow columns. The cloud is a thin line, like ic_insto_live. Under it, each group of drops is
-     repeated every 8.75 and falls exactly 8.75, so the loop has no jump and its first frame is already rain. -->
+     repeated every 8.75 and falls exactly 8.75, so the loop has no jump and its first frame is already rain.
+     White: the layout tints it. The drops, at 83 %, come out as notification_secondary. -->
 <animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt">
 
@@ -12,7 +13,7 @@
             android:viewportHeight="24">
             <path
                 android:pathData="M7,12a3.75,3.75 0,0 1,-0.35 -7.48a5.5,5.5 0,0 1,10.4 -0.5a4.02,4.02 0,0 1,0.2 7.98z"
-                android:strokeColor="@color/notification_primary"
+                android:strokeColor="#FFFFFFFF"
                 android:strokeWidth="1.1"
                 android:fillColor="#00000000" />
             <group>
@@ -20,14 +21,16 @@
                 <group android:name="drops_1">
                     <path
                         android:pathData="M8.5,6.5v2.5M8.5,15.25v2.5"
-                        android:strokeColor="@color/notification_secondary"
+                        android:strokeAlpha="0.83"
+                        android:strokeColor="#FFFFFFFF"
                         android:strokeWidth="1.25"
                         android:strokeLineCap="butt" />
                 </group>
                 <group android:name="drops_2">
                     <path
                         android:pathData="M15.5,10.5v2.5M15.5,19.25v2.5"
-                        android:strokeColor="@color/notification_secondary"
+                        android:strokeAlpha="0.83"
+                        android:strokeColor="#FFFFFFFF"
                         android:strokeWidth="1.25"
                         android:strokeLineCap="butt" />
                 </group>
