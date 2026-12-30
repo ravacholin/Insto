@@ -1,3 +1,22 @@
+# Insto 1.114.0
+
+Versión Android 152.
+
+- **Eventos de todo el día y de varios días.** «Agendá rodaje del 10 al 14 de enero», «agendá feria mañana todo el día» o «agendá
+  cumpleaños de Ana el 3 de febrero». El último día está incluido. La tarjeta muestra los días y, al editarla, cambia el primero y el
+  último, sin horas. El evento se termina de guardar en el Calendario, como siempre.
+- **Pregunta solo lo que falta.** Si un evento no tiene hora, Insto pregunta «¿A qué hora? También podés decir "todo el día"». Si das un
+  rango de días y una hora, pregunta cuál de las dos cosas quisiste decir.
+- **Recordatorios mensuales.** «El 5 de cada mes a las 10 de la mañana pagar el alquiler» o «el último día de cada mes». Si el mes no
+  tiene ese día, avisa el último.
+- **Varios avisos por día, en un solo recordatorio.** «Todos los días a las 9 y a las 21», «cada 8 horas desde las 8 de la mañana» o «cada
+  2 horas de 9 a 21». Se puede cada 1, 2, 3, 4, 6, 8 o 12 horas. La tarjeta muestra las horas y cuándo es el primero.
+- **Lo que no se puede guardar, se dice.** «Durante 7 días», «hasta el viernes», «cada 15 días» o «el primer lunes de cada mes» no se
+  guardan a medias: Insto nombra esa parte y no hace nada.
+- **Menos espera cuando Gemini tarda.** En «IA primero», si Gemini no contestó en un segundo y medio, Insto le pregunta también a Groq y
+  usa la primera respuesta que sirva. Las consultas a ChatGPT y las tareas para el Dot siguen saliendo con la lectura de Gemini siempre
+  que llegue a tiempo. El Centro de salud cuenta cuántas veces se consultó a Groq por demora y cuántas se usó su respuesta.
+
 # Insto 1.113.2
 
 Versión Android 151.

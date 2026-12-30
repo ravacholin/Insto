@@ -42,13 +42,36 @@ pendiente, lo enseñado y el destino elegido a mano. «No me dejes olvidar de…
   las instrucciones y `RequestContract.parse` y `CommandDraft` validan la respuesta.
 - **Catálogo:** `CapabilityCatalog.contractSpecs`, con los comandos, almacenes y ejecutores que ya existían. Clásica
   sigue con `CapabilityCatalog.specs`. Lo que puede ordenar el Dot (`InstinctProposals.allowed`) no cambió.
+- **Días y horas (1.114.0):** `calendar` lleva `allDay` y `lastDate` (último día incluido); `reminder`, `times` (todas las horas) y
+  `monthDay` (1 a 31; 31 es el último día del mes). `ModelProposalCheck` los compara con lo dicho: un día, una hora o una
+  repetición que nadie dijo no pasan, y lo dicho que no se puede guardar («hasta el viernes») se nombra.
 - **Quién contesta:** el primer modelo de Gemini del plan de Modelos de IA (extracción, o pedidos complejos si hay
   borrador o varios pasos). Solo ante una falla técnica o una respuesta inválida se pregunta una vez más, primero al otro
-  proveedor. Si hay otro proveedor, al primero se lo espera 4 s.
+  proveedor. Desde la 1.114.0 también se pregunta al otro cuando el primero tarda (abajo, «Groq en paralelo»).
   Nunca hay una tercera llamada, y todo entra en `AiBudgets.COMMAND_MILLIS` (12 s). Si el circuito del primero
   está abierto, contesta directamente el otro. Una lectura válida que el código rechaza no se vuelve a preguntar.
 - **Dos excepciones con su propia pregunta:** un acceso directo pedido por su nombre que el teléfono no encuentra (una
   sola llamada, en lugar de esta) y una app con un nombre aproximado, que usa la segunda llamada si quedó libre.
+
+### Groq en paralelo (1.114.0)
+
+Con los dos proveedores disponibles y el circuito de Gemini cerrado, si Gemini no contestó en 1,5 s
+(`ModelFirstStage.PARALLEL_AFTER_MILLIS`) se llama también a Groq, sin cancelar a Gemini. Si contesta o falla antes, todo sigue
+como en la 1.113.
+
+- **Gana** la primera lectura válida con acciones o con una pregunta por un dato. La otra llamada se cancela y queda
+  registrada como cancelada.
+- **Groq no decide solo** un destino externo, un «no se puede» ni una lectura que el código rechaza: se espera a Gemini hasta
+  sus 4 s. Si contesta, vale la suya; si no, la de Groq con las reglas del respaldo (los destinos preguntan).
+- **Si Groq falla,** Gemini tiene hasta 8 s desde su inicio. **Si Gemini falla** con un error que no permite preguntar a otro
+  (`AiRecoveryPolicy.allowsNext`), se cancela Groq y se informa ese error.
+- **Circuito:** perder la carrera no cuenta como falla de Gemini; vencer sus 4 u 8 s, sí. La llamada que vuelve a probar a Gemini
+  después de una suspensión no corre en paralelo: se la espera hasta 4 s.
+- `ai.fallback` observa solo lo que Groq contestó tras una falla. Las consultas por demora tienen sus contadores en el Centro de
+  salud: `ai.parallel.asked` y `ai.parallel.won`.
+
+Las dos llamadas corren en el mismo alcance del pedido: cancelarlo cancela las dos. Una sola corrutina decide, y cada llamada
+solo devuelve lo que leyó. `ParallelReadingTest` lo prueba con tiempo virtual.
 
 ### Destino externo (1.102.0)
 
@@ -113,7 +136,8 @@ encadena Decisions, verificación, extracción, reconsideración y respaldo. Es 
   `CapabilityCatalog.specs` como catálogo aparte;
 - la columna «Clásica» de la evaluación del Laboratorio y las pruebas de esas piezas.
 
-No hay modo sombra, doble ejecución ni comparadores en producción.
+No hay modo sombra ni comparadores en producción. Las dos llamadas de «Groq en paralelo» leen el mismo pedido, pero sale un solo
+resultado y se ejecuta una sola vez.
 
 ### «Bien al primer intento»
 
