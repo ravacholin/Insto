@@ -2,6 +2,7 @@ package com.example.phone.nowcast
 
 import com.example.phone.nowcast.NowcastLog.Reason
 import com.example.phone.nowcast.NowcastRules.MINUTE
+import com.example.phone.weather.HourlyRain.Intensity
 import com.example.phone.weather.SmnAlert
 import com.example.phone.weather.SmnAlertText
 import com.example.phone.weather.WeatherFix
@@ -132,8 +133,8 @@ class RainNowcastRulesTest {
     fun dry(at: Long) = check(NowcastState(), at, null).state
     val missed = check(dry(now), now + 20 * MINUTE, now + 20 * MINUTE)
     assertTrue(missed.missed)
-    assertNull("its start is not notified", missed.notice)
-    val still = check(missed.state, now + 30 * MINUTE, now + 30 * MINUTE)
+    assertNull("light: its start is not notified", missed.notice ?: missed.late)
+    val still = check(missed.state, now + 30 * MINUTE, now + 30 * MINUTE, mm = 3.0)
     assertFalse("once", still.missed)
     val pause = check(still.state, now + 40 * MINUTE, now + 55 * MINUTE, mm = 3.0)
     assertNull("a short pause", pause.notice)
@@ -278,7 +279,7 @@ class RainNowcastRulesTest {
     val onset = growing(start, now) { if (it < 10) 1.0 else 20.0 }.onset!!
     assertEquals(1.0 to 20.0, onset.peak to onset.heaviest)
     assertTrue("the rule still looks at its first minutes", NowcastRules.decide(NowcastState(), growing(start, now) { if (it < 10) 1.0 else 20.0 }, here, now).askAround)
-    assertEquals("Fuerte · Rainbow Weather", NowcastText.detail(onset.heaviest, here))
+    assertEquals(Intensity.HEAVY, NowcastRules.level(onset.heaviest))
     // Another rain after a dry quarter of an hour, or more than an hour later, is not this one's.
     assertEquals(1.0, growing(start, now) { if (it < 10) 1.0 else if (it < 25) 0.0 else 20.0 }.onset!!.heaviest, 0.0)
     assertEquals(20.0, growing(start, now) { if (it < 10) 1.0 else if (it < 24) 0.0 else 20.0 }.onset!!.heaviest, 0.0)
@@ -289,7 +290,7 @@ class RainNowcastRulesTest {
     val next = now + 10 * MINUTE
     fun again(state: NowcastState = given.state, mm: Double) = NowcastRules.decide(state, growing(start, next) { mm }, here, next).moved
     assertNull("still moderate", again(mm = 7.0))
-    assertEquals(NowcastRules.Moved(now, start, 8.0), again(mm = 8.0))
+    assertEquals(NowcastRules.Moved(now, start, 8.0, loud = true), again(mm = 8.0))
     val old = given.state.copy(warned = given.state.warned!!.copy(heaviest = null))
     assertEquals("1.111.0 did not keep what it said", NowcastRules.Moved(now, start, 3.0), again(old, 3.0))
   }
@@ -410,10 +411,10 @@ class RainNowcastRulesTest {
     assertEquals(1, given)
   }
 
-  @Test fun `rain at the time of a notice taken back is no omission`() {
+  @Test fun `rain at the time of a notice taken back is an omission`() {
     val gone = check(check(check(NowcastState(), now, now + 20 * MINUTE, mm = 3.0).state, now + 5 * MINUTE, null).state, now + 10 * MINUTE, null).state
-    assertFalse(check(gone, now + 20 * MINUTE, now + 20 * MINUTE).missed)
-    assertTrue("an hour later it is", check(check(gone, now + 50 * MINUTE, null).state, now + 60 * MINUTE, now + 60 * MINUTE).missed)
+    assertTrue("nobody was told in the end (1.116.0)", check(gone, now + 20 * MINUTE, now + 20 * MINUTE).missed)
+    assertTrue("nor an hour later", check(check(gone, now + 50 * MINUTE, null).state, now + 60 * MINUTE, now + 60 * MINUTE).missed)
   }
 
   private val home = NowcastPlace.of(WeatherPoint(-34.6, -58.4), home = true, "Capital Federal")
@@ -576,11 +577,12 @@ class RainNowcastRulesTest {
     assertEquals("Lluvia probable cerca de las 15:15", NowcastText.title(now + 17 * MINUTE, zone))
     assertEquals("Lluvia probable cerca de las 15:20", NowcastText.title(now + 18 * MINUTE, zone))
     assertEquals("Lluvia probable cerca de la 1:00", NowcastText.title(at(0, 58), zone))
-    assertEquals("Moderada · Rainbow Weather", NowcastText.detail(2.5, here))
-    val home = NowcastPlace.of(here.point, home = true, "Capital Federal")
-    assertEquals("Débil · en Capital Federal, tu localidad habitual · Rainbow Weather", NowcastText.detail(0.5, home))
+    assertEquals("Moderada · unos 40 min", NowcastText.detail(Intensity.MODERATE, "unos 40 min", null))
+    val home = NowcastText.detail(Intensity.LIGHT, null, "Capital Federal")
+    assertEquals("Débil · en Capital Federal, tu localidad habitual", home)
+    assertEquals(listOf("Rainbow Weather", "Capital Federal · Rainbow Weather"), listOf(null, "Capital Federal").map(NowcastText::source))
     val alert = SmnAlert("1", "tormentas fuertes", null, now, emptyList())
-    assertEquals(NowcastText.detail(2.5, home) + "\n" + SmnAlertText.line(alert), NowcastText.expanded(2.5, home, alert))
+    assertEquals(home + "\n" + SmnAlertText.line(alert), NowcastText.expanded(home, alert))
   }
 
   @Test fun `the settings say which radar and how much it learned`() {

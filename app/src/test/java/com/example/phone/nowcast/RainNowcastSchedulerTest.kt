@@ -10,8 +10,13 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import com.example.R
+import com.example.phone.PhoneCommand
+import com.example.phone.RingerChoice
+import com.example.phone.SceneDefinition
+import com.example.phone.SceneRunner
+import com.example.phone.SceneStep
+import com.example.phone.SceneStore
 import com.example.phone.nowcast.NowcastRules.MINUTE
-import com.example.phone.weather.HourlyRain
 import com.example.phone.weather.SmnAlert
 import com.example.phone.weather.SmnAlertText
 import com.example.phone.weather.WeatherPoint
@@ -218,12 +223,43 @@ class RainNowcastSchedulerTest {
 
     val before = Triple(RainNowcastScheduler.state(app), RainNowcastScheduler.log(app), requests)
     val armed = alarms()
-    assertNull(RainNowcastScheduler.example(app, HourlyRain.Intensity.HEAVY))
+    assertNull(RainNowcastScheduler.example(app, NowcastExample.HEAVIER))
     assertEquals(before, Triple(RainNowcastScheduler.state(app), RainNowcastScheduler.log(app), requests))
     assertEquals(armed, alarms())
     assertEquals(setOf(RainNowcastScheduler.NOTICE_NOTIFICATION, RainNowcastScheduler.EXAMPLE_NOTIFICATION), manager.activeNotifications.map { it.id }.toSet())
     shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-    assertEquals(NowcastText.EXAMPLE_NOT_ALLOWED, RainNowcastScheduler.example(app, HourlyRain.Intensity.LIGHT))
+    assertEquals(NowcastText.EXAMPLE_NOT_ALLOWED, RainNowcastScheduler.example(app, NowcastExample.LIGHT))
+    RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `a notice silenced by a scene waits for its end, not for another scene, and is shown once`() = runBlocking<Unit> {
+    val manager = app.getSystemService(NotificationManager::class.java)
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    key = "clave"
+    fun scene(name: String) = SceneDefinition(name, name, steps = listOf(SceneStep.Ringer(RingerChoice.VIBRATE)))
+    fun start(name: String) = SceneRunner(app).run(PhoneCommand.Scene(name, seconds = 60), confirmed = true)
+    SceneStore(app).save(listOf(scene("clase"), scene("rodaje")))
+    start("clase")
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.tick(app)
+    fun record() = RainNowcastScheduler.log(app).records.single()
+    assertEquals(NowcastLog.Notice.SILENCED, record().notice)
+    start("rodaje")
+    RainNowcastScheduler.sceneOver(app)
+    assertEquals("another scene took its place", "rodaje", SceneRunner(app).active()?.name)
+    assertEquals(0, manager.activeNotifications.count { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION })
+
+    // Its time is over: nobody ended it.
+    val asked = requests
+    SceneRunner(app).reconcile(System.currentTimeMillis() + 120_000)
+    withTimeout(5_000) { while (record().notice != NowcastLog.Notice.SHOWN || manager.activeNotifications.none { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }) delay(5) }
+    val notice = manager.activeNotifications.single { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }.notification
+    assertEquals(0, notice.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+    assertEquals("Moderada · al menos 3 h 40 · al menos 11 mm · en Capital Federal, tu localidad habitual", notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString().replace('\u00a0', ' '))
+    assertEquals(asked, requests)
+    manager.cancel(RainNowcastScheduler.NOTICE_NOTIFICATION)
+    RainNowcastScheduler.sceneOver(app)
+    assertEquals("once", 0, manager.activeNotifications.count { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION })
     RainNowcastScheduler.setOn(app, false)
   }
 }

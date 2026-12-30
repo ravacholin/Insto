@@ -184,6 +184,9 @@ object LocalCounters {
     NOWCAST_SILENCED("nowcast.silenced", "Lluvia inminente: avisos silenciados por una escena"),
     NOWCAST_RETRACTED("nowcast.retracted", "Lluvia inminente: avisos retirados"),
     NOWCAST_OPENED("nowcast.opened", "Lluvia inminente: avisos abiertos"),
+    // 1.116.0: the two notices for the storms.
+    NOWCAST_HEAVIER("nowcast.heavier", "Lluvia inminente: avisos «Se larga fuerte»"),
+    NOWCAST_LATE("nowcast.late", "Lluvia inminente: avisos «Está empezando a llover»"),
     NOWCAST_OMISSION("nowcast.omission", "Lluvia inminente: omisiones anotadas"),
     // 1.109.0: the radar as a second source.
     NOWCAST_DETECTED("nowcast.detected", "Lluvia inminente: omisiones detectadas"),

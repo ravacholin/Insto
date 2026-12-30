@@ -119,6 +119,32 @@ object RainOutlook {
     else -> "las próximas $hours horas"
   }
 
+  /**
+   * «unos 40 min · 8 mm» for a notice (1.116.0), from its start, or from [since]. «al menos» when the rain goes past the
+   * data, and then never more than what is known. Null when there is nothing to say: what is missing is not said as zero.
+   */
+  fun lasts(rain: Ahead.Rain, since: Long = rain.start): String? {
+    val length = when (val end = rain.end) {
+      is End.At -> length(end.at - since, least = false)
+      is End.After -> "al menos ${length(end.at - since, least = true)}"
+      End.Unknown -> null
+    }
+    val fallen = rain.millimetres?.takeIf { it >= TRACE }?.let {
+      if (rain.end is End.At) HourlyRain.mm(it) else "al menos ${HourlyRain.mm(it.setScale(if (it < BigDecimal.TEN) 1 else 0, RoundingMode.FLOOR))}"
+    }
+    return listOfNotNull(length, fallen).joinToString(" · ").ifEmpty { null }
+  }
+
+  /** «unos 40 min», by fives; «alrededor de 1 h 20», by tens. [least]: the bare length, rounded down. */
+  private fun length(millis: Long, least: Boolean): String {
+    fun by(step: Int) = (if (least) Math.floorDiv(millis, step * MINUTE).toInt() else round(millis / (step.toDouble() * MINUTE)).toInt()) * step
+    val short = by(5).coerceAtLeast(5)
+    if (short < 60) return if (least) "$short${NBSP}min" else "unos $short${NBSP}min"
+    val long = by(10)
+    val text = "${long / 60}${NBSP}h" + if (long % 60 == 0) "" else "$NBSP${long % 60}"
+    return if (least) text else "alrededor de $text"
+  }
+
   // ---- The answer -------------------------------------------------------------------------------------------------
 
   /**
