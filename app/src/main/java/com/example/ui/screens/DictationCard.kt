@@ -17,7 +17,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -34,9 +33,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -81,11 +88,8 @@ import com.example.speech.DictationController
 import com.example.ui.CarbonActivity
 import com.example.ui.components.CarbonGlyph
 import com.example.ui.components.CarbonTextField
-import com.example.ui.theme.AssistChip
-import com.example.ui.theme.Button
 import com.example.ui.theme.InstoCarbon
 import com.example.ui.theme.InstoMotion
-import com.example.ui.theme.TextButton
 import com.example.ui.theme.carbonPlate
 import com.example.ui.theme.carbonRule
 import com.example.ui.theme.carbonWell
@@ -159,7 +163,6 @@ internal fun DictationCard(
   /** 1.113.0: the phrases without text, transcribed again from their kept recordings. */
   onRetry: () -> Unit = {},
 ) {
-  val colors = MaterialTheme.colorScheme
   val done = state.phase == DictationController.Phase.DONE
   var mode by rememberSaveable { mutableStateOf(DictationMode.SHOW) }
   var draft by rememberSaveable { mutableStateOf("") }
@@ -206,25 +209,19 @@ internal fun DictationCard(
   ) {
     DictationHead(state, activity, count = surface != DictationSurface.EDIT && surface != DictationSurface.ASK) {
       // Editing or asking «IA», the card's actions stay up here, always in sight: the panel may cut what is below.
+      // 1.117.0: the capture's own pair, the way out and the circle that finishes.
       if (surface == DictationSurface.EDIT) {
-        TextButton(onClick = { mode = DictationMode.SHOW },
-          modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_cancel")) {
-          Text(stringResource(R.string.dictation_edit_cancel), color = colors.onSurfaceVariant)
-        }
-        Button(onClick = { onEdit(draft); mode = DictationMode.SHOW },
-          modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_save")) {
-          Text(stringResource(R.string.dictation_edit_save))
-        }
+        HeadPair(
+          cancel = stringResource(R.string.dictation_edit_cancel), cancelTag = "overlay_dictation_edit_cancel",
+          accept = stringResource(R.string.dictation_edit_save), acceptTag = "overlay_dictation_edit_save",
+          reduced = reduced, onCancel = { mode = DictationMode.SHOW }, onAccept = { onEdit(draft); mode = DictationMode.SHOW })
       }
       if (done && mode == DictationMode.ASK) {
-        TextButton(onClick = { mode = DictationMode.SHOW }, enabled = !state.rewriting,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai_cancel")) {
-          Text(stringResource(R.string.dictation_edit_cancel), color = colors.onSurfaceVariant)
-        }
-        Button(onClick = apply, enabled = canApply,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai_apply")) {
-          Text(stringResource(R.string.dictation_ai_apply))
-        }
+        HeadPair(
+          cancel = stringResource(R.string.dictation_edit_cancel), cancelTag = "overlay_dictation_ai_cancel",
+          accept = stringResource(R.string.dictation_ai_apply), acceptTag = "overlay_dictation_ai_apply",
+          reduced = reduced, onCancel = { mode = DictationMode.SHOW }, onAccept = apply,
+          canCancel = !state.rewriting, canAccept = canApply)
       }
     }
     // The voice's trace: what the microphone hears right now, only while it listens (never a decoration).
@@ -256,14 +253,16 @@ internal fun DictationCard(
           keyboardActions = KeyboardActions(onSend = { apply() }),
           maxLines = 4,
           modifier = Modifier.fillMaxWidth().testTag("overlay_dictation_ai_field"))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s),
+          verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
           listOf(
             R.string.dictation_ai_suggestion_fillers to SUGGESTION_FILLERS,
             R.string.dictation_ai_suggestion_formal to SUGGESTION_FORMAL,
             R.string.dictation_ai_suggestion_punctuation to SUGGESTION_PUNCTUATION,
           ).forEach { (label, prompt) ->
-            AssistChip(onClick = { instruction = prompt }, enabled = !state.rewriting,
-              label = { Text(stringResource(label)) })
+            CarbonCapsule {
+              CapsuleAction(stringResource(label), onClick = { instruction = prompt }, enabled = !state.rewriting)
+            }
           }
         }
       }
@@ -280,8 +279,8 @@ internal fun DictationCard(
       DictationFault(it, Modifier.testTag("overlay_dictation_ai_error"))
     }
     // Where the text goes: never while it is edited or «IA» works on it; the last one used leads.
-    if (mode == DictationMode.SHOW && state.choosable) DictationDestinations(state, onDestination)
-    DictationFooter(state, mode, onClose, onUndo,
+    if (mode == DictationMode.SHOW && state.choosable) DictationDestinations(state, reduced, onDestination)
+    DictationFooter(state, mode, reduced, onClose, onUndo,
       onEdit = { draft = state.text; mode = DictationMode.EDIT },
       onAsk = { mode = DictationMode.ASK })
   }
@@ -477,9 +476,10 @@ private fun DictationNotes(state: DictationController.State, onRetry: (() -> Uni
   if (state.appended) Text(stringResource(R.string.dictation_appended), style = InstoCarbon.datum(),
     color = InstoCarbon.Content.secondary, modifier = Modifier.testTag("overlay_dictation_appended"))
   if (done && state.failed > state.lost && onRetry != null) {
-    TextButton(onClick = onRetry, enabled = state.retryable,
-      modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_retry")) {
-      Text(stringResource(if (state.retrying) R.string.dictation_retrying else R.string.dictation_retry))
+    CarbonCapsule {
+      CapsuleAction(stringResource(if (state.retrying) R.string.dictation_retrying else R.string.dictation_retry),
+        onClick = onRetry, icon = Icons.Filled.Replay, enabled = state.retryable,
+        modifier = Modifier.testTag("overlay_dictation_retry"))
     }
   }
 }
@@ -494,84 +494,90 @@ private fun DictationFault(text: String, modifier: Modifier = Modifier) {
     }.padding(start = InstoCarbon.Space.m))
 }
 
+/** The head's two circles while the person writes: leave it as it was, or take it. */
+@Composable
+private fun HeadPair(
+  cancel: String, cancelTag: String, accept: String, acceptTag: String, reduced: Boolean,
+  onCancel: () -> Unit, onAccept: () -> Unit, canCancel: Boolean = true, canAccept: Boolean = true,
+) {
+  Row(horizontalArrangement = Arrangement.spacedBy(InstoCarbon.Space.m)) {
+    CarbonSatellite(cancel, Icons.Filled.Close, onCancel, cancelTag, reduced, enabled = canCancel, diameter = 48.dp)
+    CarbonSatellite(accept, Icons.Filled.Check, onAccept, acceptTag, reduced, enabled = canAccept, primary = true, diameter = 48.dp)
+  }
+}
+
 /**
- * Where the finished text goes: the one used last (or the first) leads as the primary action; the others follow as
- * secondary chips. Same destinations, same order, same tags as before.
+ * Where the finished text goes: the one used last (or the first) leads, in Paper; the others follow in graphite. Same
+ * destinations, same order, same tags as before. 1.117.0: circles of the capture's family with their word under them,
+ * evenly spread in one row, so on a small phone the text keeps its room.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DictationDestinations(
-  state: DictationController.State, onDestination: (DictationController.Destination) -> Unit,
+  state: DictationController.State, reduced: Boolean, onDestination: (DictationController.Destination) -> Unit,
 ) {
-  Column(Modifier.fillMaxWidth().testTag("overlay_dictation_destinations"),
-    verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s),
-      verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
-      state.destinations.forEachIndexed { index, destination ->
-        val label = destinationLabel(destination, state.replyTo)
-        if (index == 0) Button(onClick = { onDestination(destination) },
-          modifier = Modifier.heightIn(min = 48.dp).testTag(destinationTag(destination))) { Text(label) }
-        else AssistChip(
-          onClick = { onDestination(destination) },
-          label = { Text(label) },
-          modifier = Modifier.heightIn(min = 48.dp).testTag(destinationTag(destination)),
-        )
-      }
+  Row(Modifier.fillMaxWidth().testTag("overlay_dictation_destinations")) {
+    state.destinations.forEachIndexed { index, destination ->
+      val label = destinationLabel(destination, state.replyTo)
+      CarbonSatelliteAction(
+        label = label,
+        // Under its circle, the agent and whoever is answered are just their names: the icon says the rest. A long name
+        // with hyphens breaks after one, not in the middle of a word.
+        caption = when (destination) {
+          DictationController.Destination.AGENT -> agentName().replace("-", "-\u200B")
+          DictationController.Destination.REPLY -> state.replyTo ?: label
+          else -> label
+        },
+        icon = destinationIcon(destination), onClick = { onDestination(destination) },
+        tag = destinationTag(destination), reducedMotion = reduced, primary = index == 0, modifier = Modifier.weight(1f))
     }
   }
 }
 
 /**
  * The foot: while capturing, nothing (the composer's circle ends it and its «Cancelar» discards it, 1.110.0); once read, the
- * tools in a ruled bar (close on the left, then undo, edit, «IA» on the right). Editing or asking, the head has them.
+ * tools under a rule: closing is a circle on the left, and undo, edit and «IA» share a capsule on the right (1.117.0).
+ * Editing or asking, the head has them.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ColumnScope.DictationFooter(
-  state: DictationController.State, mode: DictationMode, onClose: () -> Unit, onUndo: () -> Unit,
+private fun DictationFooter(
+  state: DictationController.State, mode: DictationMode, reduced: Boolean, onClose: () -> Unit, onUndo: () -> Unit,
   onEdit: () -> Unit, onAsk: () -> Unit,
 ) {
-  val colors = MaterialTheme.colorScheme
   when (state.phase) {
     DictationController.Phase.LISTENING, DictationController.Phase.FINISHING -> Unit
-    else -> if (mode == DictationMode.SHOW) FlowRow(Modifier.fillMaxWidth().carbonRule(top = true)
-      .padding(top = InstoCarbon.Space.xs), verticalArrangement = Arrangement.Center,
-      itemVerticalAlignment = Alignment.CenterVertically) {
-      TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_close")) {
-        Text(stringResource(R.string.dictation_close), color = colors.onSurfaceVariant)
-      }
+    else -> if (mode == DictationMode.SHOW) Row(Modifier.fillMaxWidth().carbonRule(top = true)
+      .padding(top = InstoCarbon.Space.m), verticalAlignment = Alignment.CenterVertically) {
+      CarbonSatellite(stringResource(R.string.dictation_close), Icons.Filled.Close, onClose, "overlay_dictation_close", reduced,
+        diameter = 48.dp)
       Spacer(Modifier.weight(1f))
-      if (state.previous != null) {
-        TextButton(onClick = onUndo, enabled = state.editable,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_undo")) {
-          Icon(Icons.AutoMirrored.Filled.Undo, null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.size(InstoCarbon.Space.s))
-          Text(stringResource(R.string.dictation_undo))
-        }
-      }
-      TextButton(onClick = onEdit, enabled = state.editable,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit")) {
-        Icon(Icons.Filled.Edit, null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.size(InstoCarbon.Space.s))
-        Text(stringResource(R.string.dictation_edit))
-      }
-      TextButton(onClick = onAsk, enabled = state.editable && state.text.isNotBlank(),
-        modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai")) {
-        Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.size(InstoCarbon.Space.s))
-        Text(stringResource(R.string.dictation_ai))
+      CarbonCapsule {
+        if (state.previous != null) CapsuleAction(stringResource(R.string.dictation_undo), onUndo,
+          Modifier.testTag("overlay_dictation_undo"), Icons.AutoMirrored.Filled.Undo, caption = false, enabled = state.editable)
+        CapsuleAction(stringResource(R.string.dictation_edit), onEdit, Modifier.testTag("overlay_dictation_edit"),
+          Icons.Filled.Edit, enabled = state.editable)
+        CapsuleAction(stringResource(R.string.dictation_ai), onAsk, Modifier.testTag("overlay_dictation_ai"),
+          Icons.Filled.AutoAwesome, enabled = state.editable && state.text.isNotBlank())
       }
     }
   }
 }
 
+private fun agentName(): String = com.example.phone.AgentIdentity.current
+  .takeIf { it != com.example.phone.AgentIdentity.LEGACY } ?: "Dot"
+
+private fun destinationIcon(destination: DictationController.Destination) = when (destination) {
+  DictationController.Destination.SEND -> Icons.AutoMirrored.Filled.Send
+  DictationController.Destination.NOTE -> Icons.Filled.Description
+  DictationController.Destination.AGENT -> Icons.Filled.ChatBubble
+  DictationController.Destination.COPY -> Icons.Filled.ContentCopy
+  DictationController.Destination.REPLY -> Icons.AutoMirrored.Filled.Reply
+}
 
 @Composable
 private fun destinationLabel(destination: DictationController.Destination, replyTo: String?): String = when (destination) {
   DictationController.Destination.SEND -> stringResource(R.string.dictation_send)
   DictationController.Destination.NOTE -> stringResource(R.string.dictation_note)
-  DictationController.Destination.AGENT -> stringResource(R.string.dictation_agent, com.example.phone.AgentIdentity.current
-    .takeIf { it != com.example.phone.AgentIdentity.LEGACY } ?: "Dot")
+  DictationController.Destination.AGENT -> stringResource(R.string.dictation_agent, agentName())
   DictationController.Destination.COPY -> stringResource(R.string.dictation_copy)
   DictationController.Destination.REPLY -> stringResource(R.string.dictation_reply, replyTo.orEmpty())
 }

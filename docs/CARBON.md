@@ -104,6 +104,7 @@ de Insto (`CarbonSourceRulesTest` lo controla).
 | Acción secundaria | `OutlinedButton`, `FilledTonalButton` | idem |
 | Acción terciaria | `TextButton`, `IconButton` | idem |
 | Confirmación riesgosa | `HoldToConfirmButton` | idem |
+| Círculo con palabra, cápsula (dictado) | `CarbonSatellite`, `CarbonSatelliteAction`, `CarbonCapsule` | `screens/PillCarbon.kt` |
 | Chips | `FilterChip` (es una elección), `AssistChip`, `SuggestionChip` | idem |
 | Interruptor, casilla | `Switch`, `Checkbox` | idem |
 | Selector | `CarbonSegmented` (pocas opciones), `SettingsChoices` (lista) | `components/` |
@@ -221,7 +222,7 @@ agrega estados:
 |---|---|---|
 | Captura | `LISTENING` o `FINISHING` | texto en un pozo, traza de voz arriba, cabeza de escritura al final |
 | Revisión | `DONE`, modo mostrar | el pozo se disuelve y el texto queda sobre la placa; destinos y barra de acciones |
-| Edición | `DONE`, «Editar» | el campo vuelve a ser un pozo; «Guardar» primaria, «Cancelar» terciaria |
+| Edición | `DONE`, «Editar» | el campo vuelve a ser un pozo; tilde (guardar) primaria, cruz (cancelar) secundaria |
 | Instrucción | `DONE`, «IA» | el texto se reduce a 96 dp de alto y el campo de instrucción va debajo |
 | Procesando IA | `rewriting` | el texto al 45 % con una línea de luz que lo recorre (quieta con movimiento calmo) |
 | Falla | sin texto y con `error` o frases fallidas | barra Signal de 2 dp y la frase de recuperación |
@@ -236,8 +237,11 @@ agrega estados:
   movimiento reducido, barras quietas en el nivel actual. Decorativa para TalkBack (la cabeza dice el estado).
 - **Acción primaria.** Capturando: el círculo del compositor (`KineticMic`, `PrimaryRole.FINISH_DICTATION`), con el borde de
   `ofDictation`, a 80 dp y al centro; a su izquierda, `CarbonSatellite` (1.110.0, 56 dp, grafito con filete de luz) cancela y
-  con texto dictado pregunta antes de descartar. Sin campo ni herramientas mientras dura (`DictationControls`). Atrás hace lo mismo, y en edición o instrucción vuelve al texto. En revisión, el primer destino es el primario; los demás, secundarios; «Cerrar», «Deshacer», «Editar»
-  e «IA» en una barra con filete.
+  con texto dictado pregunta antes de descartar. Sin campo ni herramientas mientras dura (`DictationControls`). Atrás hace lo mismo, y en edición o instrucción vuelve al texto.
+- **Revisión en círculos (1.117.0).** La familia de la captura sigue al terminar: los destinos son `CarbonSatelliteAction`
+  (56 dp, palabra debajo, una sola fila), el primero invertido en Paper. En el pie, «Cerrar» es un `CarbonSatellite` de
+  48 dp y «Deshacer», «Editar» e «IA» comparten una `CarbonCapsule` (`CapsuleAction`). En edición e instrucción, la
+  cabeza lleva la cruz y la tilde. En el dictado no van `Button`, chips ni `TextButton`.
 - Todos los `testTag` anteriores (`overlay_dictation_*`) se conservan; se agregan `overlay_dictation_trace`,
   `overlay_dictation_text` y `overlay_dictation_words`.
 
