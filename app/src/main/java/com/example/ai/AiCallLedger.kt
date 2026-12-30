@@ -72,6 +72,12 @@ class AiRequestCalls(val id: String = reference()) :
     if (index >= 0) calls[index] = calls[index].copy(outcome = Outcome.DISCARDED)
   }
 
+  /** The latest answer of [function] arrived and was read, but another provider's was the one used (1.114.0). */
+  fun abandonLast(function: AiFunction) = synchronized(lock) {
+    val index = calls.indexOfLast { it.function == function && (it.outcome == Outcome.USED || it.outcome == Outcome.RECEIVED) }
+    if (index >= 0) calls[index] = calls[index].copy(outcome = Outcome.CANCELLED)
+  }
+
   /**
    * Ends [stage]: its received answers become [outcome]. A speculation's answers wait for [used] or [wasted] when the
    * stage succeeded or was cancelled; one that failed validation is discarded either way.

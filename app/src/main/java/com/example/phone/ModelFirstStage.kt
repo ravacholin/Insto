@@ -2,14 +2,19 @@ package com.example.phone
 
 import com.example.ai.AiRecoveryPolicy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * «IA primero» (docs/INTERPRETACION-HIBRIDA.md): the phone ends what it reads whole; everything else is read by one
  * model call, checked by [ModelProposalCheck] and confirmed by [ModelActionPolicy]. A second call exists only after a
- * technical failure or an invalid answer, and never a third. With no answer, null: the grammar of always stands.
+ * technical failure, an invalid answer or, 1.114.0, a slow one ([both]), and never a third. With no answer, null: the grammar of always stands.
  */
 internal class ModelFirstStage(
   private val local: LocalInterpretationStage,
@@ -25,56 +30,135 @@ internal class ModelFirstStage(
     if (route == PhoneRoute.Cancel) return Outcome(InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.CANCELLED))
     local.complete(request, route)?.let { return Outcome(it) }
     stage("Interpretando…")
-    val pending = readers.flatMap { it.attempts(request) }.toMutableList()
-    val input = RequestContract.Input(request, route)
-    var failure: InterpretationResult.Failure? = null
-    var calls = 0
+    val attempts = readers.flatMap { it.attempts(request) }
+    val main = attempts.firstOrNull() ?: return Outcome(null, NO_MODEL)
+    val other = attempts.firstOrNull { it.provider != main.provider }
     // The circuit guards the first provider only while another one can answer instead.
-    val first = pending.firstOrNull()?.provider
-    val guarded = pending.any { it.provider != first }
-    var circuit = if (guarded) breaker.acquire() else null
-    var backup = guarded && circuit == null
-    if (backup) pending.removeAll { it.provider == first }
-    while (pending.isNotEmpty() && calls < MAX_CALLS) {
-      val attempt = pending.removeAt(0)
-      calls++
-      val began = System.nanoTime()
-      fun backupEnded(code: HealthCode) {
-        if (backup) GeminiDiagnostics.observe("ai.fallback", code, (System.nanoTime() - began) / 1_000_000)
-      }
-      try {
-        val reading = ask(attempt, input, if (guarded && !backup) PRIMARY_MILLIS else FALLBACK_MILLIS, backup)
-        val judged = try { judged(request, reading, backup) } catch (error: Exception) {
-          // It arrived and was read, but what it says breaks the contract: discarded, not used.
-          com.example.ai.AiRequestCalls.current()?.discardLast(attempt.function)
-          throw error
-        }
-        backupEnded(GeminiDiagnostics.resultCode(judged))
-        circuit?.let { breaker.complete(it, null) }
-        return Outcome(judged, calls = calls)
-      } catch (error: DecisionException) {
-        backupEnded(error.operationalCode)
-        circuit?.let { breaker.complete(it, error) }
-        failure = error.asFailure()
-        // Another provider first; a second model of the same one only when this model does not exist.
-        val next = pending.sortedBy { it.provider == attempt.provider }.firstOrNull { AiRecoveryPolicy.allowsNext(error, attempt.provider, it.provider) }
-        pending.clear()
-        next?.let(pending::add)
-        backup = true
-      } finally {
-        circuit?.let(breaker::abandon)
-        circuit = null
-      }
+    val circuit = if (other != null) breaker.acquire() else null
+    return when {
+      other == null -> alone(request, route, main, attempts.drop(1), backup = false)
+      circuit == null -> alone(request, route, other, attempts.filter { it.provider != main.provider && it !== other }, backup = true)
+      else -> try { both(request, route, main, other, circuit) } finally { breaker.abandon(circuit) }
     }
-    return Outcome(null, failure ?: InterpretationResult.Failure(GeminiFailureKind.UNAVAILABLE, "No hay un modelo disponible. El pedido se conserva.",
-      HealthCode.DISABLED.name), calls)
   }
 
-  private suspend fun ask(attempt: ReadAttempt, input: RequestContract.Input, millis: Long, backup: Boolean): ModelReading {
+  /** What a provider's call ended in: the result its reading becomes, or why there is none. */
+  private class Ended(val result: InterpretationResult?, val error: DecisionException?)
+
+  private suspend fun judge(request: InterpretationRequest, attempt: ReadAttempt, read: Result<ModelReading>, backup: Boolean): Ended = try {
+    Ended(judged(request, read.getOrThrow(), backup), null)
+  } catch (error: DecisionException) {
+    // It arrived and was read, but what it says breaks the contract: discarded, not used.
+    if (read.isSuccess) com.example.ai.AiRequestCalls.current()?.discardLast(attempt.function)
+    Ended(null, error)
+  }
+
+  /** The call of [attempt], with its failure kept for whoever awaits it. A cancellation is never one. */
+  private suspend fun read(attempt: ReadAttempt, request: InterpretationRequest, route: PhoneRoute, millis: Long, backup: Boolean, patience: ProviderPatience? = null): Result<ModelReading> =
+    // Its own copy of the clock: a Calendar is not safe to read from two calls at once.
+    try { Result.success(ask(attempt, RequestContract.Input(request.copy(now = request.now.clone() as java.util.Calendar), route), millis, backup, patience)) }
+    catch (error: DecisionException) { Result.failure(error) }
+
+  /** Only one provider can answer: one call, and a second model of it only when the first does not exist. */
+  private suspend fun alone(request: InterpretationRequest, route: PhoneRoute, first: ReadAttempt, siblings: List<ReadAttempt>, backup: Boolean): Outcome {
+    var attempt = first
+    var calls = 0
+    while (true) {
+      calls++
+      val began = System.nanoTime()
+      val ended = judge(request, attempt, read(attempt, request, route, FALLBACK_MILLIS, backup || calls > 1), backup || calls > 1)
+      if (backup || calls > 1) fallbackEnded(ended, began)
+      if (ended.result != null) return Outcome(ended.result, calls = calls)
+      val error = ended.error!!
+      attempt = siblings.takeIf { calls < MAX_CALLS }?.firstOrNull { AiRecoveryPolicy.allowsNext(error, attempt.provider, it.provider) }
+        ?: return Outcome(null, error.asFailure(), calls)
+    }
+  }
+
+  private fun fallbackEnded(ended: Ended, began: Long) = GeminiDiagnostics.observe("ai.fallback",
+    ended.result?.let(GeminiDiagnostics::resultCode) ?: ended.error!!.operationalCode, (System.nanoTime() - began) / 1_000_000)
+
+  /**
+   * [main], and [other] as soon as it fails or, 1.114.0, when it has not answered in [PARALLEL_AFTER_MILLIS]: then both are
+   * waited for and one result comes out. An action or a question of whichever is first ends the race and cancels the other
+   * call. What only the main provider may decide alone (a destination, «no se puede», a reading the code refuses) waits
+   * for it: its answer stands and, without one, the backup's does with the rules of a backup. Everything is decided here,
+   * in one coroutine; the calls only return what they read.
+   */
+  private suspend fun both(request: InterpretationRequest, route: PhoneRoute, main: ReadAttempt, other: ReadAttempt, circuit: CircuitAttempt): Outcome = coroutineScope {
+    val patience = ProviderPatience(PRIMARY_MILLIS, FALLBACK_MILLIS)
+    val mainCall = async { read(main, request, route, FALLBACK_MILLIS, backup = false, patience = patience) }
+    fun failed(error: DecisionException): Boolean {
+      breaker.complete(circuit, error)
+      return AiRecoveryPolicy.allowsNext(error, main.provider, other.provider)
+    }
+    var mainFailed = false
+    // A circuit trying the main provider again after its failures needs its real answer: that one is not raced.
+    (if (circuit.probe) mainCall.await() else withTimeoutOrNull(PARALLEL_AFTER_MILLIS) { mainCall.await() })?.let { read ->
+      val ended = judge(request, main, read, backup = false)
+      if (ended.result != null) { breaker.complete(circuit, null); return@coroutineScope Outcome(ended.result, calls = 1) }
+      if (!failed(ended.error!!)) return@coroutineScope Outcome(null, ended.error.asFailure(), 1)
+      mainFailed = true
+    }
+    val parallel = !mainFailed
+    if (parallel) LocalCounters.add(LocalCounters.Key.AI_PARALLEL_ASKED)
+    val began = System.nanoTime()
+    val otherCall = async { read(other, request, route, FALLBACK_MILLIS, backup = true) }
+    var backup: Ended? = null
+    fun useBackup(ended: Ended): Outcome {
+      // «ai.fallback» is what answered after a failure: a race the backup won says nothing of it.
+      if (mainFailed) fallbackEnded(ended, began)
+      if (parallel && ended.result != null) LocalCounters.add(LocalCounters.Key.AI_PARALLEL_WON)
+      return Outcome(ended.result, ended.error?.asFailure(), MAX_CALLS)
+    }
+    try {
+      while (true) {
+        val (fromMain, read) = select<Pair<Boolean, Result<ModelReading>>> {
+          // The main provider first: with both answers here, its own is the one used.
+          if (!mainFailed) mainCall.onAwait { true to it }
+          if (backup == null) otherCall.onAwait { false to it }
+        }
+        if (fromMain) {
+          val ended = judge(request, main, read, backup = false)
+          if (ended.result != null || !failed(ended.error!!)) {
+            if (ended.result != null) breaker.complete(circuit, null)
+            drop(otherCall, other, InterpretationStage.FALLBACK)
+            return@coroutineScope Outcome(ended.result, ended.error?.asFailure(), MAX_CALLS)
+          }
+          mainFailed = true
+          backup?.let { return@coroutineScope useBackup(it) }
+        } else {
+          val ended = judge(request, other, read, backup = true)
+          backup = ended
+          if (mainFailed) return@coroutineScope useBackup(ended)
+          if (ended.result.let { it is InterpretationResult.Direct || it is InterpretationResult.Plan || it is InterpretationResult.Incomplete }) {
+            // Losing the race is no failure of the main provider: its circuit is left as it was.
+            drop(mainCall, main, InterpretationStage.EXTRACTION)
+            return@coroutineScope useBackup(ended)
+          }
+          if (ended.result == null) patience.extend()
+        }
+      }
+      @Suppress("UNREACHABLE_CODE") error("unreachable")
+    } catch (cancelled: CancellationException) {
+      if (backup?.result != null) com.example.ai.AiRequestCalls.current()?.abandonLast(other.function)
+      throw cancelled
+    }
+  }
+
+  /** The call that lost: cancelled if it was still out, and never counted as used if its answer had already arrived. */
+  private suspend fun drop(call: Deferred<Result<ModelReading>>, attempt: ReadAttempt, stage: InterpretationStage) {
+    call.cancel()
+    call.join()
+    com.example.ai.AiRequestCalls.current()?.abandonLast(attempt.function)
+    currentCoroutineContext()[InterpretationTimings]?.lost(stage)
+  }
+
+  private suspend fun ask(attempt: ReadAttempt, input: RequestContract.Input, millis: Long, backup: Boolean, patience: ProviderPatience?): ModelReading {
     GeminiDiagnostics.extraction()
     val reading = try {
       timedStage(if (backup) InterpretationStage.FALLBACK else InterpretationStage.EXTRACTION) {
-        providerStage(millis) { com.example.ai.forAiFunction(attempt.function) { attempt.read(input) } }
+        providerStage(millis, patience) { com.example.ai.forAiFunction(attempt.function) { attempt.read(input) } }
       }
     } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
@@ -146,10 +230,12 @@ internal class ModelFirstStage(
 
   companion object {
     const val MAX_CALLS = 2
-    /** Leaves room for the backup inside [com.example.ai.AiBudgets.COMMAND_MILLIS]. */
-    /** With another provider waiting, a slow first one is not waited for: in the evaluation of 1.99.2 it cost 6.5 s eleven times. */
+    /** 1.114.0: how long the first provider has before the other one is asked too, without cancelling it. */
+    const val PARALLEL_AFTER_MILLIS = 1_500L
+    /** Leaves room for the backup inside [com.example.ai.AiBudgets.COMMAND_MILLIS]; [FALLBACK_MILLIS] when the backup already failed. */
     private const val PRIMARY_MILLIS = 4_000L
     private const val FALLBACK_MILLIS = 8_000L
+    private val NO_MODEL = InterpretationResult.Failure(GeminiFailureKind.UNAVAILABLE, "No hay un modelo disponible. El pedido se conserva.", HealthCode.DISABLED.name)
 
     /** What no model reviews: a real prohibition, a retraction and a forbidden delivery. */
     fun final(refusal: RequestSafetyPolicy.Refusal): Boolean = refusal.nature in setOf(RefusalNature.PROHIBITION,

@@ -119,39 +119,42 @@ internal object GeminiTransport {
         else -> code?.outcome ?: HealthOutcome.TECHNICAL
       }, millis)
     }
-    return try {
-      val result = withTimeoutOrNull(limit) {
-        val context = currentCoroutineContext()
-        context[InterpretationTimings]?.calledProvider()
-        ProviderHttp.postReadingHeaders(url, headers, requestBody,
-          ProviderHttp.Limits.json(limit), transport, exchange) { status, header, input ->
-          ProviderHttp.classifyStatus(status)?.let { kind ->
-            val retry = ProviderHttp.retryAfterMillis(status, header("Retry-After"))
-            val strict404 = status == 404 && modelRejected != null && modelRejectionNeedsDetail
-            // Every 400 is read: Decisions reports a safety block there ([ProviderSafety]), which no fallback may answer.
-            val detail = if (strict404 || status == 429 || status == 400) try {
-              input().use { it.readBounded(16_384) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
-            } catch (_: OversizedErrorBody) { null }
-            catch (_: java.io.IOException) { null } else null
-            if (status == 400 && ProviderSafety.isBlockedError(detail)) throw ProviderSafety.blocked()
-            if (modelRejected != null && (status == 404 && !modelRejectionNeedsDetail ||
-                (status == 400 || strict404) && detail != null && modelRejected(detail))) throw ModelUnavailable()
-            val groqModelError = provider == Provider.GROQ && status == 400 && detail != null &&
-              runCatching { org.json.JSONObject(detail).getJSONObject("error").optString("code") }.getOrNull() in
-                setOf("model_not_found", "model_decommissioned", "model_not_available")
-            val error = failure(service, if (groqModelError) ProviderHttp.FailureKind.UNAVAILABLE else kind)
-            throw DecisionException(error.message ?: service, error.kind,
-              when {
-                groqModelError -> HealthCode.MODEL
-                kind == ProviderHttp.FailureKind.INVALID_REQUEST -> HealthCode.HTTP_REQUEST_REJECTED
-                else -> providerHealth(status, detail) ?: error.operationalCode
-              }, retry)
-          }
-          input().use {
-            it.readBounded(MAX_RESPONSE_BYTES) { failure(service, ProviderHttp.FailureKind.TOO_LARGE) }.toString(Charsets.UTF_8)
-          }
+    suspend fun send(): String {
+      val context = currentCoroutineContext()
+      context[InterpretationTimings]?.calledProvider()
+      return ProviderHttp.postReadingHeaders(url, headers, requestBody,
+        ProviderHttp.Limits.json(limit), transport, exchange) { status, header, input ->
+        ProviderHttp.classifyStatus(status)?.let { kind ->
+          val retry = ProviderHttp.retryAfterMillis(status, header("Retry-After"))
+          val strict404 = status == 404 && modelRejected != null && modelRejectionNeedsDetail
+          // Every 400 is read: Decisions reports a safety block there ([ProviderSafety]), which no fallback may answer.
+          val detail = if (strict404 || status == 429 || status == 400) try {
+            input().use { it.readBounded(16_384) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
+          } catch (_: OversizedErrorBody) { null }
+          catch (_: java.io.IOException) { null } else null
+          if (status == 400 && ProviderSafety.isBlockedError(detail)) throw ProviderSafety.blocked()
+          if (modelRejected != null && (status == 404 && !modelRejectionNeedsDetail ||
+              (status == 400 || strict404) && detail != null && modelRejected(detail))) throw ModelUnavailable()
+          val groqModelError = provider == Provider.GROQ && status == 400 && detail != null &&
+            runCatching { org.json.JSONObject(detail).getJSONObject("error").optString("code") }.getOrNull() in
+              setOf("model_not_found", "model_decommissioned", "model_not_available")
+          val error = failure(service, if (groqModelError) ProviderHttp.FailureKind.UNAVAILABLE else kind)
+          throw DecisionException(error.message ?: service, error.kind,
+            when {
+              groqModelError -> HealthCode.MODEL
+              kind == ProviderHttp.FailureKind.INVALID_REQUEST -> HealthCode.HTTP_REQUEST_REJECTED
+              else -> providerHealth(status, detail) ?: error.operationalCode
+            }, retry)
         }
-      } ?: throw failure(service, ProviderHttp.FailureKind.TIMEOUT)
+        input().use {
+          it.readBounded(MAX_RESPONSE_BYTES) { failure(service, ProviderHttp.FailureKind.TOO_LARGE) }.toString(Charsets.UTF_8)
+        }
+      }
+    }
+    return try {
+      val patience = currentCoroutineContext()[ProviderPatience]
+      val result = (if (patience == null) withTimeoutOrNull(limit) { send() } else patience.within(limit, margin = 50) { send() })
+        ?: throw failure(service, ProviderHttp.FailureKind.TIMEOUT)
       currentCoroutineContext().ensureActive()
       complete(ProviderCircuit.Outcome.Success)
       traced(null, result)

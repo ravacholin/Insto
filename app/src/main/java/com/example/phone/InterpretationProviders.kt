@@ -2,6 +2,8 @@ package com.example.phone
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -147,11 +149,33 @@ internal class ProviderStageLimit(val millis: Long) : kotlin.coroutines.Abstract
   companion object Key : kotlin.coroutines.CoroutineContext.Key<ProviderStageLimit>
 }
 
-internal suspend fun <T> providerStage(millis: Long, block: suspend () -> T): T? {
+/**
+ * 1.114.0: how long a call is waited for while another provider may answer the same request: [first], or [whole] once
+ * the other one failed ([extend]) before [first] ended. The transport carries it too, so a call that runs out of time is
+ * classified there as always (a real timeout, or a connection that was already dead).
+ */
+internal class ProviderPatience(val first: Long, val whole: Long) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+  companion object Key : kotlin.coroutines.CoroutineContext.Key<ProviderPatience>
+
+  @Volatile private var extended = false
+  fun extend() { extended = true }
+
+  /** [block], or null when its time ended; never more than [limit]. [margin]: how much earlier than its stage. */
+  suspend fun <T> within(limit: Long, margin: Long = 0, block: suspend () -> T): T? = withTimeoutOrNull(limit) {
+    coroutineScope {
+      val work = async { block() }
+      val ended = withTimeoutOrNull(first - margin) { work.join(); true } != null
+      if (ended || extended) work.await() else { work.cancel(); null }
+    }
+  }
+}
+
+internal suspend fun <T> providerStage(millis: Long, patience: ProviderPatience? = null, block: suspend () -> T): T? {
   // Never longer than what is left of the request (com.example.ai.AiDeadline); a stage that cannot finish is not started.
   val limit = com.example.ai.AiDeadline.cap(millis)
   if (limit < com.example.ai.AiBudgets.MIN_ATTEMPT_MILLIS) throw DecisionException(
     "Se agotó el presupuesto de interpretación. El pedido se conserva.", GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED)
   // Give the transport time to classify its own timeout before the stage cancels it.
+  if (patience != null) return patience.within(limit) { withContext(ProviderStageLimit(limit - 50) + patience) { block() } }
   return withTimeoutOrNull(limit) { withContext(ProviderStageLimit(limit - 50)) { block() } }
 }
