@@ -23,6 +23,10 @@ enum class NowcastConfidence(val text: String) {
     val against get() = listOf(radarDry, shifted, apart).count { it }
   }
 
+  /** [level], and who said something of the rain it is about, besides Rainbow, in the order they are named. */
+  data class Trust(val level: NowcastConfidence, val also: List<Source> = emptyList())
+  enum class Source(val text: String) { RADAR("radar ${SinarameRadar.NAME}"), SMN("SMN"), OPEN_METEO("Open-Meteo") }
+
   companion object {
     /** Fewer known minutes than this in the first hour: more than 20 % of gaps. */
     const val KNOWN_MINUTES = 48
@@ -57,5 +61,11 @@ enum class NowcastConfidence(val text: String) {
     }
 
     fun of(input: NowcastInput, last: NowcastState.Check?): NowcastConfidence? = evidence(input, last)?.let(::of)
+
+    /** Null without a rain ahead. A source with no data, or a radar whose data is not good, is not named. */
+    fun trust(input: NowcastInput, last: NowcastState.Check?): Trust? = of(input, last)?.let { level ->
+      Trust(level, listOfNotNull(Source.RADAR.takeIf { input.radar?.trusted == true && input.radar.view != RadarNote.View.NONE },
+        Source.SMN.takeIf { input.warning == true }, Source.OPEN_METEO.takeIf { input.hourly.isNotEmpty() }))
+    }
   }
 }

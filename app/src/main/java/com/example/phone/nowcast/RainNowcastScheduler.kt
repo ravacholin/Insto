@@ -451,6 +451,7 @@ object RainNowcastScheduler {
   /** One answer of the source and what is needed to decide with it, as many times as other data arrives. */
   private class Reply(val place: NowcastPlace, val slots: List<NowcastSlot>, val reading: NowcastRules.Reading, val now: Long, val snapshot: Long?, val radarConfirms: Boolean, val rules: RuleSet,
     private val answered: () -> Set<Long>) {
+    fun trust(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) = NowcastConfidence.trust(input(radar, around, signals), before.last)
     val minutes = RainOutlook.Minutes(slots, now)
     fun input(radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) =
       NowcastInput(now, place, reading, null, snapshot, around, radar, signals?.percent, signals?.warning, signals?.hourly.orEmpty())
@@ -641,6 +642,7 @@ object RainNowcastScheduler {
     val before = state(app)
     val step = reply.run(before, radar, around, signals)
     val decision = step.decision
+    val trust = reply.trust(before, radar, around, signals)
     val place = reply.place
     val home = place.name?.takeIf { place.home }
     // Heavy rain is said during a scene too. If it keeps the phone silent, so does the notice.
@@ -664,10 +666,10 @@ object RainNowcastScheduler {
         if (waits) given.copy(waiting = words) else given.copy(waiting = null, sounded = null) } else step.state
       if (decision.notice != null && !waits || again || loud && waited) state = state.withWarned(place.home) { it.copy(unposted = words) }
       if (decision.heavier != null || heavierAgain) state = state.withHeavy(place.home) { it.copy(unposted = NowcastState.Waiting(heavierLasts(reply.slots, it.shownAt), home)) }
-      state
+      state.trusted(trust)
     }
     abandon(app, decision.abandoned)
-    record(app, decision, before, after, reply, radar, if (waits) NowcastLog.Delivery.SILENCED else NowcastLog.Delivery.PENDING)
+    record(app, decision, before, after, reply, radar, trust?.level, if (waits) NowcastLog.Delivery.SILENCED else NowcastLog.Delivery.PENDING)
     if (reply.snapshot != null && reply.snapshot == before.last?.snapshot) count(app, LocalCounters.Key.NOWCAST_REPEATED)
     if (loud && waited) updateLog(app) { it.released(kept!!.id) }
     listOfNotNull(decision.retract, decision.heavierRetract).forEach { id ->
@@ -761,8 +763,10 @@ object RainNowcastScheduler {
     if (!wanted(app, asked)) return@synchronized
     val now = reply.now
     val radarRain = reply.decide(done.before, radar, around).state.radarRain
-    update(app) { NowcastRules.paced(it.copy(radarRain = radarRain).heard(radar), NowcastStep.attentive(reply.input(radar, around, signals), done.before.last), now) }
-    done.decision.notice?.let { notice -> radar?.said()?.let { said -> updateLog(app) { it.seconded(notice.id, said) } } }
+    val trust = reply.trust(done.before, radar, around, signals)
+    update(app) { NowcastRules.paced(it.copy(radarRain = radarRain).heard(radar).trusted(trust), NowcastStep.attentive(reply.input(radar, around, signals), done.before.last), now) }
+    done.decision.notice?.let { notice -> radar?.said()?.let { said -> updateLog(app) { it.seconded(notice.id, said) } }
+      trust?.let { updateLog(app) { log -> log.trusted(notice.id, it.level) } } }
     val alert = signals.alert(now)
     if (alert != null && done.post != null && shown(app, done.post.id) != null) publish(app, done.post, alert, now, silent = true)
   }
@@ -799,7 +803,7 @@ object RainNowcastScheduler {
     NowcastLog.Record(notice.id, notice.startAt, NowcastLog.Kind.RADAR, home = place.home, delivery = delivery, reason = NowcastLog.Reason.ALONE, radar = said, watch = watch, episode = episode)
 
   private fun record(app: Context, decision: NowcastRules.Decision, before: NowcastState, after: NowcastState, reply: Reply, radar: RadarNote?,
-    delivery: NowcastLog.Delivery) {
+    confidence: NowcastConfidence?, delivery: NowcastLog.Delivery) {
     val said = radar?.said()
     val place = reply.place
     val now = reply.now
@@ -815,7 +819,7 @@ object RainNowcastScheduler {
       decision.notice?.takeIf { it.reason == NowcastLog.Reason.ALONE }?.let { log = log.radarAlert(alertRecord(it, place, said, watch, episode, delivery)) }
       decision.notice?.takeIf { it.reason != NowcastLog.Reason.ALONE }?.let {
         log = log.predicted(NowcastLog.Record(it.id, it.startAt, peak = it.peak, reason = it.reason, home = place.home, delivery = delivery, radar = said,
-          around = it.around, watch = watch, episode = episode, answers = it.answers))
+          around = it.around, watch = watch, episode = episode, answers = it.answers, confidence = confidence))
       }
       decision.radarOnly?.let {
         log = log.plus(radarRecord(it, place, said, watch, episode, now))

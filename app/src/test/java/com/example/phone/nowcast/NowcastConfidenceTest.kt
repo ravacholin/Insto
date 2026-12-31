@@ -50,4 +50,22 @@ class NowcastConfidenceTest {
     assertEquals(false to true, evidence(input.copy(reading = gaps(12)))!!.unreadable to evidence(input.copy(reading = gaps(13)))!!.unreadable)
     assertNull("no rain, nothing to trust", NowcastConfidence.of(input.copy(reading = NowcastRules.Reading(false, null)), last))
   }
+
+  @Test fun `it is kept with the check and with the record, and says who spoke`() {
+    val input = NowcastInput(now, here, NowcastRules.Reading(false, NowcastRules.Onset(now + 20 * MINUTE, 1.0, 20)), snapshot = now / 1_000 - 300, warning = false,
+      radar = RadarNote(now, "RMA2", RadarNote.View.DRY, quality = RadarQuality.HIGH), hourly = mapOf(now to 60))
+    val trust = NowcastConfidence.trust(input, null)!!
+    assertEquals(NowcastConfidence.Trust(NowcastConfidence.LOW, listOf(NowcastConfidence.Source.RADAR, NowcastConfidence.Source.OPEN_METEO)), trust)
+    assertEquals(listOf(NowcastConfidence.Source.OPEN_METEO), NowcastConfidence.trust(input.copy(radar = input.radar!!.copy(quality = RadarQuality.LOW)), null)!!.also)
+    val state = NowcastState(NowcastState.Check(now, here.point, now + 20 * MINUTE)).trusted(trust)
+    assertEquals(trust, NowcastState.decode(state.encode()).last!!.trust)
+    assertEquals("without a rain, as it was", state, state.trusted(null))
+    fun record(id: Long, level: NowcastConfidence?, answer: NowcastLog.Answer) = NowcastLog.Record(id, now, answer = answer, confidence = level)
+    val log = NowcastLog(listOf(record(1, NowcastConfidence.LOW, NowcastLog.Answer.NO), record(2, NowcastConfidence.HIGH, NowcastLog.Answer.YES),
+      record(3, null, NowcastLog.Answer.YES), record(4, NowcastConfidence.LOW, NowcastLog.Answer.YES), record(5, NowcastConfidence.MEDIUM, NowcastLog.Answer.PENDING)))
+    assertEquals(log, NowcastLog.decode(log.encode()))
+    assertEquals("Por confianza: alta, acertó 1 de 1 · baja, acertó 1 de 2", log.byConfidence())
+    assertNull(NowcastLog().byConfidence())
+    assertEquals(NowcastConfidence.HIGH, log.trusted(5, NowcastConfidence.HIGH).records.last().confidence)
+  }
 }

@@ -187,9 +187,11 @@ data class NowcastState(
    * [raining]: whether it said it was raining; null when 1.107.0 did not keep it. [home]: made for the habitual
    * locality; null up to 1.111.0, which did not keep it. [positionedAt]: the check whose position [point] is.
    * [approximate]: that position was an approximate one. [snapshot]: the data it was answered with ([RainNowcastSource.snapshot]). [heavyAt]: when it said the heavy rain begins.
+   * [trust]: how much its rain ahead can be counted on, with the sources that had answered.
    */
   data class Check(val at: Long, val point: WeatherPoint, val onsetAt: Long?, val raining: Boolean? = false, val home: Boolean? = false,
-    val positionedAt: Long = at, val snapshot: Long? = null, val heavyAt: Long? = null, val approximate: Boolean = false)
+    val positionedAt: Long = at, val snapshot: Long? = null, val heavyAt: Long? = null, val approximate: Boolean = false,
+    val trust: NowcastConfidence.Trust? = null)
   /**
    * [firstAt]: the start it was given for; [shownAt]: the one it shows now. [live]: it can still move or be taken back.
    * [id] is the time of the check that gave it, or of the radar's prediction it joined. [home]: given for the habitual
@@ -252,6 +254,9 @@ data class NowcastState(
   data class Doubt(val at: Long, val snapshot: Long? = null)
   /** [id]: its record when only the radar predicted it. [seenAt]: the last check that saw this rain. */
   data class RadarRain(val id: Long?, val startAt: Long, val seenAt: Long, val point: WeatherPoint? = null)
+
+  /** [last] with how much its rain can be counted on (1.118.0): it only goes with the check, and decides nothing. */
+  fun trusted(trust: NowcastConfidence.Trust?) = if (trust == null) this else copy(last = last?.copy(trust = trust))
 
   fun rainAt(home: Boolean) = if (home) homeRainAt else rainAt
   fun warned(home: Boolean) = if (home) homeWarned else warned
@@ -384,7 +389,7 @@ data class NowcastState(
   fun encode(): String = JSONObject()
     .put("last", last?.let { JSONObject().put("at", it.at).put("lat", it.point.latitude).put("lon", it.point.longitude).put("onset", it.onsetAt)
       .put("raining", it.raining).put("home", it.home).put("positionedAt", it.positionedAt).put("snapshot", it.snapshot).put("heavy", it.heavyAt)
-      .put("approximate", it.approximate) })
+      .put("approximate", it.approximate).put("trust", it.trust?.level?.name).put("also", it.trust?.let { said -> JSONArray(said.also.map { one -> one.name }) }) })
     .put("rainAt", rainAt).put("warned", warned?.json()).put("homeRainAt", homeRainAt).put("homeWarned", homeWarned?.json())
     .put("checkedAt", checkedAt).put("failures", failures)
     .put("radarRain", radarRain?.let { JSONObject().put("id", it.id).put("start", it.startAt).put("seen", it.seenAt).put("point", it.point?.json()) }).put("radar", radar?.json())
@@ -423,6 +428,10 @@ data class NowcastState(
     private fun JSONObject.intensity(key: String) = Intensity.entries.firstOrNull { it.name == optString(key) }
     private fun fall(o: JSONObject?) = if (o == null) Fall() else Fall(if (o.has("peak")) o.getDouble("peak") else null, o.optJSONObject("heavy")?.let(::warned),
       o.optJSONObject("begun")?.let { Begun(it.getLong("at"), it.intensity("level") ?: Intensity.HEAVY, it.optLong("id"), it.point(), it.time("episode")) })
+    private fun trust(o: JSONObject) = NowcastConfidence.entries.firstOrNull { it.name == o.optString("trust") }?.let { level ->
+      val also = o.optJSONArray("also")
+      NowcastConfidence.Trust(level, NowcastConfidence.Source.entries.filter { one -> also != null && (0 until also.length()).any { also.getString(it) == one.name } })
+    }
     private fun consult(o: JSONObject) = Consult(o.getLong("at"), if (o.has("home")) o.getBoolean("home") else null,
       NowcastError.entries.firstOrNull { it.name == o.optString("error") }, o.optBoolean("raining"), if (o.has("onset")) o.getLong("onset") else null,
       o.optDouble("peak", 0.0), NowcastRules.Why.entries.firstOrNull { it.name == o.optString("why") }, o.time("episode"))
@@ -435,7 +444,7 @@ data class NowcastState(
           // 1.107.0 kept no start when it was raining, nor when there was no rain at all.
           if (it.has("raining")) it.getBoolean("raining") else if (it.has("onset")) false else null,
           if (it.has("home")) it.getBoolean("home") else null, it.optLong("positionedAt", it.getLong("at")), it.snapshot(),
-          it.time("heavy"), it.optBoolean("approximate")) }
+          it.time("heavy"), it.optBoolean("approximate"), trust(it)) }
       // Up to 1.117.0 a 404 stopped every request, also far from there: that pause is dropped.
       val pausedBy = error("pausedBy").takeIf { it != NowcastError.NO_COVERAGE }
       // Up to 1.109.0 there was an «episode» instead of these times: only its rain and its notice in force are kept.

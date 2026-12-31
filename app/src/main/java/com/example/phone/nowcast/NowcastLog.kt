@@ -105,6 +105,8 @@ data class NowcastLog(val records: List<Record> = emptyList(),
     val opened: Boolean = false,
     /** How many of the four points around answered; null when they were not asked. */
     val answers: Int? = null,
+    /** How much it could be counted on when it was made, with all the sources (1.118.0). Null: it was not calculated. */
+    val confidence: NowcastConfidence? = null,
   ) {
     /** When the rain was last expected: «¿Llovió?» is about this. */
     val expectedAt: Long get() = correctedAt ?: startAt
@@ -185,10 +187,12 @@ data class NowcastLog(val records: List<Record> = emptyList(),
   }
   /** The radar came to see the rain of a prediction already recorded. */
   fun seconded(id: Long, said: RadarSaid) = change(id) { if (it.radarPredicted) it else it.copy(radar = said) }
-  /** The notice in force now shows another start. */
   /** The radar's own prediction is notified: it goes on being its record, with a delivery. */
   fun radarAlert(record: Record): NowcastLog = if (records.any { it.id == record.id && it.kind == Kind.RADAR })
     change(record.id) { it.copy(reason = Reason.ALONE, delivery = record.delivery, correctedAt = record.startAt.takeIf { at -> at != it.startAt }) } else plus(record)
+  /** How much the prediction could be counted on, once the other sources have answered. */
+  fun trusted(id: Long, level: NowcastConfidence) = change(id) { it.copy(confidence = level) }
+  /** The notice in force now shows another start. */
   fun moved(id: Long, startAt: Long) = change(id) { if (it.expectedAt == startAt) it else it.copy(correctedAt = startAt) }
   fun retracted(id: Long) = change(id) { it.takenBack() }
   /** Its place was left before its time: nothing is known of its rain, and nothing is asked. What had already begun to fall is not. */
@@ -385,6 +389,12 @@ data class NowcastLog(val records: List<Record> = emptyList(),
       "Es aproximado: se consulta cada 10 minutos."
   }
 
+  /** How often each level was right, in amounts: «Por confianza: alta, acertó 3 de 4 · baja, acertó 1 de 5»; null without an outcome. */
+  fun byConfidence(): String? {
+    val known = group(false).filter { foreseen(it) && it.outcome != null && it.confidence != null }.groupBy { it.confidence!! }.toSortedMap()
+    return if (known.isEmpty()) null else known.entries.joinToString(" · ", "Por confianza: ") { (level, all) -> "${level.text}, acertó ${share(all.count { it.rained }, all.size)}" }
+  }
+
   /** What the earlier rules left, in one line; null when there is nothing. */
   fun earlier(): String? = records.filter { it.rule != NowcastRules.VERSION && it.kind != Kind.HEAVIER }.takeIf { it.isNotEmpty() }
     ?.let { old -> "Con las reglas anteriores (${plural(old.size, "registro", "registros")}): ${score(old.filter { !it.home }, ::foreseen).text()}" }
@@ -402,7 +412,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
       })
       .put("radar", it.radar?.let { said ->
         JSONObject().put("id", said.radar).put("view", said.view.name).put("start", said.startAt).put("age", said.ageMinutes).put("quality", said.quality?.name)
-      }).put("answers", it.answers)
+      }).put("answers", it.answers).put("confidence", it.confidence?.name)
   })).put("sources", JSONArray(sources.map { JSONObject().put("day", it.day).put("rainbow", it.rainbow).put("rainbowAnswered", it.rainbowAnswered)
     .put("radar", it.radar).put("radarAnswered", it.radarAnswered) })).toString()
 
@@ -464,7 +474,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
           // Up to 1.115.0 an omission did not say why.
           cause(it), it.optBoolean("late"),
           if (it.has("episode")) it.getLong("episode") else null, if (it.has("postedAt")) it.getLong("postedAt") else null, it.optBoolean("opened"),
-          if (it.has("answers")) it.getInt("answers") else null)
+          if (it.has("answers")) it.getInt("answers") else null, NowcastConfidence.entries.firstOrNull { level -> level.name == it.optString("confidence") })
       }, JSONObject(text).optJSONArray("sources")?.let { days -> (0 until days.length()).map { days.getJSONObject(it) }.map {
         SourceDay(it.getString("day"), it.optInt("rainbow"), it.optInt("rainbowAnswered"), it.optInt("radar"), it.optInt("radarAnswered")) } }.orEmpty())
     }
