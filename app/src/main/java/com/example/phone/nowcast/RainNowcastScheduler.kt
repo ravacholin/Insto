@@ -476,6 +476,9 @@ object RainNowcastScheduler {
     val late = notice(decision.late?.heaviest)
     record(app, decision, before, after, reply, radar, notice(decision.notice?.heaviest), late = decision.late != null && late == NowcastLog.Notice.SHOWN)
     if (loud && waited) updateLog(app) { it.released(kept!!.id, if (allowed) NowcastLog.Notice.SHOWN else NowcastLog.Notice.NOT_SHOWN) }
+    decision.leftPlace.forEach { id ->
+      if (shown(app, id) != null) runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
+    }
     listOfNotNull(decision.retract, decision.heavierRetract).forEach { id ->
       if (shown(app, id) != null) runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTICE_NOTIFICATION) }
       count(app, LocalCounters.Key.NOWCAST_RETRACTED)

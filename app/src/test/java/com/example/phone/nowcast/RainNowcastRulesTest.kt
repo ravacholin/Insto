@@ -442,6 +442,26 @@ class RainNowcastRulesTest {
     assertEquals(own.state, NowcastState.decode(own.state.encode()))
   }
 
+  @Test fun `rain in another city is not the same episode even at the same time`() {
+    val away = NowcastPlace.of(WeatherPoint(-38.34, -57.96), home = false)
+    val awayHome = away.copy(home = true)
+    val first = check(NowcastState(), now, now + 20 * MINUTE, mm = 3.0).state
+    val moved = check(first, now + 5 * MINUTE, now + 20 * MINUTE, mm = 3.0, place = away)
+    assertNotNull(moved.notice)
+    assertEquals(listOf(first.warned!!.id), moved.leftPlace)
+    assertNull(moved.retract)
+    assertNotNull(check(first, now + 5 * MINUTE, now + 20 * MINUTE, mm = 3.0, place = awayHome).notice)
+    assertEquals(moved.state, NowcastState.decode(moved.state.encode()))
+  }
+
+  @Test fun `an old fix does not become young when consulted`() {
+    val fix = WeatherFix(here.point, now - 50 * MINUTE, approximate = true)
+    val place = NowcastPlace.phone(null, fix, null, now)!!
+    val state = check(NowcastState(), now, null, place = place).state
+    assertEquals(fix.time, state.last!!.positionedAt)
+    assertNull(NowcastPlace.phone(null, fix, state.last, now + 11 * MINUTE))
+  }
+
   @Test fun `the phone's place is kept for an hour before the habitual locality`() {
     val fix = WeatherPoint(-34.61, -58.41)
     val old = WeatherPoint(-34.62, -58.42)
