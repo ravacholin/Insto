@@ -534,7 +534,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
       return day.atTime(QUIET_UNTIL).atZone(zone).toInstant().toEpochMilli()
     }
 
-    private fun grouped(n: Int) = n.toString().reversed().chunked(3).joinToString(".").reversed()
+    internal fun grouped(n: Int) = n.toString().reversed().chunked(3).joinToString(".").reversed()
     private fun percent(part: Int, whole: Int) = if (whole >= PERCENT_FROM) " (${Math.round(part * 100f / whole)} %)" else ""
     private fun share(part: Int, whole: Int) = "$part de $whole${percent(part, whole)}"
     private fun plural(n: Int, one: String, many: String) = "${grouped(n)} ${if (n == 1) one else many}"

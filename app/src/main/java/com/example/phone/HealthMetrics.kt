@@ -34,7 +34,7 @@ internal enum class HealthOutcome(val key: Char, val label: String, val kind: Ki
 
 /** Null: the code describes a condition (a declaration, a preflight), not an execution. */
 internal val HealthCode.outcome: HealthOutcome? get() = when (this) {
-  HealthCode.UNKNOWN, HealthCode.DECLARATION, HealthCode.PREFLIGHT -> null
+  HealthCode.UNKNOWN, HealthCode.DECLARATION, HealthCode.PREFLIGHT, HealthCode.PAUSED -> null
   HealthCode.VERIFIED -> HealthOutcome.VERIFIED
   HealthCode.HANDOFF -> HealthOutcome.UNVERIFIED
   HealthCode.LIMITED, HealthCode.PARTIAL, HealthCode.CLARIFICATION -> HealthOutcome.PARTIAL

@@ -28,8 +28,8 @@ import com.example.phone.nowcast.NowcastLog
 import com.example.phone.nowcast.NowcastRecording
 import com.example.phone.nowcast.NowcastRule
 import com.example.phone.nowcast.NowcastState
+import com.example.phone.nowcast.NowcastStatus
 import com.example.phone.nowcast.NowcastText
-import com.example.phone.nowcast.NoticeGate
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainNowcastSettings
 import com.example.runCatchingCancellable
@@ -52,7 +52,7 @@ import kotlinx.coroutines.withContext
 
 /** What the section shows, read from disk at once. */
 private data class NowcastView(val key: StoredKey.Status, val on: Boolean, val state: NowcastState, val log: NowcastLog, val now: Long,
-  val recording: NowcastRecording)
+  val recording: NowcastRecording, val status: NowcastStatus)
 
 /**
  * Ajustes › Sugerencias proactivas › Lluvia inminente (1.107.0): a trial, off by default and impossible to turn on
@@ -94,7 +94,7 @@ internal fun RainNowcastSettingsSection() {
     view = withContext(Dispatchers.IO) {
       val now = System.currentTimeMillis()
       NowcastView(settings.keyStatus(), settings.on(), RainNowcastScheduler.state(context), RainNowcastScheduler.log(context).expired(now), now,
-        runCatching { RainNowcastScheduler.recording(context) }.getOrDefault(NowcastRecording()))
+        runCatching { RainNowcastScheduler.recording(context) }.getOrDefault(NowcastRecording()), RainNowcastScheduler.status(context, now))
     }
   }
   LaunchedEffect(Unit) { load() }
@@ -152,16 +152,14 @@ internal fun RainNowcastSettingsSection() {
   message?.let { SettingsDescription(it) }
   if (shown == null) return
   val zone = ZoneId.systemDefault()
-  if (hasKey) SettingsDescription(listOfNotNull(
-    if (shown.state.answeredAt > 0) "Última consulta con respuesta: ${NowcastText.moment(shown.state.answeredAt, shown.now, zone)}."
-      else "Todavía no hubo una consulta con respuesta.",
-    shown.state.error?.let { "Último error, ${NowcastText.moment(shown.state.errorAt, shown.now, zone)}: ${it.text}" },
-    shown.state.pausedUntil.takeIf { it > shown.now }?.let { "Vuelve a consultar ${NowcastText.moment(it, shown.now, zone)}." }).joinToString(" "))
+  if (hasKey) {
+    SettingsDescription(shown.status.headline)
+    val lines = listOf(NowcastStatus.Line.ANSWERED, NowcastStatus.Line.NEXT, NowcastStatus.Line.ERROR)
+    SettingsDescription(shown.status.lines.filter { it.first in lines }.joinToString("\n") { (line, text) -> "${line.label}: $text" })
+  }
 
   if (shown.on) {
     Fixes(remember(revision, shown) { missing() }, ::ask)
-    remember(revision, shown) { RainNowcastScheduler.gate(context) }.takeIf { it == NoticeGate.APP || it == NoticeGate.CHANNEL }
-      ?.let { SettingsDescription("No se pueden mostrar los avisos: ${it.problem}") }
     OutlinedButton(onClick = {
       val examples = NowcastExample.entries
       run(show = { problem: String? ->
@@ -182,7 +180,7 @@ internal fun RainNowcastSettingsSection() {
         "se muestran en ese momento. La predicción se registra igual y después se pregunta si llovió.")
 
     SettingsGroupHeader("Radar")
-    SettingsDescription(NowcastText.radar(shown.state.radar, shown.now, zone))
+    shown.status.line(NowcastStatus.Line.RADAR)?.let { SettingsDescription(it) }
     SettingsSwitch("Usar el radar para confirmar", radarConfirms, { on -> radarConfirms = on; settings.setRadarConfirms(on) },
       "Una lluvia débil se avisa enseguida, sin esperar la segunda consulta, si el radar también la prevé. Apagado, el radar solo registra. " +
         "Que el radar no vea lluvia nunca frena un aviso.")

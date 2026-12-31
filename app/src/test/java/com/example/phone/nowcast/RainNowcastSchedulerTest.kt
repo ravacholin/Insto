@@ -51,6 +51,7 @@ class RainNowcastSchedulerTest {
   private val realStation = RainNowcastScheduler.stationFor
   private val realKey = RainNowcastSettings.readKey
   private val realPublisher = RainNowcastScheduler.publisher
+  private val realStatus = RainNowcastSettings.readStatus
   private val realCells = RainNowcastScheduler.cellsFor
   private val realElapsed = RainNowcastScheduler.elapsed
   private var key: String? = null
@@ -88,6 +89,7 @@ class RainNowcastSchedulerTest {
     RainNowcastScheduler.stationFor = realStation
     RainNowcastSettings.readKey = realKey
     RainNowcastScheduler.publisher = realPublisher
+    RainNowcastSettings.readStatus = realStatus
     RainNowcastScheduler.cellsFor = realCells
     RainNowcastScheduler.elapsed = realElapsed
     ShadowAlarmManager.setCanScheduleExactAlarms(false)
@@ -404,6 +406,21 @@ class RainNowcastSchedulerTest {
     val notice = shown().single().notification
     assertEquals("Según el radar · en Capital Federal, tu localidad habitual" to "SINARAME", notice.extras.getString("android.text") to notice.extras.getString("android.subText"))
     assertEquals(NowcastLog.Kind.RADAR to NowcastLog.Delivery.POSTED, RainNowcastScheduler.log(app).records.single().let { it.kind to it.delivery })
+    RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `a saved key is not enough for the Centro de salud`() = runBlocking<Unit> {
+    fun code() = runBlocking { com.example.phone.AiHealthChecks(app).checks().single { it.id == "rainbow.key" }.probe().code }
+    RainNowcastSettings.readStatus = { com.example.speech.StoredKey.Status.PRESENT }
+    key = "clave"
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    assertEquals("no permission to notify", com.example.phone.HealthCode.PERMISSION, code())
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    assertFalse("nobody has answered yet", code() == com.example.phone.HealthCode.VERIFIED)
+    val before = requests
+    RainNowcastScheduler.tick(app)
+    assertEquals(com.example.phone.HealthCode.VERIFIED, code())
+    assertEquals("looking asks nothing", before + 1, requests)
     RainNowcastScheduler.setOn(app, false)
   }
 }

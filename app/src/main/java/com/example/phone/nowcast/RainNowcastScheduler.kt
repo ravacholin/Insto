@@ -28,6 +28,7 @@ import com.example.phone.LocalCountersStore
 import com.example.phone.SceneRunner
 import com.example.phone.SwallowedFailures
 import com.example.phone.WorkerThreadAwait
+import com.example.phone.internetValidated
 import com.example.phone.weather.AlertCheck
 import com.example.phone.weather.AndroidWeatherLocation
 import com.example.phone.weather.DeviceWeatherQueries
@@ -62,7 +63,7 @@ class RainNowcastSettings(context: Context) {
   private val prefs = app.getSharedPreferences("proactive", Context.MODE_PRIVATE)
   private val keys = GroqKeyStore(app, "rainbow")
 
-  fun keyStatus(): StoredKey.Status = keys.read().status
+  fun keyStatus(): StoredKey.Status = readStatus(keys)
   internal fun key(): String? = readKey(keys)?.takeIf { it.isNotBlank() }
   internal fun saveKey(value: String) = keys.save(value.trim())
   internal fun clearKey() = keys.clear()
@@ -92,6 +93,7 @@ class RainNowcastSettings(context: Context) {
   companion object {
     /** Tests replace it: there is no Android Keystore there. */
     internal var readKey: (GroqKeyStore) -> String? = GroqKeyStore::readValue
+    internal var readStatus: (GroqKeyStore) -> StoredKey.Status = { it.read().status }
     const val ON = "nowcast"
     const val FROM = "nowcast.from"
     const val UNTIL = "nowcast.until"
@@ -1065,6 +1067,17 @@ object RainNowcastScheduler {
       importance == NotificationManager.IMPORTANCE_NONE -> NoticeGate.CHANNEL
       else -> NoticeGate.OPEN
     }
+  }
+
+  /** Everything the Centro de salud and Ajustes say of this, from disk and Android: it asks no source. Off the main thread. */
+  internal fun status(context: Context, now: Long = clock()): NowcastStatus {
+    val app = context.applicationContext
+    val settings = RainNowcastSettings(app)
+    fun granted(name: String) = app.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
+    return NowcastStatus.of(NowcastStatus.Input(settings.keyStatus(), settings.switched(), state(app), settings.hours(), gate(app),
+      location = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION),
+      always = granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION), exact = app.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true,
+      online = app.internetValidated(), recording = runCatching { recording(app) }.getOrDefault(NowcastRecording()), now = now, zone = zone()))
   }
 
   private fun manager(app: Context): NotificationManager? = app.getSystemService(NotificationManager::class.java)?.apply {

@@ -280,17 +280,11 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
         StoredKey.Status.PRESENT -> status(if (app.internetValidated()) HealthCode.PREFLIGHT else HealthCode.OFFLINE, configured = true)
       }
     },
-    // 1.107.0: «Lluvia inminente (prueba)»; a key Rainbow rejected stays rejected until another request works.
+    // 1.107.0: «Lluvia inminente (prueba)». Since 1.118.0 a saved key is not enough: a recent answer and being able to notify.
     HealthCheck("rainbow.key", "Rainbow Weather · lluvia inminente") {
-      when (GroqKeyStore(app, "rainbow").read().status) {
-        StoredKey.Status.MISSING -> optional(false)
-        StoredKey.Status.UNREADABLE -> status(HealthCode.CREDENTIAL_UNREADABLE, configured = false)
-        StoredKey.Status.PRESENT -> status(when {
-          com.example.phone.nowcast.RainNowcastScheduler.state(app).keyRejected -> HealthCode.CREDENTIAL_REJECTED
-          app.internetValidated() -> HealthCode.PREFLIGHT
-          else -> HealthCode.OFFLINE
-        }, configured = true)
-      }
+      val nowcast = com.example.phone.nowcast.RainNowcastScheduler.status(app)
+      status(nowcast.code, configured = nowcast.code !in setOf(HealthCode.DISABLED, HealthCode.CREDENTIAL_UNREADABLE),
+        authorized = if (nowcast.code == HealthCode.PERMISSION || nowcast.code == HealthCode.SYSTEM) false else null)
     },
     HealthCheck("spotify.account", "Cuenta de Spotify") {
       val account = SpotifyAccount(app)
@@ -577,6 +571,9 @@ internal fun healthSettings(app: Context, id: String): Intent {
   val pkg = Uri.fromParts("package", app.packageName, null)
   return readiness?.let { InstinctReadiness.settingsIntent(app, it) } ?: when {
     id == "assistant.role" -> Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+    id == "rainbow.app" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+    id == "rainbow.channel" -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+      .putExtra(Settings.EXTRA_CHANNEL_ID, com.example.phone.nowcast.RainNoticeChannel.ID)
     id == "network" -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
     id == "notifications.fullscreen" && Build.VERSION.SDK_INT >= 34 -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg)
     id.startsWith("ai.") -> Intent(app, com.example.speech.GroqSettingsActivity::class.java)
