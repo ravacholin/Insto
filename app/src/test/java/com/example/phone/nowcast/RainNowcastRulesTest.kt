@@ -265,7 +265,7 @@ class RainNowcastRulesTest {
     assertEquals(listOf(now), decisions.mapNotNull { it.notice?.id })
     assertEquals(starts.drop(1).map { now + it * MINUTE }, decisions.mapNotNull { it.moved?.startAt })
     assertTrue(decisions.all { it.retract == null })
-    assertEquals(NowcastState.Warned(now, now + 20 * MINUTE, now + 50 * MINUTE, heaviest = 3.0), state.warned)
+    assertEquals(NowcastState.Warned(now, now + 20 * MINUTE, now + 50 * MINUTE, heaviest = 3.0, point = here.point, episode = now), state.warned)
     // It ends with the rain, or a quarter of an hour after the time it shows.
     assertFalse(check(state, now + 50 * MINUTE, now + 50 * MINUTE).state.warned!!.live)
     assertTrue(check(state, now + 64 * MINUTE, null).state.warned!!.live)
@@ -446,9 +446,9 @@ class RainNowcastRulesTest {
     val fix = WeatherPoint(-34.61, -58.41)
     val old = WeatherPoint(-34.62, -58.42)
     val last = check(NowcastState(), now, null).state.last!!
-    fun place(verified: WeatherPoint? = null, age: Int = 61, check: NowcastState.Check? = last, at: Long = now + 60 * MINUTE) =
+    fun place(verified: WeatherFix? = null, age: Int = 61, check: NowcastState.Check? = last, at: Long = now + 60 * MINUTE) =
       NowcastPlace.phone(verified, WeatherFix(old, at - age * MINUTE, approximate = true), check, at)
-    assertEquals(fix, place(verified = fix)!!.point)
+    assertEquals(fix, place(verified = WeatherFix(fix, now, approximate = false))!!.point)
     assertEquals(old, place(age = 60)!!.point)
     assertEquals(last.point, place()!!.point)
     assertNull("an hour after the check", place(at = now + 61 * MINUTE))
@@ -560,8 +560,7 @@ class RainNowcastRulesTest {
     assertTrue(after(NowcastError.KEY).keyRejected)
     assertEquals(now + 7 * MINUTE, after(NowcastError.QUOTA, 7 * MINUTE).pausedUntil)
     assertEquals(now + 360 * MINUTE, after(NowcastError.QUOTA).pausedUntil)
-    assertEquals(now + 360 * MINUTE, after(NowcastError.NO_COVERAGE).pausedUntil)
-    for (error in listOf(NowcastError.NETWORK, NowcastError.SERVER, NowcastError.MALFORMED)) after(error).let {
+    for (error in listOf(NowcastError.NO_COVERAGE, NowcastError.NETWORK, NowcastError.SERVER, NowcastError.MALFORMED)) after(error).let {
       assertEquals(0L, it.pausedUntil)
       assertFalse(it.keyRejected)
       assertEquals(error, it.error)

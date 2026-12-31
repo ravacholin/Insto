@@ -42,6 +42,9 @@ class DeviceWeatherQueriesTest {
 
   private var geocoder: suspend (String) -> SmnHttpResponse = { json("""{"generationtime_ms":0.1}""") }
 
+  private var notified: com.example.phone.nowcast.NowcastState.Notified? = null
+  private val asked = mutableListOf<WeatherPoint>()
+
   private fun queries(fallback: WeatherFallback? = null): DeviceWeatherQueries {
     val fake = FakeTransport { url, _ ->
       urls += url
@@ -73,7 +76,8 @@ class DeviceWeatherQueriesTest {
       currentCalls++
       fix
     }
-    return DeviceWeatherQueries(app, SmnWeatherService(fake, clock::read, fallback = fallback), clock::read, policy, resolver) { connected }
+    return DeviceWeatherQueries(app, SmnWeatherService(fake, clock::read, fallback = fallback), clock::read, policy, resolver,
+      minutes = { point, _, _ -> asked += point; null }, noticeOf = { id -> notified.takeIf { id == 5L } }) { connected }
   }
 
   @Test fun habitualYLocalidadExplicitaNoConsultanAndroid() = runBlocking {
@@ -290,5 +294,23 @@ class DeviceWeatherQueriesTest {
     assertEquals(WeatherSource.SMN, WeatherSourceLog.last(app)?.source)
     assertEquals(0, lastCalls + currentCalls)
     assertNull("Not an SMN locality", weather.saveHome("ciudad inventada, ningún lado"))
+  }
+
+  /** 1.118.0: the rain notice is answered for its place, also from another city; when it is not kept any more, that is said. */
+  @Test fun elAvisoSeRespondePorSuLugar() = runBlocking {
+    val weather = queries()
+    val tapped = PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument = WeatherIntentParser.startHere(5))
+    val given = WeatherPoint(-32.95, -60.67)
+    notified = com.example.phone.nowcast.NowcastState.Notified(given, home = false)
+    val far = weather.answer(tapped)
+    assertEquals(listOf(given), asked)
+    assertEquals("Zona de Rosario, Santa Fe", far.place)
+    assertTrue(far.text, far.text.startsWith(DeviceWeatherQueries.NOTICE_ELSEWHERE))
+    point = WeatherPoint(-32.951, -60.671)
+    assertFalse(weather.answer(tapped).text.contains("lugar del aviso"))
+    notified = null
+    val forgotten = weather.answer(tapped)
+    assertEquals(point, asked.last())
+    assertTrue(forgotten.text, forgotten.text.contains(DeviceWeatherQueries.NOTICE_FORGOTTEN))
   }
 }

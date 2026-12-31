@@ -578,9 +578,11 @@ class AssistActivity : ComponentActivity() {
       }
       ACTION_NOWCAST_RAIN -> {
         incoming.action = null
+        // Only which notice: its place is read from disk, also in a new process (1.118.0).
+        val notice = incoming.getLongExtra(com.example.phone.nowcast.RainNowcastScheduler.EXTRA_ID, 0L).takeIf { it > 0 }
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.example.phone.nowcast.RainNowcastScheduler.opened(applicationContext) }
         viewModel.runProactive(com.example.phone.PhoneCommand.Platform(com.example.phone.PlatformAction.WEATHER_RAIN,
-          com.example.phone.WeatherIntentParser.START_HERE))
+          com.example.phone.WeatherIntentParser.startHere(notice)))
         return true
       }
       else -> return false

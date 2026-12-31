@@ -11,6 +11,8 @@ import com.example.phone.PlatformAction
 import com.example.phone.WeatherDays
 import com.example.phone.WeatherIntentParser
 import com.example.phone.WeatherLocationCard
+import com.example.phone.nowcast.NowcastRules
+import com.example.phone.nowcast.NowcastState
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainOutlook
 import com.example.phone.nowcast.StationRain
@@ -51,6 +53,8 @@ internal class DeviceWeatherQueries(
   /** 1.111.0: Rainbow's next hours at a point, for «¿Cuándo llueve?»; whether it is the person's own place, and whether the rain notice was tapped (1.112.0). */
   private val minutes: suspend (WeatherPoint, own: Boolean, tapped: Boolean) -> RainOutlook.Minutes? =
     { point, own, tapped -> RainNowcastScheduler.minutes(context, point, own, tapped) },
+  /** 1.118.0: where a rain notice was given for, while it is kept. */
+  private val noticeOf: (Long) -> NowcastState.Notified? = { RainNowcastScheduler.notified(context, it) },
   private val online: () -> Boolean = { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null },
 ) : WeatherQueries {
   private val store by lazy { WeatherLocationStore(context) }
@@ -211,7 +215,8 @@ internal class DeviceWeatherQueries(
           Target("unresolved", query.content))
       }
       // From the rain notice: where it was given for, whatever the mode.
-      here -> deviceTarget(force, keep = state.mode != WeatherLocationMode.HABITUAL).takeIf { it.exact != null } ?: home()
+      here -> noticeTarget(WeatherIntentParser.rainNotice(query.argument),
+        deviceTarget(force, keep = state.mode != WeatherLocationMode.HABITUAL).takeIf { it.exact != null })
       state.mode == WeatherLocationMode.HABITUAL -> home()
       else -> deviceTarget(force)
     }
@@ -230,7 +235,7 @@ internal class DeviceWeatherQueries(
       !online -> unavailable("Sin conexión para consultar el clima.", SmnErrorKind.NETWORK)
       ask == HourlyAsk.Alerts || ask == HourlyAsk.Storms -> smn.alertReply(place(target, abroad), ask == HourlyAsk.Storms, refresh)
       ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh, named = query.content != null) {
-        (target.exact ?: target.point)?.let { minutes(it, query.content == null, query.argument == WeatherIntentParser.START_HERE) }
+        (target.exact ?: target.point)?.let { minutes(it, query.content == null, here) }
       }
       // A command kept from another day (the history, «otra vez»).
       asked != null && asked !in today..lastDay ->
@@ -371,6 +376,22 @@ internal class DeviceWeatherQueries(
       else -> "Ubicación actual sin verificar. Uso la última ubicación conocida de Android."
     }
     Target("device", label, anchor.point, anchor, note, exact = resolution.position)
+  }
+
+  /**
+   * 1.118.0: the place of the rain notice [id], also when the phone is already somewhere else, and then it says so. When
+   * it is not kept any more, where the phone is, and that is said too. [now]: where the phone is, when it could be verified.
+   */
+  private fun noticeTarget(id: Long?, now: Target?): Target {
+    val current = now ?: home()
+    val given = (id ?: return current).let(noticeOf) ?: return current.copy(note = listOfNotNull(current.note, NOTICE_FORGOTTEN).joinToString(" "))
+    if (now?.exact != null && now.exact.distanceTo(given.point) <= NowcastRules.CONFIRM_KM) return now
+    val home = home().takeIf { given.home && it.point != null && it.point.distanceTo(given.point) <= NowcastRules.CONFIRM_KM }
+    val note = if (now == null) NOTICE_PLACE else NOTICE_ELSEWHERE
+    if (home != null) return home.copy(note = note)
+    val label = bundledStations.minByOrNull { it.point.distanceTo(given.point) }?.takeIf { it.point.distanceTo(given.point) <= policy.maxStationDistanceKm }
+      ?.let { "Zona de ${localityName(it)}" } ?: "el lugar del aviso"
+    return Target("notice", label, given.point, note = note, exact = given.point)
   }
 
   /** A place in the bundled station catalog only: never a network request. */
@@ -763,6 +784,10 @@ internal class DeviceWeatherQueries(
   companion object {
     /** The habitual locality until another one is saved. */
     const val INITIAL_HOME = "capital federal"
+
+    const val NOTICE_PLACE = "Esto es del lugar del aviso."
+    const val NOTICE_ELSEWHERE = "Esto es del lugar del aviso, no de donde estás ahora."
+    const val NOTICE_FORGOTTEN = "El lugar del aviso ya no está guardado: esto es de tu lugar actual."
 
     /** The first card waits this much for the rest of the day, so what is already in memory comes in a single card. */
     private const val CARD_GRACE_MILLIS = 300L

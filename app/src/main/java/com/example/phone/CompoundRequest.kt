@@ -209,7 +209,7 @@ object CompoundChainPolicy {
       else -> com.example.phone.weather.ForecastDay.of(command.argument)?.let { "Pronóstico ${it.of}" } ?: "Pronóstico"
     }
     PlatformAction.WEATHER_TEMPERATURE -> if (command.argument == "feels_like") "Sensación térmica" else "Temperatura"
-    PlatformAction.WEATHER_RAIN -> when (command.argument) {
+    PlatformAction.WEATHER_RAIN -> when (command.argument?.let { if (WeatherIntentParser.rainHere(it)) it.substringBefore(':') else it }) {
       "start", WeatherIntentParser.START_HERE -> "Cuándo llueve"
       "stop", WeatherIntentParser.STOP_HERE -> "Cuándo para"
       "amount" -> "Cuánto llueve"

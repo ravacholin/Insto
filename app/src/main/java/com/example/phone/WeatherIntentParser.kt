@@ -206,7 +206,13 @@ object WeatherIntentParser {
   /** 1.111.0: «start» and «stop» where the phone is, whatever the weather mode: only the rain notice asks them. */
   const val START_HERE = "start_here"
   const val STOP_HERE = "stop_here"
-  fun rainHere(argument: String?): Boolean = argument == START_HERE || argument == STOP_HERE
+  /** 1.118.0: also the notice they come from («start_here:1735500000000»), which says about where. Never the place itself. */
+  private val hereArgument = Regex("(${START_HERE}|${STOP_HERE})(?::([0-9]{1,18}))?")
+  fun rainHere(argument: String?): Boolean = argument != null && hereArgument.matches(argument)
+  fun rainNotice(argument: String?): Long? = argument?.let(hereArgument::matchEntire)?.groupValues?.get(2)?.toLongOrNull()
+  fun startHere(notice: Long?): String = if (notice == null) START_HERE else "$START_HERE:$notice"
+  /** [argument], of [rainHere], asking when it stops. */
+  fun stopHere(argument: String): String = STOP_HERE + argument.substring(argument.substringBefore(':').length)
   private val nextHours = Regex("next:([0-9]{1,2})")
 
   internal fun validRainArgument(argument: String?): Boolean = argument == null || argument in hourlyArguments || rainHere(argument) ||

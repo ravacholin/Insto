@@ -132,6 +132,9 @@ class RainNowcastSchedulerTest {
     assertEquals(1, manager.activeNotifications.size)
 
     val place = state.last!!.point
+    val open = manager.activeNotifications.single().notification.contentIntent
+    val id = shadowOf(open).savedIntent.getLongExtra(RainNowcastScheduler.EXTRA_ID, 0L)
+    assertEquals("from disk, by its id", NowcastState.Notified(place, home = true), RainNowcastScheduler.notified(app, id))
     suspend fun ask(minute: Int, tapped: Boolean): Int {
       time = now + minute * MINUTE
       RainNowcastScheduler.minutes(app, place, own = true, tapped = tapped)
@@ -179,20 +182,23 @@ class RainNowcastSchedulerTest {
     failure = NowcastReply.Failed(NowcastError.NO_COVERAGE)
     assertEquals(null, ask(rosario, own = false))
     assertEquals(0L, RainNowcastScheduler.state(app).pausedUntil)
+    failure = null
+    assertEquals("nor is it asked again near there", null to 4, ask(rosario, own = false) to requests)
     failure = NowcastReply.Failed(NowcastError.QUOTA, 60 * MINUTE)
-    assertEquals(null, ask(rosario, own = false))
+    val mendoza = WeatherPoint(-32.89, -68.85)
+    assertEquals(null, ask(mendoza, own = false))
     assertEquals(time + 60 * MINUTE, RainNowcastScheduler.state(app).pausedUntil)
     failure = null
-    assertEquals(null, ask(rosario, own = false))
+    assertEquals(null, ask(mendoza, own = false))
     assertEquals("paused", 5, requests)
 
     val state = File(app.noBackupFilesDir, RainNowcastScheduler.STATE_FILE)
     val free = RainNowcastScheduler.state(app).copy(pausedUntil = 0L, pausedBy = null)
     state.writeText(free.copy(usage = free.usage.copy(dayCount = NowcastRules.DAY_MAX)).encode())
-    assertEquals(null, ask(rosario, own = false))
+    assertEquals(null, ask(mendoza, own = false))
     assertEquals("over the own limit, without pausing anything", 0L, RainNowcastScheduler.state(app).pausedUntil)
     state.writeText(free.copy(keyRejected = true).encode())
-    assertEquals(null, ask(rosario, own = false))
+    assertEquals(null, ask(mendoza, own = false))
     assertEquals(5, requests)
     RainNowcastScheduler.setOn(app, false)
   }
