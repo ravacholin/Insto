@@ -435,11 +435,10 @@ object RainNowcastScheduler {
   private class Reply(val place: NowcastPlace, val slots: List<NowcastSlot>, val reading: NowcastRules.Reading, val now: Long, val snapshot: Long?, val radarConfirms: Boolean,
     private val answered: () -> Set<Long>) {
     val minutes = RainOutlook.Minutes(slots, now)
-    fun decide(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?) =
-      NowcastRules.decide(before, reading, place, now, radar, radarConfirms, snapshot, around, answered())
-    /** [before]: the check before this one. */
-    fun attentive(signals: Signals?, radar: RadarNote?, before: NowcastState.Check?) = NowcastRules.attentive(reading, null, signals?.percent, signals?.warning, now, radar,
-      NowcastRules.shifted(before, reading.onset, place, now, snapshot))
+    fun input(radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) =
+      NowcastInput(now, place, reading, null, snapshot, around, radar, signals?.percent, signals?.warning)
+    fun decide(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?) = NowcastStep.decide(before, input(radar, around, null), radarConfirms, answered())
+    fun run(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) = NowcastStep.run(before, input(radar, around, signals), radarConfirms, answered())
   }
 
   /** The state a decision was made from, for what arrives after it. [post]: what was notified. */
@@ -515,20 +514,10 @@ object RainNowcastScheduler {
   private fun failed(app: Context, asked: Long, failure: NowcastReply.Failed, now: Long, place: NowcastPlace?, signals: Signals, radar: RadarNote?) = synchronized(lock) {
     if (!wanted(app, asked)) return@synchronized
     count(app, LocalCounters.Key.NOWCAST_FAILED)
-    val attentive = NowcastRules.attentive(null, state(app).last, signals.percent, signals.warning, now, radar)
-    var gone = emptyList<Long>()
-    var alone: NowcastState.RadarRain? = null
-    val after = update(app) { stored ->
-      val arrived = place?.let { NowcastRules.arrived(stored, it, now) }
-      gone = arrived?.abandoned.orEmpty()
-      // Without Rainbow, what the radar predicts is recorded all the same (1.118.0).
-      val heard = arrived?.let { NowcastRules.unanswered(it.state, radar, place, now) }
-      alone = heard?.second
-      NowcastRules.pacedAfter(failure.error, (heard?.first ?: stored).let { state -> state.failed(failure, now, place?.point).heard(radar)
-        .consulted(NowcastState.Consult(now, place?.home, failure.error, episode = place?.let { state.episode(it.home)?.id })) }, attentive, now)
-    }
-    abandon(app, gone)
-    alone?.let { rain ->
+    val step = NowcastStep.run(state(app), NowcastInput(now, place, null, failure, radar = radar, percent = signals.percent, warning = signals.warning), radarConfirms = false)
+    val after = update(app) { step.state }
+    abandon(app, step.decision.abandoned)
+    step.decision.radarOnly?.let { rain ->
       updateLog(app) { it.plus(radarRecord(rain, place!!, radar?.said(), NowcastLog.Watch(now), after.episode(place.home)?.id, now)) }
       count(app, LocalCounters.Key.NOWCAST_RADAR_ONLY)
     }
@@ -551,7 +540,8 @@ object RainNowcastScheduler {
     if (!wanted(app, asked)) return@synchronized null
     val now = reply.now
     val before = state(app)
-    val decision = reply.decide(before, radar, around)
+    val step = reply.run(before, radar, around, signals)
+    val decision = step.decision
     val place = reply.place
     val home = place.name?.takeIf { place.home }
     // Heavy rain is said during a scene too. If it keeps the phone silent, so does the notice.
@@ -571,11 +561,11 @@ object RainNowcastScheduler {
     forecasts[place.point] = reply.minutes
     // First the state, which stops a second notice; then the record; the notification; and last how it went.
     val after = update(app) {
-      var state = if (waits || loud) decision.state.withWarned(place.home) { given ->
-        if (waits) given.copy(waiting = words) else given.copy(waiting = null, sounded = null) } else decision.state
+      var state = if (waits || loud) step.state.withWarned(place.home) { given ->
+        if (waits) given.copy(waiting = words) else given.copy(waiting = null, sounded = null) } else step.state
       if (decision.notice != null && !waits || again || loud && waited) state = state.withWarned(place.home) { it.copy(unposted = words) }
       if (decision.heavier != null || heavierAgain) state = state.withHeavy(place.home) { it.copy(unposted = NowcastState.Waiting(heavierLasts(reply.slots, it.shownAt), home)) }
-      NowcastRules.paced(state.answered(now).heard(radar).dated(reply.snapshot, before.last?.snapshot, now), reply.attentive(signals, radar, before.last), now)
+      state
     }
     abandon(app, decision.abandoned)
     record(app, decision, before, after, reply, radar, if (waits) NowcastLog.Delivery.SILENCED else NowcastLog.Delivery.PENDING)
@@ -672,7 +662,7 @@ object RainNowcastScheduler {
     if (!wanted(app, asked)) return@synchronized
     val now = reply.now
     val radarRain = reply.decide(done.before, radar, around).state.radarRain
-    update(app) { NowcastRules.paced(it.copy(radarRain = radarRain).heard(radar), reply.attentive(signals, radar, done.before.last), now) }
+    update(app) { NowcastRules.paced(it.copy(radarRain = radarRain).heard(radar), NowcastStep.attentive(reply.input(radar, around, signals), done.before.last), now) }
     done.decision.notice?.let { notice -> radar?.said()?.let { said -> updateLog(app) { it.seconded(notice.id, said) } } }
     val alert = signals.alert(now)
     if (alert != null && done.post != null && shown(app, done.post.id) != null) publish(app, done.post, alert, now, silent = true)
