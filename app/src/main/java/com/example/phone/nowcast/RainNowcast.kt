@@ -100,14 +100,19 @@ data class NowcastHours(val from: Int = 7 * 60, val until: Int = 23 * 60) {
 }
 
 /** The app's own limit of requests, whatever the plan of the key allows. Counted before each request. */
-data class NowcastUsage(val day: String = "", val dayCount: Int = 0, val month: String = "", val monthCount: Int = 0) {
+data class NowcastUsage(val day: String = "", val dayCount: Int = 0, val month: String = "", val monthCount: Int = 0,
+  /** Of the month (1.118.0): the checks that said how new their data was, and how many of them brought the data of the one before. */
+  val dated: Int = 0, val repeated: Int = 0) {
   fun at(date: LocalDate): NowcastUsage {
     val today = date.toString()
     val thisMonth = today.take(7)
-    return NowcastUsage(today, if (day == today) dayCount else 0, thisMonth, if (month == thisMonth) monthCount else 0)
+    return NowcastUsage(today, if (day == today) dayCount else 0, thisMonth, if (month == thisMonth) monthCount else 0,
+      if (month == thisMonth) dated else 0, if (month == thisMonth) repeated else 0)
   }
 
   fun plus(requests: Int) = copy(dayCount = dayCount + requests, monthCount = monthCount + requests)
+
+  fun answered(repeated: Boolean) = copy(dated = dated + 1, repeated = this.repeated + if (repeated) 1 else 0)
 
   /** The points around are a luxury: with this many requests made, what is left is for the checks. */
   fun roomAround() = dayCount <= NowcastRules.AROUND_DAY_MAX && monthCount <= NowcastRules.AROUND_MONTH_MAX
@@ -174,6 +179,7 @@ data class NowcastState(
   val uncovered: List<Uncovered> = emptyList(),
   /** The last [NowcastRules.RUNS_MAX] runs of the alarm, without a place. */
   val runs: List<Run> = emptyList(),
+  val renewal: Renewal = Renewal(),
 ) {
   /**
    * [raining]: whether it said it was raining; null when 1.107.0 did not keep it. [home]: made for the habitual
@@ -211,6 +217,25 @@ data class NowcastState(
   /** [id] says that two things happened about the same place, without saying where: it is what the log keeps. */
   data class Episode(val id: Long, val point: WeatherPoint)
   data class Uncovered(val point: WeatherPoint, val until: Long)
+  /**
+   * What the age of the source's data says of when new data can be read (1.118.0). [lag]: how long after its own time it
+   * is still not there. [fastest]: the shortest time seen between two data, to know whether [NowcastRules.RENEWAL] is right.
+   */
+  data class Renewal(val lag: Long = 0L, val fastest: Long? = null) {
+    /** [snapshot] and [before], the data of this check and of the one before, in epoch seconds. */
+    fun seen(snapshot: Long, before: Long?, now: Long): Renewal {
+      val age = now - snapshot * 1_000
+      val between = before?.let { (snapshot - it) * 1_000 }?.takeIf { it > 0 }
+      return Renewal(when {
+        // Older than twice the usual, the source is not renewing: it says nothing of when it does.
+        age !in 0 until 2 * NowcastRules.RENEWAL -> lag
+        age > NowcastRules.RENEWAL + lag -> minOf(age - NowcastRules.RENEWAL, NowcastRules.RENEWAL - NowcastRules.MINUTE)
+        age < lag -> age
+        else -> lag
+      }, listOfNotNull(fastest, between).minOrNull())
+    }
+  }
+
   /** [plannedAt]: when the alarm was due. Without an end, the process died in the middle. */
   data class Run(val plannedAt: Long, val startedAt: Long, val endedAt: Long? = null, val result: Result? = null) {
     enum class Result { ASKED, NOT_DUE, ERROR, TIMEOUT }
@@ -281,6 +306,10 @@ data class NowcastState(
       homeFall = homeFall.copy(heavy = homeFall.heavy?.posted()))
   }
 
+  /** The data a check was answered with: how new it is and whether it is the one of the check before. */
+  fun dated(snapshot: Long?, before: Long?, now: Long) = if (snapshot == null) this
+    else copy(usage = usage.answered(repeated = snapshot == before), renewal = renewal.seen(snapshot, before, now))
+
   fun began(run: Run) = copy(runs = (runs + run).takeLast(NowcastRules.RUNS_MAX))
 
   /**
@@ -329,7 +358,7 @@ data class NowcastState(
   }
 
   /** What turning it off forgets: everything but the usage, and the last run, so on and off do not multiply requests. */
-  fun stopped() = NowcastState(lastRunAt = lastRunAt, usage = usage)
+  fun stopped() = NowcastState(lastRunAt = lastRunAt, usage = usage, renewal = renewal)
 
   fun answered(now: Long) = copy(answeredAt = now, error = null, errorAt = 0L, keyRejected = false, pausedUntil = 0L, pausedBy = null, failures = 0)
 
@@ -361,7 +390,8 @@ data class NowcastState(
     .put("rainPoint", rainPoint?.json()).put("homeRainPoint", homeRainPoint?.json()).put("episode", episode?.json()).put("homeEpisode", homeEpisode?.json())
     .put("runs", JSONArray(runs.map { JSONObject().put("planned", it.plannedAt).put("start", it.startedAt).put("end", it.endedAt).put("result", it.result?.name) }))
     .put("uncovered", JSONArray(uncovered.map { JSONObject().put("point", it.point.json()).put("until", it.until) }))
-    .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount).toString()
+    .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount)
+    .put("dated", usage.dated).put("repeated", usage.repeated).put("lag", renewal.lag).put("fastest", renewal.fastest).toString()
 
   private fun WeatherPoint.json() = JSONObject().put("lat", latitude).put("lon", longitude)
   private fun Episode.json() = JSONObject().put("id", id).put("point", point.json())
@@ -412,7 +442,7 @@ data class NowcastState(
         o.optJSONObject("radar")?.let { RadarNote.of(it) },
         o.optBoolean("attentive"), o.optLong("lastRunAt"), o.optLong("nextCheckAt"), if (error("pausedBy") == pausedBy) o.optLong("pausedUntil") else 0L, pausedBy,
         o.optBoolean("keyRejected"), o.optLong("answeredAt"), error("error"), o.optLong("errorAt"),
-        NowcastUsage(o.optString("day"), o.optInt("dayCount"), o.optString("month"), o.optInt("monthCount")),
+        NowcastUsage(o.optString("day"), o.optInt("dayCount"), o.optString("month"), o.optInt("monthCount"), o.optInt("dated"), o.optInt("repeated")),
         // Before 1.112.0 the rain seen could be of either origin: it counts for both, so none is notified twice.
         o.optLong("homeRainAt", rainAt), o.optJSONObject("homeWarned")?.let(::warned),
         o.optLong("checkedAt", last?.at ?: 0L), o.optInt("failures"),
@@ -422,7 +452,8 @@ data class NowcastState(
         o.point("rainPoint"), o.point("homeRainPoint"), o.episode("episode"), o.episode("homeEpisode"),
         o.optJSONArray("uncovered")?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.map { Uncovered(point(it.getJSONObject("point")), it.getLong("until")) } }.orEmpty(),
         o.optJSONArray("runs")?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.map {
-          Run(it.getLong("planned"), it.getLong("start"), it.time("end"), Run.Result.entries.firstOrNull { result -> result.name == it.optString("result") }) } }.orEmpty())
+          Run(it.getLong("planned"), it.getLong("start"), it.time("end"), Run.Result.entries.firstOrNull { result -> result.name == it.optString("result") }) } }.orEmpty(),
+        Renewal(o.optLong("lag"), o.time("fastest")))
     }
   }
 }
@@ -491,6 +522,17 @@ object NowcastRules {
   const val CALM = 20 * MINUTE
   const val ATTENTIVE = 10 * MINUTE
   const val ALARM_GAP = 10 * MINUTE
+  /**
+   * The source publishes that it renews its data this often, so asking sooner spends a request on the same answer (1.118.0).
+   * The checks are moved to [RENEWAL_MARGIN] after a renewal: up to [CALM_EARLIER] sooner at the usual pace and
+   * [ATTENTIVE_LATER] later at the attentive one, which never asks sooner than [ALARM_GAP].
+   */
+  const val RENEWAL = 10 * MINUTE
+  const val RENEWAL_MARGIN = MINUTE
+  const val CALM_EARLIER = 10 * MINUTE
+  const val ATTENTIVE_LATER = 2 * MINUTE
+  /** A start that moves more than this from one data to the next is worth the attentive pace. */
+  const val SHIFTED = 15 * MINUTE
   /** After this many failures in a row, the pace is the usual one again. */
   const val RETRIES = 3
   const val ATTENTIVE_AHEAD = 90 * MINUTE
@@ -891,16 +933,34 @@ object NowcastRules {
    * Whether to ask every ten minutes. [percent] and [warning] come from Open-Meteo and the SMN; null when they failed,
    * which changes nothing. Without an answer now ([reading] null) the last check's rain still counts.
    */
-  fun attentive(reading: Reading?, last: NowcastState.Check?, percent: Int?, warning: Boolean?, now: Long): Boolean {
+  fun attentive(reading: Reading?, last: NowcastState.Check?, percent: Int?, warning: Boolean?, now: Long, radar: RadarNote? = null,
+    shifted: Boolean = false): Boolean {
     val soon = if (reading != null) reading.raining || reading.onset != null && reading.onset.at - now <= ATTENTIVE_AHEAD
       else last?.onsetAt != null && last.onsetAt - now in 0..ATTENTIVE_AHEAD
-    return soon || (percent ?: 0) >= HOURLY_PERCENT || warning == true
+    return soon || shifted || radar?.view == RadarNote.View.ARRIVAL || (percent ?: 0) >= HOURLY_PERCENT || warning == true
+  }
+
+  /** The start moved more than [SHIFTED] between two checks made about here with different data. */
+  fun shifted(previous: NowcastState.Check?, onset: Onset?, place: NowcastPlace, now: Long, snapshot: Long?): Boolean =
+    previous?.onsetAt != null && onset != null && (previous.home == null || previous.home == place.home) && now - previous.at in 0..CONFIRM_AGE &&
+      (snapshot == null || previous.snapshot != snapshot) && previous.point.distanceTo(place.point) <= CONFIRM_KM && abs(previous.onsetAt - onset.at) > SHIFTED
+
+  /**
+   * [planned], moved to just after the source renews its data (1.118.0). [snapshot]: the last data known, in epoch
+   * seconds; without it, or when it is older than an hour, nothing moves.
+   */
+  fun aligned(planned: Long, attentive: Boolean, snapshot: Long?, lag: Long, now: Long): Long {
+    val renewed = snapshot?.let { it * 1_000 }?.takeIf { now - it in 0..60 * MINUTE } ?: return planned
+    // How long before [planned] the last renewal could be read.
+    val since = Math.floorMod(planned - (renewed + lag + RENEWAL_MARGIN), RENEWAL)
+    if (!attentive) return planned - minOf(since, CALM_EARLIER)
+    return if (since == 0L || RENEWAL - since > ATTENTIVE_LATER) planned else planned + RENEWAL - since
   }
 
   /** With a notice in force it is always the attentive pace: it may have to move or be taken back. */
   fun paced(state: NowcastState, attentive: Boolean, now: Long): NowcastState {
     val soon = attentive || listOfNotNull(state.warned, state.homeWarned, state.fall.heavy, state.homeFall.heavy).any { it.alive(now) }
-    return state.copy(attentive = soon, nextCheckAt = now + if (soon) ATTENTIVE else CALM)
+    return state.copy(attentive = soon, nextCheckAt = aligned(now + if (soon) ATTENTIVE else CALM, soon, state.last?.snapshot, state.renewal.lag, now))
   }
 
   /** The pace after a failed check: without network, or with the source down, it tries again in ten minutes, [RETRIES] times. */
