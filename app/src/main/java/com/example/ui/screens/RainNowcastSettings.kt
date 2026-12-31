@@ -194,11 +194,13 @@ internal fun RainNowcastSettingsSection() {
 
   if (shown.on || shown.log.records.isNotEmpty()) {
     SettingsGroupHeader("Aciertos")
+    SettingsDescription("Resultado según vos:")
     shown.log.sources().forEach { SettingsDescription(it) }
+    shown.log.automatic()?.let { SettingsDescription(it) }
     SettingsDescription(shown.log.omissions())
     shown.log.causes()?.let { SettingsDescription(it) }
     SettingsDescription(shown.log.rest(shown.state.usage.at(LocalDate.now(zone)).monthCount))
-    listOfNotNull(shown.log.byConfidence(), shown.log.timing(), shown.log.retractedSummary(), shown.log.heavierSummary(), shown.log.noticeSummary(), shown.log.homeSummary(), shown.log.earlier())
+    listOfNotNull(shown.log.byConfidence(), shown.log.byConfidence(NowcastLog.Judge.AUTO), shown.log.lead(), shown.log.timing(), shown.log.retractedSummary(), shown.log.heavierSummary(), shown.log.noticeSummary(), shown.log.availability(LocalDate.now(zone)), shown.log.homeSummary(), shown.log.earlier())
       .forEach { SettingsDescription(it) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       if (shown.on) OutlinedButton(onClick = {

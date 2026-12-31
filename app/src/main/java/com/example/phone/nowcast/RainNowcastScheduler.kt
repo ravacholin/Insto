@@ -280,7 +280,7 @@ object RainNowcastScheduler {
     if (!added) return NowcastText.NOTED_BEFORE
     count(app, LocalCounters.Key.NOWCAST_OMISSION)
     told(app, now, rained = true)
-    return NowcastText.noted(log.noted(now, episode)?.cause)
+    return log.noted(now, episode).let { NowcastText.noted(it?.cause, it?.delivery) }
   }
 
   /** The masks of the radars are not part of the log: they stay. */
@@ -842,7 +842,7 @@ object RainNowcastScheduler {
     val watch = NowcastLog.Watch(previous?.takeIf { it.raining == false && now - it.at in 0..NowcastLog.WATCH_GAP }?.at ?: now, now)
     var detected = false
     updateLog(app) { stored ->
-      var log = stored.checked(now, place.home, reply.reading.raining, near = previous != null)
+      var log = stored.checked(now, place.home, reply.reading.raining, near = previous != null, falling = reply.reading.falling)
       decision.retract?.let { log = log.retracted(it) }
       decision.moved?.let { log = log.moved(it.id, it.startAt) }
       decision.notice?.takeIf { it.reason == NowcastLog.Reason.ALONE }?.let { log = log.radarAlert(alertRecord(it, place, said, watch, episode, delivery)) }
@@ -1249,7 +1249,12 @@ object NowcastText {
 
   const val NOTED_BEFORE = "Ya lo habías anotado hace menos de media hora."
   /** What «Está lloviendo y no me avisó» answers. */
-  fun noted(cause: NowcastRules.Cause?): String = "Anotado. " + when (cause?.kind) {
+  fun noted(cause: NowcastRules.Cause?, delivery: NowcastLog.Delivery? = null): String = "Anotado. " + when (cause?.kind) {
+    NowcastRules.Cause.Kind.UNDELIVERED -> "La lluvia estaba prevista, pero el aviso no te llegó: " + when (delivery) {
+      NowcastLog.Delivery.BLOCKED -> "Android tiene bloqueadas las notificaciones."
+      NowcastLog.Delivery.SILENCED -> "lo silenció una escena."
+      else -> "no se pudo mostrar."
+    }
     NowcastRules.Cause.Kind.RETRACTED -> "Hubo un aviso y se retiró."
     NowcastRules.Cause.Kind.RULE -> "Rainbow la preveía, pero la regla la frenó: ${cause.why?.text}."
     NowcastRules.Cause.Kind.NEAR -> "Apareció con menos de 3 minutos de margen."

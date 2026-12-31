@@ -1003,7 +1003,9 @@ object NowcastRules {
 
   /** Why the rain of now was missed (1.116.0). */
   data class Cause(val kind: Kind, val why: Why? = null, val gap: Gap? = null) {
-    enum class Kind { RETRACTED, RULE, NEAR, NO_CHECK, UNSEEN }
+    enum class Kind { RETRACTED, RULE, NEAR, NO_CHECK, UNSEEN,
+      /** It was foreseen and its notice did not get to the screen (1.118.0): the forecast was right. */
+      UNDELIVERED }
   }
   /** Why nobody had asked. */
   enum class Gap(val text: String) {

@@ -297,8 +297,8 @@ internal class DeviceWeatherQueries(
    * SMN does not answer.
    */
   suspend fun stationRain(point: WeatherPoint): StationRain? =
-    selectStation(bundledStations, point, smn.observations(), { true }, StationRain.REACH_KM)?.second
-      ?.let { row -> StationRain.wet(row.description)?.let { StationRain(row.observedAtMillis, it) } }
+    selectStation(bundledStations, point, smn.observations(), { true }, StationRain.REACH_KM)
+      ?.let { (station, row) -> StationRain.wet(row.description)?.let { StationRain(row.observedAtMillis, it, kotlin.math.round(station.point.distanceTo(point)).toInt()) } }
 
   /**
    * 1.106.0: what the cover's kept reading depends on (the mode, the habitual locality and the phone's last weather

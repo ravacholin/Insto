@@ -274,16 +274,16 @@ class RainNowcastStormsTest {
       .mapIndexed(::omission))
     assertEquals("Omisiones: 5 · Rainbow no la vio en 3 · la regla frenó 1 (débil, sin confirmar) · sin consulta en 1", five.causes())
     assertNull(NowcastLog().causes())
-    assertEquals("Omisiones: 1 · sin causa en 1", NowcastLog(listOf(omission(0, null))).causes())
+    assertEquals("Omisiones: 1 · causa desconocida en 1", NowcastLog(listOf(omission(0, null))).causes())
     // The same check may detect a rain and give «Se larga fuerte»: two records that do not touch each other.
     val both = NowcastLog().detected(now, false, null, Cause(Cause.Kind.NEAR), late = true).heavier(now, now + 20 * MINUTE, 25.0, false, NowcastLog.Delivery.POSTED)
       .heavierMoved(now, now + 25 * MINUTE).heavierRetracted(now)
     assertEquals(listOf(now, now + 25 * MINUTE), both.records.map { it.expectedAt })
     assertFalse(both.records.first().takenBack)
-    assertEquals("Se larga fuerte: 1 aviso · 1 retirado", both.heavierSummary())
+    assertEquals("Intensificaciones: 1 aviso · 1 retirado", both.heavierSummary())
     assertEquals(1, both.due(now + 100 * MINUTE, zone).size)
     val answered = both.answered(now, NowcastLog.Answer.YES)
-    assertEquals("neither a hit nor foreseen", "todavía sin respuestas · previó 0 de 1 lluvia", answered.rainbow().text())
+    assertEquals("neither a hit nor foreseen", "todavía sin respuestas · previó 0 de 1 lluvia · 1 sin prever", answered.rainbow().text())
     assertEquals("Omisiones: 1 · apareció con menos de 3 minutos en 1 · avisadas al empezar: 1", answered.causes())
     assertNull(answered.retractedSummary())
     assertEquals(answered, NowcastLog.decode(answered.encode()))
@@ -307,7 +307,7 @@ class RainNowcastStormsTest {
     assertEquals(true, check(state, 10) { if (it >= 20) 10.0 else 0.0 }.moved?.loud)
     val log = NowcastLog.decode("""{"records":[{"id":1,"start":1,"kind":"DETECTED","peak":0,"home":false,"notice":"NOT_SHOWN","askedAt":9,"answer":"YES","rule":2,"withdrawn":false}]}""")
     assertEquals(null to false, log.records.single().let { it.cause to it.late })
-    assertEquals("Con las reglas anteriores (1 registro): todavía sin respuestas · previó 0 de 1 lluvia", log.earlier())
+    assertEquals("Con las reglas anteriores (1 registro): todavía sin respuestas · previó 0 de 1 lluvia · 1 sin prever", log.earlier())
     assertNull("counted from zero", log.causes())
   }
 }
