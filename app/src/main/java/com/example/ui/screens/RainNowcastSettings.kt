@@ -23,7 +23,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.phone.nowcast.NowcastExample
 import com.example.phone.nowcast.NowcastHours
+import com.example.phone.nowcast.NowcastLabText
 import com.example.phone.nowcast.NowcastLog
+import com.example.phone.nowcast.NowcastRecording
+import com.example.phone.nowcast.NowcastRule
 import com.example.phone.nowcast.NowcastState
 import com.example.phone.nowcast.NowcastText
 import com.example.phone.nowcast.NoticeGate
@@ -48,7 +51,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What the section shows, read from disk at once. */
-private data class NowcastView(val key: StoredKey.Status, val on: Boolean, val state: NowcastState, val log: NowcastLog, val now: Long)
+private data class NowcastView(val key: StoredKey.Status, val on: Boolean, val state: NowcastState, val log: NowcastLog, val now: Long,
+  val recording: NowcastRecording)
 
 /**
  * Ajustes › Sugerencias proactivas › Lluvia inminente (1.107.0): a trial, off by default and impossible to turn on
@@ -64,6 +68,7 @@ internal fun RainNowcastSettingsSection() {
   var hours by remember { mutableStateOf(settings.hours()) }
   var quiet by remember { mutableStateOf(settings.quietInScene()) }
   var radarConfirms by remember { mutableStateOf(settings.radarConfirms()) }
+  var radarAlerts by remember { mutableStateOf(settings.radarAlerts()) }
   var key by remember { mutableStateOf("") }
   var message by remember { mutableStateOf<String?>(null) }
   var logMessage by remember { mutableStateOf<String?>(null) }
@@ -88,7 +93,8 @@ internal fun RainNowcastSettingsSection() {
   suspend fun load() {
     view = withContext(Dispatchers.IO) {
       val now = System.currentTimeMillis()
-      NowcastView(settings.keyStatus(), settings.on(), RainNowcastScheduler.state(context), RainNowcastScheduler.log(context).expired(now), now)
+      NowcastView(settings.keyStatus(), settings.on(), RainNowcastScheduler.state(context), RainNowcastScheduler.log(context).expired(now), now,
+        runCatching { RainNowcastScheduler.recording(context) }.getOrDefault(NowcastRecording()))
     }
   }
   LaunchedEffect(Unit) { load() }
@@ -180,6 +186,9 @@ internal fun RainNowcastSettingsSection() {
     SettingsSwitch("Usar el radar para confirmar", radarConfirms, { on -> radarConfirms = on; settings.setRadarConfirms(on) },
       "Una lluvia débil se avisa enseguida, sin esperar la segunda consulta, si el radar también la prevé. Apagado, el radar solo registra. " +
         "Que el radar no vea lluvia nunca frena un aviso.")
+    SettingsSwitch("Avisar también solo con el radar (experimental)", radarAlerts, { on -> radarAlerts = on; settings.setRadarAlerts(on) },
+      "Avisa «según el radar» cuando solo un radar de calidad alta ve llegar lluvia, aunque Rainbow no la vea o no responda. " +
+        NowcastLabText.radarAlone(shown.recording.versus[NowcastRule.RADAR]))
     SettingsDescription("Radar: SINARAME")
   }
 

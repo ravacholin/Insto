@@ -84,7 +84,7 @@ class RainNowcastPlacesTest {
   }
 
   @Test fun `without Rainbow the radar's prediction is kept, once per rain`() {
-    fun state(state: NowcastState, minute: Int, radar: RadarNote?) = (now + minute * MINUTE).let { NowcastRules.unanswered(NowcastRules.arrived(state, here, it).state, radar, here, it) }
+    fun state(state: NowcastState, minute: Int, radar: RadarNote?) = (now + minute * MINUTE).let { NowcastRules.unanswered(state, radar, here, it) }.let { it.state to it.radarOnly }
     val seen = RadarNote(now, "RMA2", RadarNote.View.ARRIVAL, startAt = now + 30 * MINUTE)
     val (first, rain) = state(NowcastState(), 0, seen)
     assertEquals(NowcastState.RadarRain(now, now + 30 * MINUTE, now, point), rain)

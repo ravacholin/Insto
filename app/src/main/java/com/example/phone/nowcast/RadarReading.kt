@@ -237,6 +237,9 @@ object RadarReading {
     return out
   }
 
+  /** The part of what surrounds a pixel that can be seen. */
+  fun known(levels: ByteArray, x: Int, y: Int): Double = Window(levels, x, y).let { minOf(it.known, it.knownNear) }
+
   /** Inside the image and the circle the radar reaches, and not hidden by a fixed echo. */
   private fun visible(levels: ByteArray, x: Int, y: Int) = x in 0 until SIZE && y in 0 until SIZE &&
     hypot(x - SIZE / 2.0, y - SIZE / 2.0) <= SIZE / 2.0 && levels[y * SIZE + x] != RadarLevels.UNKNOWN
@@ -316,7 +319,7 @@ object RadarReading {
   }
 
   /** [known]: the least of the part of the window and of the way that can be seen. [correlation]: null when there was nothing to follow. */
-  data class Look(val outlook: RadarOutlook, val known: Double = 0.0, val correlation: Double? = null)
+  data class Look(val outlook: RadarOutlook, val known: Double = 0.0, val correlation: Double? = null, val motion: Motion? = null)
 
   /** [before] and [after] are already [clean]; their times are those of the images. */
   fun look(before: ByteArray, beforeAt: Long, after: ByteArray, afterAt: Long, site: RadarSite, point: WeatherPoint, now: Long): Look {
@@ -330,7 +333,7 @@ object RadarReading {
     val motion = motion(previous, latest, (afterAt - beforeAt) / MINUTE.toDouble(), site.kmPerPixel(point.latitude)) ?: return Look(RadarOutlook.Unknown, near)
     val way = way(after, afterAt, motion, x, y, now)
     val outlook = arrival(after, afterAt, motion, x, y, now).let { if (it == RadarOutlook.Dry && latest.known < KNOWN_WINDOW) RadarOutlook.Unknown else it }
-    return Look(outlook, minOf(latest.known, way), motion.correlation)
+    return Look(outlook, minOf(latest.known, way), motion.correlation, motion)
   }
 
   fun outlook(before: ByteArray, beforeAt: Long, after: ByteArray, afterAt: Long, site: RadarSite, point: WeatherPoint, now: Long): RadarOutlook =

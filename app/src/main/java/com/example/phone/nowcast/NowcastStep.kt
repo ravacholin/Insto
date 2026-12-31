@@ -18,6 +18,8 @@ data class RuleSet(
   val moved: Long = NowcastRules.MOVED,
   val doubtAge: Long = NowcastRules.DOUBT_AGE,
   val retractedQuiet: Long = NowcastRules.RETRACTED_QUIET,
+  /** «Avisar también solo con el radar (experimental)», off by default. */
+  val radarAlerts: Boolean = false,
 )
 
 /**
@@ -34,6 +36,8 @@ data class NowcastInput(
   val radar: RadarNote? = null,
   val percent: Int? = null,
   val warning: Boolean? = null,
+  /** Open-Meteo's probability of rain of each hour, by its beginning. */
+  val hourly: Map<Long, Int> = emptyMap(),
 )
 
 /**
@@ -43,30 +47,29 @@ data class NowcastInput(
 object NowcastStep {
   class Result(val state: NowcastState, val decision: NowcastRules.Decision)
 
-  /** [answered]: the records whose outcome is already known. */
-  fun decide(before: NowcastState, input: NowcastInput, radarConfirms: Boolean, answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet()): NowcastRules.Decision =
-    NowcastRules.decide(before, input.reading!!, input.place!!, input.at, input.radar, radarConfirms, input.snapshot, input.around, answered, rules)
+  /** [answered]: the records whose outcome is already known. [judge]: see [NowcastRules.decide]. */
+  fun decide(before: NowcastState, input: NowcastInput, radarConfirms: Boolean, answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet(),
+    judge: ((NowcastRules.Onset) -> Boolean)? = null): NowcastRules.Decision =
+    NowcastRules.decide(before, input.reading!!, input.place!!, input.at, input.radar, radarConfirms, input.snapshot, input.around, answered, rules, judge)
 
   fun attentive(input: NowcastInput, last: NowcastState.Check?): Boolean = NowcastRules.attentive(input.reading, last.takeIf { input.reading == null },
     input.percent, input.warning, input.at, input.radar, input.reading != null && NowcastRules.shifted(last, input.reading.onset, input.place!!, input.at, input.snapshot))
 
-  fun run(before: NowcastState, input: NowcastInput, radarConfirms: Boolean, answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet()): Result {
-    if (input.reading == null || input.place == null) return failed(before, input)
-    val decision = decide(before, input, radarConfirms, answered, rules)
+  fun run(before: NowcastState, input: NowcastInput, radarConfirms: Boolean, answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet(),
+    judge: ((NowcastRules.Onset) -> Boolean)? = null): Result {
+    if (input.reading == null || input.place == null) return failed(before, input, rules)
+    val decision = decide(before, input, radarConfirms, answered, rules, judge)
     val state = decision.state.answered(input.at).heard(input.radar).dated(input.snapshot, before.last?.snapshot, input.at)
     return Result(NowcastRules.paced(state, attentive(input, before.last), input.at), decision)
   }
 
   /** Rainbow did not answer: what the radar predicts is kept all the same. */
-  private fun failed(before: NowcastState, input: NowcastInput): Result {
+  private fun failed(before: NowcastState, input: NowcastInput, rules: RuleSet): Result {
     val failure = input.failure ?: NowcastReply.Failed(NowcastError.MALFORMED)
     val place = input.place
-    val arrived = place?.let { NowcastRules.arrived(before, it, input.at) }
-    val heard = arrived?.let { NowcastRules.unanswered(it.state, input.radar, place, input.at) }
-    val kept = heard?.first ?: before
-    val state = kept.failed(failure, input.at, place?.point).heard(input.radar)
-      .consulted(NowcastState.Consult(input.at, place?.home, failure.error, episode = place?.let { kept.episode(it.home)?.id }))
-    val paced = NowcastRules.pacedAfter(failure.error, state, attentive(input, before.last), input.at)
-    return Result(paced, NowcastRules.Decision(paced, radarOnly = heard?.second, abandoned = arrived?.abandoned.orEmpty()))
+    val decision = if (place == null) NowcastRules.Decision(before) else NowcastRules.unanswered(before, input.radar, place, input.at, rules)
+    val state = decision.state.failed(failure, input.at, place?.point).heard(input.radar)
+      .consulted(NowcastState.Consult(input.at, place?.home, failure.error, episode = place?.let { decision.state.episode(it.home)?.id }))
+    return Result(NowcastRules.pacedAfter(failure.error, state, attentive(input, before.last), input.at), decision)
   }
 }

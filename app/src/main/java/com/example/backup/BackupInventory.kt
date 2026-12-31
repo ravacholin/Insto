@@ -47,6 +47,9 @@ object BackupInventory {
     Item("rain-radar-masks", Kind.DIRECTORY, Class.DEVICE_BOUND, null,
       "lluvia inminente: ecos fijos aprendidos de hasta 3 radares, en noBackupFilesDir; en otro teléfono se aprenden de nuevo"),
     Item("rain-radar-frames", Kind.DIRECTORY, Class.TRANSIENT, null, "lluvia inminente: imágenes de radar de la última hora, en noBackupFilesDir"),
+    // 1.118.0: lo que se graba para medir la regla.
+    Item("rain-recordings", Kind.DIRECTORY, Class.HISTORY, null,
+      "lluvia inminente: consultas de las últimas 3 horas y hasta 60 episodios, sin coordenadas, en noBackupFilesDir; nunca salen del teléfono"),
     // 1.113.0: «Últimos dictados», docs/DICTADO-Y-CUENTAS.md.
     f("dictations.json", Class.HISTORY, null,
       "dictados: hasta 20 de los últimos 30 días, con su texto, en noBackupFilesDir; nunca salen del teléfono"),

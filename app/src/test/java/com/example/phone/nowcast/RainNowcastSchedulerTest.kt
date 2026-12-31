@@ -51,6 +51,8 @@ class RainNowcastSchedulerTest {
   private val realStation = RainNowcastScheduler.stationFor
   private val realKey = RainNowcastSettings.readKey
   private val realPublisher = RainNowcastScheduler.publisher
+  private val realCells = RainNowcastScheduler.cellsFor
+  private val realElapsed = RainNowcastScheduler.elapsed
   private var key: String? = null
   private var time = now
   private var requests = 0
@@ -86,6 +88,8 @@ class RainNowcastSchedulerTest {
     RainNowcastScheduler.stationFor = realStation
     RainNowcastSettings.readKey = realKey
     RainNowcastScheduler.publisher = realPublisher
+    RainNowcastScheduler.cellsFor = realCells
+    RainNowcastScheduler.elapsed = realElapsed
     ShadowAlarmManager.setCanScheduleExactAlarms(false)
   }
 
@@ -355,6 +359,44 @@ class RainNowcastSchedulerTest {
     val log = RainNowcastScheduler.log(app)
     assertEquals(listOf(NowcastLog.Kind.RADAR to now + 30 * MINUTE), log.records.map { it.kind to it.startAt })
     assertEquals(listOf(NowcastLog.SourceDay("2026-12-29", 2, 0, 2, 2)), log.sources)
+    RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `the shadow records what it would do, asks nobody and notifies nothing`() = runBlocking<Unit> {
+    val manager = app.getSystemService(NotificationManager::class.java)
+    fun shown() = manager.activeNotifications.filter { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    key = "clave"
+    rate = 0.0
+    RainNowcastScheduler.radarFor = { _, _, _, _ -> RadarNote(time, "RMA2", RadarNote.View.ARRIVAL, startAt = now + 20 * MINUTE, frameAt = time - 12 * MINUTE, quality = RadarQuality.HIGH) }
+    RainNowcastScheduler.cellsFor = { _, _, _, _ -> RadarCells.Outlook.Arrival(now + 20 * MINUTE, RadarCells.Trend.STEADY) }
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.tick(app)
+    assertEquals("only Rainbow's own request", 1, requests)
+    assertEquals(0, shown().size)
+    val frame = RainNowcastScheduler.recording(app).frames.single()
+    assertEquals(setOf(NowcastRule.CELLS, NowcastRule.RADAR), frame.shadow.keys)
+    assertEquals(null, frame.decided!!.notice)
+    // No time left: it is skipped, and said.
+    var spent = 0L
+    RainNowcastScheduler.elapsed = { spent.also { spent += 14_000 } }
+    RainNowcastScheduler.cellsFor = { _, _, _, _ -> error("no time") }
+    time = now + 10 * MINUTE
+    RainNowcastScheduler.tick(app)
+    assertEquals(listOf(false, true), RainNowcastScheduler.recording(app).frames.map { it.cut })
+    assertTrue(RainNowcastScheduler.clearRecorded(app))
+    assertEquals(NowcastRecording(), RainNowcastScheduler.recording(app))
+    // With the experimental switch the radar's one does go out, as such, even with Rainbow down.
+    failure = NowcastReply.Failed(NowcastError.SERVER)
+    RainNowcastSettings(app).setRadarAlerts(true)
+    RainNowcastScheduler.setOn(app, false)
+    RainNowcastScheduler.clearLog(app)
+    time = now + 11 * MINUTE
+    RainNowcastScheduler.setOn(app, true)
+    RainNowcastScheduler.tick(app)
+    val notice = shown().single().notification
+    assertEquals("Según el radar · en Capital Federal, tu localidad habitual" to "SINARAME", notice.extras.getString("android.text") to notice.extras.getString("android.subText"))
+    assertEquals(NowcastLog.Kind.RADAR to NowcastLog.Delivery.POSTED, RainNowcastScheduler.log(app).records.single().let { it.kind to it.delivery })
     RainNowcastScheduler.setOn(app, false)
   }
 }

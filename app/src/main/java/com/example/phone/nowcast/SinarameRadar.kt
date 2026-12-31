@@ -47,6 +47,9 @@ data class RadarNote(
   val quality: RadarQuality = RadarQuality.NONE,
   /** The part of the sky that matters it can see, in percent; null when nothing was read. */
   val known: Int? = null,
+  /** Where its rain goes, in pixels per minute; null when it could not be measured or there is none. */
+  val east: Double? = null,
+  val south: Double? = null,
 ) {
   enum class View { ARRIVAL, DRY, NONE }
 
@@ -69,14 +72,15 @@ data class RadarNote(
 
   fun json(): JSONObject = JSONObject().put("at", at).put("radar", radar).put("view", view.name).put("start", startAt).put("frame", frameAt)
     .put("learned", learned).put("gap", gap?.name).put("error", error?.name).put("errorAt", errorAt)
-    .put("quality", quality.name).put("known", known)
+    .put("quality", quality.name).put("known", known).put("east", east).put("south", south)
 
   companion object {
     fun of(o: JSONObject) = RadarNote(o.getLong("at"), if (o.has("radar")) o.getString("radar") else null,
       View.entries.firstOrNull { it.name == o.optString("view") } ?: View.NONE, o.optLong("start"), o.optLong("frame"), o.optInt("learned"),
       RadarGap.entries.firstOrNull { it.name == o.optString("gap") }, RadarError.entries.firstOrNull { it.name == o.optString("error") }, o.optLong("errorAt"),
       // Up to 1.117.0 it was not measured.
-      RadarQuality.entries.firstOrNull { it.name == o.optString("quality") } ?: RadarQuality.NONE, if (o.has("known")) o.getInt("known") else null)
+      RadarQuality.entries.firstOrNull { it.name == o.optString("quality") } ?: RadarQuality.NONE, if (o.has("known")) o.getInt("known") else null,
+      if (o.has("east")) o.getDouble("east") else null, if (o.has("south")) o.getDouble("south") else null)
   }
 }
 
@@ -189,8 +193,24 @@ class SinarameRadar(
       RadarOutlook.Dry -> note.copy(view = RadarNote.View.DRY)
       RadarOutlook.Unknown -> note.copy(gap = if (seen.known < RadarReading.KNOWN_WINDOW) RadarGap.HIDDEN else RadarGap.NO_MOTION)
     }
-    said.copy(known = (seen.known * 100).toInt(), quality = RadarQuality.of(said.view, now - latest, seen.known, seen.correlation,
+    said.copy(east = seen.motion?.x, south = seen.motion?.y, known = (seen.known * 100).toInt(), quality = RadarQuality.of(said.view, now - latest, seen.known, seen.correlation,
       generateSequence(latest) { it - RadarSlots.STEP }.takeWhile { it in saved }.count()))
+  }
+
+  /** The cores in the images already here, for the shadow: it downloads nothing. */
+  suspend fun cells(radar: String, point: WeatherPoint, now: Long): RadarCells.Outlook = withContext(Dispatchers.Default) {
+    val site = RadarSites.all.firstOrNull { it.id == radar } ?: return@withContext RadarCells.Outlook.Unknown
+    val mask = clutter(radar).mask() ?: return@withContext RadarCells.Outlook.Unknown
+    val saved = frames().listFiles().orEmpty().filter { it.name.startsWith("$radar-") }.mapNotNull { file -> slot(file)?.let { it to file } }
+      .filter { now - it.first in 0..RadarReading.FRAME_AGE + 30 * MINUTE }.sortedBy { it.first }.takeLast(CELL_FRAMES)
+    if (saved.isEmpty() || now - saved.last().first > RadarReading.FRAME_AGE) return@withContext RadarCells.Outlook.Unknown
+    val levels = RadarLevels()
+    val images = saved.map { (at, file) ->
+      ensureActive()
+      RadarCells.Frame(at, RadarReading.clean(decode(file.readBytes())?.let(levels::read) ?: return@withContext RadarCells.Outlook.Unknown, mask))
+    }
+    ensureActive()
+    RadarCells.look(images, site, point, now)
   }
 
   private suspend fun fetch(radar: String, slot: Long): Answer = try {
@@ -229,6 +249,7 @@ class SinarameRadar(
     const val FRAMES_DIR = "rain-radar-frames"
     const val MAX_BYTES = 128 * 1024
     const val MAX_MASKS = 3
+    private const val CELL_FRAMES = 4
     private val USELESS = setOf(RadarGap.LEARNING, RadarGap.OLD, RadarGap.NO_PREVIOUS, RadarGap.FAILED)
     private const val MASK = ".mask"
     private const val TOTAL_MILLIS = 6_000L

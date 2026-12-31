@@ -39,7 +39,9 @@ data class NowcastLog(val records: List<Record> = emptyList(),
    */
   enum class Reason(val text: String) {
     CONFIRMED("confirmado por la segunda consulta"), STRONG("intensa"), LATE("sin tiempo para confirmar"), RADAR("confirmado por el radar"),
-    AROUND("los alrededores coinciden"), UNCHECKED("sin poder consultar los alrededores")
+    AROUND("los alrededores coinciden"), UNCHECKED("sin poder consultar los alrededores"),
+    /** The experimental notice of the radar alone (1.118.0): Rainbow does not see its rain, or did not answer. */
+    ALONE("según el radar")
   }
 
   /** The checks of a day that needed each source and the ones it answered. For the radar, once it has learned its fixed echoes. */
@@ -184,6 +186,9 @@ data class NowcastLog(val records: List<Record> = emptyList(),
   /** The radar came to see the rain of a prediction already recorded. */
   fun seconded(id: Long, said: RadarSaid) = change(id) { if (it.radarPredicted) it else it.copy(radar = said) }
   /** The notice in force now shows another start. */
+  /** The radar's own prediction is notified: it goes on being its record, with a delivery. */
+  fun radarAlert(record: Record): NowcastLog = if (records.any { it.id == record.id && it.kind == Kind.RADAR })
+    change(record.id) { it.copy(reason = Reason.ALONE, delivery = record.delivery, correctedAt = record.startAt.takeIf { at -> at != it.startAt }) } else plus(record)
   fun moved(id: Long, startAt: Long) = change(id) { if (it.expectedAt == startAt) it else it.copy(correctedAt = startAt) }
   fun retracted(id: Long) = change(id) { it.takenBack() }
   /** Its place was left before its time: nothing is known of its rain, and nothing is asked. What had already begun to fall is not. */
