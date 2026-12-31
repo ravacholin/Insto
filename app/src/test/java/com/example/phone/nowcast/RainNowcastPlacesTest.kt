@@ -83,6 +83,31 @@ class RainNowcastPlacesTest {
     assertEquals(now + 10 * MINUTE, there.radarOnly!!.id)
   }
 
+  @Test fun `without Rainbow the radar's prediction is kept, once per rain`() {
+    fun state(state: NowcastState, minute: Int, radar: RadarNote?) = (now + minute * MINUTE).let { NowcastRules.unanswered(NowcastRules.arrived(state, here, it).state, radar, here, it) }
+    val seen = RadarNote(now, "RMA2", RadarNote.View.ARRIVAL, startAt = now + 30 * MINUTE)
+    val (first, rain) = state(NowcastState(), 0, seen)
+    assertEquals(NowcastState.RadarRain(now, now + 30 * MINUTE, now, point), rain)
+    val (second, again) = state(first, 10, seen)
+    assertNull("the same rain", again)
+    assertEquals(now + 10 * MINUTE, second.radarRain!!.seenAt)
+    assertNull(state(NowcastState(), 0, seen.copy(view = RadarNote.View.DRY)).second)
+    assertNull("Rainbow had seen it fall", state(NowcastState().check(-10, -10).state, 0, seen).second)
+    // When Rainbow answers again, it is one record.
+    assertEquals(now, second.check(20, 35).notice!!.id)
+  }
+
+  @Test fun `each source is counted by day, thirty at most`() {
+    val day = java.time.LocalDate.of(2026, 12, 29)
+    val log = NowcastLog().asked(day, true, null).asked(day, false, true).asked(day, null, false).asked(day, null, null)
+    assertEquals(listOf(NowcastLog.SourceDay("2026-12-29", 2, 1, 2, 1)), log.sources)
+    assertEquals(log, NowcastLog.decode(log.encode()))
+    assertEquals(30, (1..40L).fold(log) { all, n -> all.asked(day.plusDays(n), true, true) }.sources.size)
+    fun note(gap: RadarGap?, view: RadarNote.View = RadarNote.View.NONE) = RadarNote(now, "RMA2", view, gap = gap)
+    assertEquals(listOf(null, null, false, true, true), listOf(note(RadarGap.LEARNING).available(true), note(RadarGap.OLD).available(false), note(RadarGap.OLD).available(true),
+      note(RadarGap.HIDDEN).available(true), note(null, RadarNote.View.DRY).available(false)))
+  }
+
   @Test fun `a known position of fifty-five minutes keeps its age`() {
     val fix = WeatherFix(point, now - 55 * MINUTE, approximate = true)
     val place = NowcastPlace.phone(null, fix, null, now)!!

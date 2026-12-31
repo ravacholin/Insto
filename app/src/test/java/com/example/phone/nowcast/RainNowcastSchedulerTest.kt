@@ -345,4 +345,16 @@ class RainNowcastSchedulerTest {
     RainNowcastScheduler.setOn(app, false)
     assertEquals(emptyList<Any>(), jobs.allPendingJobs)
   }
+
+  @Test fun `with Rainbow down the radar still records`() = runBlocking<Unit> {
+    key = "clave"
+    failure = NowcastReply.Failed(NowcastError.SERVER)
+    RainNowcastScheduler.radarFor = { _, _, _, _ -> RadarNote(time, "RMA2", RadarNote.View.ARRIVAL, startAt = now + 30 * MINUTE, frameAt = time - 12 * MINUTE) }
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    repeat(2) { RainNowcastScheduler.tick(app); time += 10 * MINUTE }
+    val log = RainNowcastScheduler.log(app)
+    assertEquals(listOf(NowcastLog.Kind.RADAR to now + 30 * MINUTE), log.records.map { it.kind to it.startAt })
+    assertEquals(listOf(NowcastLog.SourceDay("2026-12-29", 2, 0, 2, 2)), log.sources)
+    RainNowcastScheduler.setOn(app, false)
+  }
 }

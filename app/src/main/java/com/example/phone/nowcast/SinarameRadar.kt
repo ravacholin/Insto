@@ -27,7 +27,7 @@ enum class RadarError(val text: String) {
 }
 
 /** Why the radar says nothing. Only for the settings: for the rules they are all the same. */
-enum class RadarGap { OUT_OF_REACH, LEARNING, OLD, NO_PREVIOUS, NO_MOTION, FAILED }
+enum class RadarGap { OUT_OF_REACH, LEARNING, OLD, NO_PREVIOUS, NO_MOTION, HIDDEN, FAILED }
 
 /**
  * What the radar said in a check. Never where the phone was. [view] NONE is «no data», never «no rain».
@@ -44,21 +44,39 @@ data class RadarNote(
   val gap: RadarGap? = null,
   val error: RadarError? = null,
   val errorAt: Long = 0L,
+  val quality: RadarQuality = RadarQuality.NONE,
+  /** The part of the sky that matters it can see, in percent; null when nothing was read. */
+  val known: Int? = null,
 ) {
   enum class View { ARRIVAL, DRY, NONE }
 
+  /**
+   * Whether it could be read, for the count of each source; null when it had nothing to answer: out of reach, still
+   * learning, or at the calm pace ([attentive] false), when it is not asked on purpose.
+   */
+  fun available(attentive: Boolean): Boolean? = when {
+    radar == null || gap == RadarGap.LEARNING || !attentive && gap == RadarGap.OLD -> null
+    else -> view != View.NONE || gap == RadarGap.NO_MOTION || gap == RadarGap.HIDDEN
+  }
+
+  /** Good enough to weigh in something besides its own record. */
+  val trusted: Boolean get() = quality == RadarQuality.HIGH || quality == RadarQuality.MEDIUM
+
   /** For a record of the log; null without a radar. */
   fun said(): NowcastLog.RadarSaid? = radar?.let {
-    NowcastLog.RadarSaid(it, view, startAt, if (frameAt > 0) ((at - frameAt) / MINUTE).toInt() else null)
+    NowcastLog.RadarSaid(it, view, startAt, if (frameAt > 0) ((at - frameAt) / MINUTE).toInt() else null, quality)
   }
 
   fun json(): JSONObject = JSONObject().put("at", at).put("radar", radar).put("view", view.name).put("start", startAt).put("frame", frameAt)
     .put("learned", learned).put("gap", gap?.name).put("error", error?.name).put("errorAt", errorAt)
+    .put("quality", quality.name).put("known", known)
 
   companion object {
     fun of(o: JSONObject) = RadarNote(o.getLong("at"), if (o.has("radar")) o.getString("radar") else null,
       View.entries.firstOrNull { it.name == o.optString("view") } ?: View.NONE, o.optLong("start"), o.optLong("frame"), o.optInt("learned"),
-      RadarGap.entries.firstOrNull { it.name == o.optString("gap") }, RadarError.entries.firstOrNull { it.name == o.optString("error") }, o.optLong("errorAt"))
+      RadarGap.entries.firstOrNull { it.name == o.optString("gap") }, RadarError.entries.firstOrNull { it.name == o.optString("error") }, o.optLong("errorAt"),
+      // Up to 1.117.0 it was not measured.
+      RadarQuality.entries.firstOrNull { it.name == o.optString("quality") } ?: RadarQuality.NONE, if (o.has("known")) o.getInt("known") else null)
   }
 }
 
@@ -83,10 +101,28 @@ class SinarameRadar(
     class Failed(val error: RadarError) : Answer
   }
 
+  /**
+   * The nearest radar and, when it is still learning or has no images to use, the second one within reach (1.118.0): never
+   * more than two, in the same six seconds, and never both in one answer.
+   */
   suspend fun look(point: WeatherPoint, attentive: Boolean, now: Long): RadarNote {
-    val site = RadarSites.nearest(point) ?: return RadarNote(now, null, gap = RadarGap.OUT_OF_REACH)
-    val failed = RadarNote(now, site.id, gap = RadarGap.FAILED, error = RadarError.NETWORK, errorAt = now)
-    return withTimeoutOrNull(TOTAL_MILLIS) { withContext(Dispatchers.Default) { look(site, point, attentive, now) } } ?: failed
+    val sites = RadarSites.near(point)
+    val site = sites.firstOrNull() ?: return RadarNote(now, null, gap = RadarGap.OUT_OF_REACH)
+    var first: RadarNote? = null
+    return withTimeoutOrNull(TOTAL_MILLIS) {
+      withContext(Dispatchers.Default) {
+        coroutineScope {
+          val spare = sites.getOrNull(1)
+          // It is known beforehand that the first one will say nothing: both are asked at once.
+          val second = spare?.takeIf { !clutter(site.id).learned }?.let { async { look(it, point, attentive, now) } }
+          val note = look(site, point, attentive, now).also { first = it }
+          // At the calm pace a radar that has learned is not asked, on purpose.
+          val useless = note.view == RadarNote.View.NONE && note.gap in USELESS && (attentive || note.gap == RadarGap.LEARNING)
+          val other = if (!useless) null else second?.await() ?: spare?.takeIf { second == null }?.let { look(it, point, attentive, now) }
+          other?.takeIf { it.view != RadarNote.View.NONE } ?: note
+        }
+      }
+    } ?: first ?: RadarNote(now, site.id, gap = RadarGap.FAILED, error = RadarError.NETWORK, errorAt = now)
   }
 
   private suspend fun look(site: RadarSite, point: WeatherPoint, attentive: Boolean, now: Long): RadarNote = coroutineScope {
@@ -127,13 +163,14 @@ class SinarameRadar(
     val mask = clutter.mask()
     val bytes = if (arrived.isEmpty() && never.isEmpty()) null else clutter.encode()
     ensureActive()
-    val kept = save {
+    // One radar at a time: what is left half written by the other one looks like a file to delete.
+    val kept = synchronized(saving) { save {
       good.filter { now - it.slot <= KEEP_FRAMES }.forEach { DurableFiles.commit(File(frames(), "${site.id}-${it.slot}.png"), it.bytes) }
       frames().listFiles().orEmpty().filter { file -> slot(file)?.let { now - it !in 0..KEEP_FRAMES } ?: true }.forEach { it.delete() }
       if (bytes != null) DurableFiles.commit(maskFile(site.id), bytes)
       maskFile(site.id).setLastModified(now)
       masks().listFiles().orEmpty().filter { it.name.endsWith(MASK) }.sortedByDescending { it.lastModified() }.drop(MAX_MASKS).forEach { it.delete() }
-    }
+    } }
     val note = RadarNote(now, site.id, frameAt = clutter.lastFrameAt, learned = minOf(clutter.dry, RadarClutter.NEEDED), error = error,
       errorAt = if (error != null) now else 0L)
     if (!kept) return@coroutineScope note.copy(gap = RadarGap.FAILED)
@@ -146,11 +183,14 @@ class SinarameRadar(
     ensureActive()
     val before = image(earlier) ?: return@coroutineScope note.copy(gap = RadarGap.FAILED)
     ensureActive()
-    when (val outlook = RadarReading.outlook(before, earlier, after, latest, site, point, now)) {
+    val seen = RadarReading.look(before, earlier, after, latest, site, point, now)
+    val said = when (val outlook = seen.outlook) {
       is RadarOutlook.Arrival -> note.copy(view = RadarNote.View.ARRIVAL, startAt = outlook.startAt)
       RadarOutlook.Dry -> note.copy(view = RadarNote.View.DRY)
-      RadarOutlook.Unknown -> note.copy(gap = RadarGap.NO_MOTION)
+      RadarOutlook.Unknown -> note.copy(gap = if (seen.known < RadarReading.KNOWN_WINDOW) RadarGap.HIDDEN else RadarGap.NO_MOTION)
     }
+    said.copy(known = (seen.known * 100).toInt(), quality = RadarQuality.of(said.view, now - latest, seen.known, seen.correlation,
+      generateSequence(latest) { it - RadarSlots.STEP }.takeWhile { it in saved }.count()))
   }
 
   private suspend fun fetch(radar: String, slot: Long): Answer = try {
@@ -169,6 +209,7 @@ class SinarameRadar(
     Answer.Failed(RadarError.NETWORK)
   }
 
+  private val saving = Any()
   private fun masks() = File(folder, MASKS_DIR).apply { mkdirs() }
   private fun frames() = File(folder, FRAMES_DIR).apply { mkdirs() }
   private fun maskFile(radar: String) = File(masks(), radar + MASK)
@@ -188,6 +229,7 @@ class SinarameRadar(
     const val FRAMES_DIR = "rain-radar-frames"
     const val MAX_BYTES = 128 * 1024
     const val MAX_MASKS = 3
+    private val USELESS = setOf(RadarGap.LEARNING, RadarGap.OLD, RadarGap.NO_PREVIOUS, RadarGap.FAILED)
     private const val MASK = ".mask"
     private const val TOTAL_MILLIS = 6_000L
     private const val DOWNLOAD_MILLIS = 4_500L

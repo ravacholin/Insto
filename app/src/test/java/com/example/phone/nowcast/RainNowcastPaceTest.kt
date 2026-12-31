@@ -81,11 +81,12 @@ class RainNowcastPaceTest {
     assertFalse("the same data", shifted(150, snapshot = 1))
     assertFalse("another origin", shifted(150, place = here.copy(home = true)))
     assertFalse(NowcastRules.shifted(previous, null, here, now, 2))
-    fun attentive(shifted: Boolean = false, radar: RadarNote.View? = null) = NowcastRules.attentive(NowcastRules.Reading(false, null), null, null, null, now,
-      radar?.let { RadarNote(now, "RMA2", it) }, shifted)
+    fun attentive(shifted: Boolean = false, radar: RadarNote.View? = null, quality: RadarQuality = RadarQuality.MEDIUM) = NowcastRules.attentive(NowcastRules.Reading(false, null), null, null, null, now,
+      radar?.let { RadarNote(now, "RMA2", it, quality = quality) }, shifted)
     assertFalse(attentive())
     assertFalse(attentive(radar = RadarNote.View.DRY))
     assertTrue(attentive(shifted = true))
     assertTrue(attentive(radar = RadarNote.View.ARRIVAL))
+    assertFalse(attentive(radar = RadarNote.View.ARRIVAL, quality = RadarQuality.LOW))
   }
 }

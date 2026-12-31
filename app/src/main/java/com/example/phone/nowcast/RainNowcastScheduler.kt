@@ -462,6 +462,7 @@ object RainNowcastScheduler {
    */
   private suspend fun consult(app: Context, asked: Long): Unit = coroutineScope {
     val place = place(app)
+    val watched = state(app).attentive
     val signals = async { place?.let { signalsFor(it) } ?: Signals() }
     val radar = async { place?.let { radar(app, it, asked) } }
     val station = async { place?.takeIf { runCatching { log(app).watching(clock()) }.getOrDefault(false) }?.let { station(app, it.point) } }
@@ -472,9 +473,15 @@ object RainNowcastScheduler {
     }
     val now = clock()
     val slots = (answer.reply as? NowcastReply.Forecast)?.slots
+    // How much each source can be counted on, apart from what it says (1.118.0). What was not sent is nobody's failure.
+    fun available(note: RadarNote?) = synchronized(lock) {
+      if (place != null && wanted(app, asked)) updateLog(app) { it.asked(today(now), if (answer.sent) slots != null else null, note?.available(watched)) }
+      Unit
+    }
     val reading = slots?.let { NowcastRules.read(it, now) }
     if (reading == null || place == null) {
       failed(app, asked, answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED), now, place, signals.await(), radar.await())
+      available(radar.await())
       station.await()?.let { rain -> observe(app, asked, rain, place?.home == true) }
       return@coroutineScope
     }
@@ -492,6 +499,7 @@ object RainNowcastScheduler {
     }
     if (!decision.given) commit(app, asked, reply, radar.await(), around, signals.await())
     else commit(app, asked, reply, heard, around, null)?.let { settle(app, asked, reply, it, radar.await(), around, signals.await()) }
+    available(radar.await())
     station.await()?.let { observe(app, asked, it, place.home) }
   }
 
@@ -506,17 +514,24 @@ object RainNowcastScheduler {
 
   private fun failed(app: Context, asked: Long, failure: NowcastReply.Failed, now: Long, place: NowcastPlace?, signals: Signals, radar: RadarNote?) = synchronized(lock) {
     if (!wanted(app, asked)) return@synchronized
-    // Without Rainbow there is nothing to compare: what the radar said is kept, and no prediction of its own.
     count(app, LocalCounters.Key.NOWCAST_FAILED)
     val attentive = NowcastRules.attentive(null, state(app).last, signals.percent, signals.warning, now, radar)
     var gone = emptyList<Long>()
-    update(app) { stored ->
+    var alone: NowcastState.RadarRain? = null
+    val after = update(app) { stored ->
       val arrived = place?.let { NowcastRules.arrived(stored, it, now) }
       gone = arrived?.abandoned.orEmpty()
-      NowcastRules.pacedAfter(failure.error, (arrived?.state ?: stored).let { state -> state.failed(failure, now, place?.point).heard(radar)
+      // Without Rainbow, what the radar predicts is recorded all the same (1.118.0).
+      val heard = arrived?.let { NowcastRules.unanswered(it.state, radar, place, now) }
+      alone = heard?.second
+      NowcastRules.pacedAfter(failure.error, (heard?.first ?: stored).let { state -> state.failed(failure, now, place?.point).heard(radar)
         .consulted(NowcastState.Consult(now, place?.home, failure.error, episode = place?.let { state.episode(it.home)?.id })) }, attentive, now)
     }
     abandon(app, gone)
+    alone?.let { rain ->
+      updateLog(app) { it.plus(radarRecord(rain, place!!, radar?.said(), NowcastLog.Watch(now), after.episode(place.home)?.id, now)) }
+      count(app, LocalCounters.Key.NOWCAST_RADAR_ONLY)
+    }
     if (failure.error == NowcastError.NETWORK) awaitNetwork(app, state(app))
   }
 
@@ -678,7 +693,7 @@ object RainNowcastScheduler {
         room
       }
     }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }.getOrDefault(false)
-    if (!counted) return NowcastRules.Around.Failed
+    if (!counted) return NowcastRules.Around.Failed()
     count(app, LocalCounters.Key.NOWCAST_QUERY, points.size)
     val source = sourceFor(app)
     val replies = coroutineScope {
@@ -686,6 +701,10 @@ object RainNowcastScheduler {
     }
     return NowcastRules.around(onset, replies.map { reply -> (reply as? NowcastReply.Forecast)?.let { NowcastRules.read(it.slots, now) } })
   }
+
+  /** The prediction of the radar alone. */
+  private fun radarRecord(rain: NowcastState.RadarRain, place: NowcastPlace, said: NowcastLog.RadarSaid?, watch: NowcastLog.Watch, episode: Long?, now: Long) =
+    NowcastLog.Record(rain.id ?: now, rain.startAt, NowcastLog.Kind.RADAR, home = place.home, delivery = null, radar = said, watch = watch, episode = episode)
 
   private fun record(app: Context, decision: NowcastRules.Decision, before: NowcastState, after: NowcastState, reply: Reply, radar: RadarNote?,
     delivery: NowcastLog.Delivery) {
@@ -703,11 +722,10 @@ object RainNowcastScheduler {
       decision.moved?.let { log = log.moved(it.id, it.startAt) }
       decision.notice?.let {
         log = log.predicted(NowcastLog.Record(it.id, it.startAt, peak = it.peak, reason = it.reason, home = place.home, delivery = delivery, radar = said,
-          around = it.around, watch = watch, episode = episode))
+          around = it.around, watch = watch, episode = episode, answers = it.answers))
       }
       decision.radarOnly?.let {
-        log = log.plus(NowcastLog.Record(it.id ?: now, it.startAt, NowcastLog.Kind.RADAR, home = place.home, delivery = null, radar = said,
-          watch = watch, episode = episode))
+        log = log.plus(radarRecord(it, place, said, watch, episode, now))
       }
       decision.seconded?.let { id -> if (said != null) log = log.seconded(id, said) }
       decision.heavierRetract?.let { log = log.heavierRetracted(it) }
@@ -736,17 +754,18 @@ object RainNowcastScheduler {
     }
   }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()
 
-  private class Asked(val reply: NowcastReply, val snapshot: Long? = null)
+  /** [sent]: a request left for it. */
+  private class Asked(val reply: NowcastReply, val snapshot: Long? = null, val sent: Boolean = true)
 
   /**
    * One request within the own limit, counted before it leaves; null when it could not be counted. With [snapshot] it
    * also asks, at the same time, how new the source's data is: that is not counted, and its failure changes nothing.
    */
   private suspend fun ask(app: Context, place: NowcastPlace?, snapshot: Boolean = false): Asked? {
-    if (place == null) return Asked(NowcastReply.Failed(NowcastError.NO_PLACE))
+    if (place == null) return Asked(NowcastReply.Failed(NowcastError.NO_PLACE), sent = false)
     val now = clock()
     // The radar and the rest go on without it.
-    if (state(app).uncoveredUntil(place.point, now) != null) return Asked(NowcastReply.Failed(NowcastError.NO_COVERAGE))
+    if (state(app).uncoveredUntil(place.point, now) != null) return Asked(NowcastReply.Failed(NowcastError.NO_COVERAGE), sent = false)
     var blocked: Long? = null
     val counted = runCatching {
       update(app) { state ->
@@ -759,7 +778,7 @@ object RainNowcastScheduler {
       counted.exceptionOrNull()?.let { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
       return null
     }
-    blocked?.let { return Asked(NowcastReply.Failed(NowcastError.CAP, it - now)) }
+    blocked?.let { return Asked(NowcastReply.Failed(NowcastError.CAP, it - now), sent = false) }
     count(app, LocalCounters.Key.NOWCAST_QUERY)
     val source = sourceFor(app)
     if (!snapshot) return Asked(source.forecast(place.point))

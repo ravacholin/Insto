@@ -89,12 +89,13 @@ class RainNowcastRulesTest {
     fun decide(minute: Int, mm: Double, around: NowcastRules.Around?, state: NowcastState = NowcastState(), wet: Int = 200, radar: RadarNote? = null) =
       NowcastRules.decide(state, reading(slots { if (it in minute until minute + wet) mm else 0.0 }), here, now, radar, true, around = around)
     fun points(count: Int) = NowcastRules.Around.Points(count)
+    assertEquals(2 to null, decide(20, 1.0, NowcastRules.Around.Failed(2)).notice!!.let { it.answers to it.around })
     assertTrue(decide(20, 1.0, null).let { it.askAround && it.notice == null })
     assertEquals(Reason.AROUND to 3, decide(20, 2.4, points(3)).notice!!.let { it.reason to it.around })
     val apart = decide(20, 2.4, points(2))
     assertNull("it waits for the next check", apart.notice)
     assertFalse(apart.askAround)
-    assertEquals("a failure costs no notice", Reason.STRONG, decide(20, 1.0, NowcastRules.Around.Failed).notice!!.reason)
+    assertEquals("a failure costs no notice", Reason.UNCHECKED, decide(20, 1.0, NowcastRules.Around.Failed(2)).notice!!.reason)
     // Without time for another check, the rule of the late ones.
     assertNull(decide(12, 1.0, points(1), wet = 11).notice)
     val late = decide(12, 1.0, null, wet = 12)
@@ -111,8 +112,8 @@ class RainNowcastRulesTest {
     val onset = reading(rainFrom(20)).onset!!
     fun around(vararg starts: Int?) = NowcastRules.around(onset, starts.map { it?.let { minute -> reading(rainFrom(minute)) } })
     assertEquals(NowcastRules.Around.Points(3), around(5, 35, 36, 100))
-    assertEquals(NowcastRules.Around.Points(1), around(4, 36, 100, null))
-    assertEquals(NowcastRules.Around.Failed, around(20, 20, null, null))
+    assertEquals(NowcastRules.Around.Points(1, 3), around(4, 36, 100, null))
+    assertEquals(NowcastRules.Around.Failed(2), around(20, 20, null, null))
     assertEquals(NowcastRules.Around.Points(4), NowcastRules.around(onset, listOf(20, 20, 20).map { reading(rainFrom(it)) } + reading(slots { 0.0 })))
     for (point in NowcastRules.surroundings(here.point)) assertEquals(2.5, point.distanceTo(here.point), 0.1)
     assertTrue(NowcastUsage(dayCount = 160, monthCount = 8_000).roomAround())

@@ -128,4 +128,42 @@ class RadarReadingTest {
     assertEquals(at - 20 * MINUTE, RadarReading.previous(listOf(at, at - 10 * MINUTE, at - 20 * MINUTE, at - 30 * MINUTE), at))
     assertNull(RadarReading.previous(listOf(at, at - 10 * MINUTE, at - 40 * MINUTE), at))
   }
+
+  @Test fun `only a sky that can be seen is dry`() {
+    fun look(after: ByteArray, point: WeatherPoint = southSea, mask: BooleanArray = none) = RadarReading.clean(after, mask).let {
+      RadarReading.look(it, at - 20 * MINUTE, it, at, rma6, point, at + 12 * MINUTE) }
+    val (x, y) = rma6.pixel(southSea)
+    val clear = look(image())
+    assertEquals(RadarOutlook.Dry, clear.outlook)
+    assertTrue("${clear.known}", clear.known > 0.95)
+    // The whole sky hidden by fixed echoes, only what is near, and only some of it.
+    assertEquals(RadarOutlook.Unknown, look(image(), mask = BooleanArray(size * size) { true }).outlook)
+    fun near(radius: Int) = BooleanArray(size * size) { abs(it % size - x) <= radius && abs(it / size - y) <= radius }
+    assertEquals(RadarOutlook.Unknown, look(image(), mask = near(30)).outlook)
+    assertEquals(RadarOutlook.Dry, look(image(), mask = near(15)).outlook)
+    // The edge of the image, and beyond it.
+    val edge = WeatherPoint(southSea.latitude, rma6.east)
+    assertEquals(RadarOutlook.Unknown, look(image(), edge).outlook)
+    assertEquals(0.0, look(image(), WeatherPoint(southSea.latitude, rma6.east + 5)).known, 0.0)
+    assertEquals(RadarOutlook.Dry, look(image(), WeatherPoint(rma6.center.latitude, rma6.center.longitude + 1.9)).outlook)
+    // Rain that is going to pass, with half of its way hidden.
+    val passing = RadarReading.Motion(1.0, 0.0)
+    val open = image(Blob(x - 40, y - 40, 8, 40))
+    fun way(from: Int, to: Int) = RadarReading.arrival(RadarReading.clean(open, BooleanArray(size * size) { abs(it / size - y) <= 5 && it % size in x - from..x - to }), at, passing, x, y, at + 12 * MINUTE)
+    assertEquals(RadarOutlook.Dry, way(28, 20))
+    assertEquals(RadarOutlook.Unknown, way(60, 25))
+  }
+
+  @Test fun `the quality is the one of its weakest part`() {
+    fun of(age: Int = 12, known: Double = 0.95, correlation: Double? = 0.9, frames: Int = 4, view: RadarNote.View = RadarNote.View.ARRIVAL) =
+      RadarQuality.of(view, age * MINUTE, known, correlation, frames)
+    assertEquals(RadarQuality.HIGH, of())
+    assertEquals("a clear sky has nothing to follow", RadarQuality.HIGH, of(correlation = null, view = RadarNote.View.DRY))
+    assertEquals(List(4) { RadarQuality.MEDIUM }, listOf(of(age = 25), of(known = 0.7), of(correlation = 0.5), of(frames = 2)))
+    assertEquals(List(4) { RadarQuality.LOW }, listOf(of(age = 31), of(known = 0.6), of(correlation = 0.35), of(frames = 1)))
+    assertEquals(RadarQuality.NONE, of(view = RadarNote.View.NONE))
+    val note = RadarNote(at, "RMA6", RadarNote.View.DRY, frameAt = at, quality = RadarQuality.MEDIUM, known = 71)
+    assertEquals(note, RadarNote.of(note.json()))
+    assertEquals(RadarQuality.MEDIUM, note.said()!!.quality)
+  }
 }

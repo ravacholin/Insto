@@ -1,6 +1,7 @@
 package com.example.phone.nowcast
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.math.abs
@@ -12,7 +13,9 @@ import org.json.JSONObject
  * without a notice. One record per rain, whatever the sources that spoke of it (1.109.0). In `noBackupFilesDir`, at most
  * [MAX]; never where the phone was.
  */
-data class NowcastLog(val records: List<Record> = emptyList()) {
+data class NowcastLog(val records: List<Record> = emptyList(),
+  /** How many times each source was asked and answered, by day: at most [DAYS]. */
+  val sources: List<SourceDay> = emptyList()) {
   /**
    * What became of a notice, apart from what became of its rain (1.118.0). [PENDING]: decided and not posted yet, or the
    * process died there. [POSTED]: Android took it with its channel open, which is not that anybody saw it. [BLOCKED]: the
@@ -29,8 +32,18 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
    */
   enum class Kind { PREDICTION, RADAR, MANUAL, DETECTED, HEAVIER }
 
-  /** What let Rainbow's notice out: the second check, a strong rate, no time left for a second check, the radar, or the points around (1.112.0). */
-  enum class Reason { CONFIRMED, STRONG, LATE, RADAR, AROUND }
+  /**
+   * What let Rainbow's notice out: the second check, a strong rate, no time left for a second check, the radar, or the
+   * points around (1.112.0). [UNCHECKED]: the points around could not be asked, and a failure must not cost a rain (1.118.0):
+   * it is neither strong nor confirmed.
+   */
+  enum class Reason(val text: String) {
+    CONFIRMED("confirmado por la segunda consulta"), STRONG("intensa"), LATE("sin tiempo para confirmar"), RADAR("confirmado por el radar"),
+    AROUND("los alrededores coinciden"), UNCHECKED("sin poder consultar los alrededores")
+  }
+
+  /** The checks of a day that needed each source and the ones it answered. For the radar, once it has learned its fixed echoes. */
+  data class SourceDay(val day: String, val rainbow: Int = 0, val rainbowAnswered: Int = 0, val radar: Int = 0, val radarAnswered: Int = 0)
 
   /** How it turned out, when what Rainbow marked as falling and the SMN's nearest station say the same (1.112.0). */
   enum class Auto { YES, NO }
@@ -51,7 +64,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   }
 
   /** What the radar said of this rain, and how old its image was. [startAt] only counts for an arrival. */
-  data class RadarSaid(val radar: String, val view: RadarNote.View, val startAt: Long = 0L, val ageMinutes: Int? = null)
+  data class RadarSaid(val radar: String, val view: RadarNote.View, val startAt: Long = 0L, val ageMinutes: Int? = null, val quality: RadarQuality? = null)
 
   data class Record(
     val id: Long,
@@ -88,6 +101,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     /** When its notice was posted, and whether it was tapped (1.118.0). */
     val postedAt: Long? = null,
     val opened: Boolean = false,
+    /** How many of the four points around answered; null when they were not asked. */
+    val answers: Int? = null,
   ) {
     /** When the rain was last expected: «¿Llovió?» is about this. */
     val expectedAt: Long get() = correctedAt ?: startAt
@@ -119,13 +134,24 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     val radarPredicted: Boolean get() = radar?.view == RadarNote.View.ARRIVAL
   }
 
-  fun plus(record: Record) = NowcastLog((records + record).takeLast(MAX))
+  /** A check that needed each source: whether it answered, or null when it was not asked. */
+  fun asked(day: LocalDate, rainbow: Boolean?, radar: Boolean?): NowcastLog {
+    if (rainbow == null && radar == null) return this
+    fun one(value: Boolean?) = if (value == true) 1 else 0
+    val old = sources.firstOrNull { it.day == day.toString() } ?: SourceDay(day.toString())
+    val new = old.copy(rainbow = old.rainbow + one(rainbow != null), rainbowAnswered = old.rainbowAnswered + one(rainbow), radar = old.radar + one(radar != null),
+      radarAnswered = old.radarAnswered + one(radar))
+    val since = day.minusDays(DAYS - 1L).toString()
+    return copy(sources = (sources.filter { it.day != old.day && it.day >= since } + new).sortedBy { it.day })
+  }
+
+  fun plus(record: Record) = copy(records = (records + record).takeLast(MAX))
 
   private fun change(id: Long, edit: (Record) -> Record) =
-    NowcastLog(records.map { if (it.id == id && it.kind != Kind.MANUAL && it.kind != Kind.HEAVIER) edit(it) else it })
+    copy(records = records.map { if (it.id == id && it.kind != Kind.MANUAL && it.kind != Kind.HEAVIER) edit(it) else it })
   /** Apart: the same check may have detected a rain, with the same id. */
   private fun changeHeavier(id: Long, edit: (Record) -> Record) =
-    NowcastLog(records.map { if (it.id == id && it.kind == Kind.HEAVIER) edit(it) else it })
+    copy(records = records.map { if (it.id == id && it.kind == Kind.HEAVIER) edit(it) else it })
 
   fun heavier(id: Long, startAt: Long, peak: Double, home: Boolean, delivery: Delivery, episode: Long? = null) =
     plus(Record(id, startAt, Kind.HEAVIER, peak, home = home, delivery = delivery, answer = Answer.NONE, episode = episode))
@@ -161,7 +187,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   fun moved(id: Long, startAt: Long) = change(id) { if (it.expectedAt == startAt) it else it.copy(correctedAt = startAt) }
   fun retracted(id: Long) = change(id) { it.takenBack() }
   /** Its place was left before its time: nothing is known of its rain, and nothing is asked. What had already begun to fall is not. */
-  fun abandoned(id: Long) = NowcastLog(records.map {
+  fun abandoned(id: Long) = copy(records = records.map {
     if (it.id != id || it.kind == Kind.MANUAL || it.kind == Kind.DETECTED || it.takenBack || it.outcome != null) it
       else it.copy(delivery = Delivery.ABANDONED, answer = if (it.answer == Answer.PENDING) Answer.NONE else it.answer)
   })
@@ -178,18 +204,18 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   /** «Está empezando a llover», in the omission it belongs to, which may be older than it. */
   fun lateDelivered(at: Long, episode: Long?, result: Delivery, now: Long): NowcastLog {
     val found = near(at, episode) { it.kind == Kind.MANUAL || it.kind == Kind.DETECTED } ?: return this
-    return NowcastLog(records.map { if (it === found) it.copy(late = it.late || result == Delivery.POSTED, delivery = result, postedAt = if (result == Delivery.POSTED) now else it.postedAt) else it })
+    return copy(records = records.map { if (it === found) it.copy(late = it.late || result == Delivery.POSTED, delivery = result, postedAt = if (result == Delivery.POSTED) now else it.postedAt) else it })
   }
   /** It was tapped: whatever was known, it had been posted. */
   fun opened(id: Long): NowcastLog {
     val late = records.lastOrNull { it.late && abs(it.startAt - id) < OMISSION_GAP }
-    return NowcastLog(records.map {
+    return copy(records = records.map {
       if (it.id == id && (it.kind == Kind.PREDICTION || it.kind == Kind.HEAVIER) || it === late && records.none { other -> other.id == id && other.kind == Kind.PREDICTION })
         it.copy(opened = true, delivery = if (it.delivery in UNDELIVERED) Delivery.POSTED else it.delivery) else it
     })
   }
   /** The process died before posting them, and their rain should have begun by now: they are closed without being shown. */
-  fun overdue(now: Long) = NowcastLog(records.map { if (it.delivery == Delivery.PENDING && now >= it.expectedAt) it.copy(delivery = Delivery.FAILED) else it })
+  fun overdue(now: Long) = copy(records = records.map { if (it.delivery == Delivery.PENDING && now >= it.expectedAt) it.copy(delivery = Delivery.FAILED) else it })
   fun asked(id: Long, now: Long) = change(id) { it.copy(askedAt = now) }
   /** Only a question still open takes an answer. */
   fun answered(id: Long, answer: Answer) = change(id) { if (it.answer == Answer.PENDING) it.copy(answer = answer) else it }
@@ -202,14 +228,14 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   /** Whether the SMN's stations say something now for a record. */
   fun watching(now: Long): Boolean = records.any { it.watched(now) && now >= it.since }
   /** A check with an answer. [near]: made about where the one before was, of the same origin. */
-  fun checked(at: Long, home: Boolean, raining: Boolean, near: Boolean) = NowcastLog(records.map {
+  fun checked(at: Long, home: Boolean, raining: Boolean, near: Boolean) = copy(records = records.map {
     if (it.home == home && it.watched(at)) it.copy(watch = it.watch?.next(at, raining, near, it.until) ?: Watch(at).next(at, raining, true, it.until)) else it
   })
-  fun observed(rain: StationRain, home: Boolean, now: Long) = NowcastLog(records.map {
+  fun observed(rain: StationRain, home: Boolean, now: Long) = copy(records = records.map {
     if (it.home != home || !it.watched(now) || it.watch == null || rain.at !in it.since..it.until || it.watch.station.any { hour -> hour.at == rain.at }) it
       else it.copy(watch = it.watch.copy(station = it.watch.station + rain))
   })
-  fun settled(now: Long) = NowcastLog(records.map { it.settled(now) })
+  fun settled(now: Long) = copy(records = records.map { it.settled(now) })
 
   /** «Está lloviendo y no me avisó». Null when this same rain was already noted by hand. */
   fun omission(now: Long, said: RadarSaid? = null, cause: NowcastRules.Cause? = null, episode: Long? = null): NowcastLog? {
@@ -229,7 +255,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   /** Rain already falling that nobody predicted. What was noted by hand is the same rain, already confirmed. */
   fun detected(now: Long, home: Boolean, said: RadarSaid?, cause: NowcastRules.Cause? = null, late: Boolean = false, episode: Long? = null): NowcastLog {
     near(now, episode) { it.kind == Kind.MANUAL || it.kind == Kind.DETECTED }?.let { found ->
-      return if (late) NowcastLog(records.map { if (it === found) it.copy(late = true) else it }) else this
+      return if (late) copy(records = records.map { if (it === found) it.copy(late = true) else it }) else this
     }
     (takenBack(now, episode) ?: radarOnly(now, episode))?.let { found ->
       return change(found.id) { it.copy(kind = Kind.DETECTED, startAt = now, correctedAt = null, cause = cause, late = late) }
@@ -239,13 +265,13 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   }
 
   /** Closes the questions nobody answered, and those that could not be asked in time. */
-  fun expired(now: Long) = NowcastLog(records.map {
+  fun expired(now: Long) = copy(records = records.map {
     val late = if (it.askedAt > 0) now - it.askedAt >= ANSWER_WAIT else now - it.expectedAt >= ASK_LIMIT
     if (it.answer == Answer.PENDING && it.auto == null && late) it.copy(answer = Answer.NONE) else it
   })
 
   /** Turned off: nothing more is asked. */
-  fun closed() = NowcastLog(records.map { if (it.answer == Answer.PENDING) it.copy(answer = Answer.NONE) else it })
+  fun closed() = copy(records = records.map { if (it.answer == Answer.PENDING) it.copy(answer = Answer.NONE) else it })
 
   private fun waiting() = records.filter { it.answer == Answer.PENDING && it.askedAt == 0L && it.auto == null }
   fun due(now: Long, zone: ZoneId): List<Record> = waiting().filter { askAt(it, zone) <= now && !quiet(now, zone) }
@@ -370,12 +396,14 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
           .put("station", JSONArray(seen.station.map { hour -> JSONObject().put("at", hour.at).put("wet", hour.wet) }))
       })
       .put("radar", it.radar?.let { said ->
-        JSONObject().put("id", said.radar).put("view", said.view.name).put("start", said.startAt).put("age", said.ageMinutes)
-      })
-  })).toString()
+        JSONObject().put("id", said.radar).put("view", said.view.name).put("start", said.startAt).put("age", said.ageMinutes).put("quality", said.quality?.name)
+      }).put("answers", it.answers)
+  })).put("sources", JSONArray(sources.map { JSONObject().put("day", it.day).put("rainbow", it.rainbow).put("rainbowAnswered", it.rainbowAnswered)
+    .put("radar", it.radar).put("radarAnswered", it.radarAnswered) })).toString()
 
   companion object {
     const val MAX = 200
+    const val DAYS = 30
     const val PERCENT_FROM = 10
     /**
      * «¿Llovió?» comes this long after the start last expected, and waits this long for an answer. Until then, and from
@@ -421,7 +449,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
         Record(it.getLong("id"), it.getLong("start"), kind, it.optDouble("peak", 0.0), reason(it, kind),
           it.optBoolean("home"), delivery(it, kind), it.optLong("askedAt"), Answer.valueOf(it.getString("answer")),
           it.optJSONObject("radar")?.let { said ->
-            RadarSaid(said.getString("id"), RadarNote.View.valueOf(said.getString("view")), said.optLong("start"), if (said.has("age")) said.getInt("age") else null)
+            RadarSaid(said.getString("id"), RadarNote.View.valueOf(said.getString("view")), said.optLong("start"), if (said.has("age")) said.getInt("age") else null,
+              RadarQuality.entries.firstOrNull { it.name == said.optString("quality") })
           }, if (it.has("corrected")) it.getLong("corrected") else null,
           if (it.has("around")) it.getInt("around") else null,
           // Up to 1.111.0 there was one rule and nothing was watched.
@@ -429,8 +458,10 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
           it.optJSONObject("watch")?.let(::watch),
           // Up to 1.115.0 an omission did not say why.
           cause(it), it.optBoolean("late"),
-          if (it.has("episode")) it.getLong("episode") else null, if (it.has("postedAt")) it.getLong("postedAt") else null, it.optBoolean("opened"))
-      })
+          if (it.has("episode")) it.getLong("episode") else null, if (it.has("postedAt")) it.getLong("postedAt") else null, it.optBoolean("opened"),
+          if (it.has("answers")) it.getInt("answers") else null)
+      }, JSONObject(text).optJSONArray("sources")?.let { days -> (0 until days.length()).map { days.getJSONObject(it) }.map {
+        SourceDay(it.getString("day"), it.optInt("rainbow"), it.optInt("rainbowAnswered"), it.optInt("radar"), it.optInt("radarAnswered")) } }.orEmpty())
     }
 
     /** Up to 1.117.0 there was only whether it was shown, and what had no notice said the same as what had no permission. */
