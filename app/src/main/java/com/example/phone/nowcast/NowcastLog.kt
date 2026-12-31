@@ -107,6 +107,8 @@ data class NowcastLog(val records: List<Record> = emptyList(),
     val answers: Int? = null,
     /** How much it could be counted on when it was made, with all the sources (1.118.0). Null: it was not calculated. */
     val confidence: NowcastConfidence? = null,
+    /** Of a [Kind.HEAVIER]: it was «Viene más fuerte». */
+    val worse: Boolean = false,
   ) {
     /** When the rain was last expected: «¿Llovió?» is about this. */
     val expectedAt: Long get() = correctedAt ?: startAt
@@ -157,8 +159,8 @@ data class NowcastLog(val records: List<Record> = emptyList(),
   private fun changeHeavier(id: Long, edit: (Record) -> Record) =
     copy(records = records.map { if (it.id == id && it.kind == Kind.HEAVIER) edit(it) else it })
 
-  fun heavier(id: Long, startAt: Long, peak: Double, home: Boolean, delivery: Delivery, episode: Long? = null) =
-    plus(Record(id, startAt, Kind.HEAVIER, peak, home = home, delivery = delivery, answer = Answer.NONE, episode = episode))
+  fun heavier(id: Long, startAt: Long, peak: Double, home: Boolean, delivery: Delivery, episode: Long? = null, worse: Boolean = false) =
+    plus(Record(id, startAt, Kind.HEAVIER, peak, home = home, delivery = delivery, answer = Answer.NONE, episode = episode, worse = worse))
   fun heavierMoved(id: Long, startAt: Long) = changeHeavier(id) { if (it.expectedAt == startAt) it else it.copy(correctedAt = startAt) }
   fun heavierRetracted(id: Long) = changeHeavier(id) { it.takenBack() }
 
@@ -412,7 +414,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
       })
       .put("radar", it.radar?.let { said ->
         JSONObject().put("id", said.radar).put("view", said.view.name).put("start", said.startAt).put("age", said.ageMinutes).put("quality", said.quality?.name)
-      }).put("answers", it.answers).put("confidence", it.confidence?.name)
+      }).put("answers", it.answers).put("confidence", it.confidence?.name).put("worse", it.worse)
   })).put("sources", JSONArray(sources.map { JSONObject().put("day", it.day).put("rainbow", it.rainbow).put("rainbowAnswered", it.rainbowAnswered)
     .put("radar", it.radar).put("radarAnswered", it.radarAnswered) })).toString()
 
@@ -474,7 +476,8 @@ data class NowcastLog(val records: List<Record> = emptyList(),
           // Up to 1.115.0 an omission did not say why.
           cause(it), it.optBoolean("late"),
           if (it.has("episode")) it.getLong("episode") else null, if (it.has("postedAt")) it.getLong("postedAt") else null, it.optBoolean("opened"),
-          if (it.has("answers")) it.getInt("answers") else null, NowcastConfidence.entries.firstOrNull { level -> level.name == it.optString("confidence") })
+          if (it.has("answers")) it.getInt("answers") else null, NowcastConfidence.entries.firstOrNull { level -> level.name == it.optString("confidence") },
+          it.optBoolean("worse"))
       }, JSONObject(text).optJSONArray("sources")?.let { days -> (0 until days.length()).map { days.getJSONObject(it) }.map {
         SourceDay(it.getString("day"), it.optInt("rainbow"), it.optInt("rainbowAnswered"), it.optInt("radar"), it.optInt("radarAnswered")) } }.orEmpty())
     }

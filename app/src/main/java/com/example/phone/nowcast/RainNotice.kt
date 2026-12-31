@@ -58,13 +58,28 @@ internal object RainNoticeViews {
   fun collapsed(app: Context, intensity: Intensity, title: String, detail: String) =
     views(app, R.layout.notification_rain, intensity, title, detail)
 
-  fun open(app: Context, intensity: Intensity, title: String, detail: String, alert: String?) =
+  /** [strip]: how the rain goes; [more]: when it is heaviest and how much it can be counted on; [sources]: who says it (1.118.0). */
+  fun open(app: Context, intensity: Intensity, title: String, detail: String, alert: String?, strip: RainStrip? = null, more: String? = null, sources: String? = null) =
     views(app, R.layout.notification_rain_big, intensity, title, detail).apply {
-      if (alert != null) {
-        setTextViewText(R.id.notification_rain_alert, alert)
-        setViewVisibility(R.id.notification_rain_alert, View.VISIBLE)
+      fun line(id: Int, text: String?) {
+        if (text == null) return
+        setTextViewText(id, text)
+        setViewVisibility(id, View.VISIBLE)
+      }
+      line(R.id.notification_rain_alert, alert)
+      line(R.id.notification_rain_more, more)
+      line(R.id.notification_rain_sources, sources)
+      if (strip != null) {
+        setImageViewBitmap(R.id.notification_rain_strip, strip.bitmap(STRIP_WIDTH, STRIP_HEIGHT))
+        setContentDescription(R.id.notification_rain_strip, strip.spoken)
+        setTextViewText(R.id.notification_rain_from, strip.from)
+        setTextViewText(R.id.notification_rain_until, strip.until)
+        setViewVisibility(R.id.notification_rain_phases, View.VISIBLE)
       }
     }
+  /** In pixels: the view stretches it to its own width. A small one: it travels inside the notification. */
+  private const val STRIP_WIDTH = 720
+  private const val STRIP_HEIGHT = 48
 
   private fun views(app: Context, layout: Int, intensity: Intensity, title: String, detail: String) = RemoteViews(app.packageName, layout).apply {
     Intensity.entries.forEach { setViewVisibility(drawing(it), if (it == intensity) View.VISIBLE else View.GONE) }

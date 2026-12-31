@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 1.115.0: «Lluvia inminente», notification open, with nothing cut: the SMN's line has the whole width. Filled by
-     RainNoticeViews.
+     RainNoticeViews. The most needed goes first: Android cuts the foot when a large font does not fit (1.118.0).
      A ProgressBar is the one view RemoteViews allows that starts an animated drawable by itself. It is not progress. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -79,11 +79,79 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- 1.118.0: the phases of the rain. The image is white: its ink is the one of the phone's light or dark mode. The words
+         of its ends grow with the phone's font. -->
+    <LinearLayout
+        android:id="@+id/notification_rain_phases"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/notification_rain_strip"
+            android:layout_width="match_parent"
+            android:layout_height="18dp"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:tint="@color/notification_primary" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:importantForAccessibility="noHideDescendants"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/notification_rain_from"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:includeFontPadding="false"
+                android:textAppearance="@android:style/TextAppearance.DeviceDefault.Medium"
+                android:textColor="@color/notification_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/notification_rain_until"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:textAppearance="@android:style/TextAppearance.DeviceDefault.Medium"
+                android:textColor="@color/notification_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/notification_rain_more"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:visibility="gone"
+        android:includeFontPadding="false"
+        android:textAppearance="@android:style/TextAppearance.DeviceDefault.Medium"
+        android:textColor="@color/notification_secondary"
+        android:textSize="14sp" />
+
     <TextView
         android:id="@+id/notification_rain_alert"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
+        android:visibility="gone"
+        android:includeFontPadding="false"
+        android:textAppearance="@android:style/TextAppearance.DeviceDefault.Medium"
+        android:textColor="@color/notification_secondary"
+        android:textSize="14sp" />
+
+    <TextView
+        android:id="@+id/notification_rain_sources"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
         android:visibility="gone"
         android:includeFontPadding="false"
         android:textAppearance="@android:style/TextAppearance.DeviceDefault.Medium"

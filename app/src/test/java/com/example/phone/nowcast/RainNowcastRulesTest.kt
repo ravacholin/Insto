@@ -581,8 +581,6 @@ class RainNowcastRulesTest {
     val home = NowcastText.detail(Intensity.LIGHT, null, "Capital Federal")
     assertEquals("Débil · en Capital Federal, tu localidad habitual", home)
     assertEquals(listOf("Rainbow Weather", "Capital Federal · Rainbow Weather"), listOf(null, "Capital Federal").map(NowcastText::source))
-    val alert = SmnAlert("1", "tormentas fuertes", null, now, emptyList())
-    assertEquals(home + "\n" + SmnAlertText.line(alert), NowcastText.expanded(home, alert))
   }
 
   @Test fun `the settings say which radar and how much it learned`() {

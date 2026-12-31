@@ -231,7 +231,14 @@ class RainNowcastSchedulerTest {
       assertEquals(View.VISIBLE, view.findViewById<View>(R.id.notification_rain_moderate).visibility)
       assertEquals(View.GONE, view.findViewById<View>(R.id.notification_rain_heavy).visibility)
     }
-    assertTrue(notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString().endsWith(SmnAlertText.line(alert)))
+    val words = notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+    assertTrue(words, words.endsWith(SmnAlertText.line(alert)))
+    // The phases, their end and the confidence, with a description for who does not see them (1.118.0).
+    val open = notice.bigContentView.apply(app, FrameLayout(app))
+    fun text(id: Int) = open.findViewById<android.widget.TextView>(id).takeIf { it.visibility == View.VISIBLE }?.text?.toString()
+    assertEquals(View.VISIBLE, open.findViewById<View>(R.id.notification_rain_phases).visibility)
+    assertTrue(open.findViewById<View>(R.id.notification_rain_strip).contentDescription.toString() in words)
+    assertEquals("Confianza media" to "Fuentes: Rainbow Weather, SMN", text(R.id.notification_rain_more) to text(R.id.notification_rain_sources))
 
     val before = Triple(RainNowcastScheduler.state(app), RainNowcastScheduler.log(app), requests)
     val armed = alarms()
