@@ -108,14 +108,14 @@ class RainNowcastPlacesTest {
   }
 
   @Test fun `the log joins only what happened in the same place, and forgets nothing it asked`() {
-    val withdrawn = NowcastLog(listOf(NowcastLog.Record(1, now, withdrawn = true, notice = NowcastLog.Notice.RETRACTED, episode = 7)))
+    val withdrawn = NowcastLog(listOf(NowcastLog.Record(1, now, withdrawn = true, delivery = NowcastLog.Delivery.RETRACTED, episode = 7)))
     assertEquals(2, withdrawn.detected(now + 5 * MINUTE, false, null, episode = 8).records.size)
     assertEquals(1, withdrawn.detected(now + 5 * MINUTE, false, null, episode = 7).records.size)
     assertEquals("up to 1.117.0", 1, withdrawn.detected(now + 5 * MINUTE, false, null).records.size)
     assertEquals(2, withdrawn.omission(now, episode = 8)!!.omission(now, episode = 7)!!.records.size)
 
     val gone = NowcastLog(listOf(NowcastLog.Record(1, now + 20 * MINUTE, episode = 7), NowcastLog.Record(2, now, episode = 7, answer = NowcastLog.Answer.YES))).abandoned(1).abandoned(2)
-    assertEquals(NowcastLog.Notice.ABANDONED to NowcastLog.Answer.NONE, gone.records[0].let { it.notice to it.answer })
+    assertEquals(NowcastLog.Delivery.ABANDONED to NowcastLog.Answer.NONE, gone.records[0].let { it.delivery to it.answer })
     assertNull(gone.records[0].outcome)
     assertEquals("what was answered stays", true, gone.records[1].outcome)
     assertNull(gone.nextQuestion(zone))

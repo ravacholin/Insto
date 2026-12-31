@@ -276,7 +276,7 @@ class RainNowcastStormsTest {
     assertNull(NowcastLog().causes())
     assertEquals("Omisiones: 1 · sin causa en 1", NowcastLog(listOf(omission(0, null))).causes())
     // The same check may detect a rain and give «Se larga fuerte»: two records that do not touch each other.
-    val both = NowcastLog().detected(now, false, null, Cause(Cause.Kind.NEAR), late = true).heavier(now, now + 20 * MINUTE, 25.0, false, NowcastLog.Notice.SHOWN)
+    val both = NowcastLog().detected(now, false, null, Cause(Cause.Kind.NEAR), late = true).heavier(now, now + 20 * MINUTE, 25.0, false, NowcastLog.Delivery.POSTED)
       .heavierMoved(now, now + 25 * MINUTE).heavierRetracted(now)
     assertEquals(listOf(now, now + 25 * MINUTE), both.records.map { it.expectedAt })
     assertFalse(both.records.first().takenBack)

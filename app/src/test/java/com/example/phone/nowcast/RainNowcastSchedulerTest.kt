@@ -50,6 +50,7 @@ class RainNowcastSchedulerTest {
   private val realRadar = RainNowcastScheduler.radarFor
   private val realStation = RainNowcastScheduler.stationFor
   private val realKey = RainNowcastSettings.readKey
+  private val realPublisher = RainNowcastScheduler.publisher
   private var key: String? = null
   private var time = now
   private var requests = 0
@@ -84,6 +85,7 @@ class RainNowcastSchedulerTest {
     RainNowcastScheduler.radarFor = realRadar
     RainNowcastScheduler.stationFor = realStation
     RainNowcastSettings.readKey = realKey
+    RainNowcastScheduler.publisher = realPublisher
     ShadowAlarmManager.setCanScheduleExactAlarms(false)
   }
 
@@ -234,7 +236,7 @@ class RainNowcastSchedulerTest {
     assertEquals(armed, alarms())
     assertEquals(setOf(RainNowcastScheduler.NOTICE_NOTIFICATION, RainNowcastScheduler.EXAMPLE_NOTIFICATION), manager.activeNotifications.map { it.id }.toSet())
     shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-    assertEquals(NowcastText.EXAMPLE_NOT_ALLOWED, RainNowcastScheduler.example(app, NowcastExample.LIGHT))
+    assertEquals("No se puede mostrar: ${NoticeGate.PERMISSION.problem}", RainNowcastScheduler.example(app, NowcastExample.LIGHT))
     RainNowcastScheduler.setOn(app, false)
   }
 
@@ -249,7 +251,7 @@ class RainNowcastSchedulerTest {
     assertTrue(RainNowcastScheduler.setOn(app, true))
     RainNowcastScheduler.tick(app)
     fun record() = RainNowcastScheduler.log(app).records.single()
-    assertEquals(NowcastLog.Notice.SILENCED, record().notice)
+    assertEquals(NowcastLog.Delivery.SILENCED, record().delivery)
     start("rodaje")
     RainNowcastScheduler.sceneOver(app)
     assertEquals("another scene took its place", "rodaje", SceneRunner(app).active()?.name)
@@ -258,7 +260,7 @@ class RainNowcastSchedulerTest {
     // Its time is over: nobody ended it.
     val asked = requests
     SceneRunner(app).reconcile(System.currentTimeMillis() + 120_000)
-    withTimeout(5_000) { while (record().notice != NowcastLog.Notice.SHOWN || manager.activeNotifications.none { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }) delay(5) }
+    withTimeout(5_000) { while (record().delivery != NowcastLog.Delivery.POSTED || manager.activeNotifications.none { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }) delay(5) }
     val notice = manager.activeNotifications.single { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }.notification
     assertEquals(0, notice.flags and Notification.FLAG_ONLY_ALERT_ONCE)
     assertEquals("Moderada · al menos 3 h 40 · al menos 11 mm · en Capital Federal, tu localidad habitual", notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString().replace('\u00a0', ' '))
@@ -267,5 +269,80 @@ class RainNowcastSchedulerTest {
     RainNowcastScheduler.sceneOver(app)
     assertEquals("once", 0, manager.activeNotifications.count { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION })
     RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `a notice that did not get to the screen goes out once, when it can`() = runBlocking<Unit> {
+    val manager = app.getSystemService(NotificationManager::class.java)
+    fun channel(importance: Int) = manager.createNotificationChannel(NotificationChannel(RainNoticeChannel.ID, "x", importance))
+    fun delivery() = RainNowcastScheduler.log(app).records.single().delivery
+    fun shown() = manager.activeNotifications.count { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    channel(NotificationManager.IMPORTANCE_NONE)
+    key = "clave"
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.tick(app)
+    assertEquals(NowcastLog.Delivery.BLOCKED to 0, delivery() to shown())
+    // The channel is open again, and Android says so; this time it refuses the notice.
+    manager.getNotificationChannel(RainNoticeChannel.ID).importance = NotificationManager.IMPORTANCE_HIGH
+    var posted = 0
+    RainNowcastScheduler.publisher = { _, _ -> error("refused") }
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.FAILED to 0, delivery() to shown())
+    RainNowcastScheduler.publisher = { to, notice -> posted++; realPublisher(to, notice) }
+    val undelivered = RainNowcastScheduler.state(app) to RainNowcastScheduler.log(app)
+    time = now + 5 * MINUTE
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.POSTED to 1, delivery() to shown())
+    assertEquals(time, RainNowcastScheduler.log(app).records.single().postedAt)
+
+    // The process died just before saving that it had been posted: it is on screen, so it is not posted again.
+    fun died(records: NowcastLog) {
+      File(app.noBackupFilesDir, RainNowcastScheduler.STATE_FILE).writeText(undelivered.first.encode())
+      File(app.noBackupFilesDir, RainNowcastScheduler.LOG_FILE).writeText(records.encode())
+    }
+    val pending = NowcastLog(undelivered.second.records.map { it.copy(delivery = NowcastLog.Delivery.PENDING) })
+    died(pending)
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.POSTED to 1, delivery() to posted)
+    // It died before posting it; and after its time nobody needs it.
+    manager.cancel(RainNowcastScheduler.NOTICE_NOTIFICATION)
+    died(pending)
+    RainNowcastScheduler.rearm(app)
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.POSTED to 2, delivery() to posted)
+    manager.cancel(RainNowcastScheduler.NOTICE_NOTIFICATION)
+    died(pending)
+    time = now + 20 * MINUTE
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.FAILED to 2, delivery() to posted)
+    RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `a run whose time is over is kept, and the network brings the next one forward`() = runBlocking<Unit> {
+    val jobs = app.getSystemService(android.app.job.JobScheduler::class.java)
+    key = "clave"
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.signalsFor = { delay(60_000); RainNowcastScheduler.Signals() }
+    rate = 0.0
+    kotlinx.coroutines.withTimeoutOrNull(1_000) { RainNowcastScheduler.tick(app) }
+    val cut = RainNowcastScheduler.state(app)
+    assertEquals(NowcastState.Run.Result.TIMEOUT to NowcastError.TIMEOUT, cut.runs.single().result to cut.error)
+    assertEquals(listOf(now + 10 * MINUTE), alarms())
+    val job = jobs.allPendingJobs.single()
+    assertEquals(com.example.phone.JobIds.RAIN_NOWCAST_NETWORK to 10 * MINUTE, job.id to job.minLatencyMillis)
+
+    RainNowcastScheduler.signalsFor = { RainNowcastScheduler.Signals() }
+    val asked = requests
+    time = now + 9 * MINUTE
+    RainNowcastScheduler.networkBack(app)
+    assertEquals("never within ten minutes", asked, requests)
+    time = now + 10 * MINUTE
+    RainNowcastScheduler.networkBack(app)
+    assertEquals(asked + 1 to null, requests to RainNowcastScheduler.state(app).error)
+    time = now + 21 * MINUTE
+    RainNowcastScheduler.networkBack(app)
+    assertEquals("the check had its answer", asked + 1, requests)
+    RainNowcastScheduler.setOn(app, false)
+    assertEquals(emptyList<Any>(), jobs.allPendingJobs)
   }
 }

@@ -26,6 +26,7 @@ import com.example.phone.nowcast.NowcastHours
 import com.example.phone.nowcast.NowcastLog
 import com.example.phone.nowcast.NowcastState
 import com.example.phone.nowcast.NowcastText
+import com.example.phone.nowcast.NoticeGate
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainNowcastSettings
 import com.example.runCatchingCancellable
@@ -74,6 +75,8 @@ internal fun RainNowcastSettingsSection() {
   val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
     asking = asking.drop(1)
     revision++
+    // A notice that was blocked may go out now.
+    scope.launch(Dispatchers.IO) { runCatching { RainNowcastScheduler.rearm(context) } }
   }
   fun ask(fix: PanelFix) {
     if (fix is PanelFix.Permission) permission.launch(fix.permission) else PhoneReadiness.open(context, fix)
@@ -151,6 +154,8 @@ internal fun RainNowcastSettingsSection() {
 
   if (shown.on) {
     Fixes(remember(revision, shown) { missing() }, ::ask)
+    remember(revision, shown) { RainNowcastScheduler.gate(context) }.takeIf { it == NoticeGate.APP || it == NoticeGate.CHANNEL }
+      ?.let { SettingsDescription("No se pueden mostrar los avisos: ${it.problem}") }
     OutlinedButton(onClick = {
       val examples = NowcastExample.entries
       run(show = { problem: String? ->

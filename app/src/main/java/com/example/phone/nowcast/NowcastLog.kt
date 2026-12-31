@@ -13,8 +13,13 @@ import org.json.JSONObject
  * [MAX]; never where the phone was.
  */
 data class NowcastLog(val records: List<Record> = emptyList()) {
-  /** [ABANDONED]: the phone went somewhere else before its rain could come (1.118.0). It is no hit, no miss and nothing taken back. */
-  enum class Notice { SHOWN, SILENCED, RETRACTED, NOT_SHOWN, ABANDONED }
+  /**
+   * What became of a notice, apart from what became of its rain (1.118.0). [PENDING]: decided and not posted yet, or the
+   * process died there. [POSTED]: Android took it with its channel open, which is not that anybody saw it. [BLOCKED]: the
+   * permission, the app or the channel. [FAILED]: it could not be posted while it was still of use. [SILENCED]: by a
+   * scene. [RETRACTED]: taken back. [ABANDONED]: the phone went somewhere else before its rain could come: it is no hit, no miss and nothing taken back.
+   */
+  enum class Delivery { PENDING, POSTED, BLOCKED, FAILED, SILENCED, RETRACTED, ABANDONED }
   enum class Answer { PENDING, YES, NO, UNKNOWN, NONE }
 
   /**
@@ -58,7 +63,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     val reason: Reason? = null,
     /** Asked for the habitual locality, not for where the phone was: counted apart. */
     val home: Boolean = false,
-    val notice: Notice = Notice.SHOWN,
+    /** Null for what never had a notice: the radar's own predictions and the omissions. */
+    val delivery: Delivery? = Delivery.POSTED,
     val askedAt: Long = 0L,
     val answer: Answer = Answer.PENDING,
     /** Null when no radar was asked. */
@@ -79,18 +85,21 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     val late: Boolean = false,
     /** The stay it was about ([NowcastState.Episode]): two rains of different ones are never the same. Null up to 1.117.0. */
     val episode: Long? = null,
+    /** When its notice was posted, and whether it was tapped (1.118.0). */
+    val postedAt: Long? = null,
+    val opened: Boolean = false,
   ) {
     /** When the rain was last expected: «¿Llovió?» is about this. */
     val expectedAt: Long get() = correctedAt ?: startAt
     /** Whether it rained: what the person says, always, and without that what the two sources agree on. Null: not known. */
     val outcome: Boolean? get() = when {
-      notice == Notice.ABANDONED -> null
+      delivery == Delivery.ABANDONED -> null
       kind == Kind.MANUAL || answer == Answer.YES -> true
       answer == Answer.NO -> false
       else -> auto?.let { it == Auto.YES }
     }
     val rained: Boolean get() = outcome == true
-    val takenBack: Boolean get() = withdrawn || notice == Notice.RETRACTED
+    val takenBack: Boolean get() = withdrawn || delivery == Delivery.RETRACTED
     /** The rain is looked for between these, and then the question comes. */
     internal val since: Long get() = expectedAt - WATCH_BEFORE
     internal val until: Long get() = expectedAt + ASK_AFTER
@@ -118,8 +127,8 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   private fun changeHeavier(id: Long, edit: (Record) -> Record) =
     NowcastLog(records.map { if (it.id == id && it.kind == Kind.HEAVIER) edit(it) else it })
 
-  fun heavier(id: Long, startAt: Long, peak: Double, home: Boolean, notice: Notice, episode: Long? = null) =
-    plus(Record(id, startAt, Kind.HEAVIER, peak, home = home, notice = notice, answer = Answer.NONE, episode = episode))
+  fun heavier(id: Long, startAt: Long, peak: Double, home: Boolean, delivery: Delivery, episode: Long? = null) =
+    plus(Record(id, startAt, Kind.HEAVIER, peak, home = home, delivery = delivery, answer = Answer.NONE, episode = episode))
   fun heavierMoved(id: Long, startAt: Long) = changeHeavier(id) { if (it.expectedAt == startAt) it else it.copy(correctedAt = startAt) }
   fun heavierRetracted(id: Long) = changeHeavier(id) { it.takenBack() }
 
@@ -127,7 +136,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   private fun near(at: Long, episode: Long?, which: (Record) -> Boolean) =
     records.lastOrNull { which(it) && it.about(episode) && abs(at - it.startAt) < OMISSION_GAP }
   /** What does not say its place may be about any: up to 1.117.0 it was so. */
-  private fun Record.about(place: Long?) = notice != Notice.ABANDONED && (episode == null || place == null || episode == place)
+  private fun Record.about(place: Long?) = delivery != Delivery.ABANDONED && (episode == null || place == null || episode == place)
   /** A prediction of the radar that the person did not deny. */
   private fun radarOnly(at: Long, episode: Long?) = near(at, episode) { it.kind == Kind.RADAR && it.outcome != false }
   /** The notice of this rain, taken back and still without an outcome: the omission is that same rain (1.116.0). */
@@ -154,11 +163,33 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
   /** Its place was left before its time: nothing is known of its rain, and nothing is asked. What had already begun to fall is not. */
   fun abandoned(id: Long) = NowcastLog(records.map {
     if (it.id != id || it.kind == Kind.MANUAL || it.kind == Kind.DETECTED || it.takenBack || it.outcome != null) it
-      else it.copy(notice = Notice.ABANDONED, answer = if (it.answer == Answer.PENDING) Answer.NONE else it.answer)
+      else it.copy(delivery = Delivery.ABANDONED, answer = if (it.answer == Answer.PENDING) Answer.NONE else it.answer)
   })
-  private fun Record.takenBack() = copy(withdrawn = true, notice = if (notice == Notice.SHOWN) Notice.RETRACTED else notice)
-  /** A notice a scene had silenced is on screen after all, or could not be. */
-  fun released(id: Long, notice: Notice) = change(id) { if (it.notice == Notice.SILENCED) it.copy(notice = notice) else it }
+  private fun Record.takenBack() = copy(withdrawn = true, delivery = if (delivery == Delivery.POSTED || delivery == Delivery.PENDING) Delivery.RETRACTED else delivery)
+  /** A notice a scene had silenced is to be posted after all. */
+  fun released(id: Long) = change(id) { if (it.delivery == Delivery.SILENCED) it.copy(delivery = Delivery.PENDING) else it }
+
+  // ---- Its delivery --------------------------------------------------------------------------------------------------
+
+  /** How posting it went. What is posted stays so: it may sound again, and that may fail. */
+  private fun Record.delivered(result: Delivery, now: Long) = if (delivery !in UNDELIVERED) this
+    else copy(delivery = result, postedAt = if (result == Delivery.POSTED) now else postedAt)
+  fun delivered(id: Long, result: Delivery, now: Long) = change(id) { it.delivered(result, now) }.changeHeavier(id) { it.delivered(result, now) }
+  /** «Está empezando a llover», in the omission it belongs to, which may be older than it. */
+  fun lateDelivered(at: Long, episode: Long?, result: Delivery, now: Long): NowcastLog {
+    val found = near(at, episode) { it.kind == Kind.MANUAL || it.kind == Kind.DETECTED } ?: return this
+    return NowcastLog(records.map { if (it === found) it.copy(late = it.late || result == Delivery.POSTED, delivery = result, postedAt = if (result == Delivery.POSTED) now else it.postedAt) else it })
+  }
+  /** It was tapped: whatever was known, it had been posted. */
+  fun opened(id: Long): NowcastLog {
+    val late = records.lastOrNull { it.late && abs(it.startAt - id) < OMISSION_GAP }
+    return NowcastLog(records.map {
+      if (it.id == id && (it.kind == Kind.PREDICTION || it.kind == Kind.HEAVIER) || it === late && records.none { other -> other.id == id && other.kind == Kind.PREDICTION })
+        it.copy(opened = true, delivery = if (it.delivery in UNDELIVERED) Delivery.POSTED else it.delivery) else it
+    })
+  }
+  /** The process died before posting them, and their rain should have begun by now: they are closed without being shown. */
+  fun overdue(now: Long) = NowcastLog(records.map { if (it.delivery == Delivery.PENDING && now >= it.expectedAt) it.copy(delivery = Delivery.FAILED) else it })
   fun asked(id: Long, now: Long) = change(id) { it.copy(askedAt = now) }
   /** Only a question still open takes an answer. */
   fun answered(id: Long, answer: Answer) = change(id) { if (it.answer == Answer.PENDING) it.copy(answer = answer) else it }
@@ -189,7 +220,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     (takenBack(now, episode) ?: radarOnly(now, episode))?.let { found ->
       return change(found.id) { it.copy(kind = Kind.MANUAL, startAt = now, correctedAt = null, answer = Answer.NONE, cause = cause) }
     }
-    return plus(Record(now, now, Kind.MANUAL, notice = Notice.NOT_SHOWN, answer = Answer.NONE, radar = said, cause = cause, episode = episode))
+    return plus(Record(now, now, Kind.MANUAL, delivery = null, answer = Answer.NONE, radar = said, cause = cause, episode = episode))
   }
 
   /** The omission [omission] noted at [now]. */
@@ -203,7 +234,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     (takenBack(now, episode) ?: radarOnly(now, episode))?.let { found ->
       return change(found.id) { it.copy(kind = Kind.DETECTED, startAt = now, correctedAt = null, cause = cause, late = late) }
     }
-    return plus(Record(now, now, Kind.DETECTED, home = home, notice = Notice.NOT_SHOWN, radar = said, watch = Watch(now, rainAt = now, rainTo = now),
+    return plus(Record(now, now, Kind.DETECTED, home = home, delivery = null, radar = said, watch = Watch(now, rainAt = now, rainTo = now),
       cause = cause, late = late, episode = episode))
   }
 
@@ -237,11 +268,11 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     group.count { predicted(it) && it.rained }, group.count { it.rained })
 
   /** A notice taken back is no hit, no miss and no rain foreseen; if it rained anyway, it is a rain nobody warned of. */
-  private fun foreseen(record: Record) = record.kind == Kind.PREDICTION && !record.takenBack && record.notice != Notice.ABANDONED
+  private fun foreseen(record: Record) = record.kind == Kind.PREDICTION && !record.takenBack && record.delivery != Delivery.ABANDONED
   fun rainbow(home: Boolean = false) = score(group(home), ::foreseen)
   /** Only what the radar had data for; [id] picks one radar. */
   fun radar(home: Boolean = false, id: String? = null) =
-    score(withRadar(home).filter { id == null || it.radar?.radar == id }) { it.radarPredicted && it.notice != Notice.ABANDONED }
+    score(withRadar(home).filter { id == null || it.radar?.radar == id }) { it.radarPredicted && it.delivery != Delivery.ABANDONED }
   private fun withRadar(home: Boolean) = group(home).filter { it.radar != null && it.radar.view != RadarNote.View.NONE }
 
   /** One line per source, and one per radar when there was more than one. */
@@ -282,12 +313,12 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     if (all.isEmpty()) return null
     return listOfNotNull("Se larga fuerte: ${plural(all.size, "aviso", "avisos")}",
       all.count { it.takenBack }.takeIf { it > 0 }?.let { plural(it, "retirado", "retirados") },
-      all.count { it.notice == Notice.NOT_SHOWN }.takeIf { it > 0 }?.let { "$it sin permiso de notificaciones" }).joinToString(" · ")
+      all.count { it.delivery == Delivery.BLOCKED }.takeIf { it > 0 }?.let { plural(it, "bloqueado", "bloqueados") }).joinToString(" · ")
   }
 
   /** The predictions that count for nothing, and what the month took: «3 sin respuesta · 1.240 consultas este mes». */
   fun rest(monthQueries: Int): String {
-    fun count(answer: Answer) = group(false).count { it.notice != Notice.ABANDONED && (it.kind == Kind.PREDICTION || it.kind == Kind.RADAR) && it.answer == answer && it.auto == null }
+    fun count(answer: Answer) = group(false).count { it.delivery != Delivery.ABANDONED && (it.kind == Kind.PREDICTION || it.kind == Kind.RADAR) && it.answer == answer && it.auto == null }
     val alone = group(false).count { it.auto != null && it.answer != Answer.YES && it.answer != Answer.NO }
     return listOfNotNull("${grouped(count(Answer.NONE))} sin respuesta", count(Answer.UNKNOWN).takeIf { it > 0 }?.let { "$it «no sé»" },
       alone.takeIf { it > 0 }?.let { plural(it, "resuelto", "resueltos") + " sin preguntar, con el SMN" },
@@ -300,11 +331,12 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
 
   /** What became of Rainbow's notices; null when there is nothing to say. */
   fun noticeSummary(): String? {
-    fun count(notice: Notice) = current().count { it.kind == Kind.PREDICTION && it.notice == notice }
+    fun count(delivery: Delivery) = current().count { it.kind == Kind.PREDICTION && it.delivery == delivery }.takeIf { it > 0 }
     val parts = listOfNotNull(
-      count(Notice.SILENCED).takeIf { it > 0 }?.let { plural(it, "silenciado", "silenciados") + " por una escena" },
-      count(Notice.NOT_SHOWN).takeIf { it > 0 }?.let { "$it sin permiso de notificaciones" },
-      count(Notice.ABANDONED).takeIf { it > 0 }?.let { plural(it, "abandonado", "abandonados") + " porque te fuiste a otro lugar" })
+      count(Delivery.SILENCED)?.let { plural(it, "silenciado", "silenciados") + " por una escena" },
+      count(Delivery.BLOCKED)?.let { plural(it, "bloqueado", "bloqueados") + " en los ajustes de notificaciones" },
+      count(Delivery.FAILED)?.let { "$it que no se ${if (it == 1) "pudo" else "pudieron"} mostrar" },
+      count(Delivery.ABANDONED)?.let { plural(it, "abandonado", "abandonados") + " porque te fuiste a otro lugar" })
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ", "Incluye ", ".")
   }
 
@@ -330,7 +362,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
 
   fun encode(): String = JSONObject().put("records", JSONArray(records.map {
     JSONObject().put("id", it.id).put("start", it.startAt).put("kind", it.kind.name).put("peak", it.peak).put("reason", it.reason?.name)
-      .put("home", it.home).put("notice", it.notice.name).put("askedAt", it.askedAt).put("answer", it.answer.name).put("corrected", it.correctedAt)
+      .put("home", it.home).put("delivery", it.delivery?.name).put("postedAt", it.postedAt).put("opened", it.opened).put("askedAt", it.askedAt).put("answer", it.answer.name).put("corrected", it.correctedAt)
       .put("around", it.around).put("rule", it.rule).put("withdrawn", it.withdrawn).put("auto", it.auto?.name)
       .put("cause", it.cause?.kind?.name).put("why", it.cause?.why?.name).put("gap", it.cause?.gap?.name).put("late", it.late).put("episode", it.episode)
       .put("watch", it.watch?.let { seen ->
@@ -360,6 +392,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
     /** A phone that was off: later than this nobody remembers. */
     const val ASK_LIMIT = 12 * 60 * NowcastRules.MINUTE
     const val OMISSION_GAP = 30 * NowcastRules.MINUTE
+    private val UNDELIVERED = setOf(Delivery.PENDING, Delivery.BLOCKED, Delivery.FAILED)
     private val QUIET_FROM = LocalTime.of(23, 0)
     private val QUIET_UNTIL = LocalTime.of(7, 0)
 
@@ -386,7 +419,7 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
       return NowcastLog((0 until rows.length()).map { rows.getJSONObject(it) }.map {
         val kind = if (it.has("kind")) Kind.valueOf(it.getString("kind")) else if (it.optBoolean("omission")) Kind.MANUAL else Kind.PREDICTION
         Record(it.getLong("id"), it.getLong("start"), kind, it.optDouble("peak", 0.0), reason(it, kind),
-          it.optBoolean("home"), Notice.valueOf(it.getString("notice")), it.optLong("askedAt"), Answer.valueOf(it.getString("answer")),
+          it.optBoolean("home"), delivery(it, kind), it.optLong("askedAt"), Answer.valueOf(it.getString("answer")),
           it.optJSONObject("radar")?.let { said ->
             RadarSaid(said.getString("id"), RadarNote.View.valueOf(said.getString("view")), said.optLong("start"), if (said.has("age")) said.getInt("age") else null)
           }, if (it.has("corrected")) it.getLong("corrected") else null,
@@ -396,8 +429,16 @@ data class NowcastLog(val records: List<Record> = emptyList()) {
           it.optJSONObject("watch")?.let(::watch),
           // Up to 1.115.0 an omission did not say why.
           cause(it), it.optBoolean("late"),
-          if (it.has("episode")) it.getLong("episode") else null)
+          if (it.has("episode")) it.getLong("episode") else null, if (it.has("postedAt")) it.getLong("postedAt") else null, it.optBoolean("opened"))
       })
+    }
+
+    /** Up to 1.117.0 there was only whether it was shown, and what had no notice said the same as what had no permission. */
+    private fun delivery(o: JSONObject, kind: Kind): Delivery? = when (val old = o.optString("notice")) {
+      "" -> Delivery.entries.firstOrNull { it.name == o.optString("delivery") }
+      "SHOWN" -> Delivery.POSTED
+      "NOT_SHOWN" -> if (kind == Kind.PREDICTION || kind == Kind.HEAVIER) Delivery.BLOCKED else null
+      else -> Delivery.entries.firstOrNull { it.name == old }
     }
 
     private fun cause(o: JSONObject): NowcastRules.Cause? = NowcastRules.Cause.Kind.entries.firstOrNull { it.name == o.optString("cause") }?.let { kind ->
