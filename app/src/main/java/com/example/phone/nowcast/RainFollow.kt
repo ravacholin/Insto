@@ -79,7 +79,7 @@ data class RainFollow(val id: Long, val home: Boolean, val point: WeatherPoint, 
     }
 
     /** A notice of heavy rain that has not come yet stays as it is. */
-    private fun waits(state: NowcastState, now: Long) = listOfNotNull(state.fall.heavy, state.homeFall.heavy).any { it.live && !it.retracted && now < it.shownAt }
+    fun waits(state: NowcastState, now: Long) = listOfNotNull(state.fall.heavy, state.homeFall.heavy).any { it.live && !it.retracted && now < it.shownAt }
 
     /** The notice [id] while its rain has not come. */
     private fun NowcastState.ahead(id: Long, now: Long) =
@@ -132,9 +132,12 @@ object RainFollowText {
   fun detail(says: RainFollow.Says, at: Long, home: String?, zone: ZoneId): String {
     val after = says.after?.let { after(it, zone) }
     return listOfNotNull(if (says.stage != RainFollow.Stage.STOPPED) says.level.word.replaceFirstChar(Char::uppercase)
-      else after?.replaceFirstChar(Char::uppercase) ?: "Sin lluvia en los datos de ${NowcastText.near(at, zone).removePrefix("cerca de ")}",
+      else after?.replaceFirstChar(Char::uppercase) ?: none(at, zone),
       after?.takeIf { says.stage != RainFollow.Stage.STOPPED }?.let { "luego $it" }, home?.let { "en $it, tu localidad habitual" }).joinToString(" · ")
   }
+
+  /** It is dry and what comes after is not known. */
+  fun none(at: Long, zone: ZoneId) = "Sin lluvia en los datos de ${NowcastText.near(at, zone).removePrefix("cerca de ")}"
 
   fun after(after: RainOutlook.After, zone: ZoneId): String = when (after) {
     is RainOutlook.After.Dry -> if (after.least) "seco al menos hasta ${NowcastText.least(after.until, zone)}" else "seco hasta ${NowcastText.near(after.until, zone)}"

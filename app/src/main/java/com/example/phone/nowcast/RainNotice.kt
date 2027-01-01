@@ -47,6 +47,15 @@ internal object RainNoticeChannel {
     .appendPath("raw").appendPath(app.resources.getResourceEntryName(R.raw.insto_rain)).build()
 }
 
+/** The channel of «Avisar cuando esté por parar» (1.120.0), with the phone's own sound: the one of rain would say the opposite. */
+internal object RainStopChannel {
+  const val ID = "insto_rain_stop"
+  const val NAME = "Insto · cuándo para la lluvia (prueba)"
+  fun ensure(manager: NotificationManager) = manager.createNotificationChannel(NotificationChannel(ID, NAME, NotificationManager.IMPORTANCE_DEFAULT).apply {
+    description = "Una vez por lluvia, cuando está por parar y después queda media hora seca o más, según Rainbow Weather."
+  })
+}
+
 /** The two layouts of the notice (1.115.0): an animated drawing of the rain expected, and its words. */
 internal object RainNoticeViews {
   fun drawing(intensity: Intensity): Int = when (intensity) {

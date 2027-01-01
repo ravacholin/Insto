@@ -5,6 +5,12 @@ import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
+import com.example.phone.PhoneCommand
+import com.example.phone.RingerChoice
+import com.example.phone.SceneDefinition
+import com.example.phone.SceneRunner
+import com.example.phone.SceneStep
+import com.example.phone.SceneStore
 import com.example.phone.nowcast.NowcastRules.MINUTE
 import com.example.phone.weather.WeatherFix
 import com.example.phone.weather.WeatherPoint
@@ -83,7 +89,8 @@ class RainNowcastFollowTest {
     val before = requests
     RainNowcastScheduler.tick(app)
     assertEquals("one request", before + 1, requests)
-    assertEquals("one alarm", 1, shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms.size)
+    assertEquals("one alarm", 1, shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms
+      .count { shadowOf(it.operation).savedIntent.action == RainNowcastScheduler.ACTION_TICK })
   }
   private fun again() {
     RainNowcastScheduler.setOn(app, false)
@@ -129,5 +136,54 @@ class RainNowcastFollowTest {
     check(32)
     assertNull(notice())
     assertNull(RainNowcastScheduler.notified(app, now))
+  }
+
+  @Test fun `it says once that the rain is about to stop, on its own channel`() {
+    val stop = RainNowcastScheduler.STOP_NOTIFICATION
+    fun block(on: Boolean) = manager.getNotificationChannel(RainNowcastScheduler.STOP_CHANNEL).let { it.importance = if (on) NotificationManager.IMPORTANCE_NONE else NotificationManager.IMPORTANCE_DEFAULT }
+    fun records() = RainNowcastScheduler.log(app).stops.map { it.delivery }
+    again()
+    RainNowcastScheduler.clearLog(app)
+    for (minute in listOf(0, 21, 32, 43)) check(minute)
+    assertNull("off by default", title(stop))
+
+    // Closing the notice of the rain does not matter.
+    again()
+    RainNowcastScheduler.setStopAlerts(app, true)
+    for (minute in listOf(0, 21, 32)) check(minute)
+    manager.cancel(RainNowcastScheduler.NOTICE_NOTIFICATION)
+    check(43)
+    assertEquals("Para cerca de las 16:00" to RainNowcastScheduler.STOP_CHANNEL, title(stop) to notice(stop)!!.channelId)
+    assertEquals("Seco hasta cerca de las 17:10", notice(stop)!!.extras.getCharSequence("android.text")?.toString())
+    // The end moves: the same one, without a sound.
+    rate = { if (it in 20 until 80) 4.0 else 0.0 }
+    check(54)
+    assertEquals("Sigue lloviendo, hasta cerca de las 16:20", title(stop))
+    assertTrue(notice(stop)!!.flags and android.app.Notification.FLAG_ONLY_ALERT_ONCE != 0)
+    assertEquals(1, records().size)
+    rate = { if (it in 20 until 60) 4.0 else if (it in 130..200) 3.0 else 0.0 }
+
+    // It takes the notice of the rain with it. What a closed channel lost is not given later.
+    for (blocked in listOf(false, true)) {
+      again()
+      block(blocked)
+      for (minute in listOf(0, 21, 32, 43)) check(minute)
+      assertEquals("blocked: $blocked", (if (blocked) null else "Para cerca de las 16:00") to blocked, title(stop) to (notice() != null))
+      block(false)
+      check(54)
+      assertEquals("blocked: $blocked", !blocked, notice(stop) != null)
+    }
+
+    // Nor what a scene kept quiet.
+    again()
+    for (minute in listOf(0, 21, 32)) check(minute)
+    SceneStore(app).save(listOf(SceneDefinition("clase", "clase", steps = listOf(SceneStep.Ringer(RingerChoice.VIBRATE)))))
+    SceneRunner(app).run(PhoneCommand.Scene("clase", seconds = 60), confirmed = true)
+    check(43)
+    SceneRunner(app).reconcile(System.currentTimeMillis() + 120_000)
+    assertNull(SceneRunner(app).active())
+    check(54)
+    assertNull(notice(stop))
+    assertEquals(listOf(NowcastLog.Delivery.POSTED, NowcastLog.Delivery.POSTED, NowcastLog.Delivery.BLOCKED, NowcastLog.Delivery.SILENCED), records())
   }
 }

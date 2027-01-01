@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.phone.nowcast.NoticeGate
 import com.example.phone.nowcast.NowcastExample
 import com.example.phone.nowcast.NowcastHours
 import com.example.phone.nowcast.NowcastLabText
@@ -32,6 +33,7 @@ import com.example.phone.nowcast.NowcastStatus
 import com.example.phone.nowcast.NowcastText
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainNowcastSettings
+import com.example.phone.nowcast.RainStopRecord
 import com.example.runCatchingCancellable
 import com.example.speech.GroqKeyStore
 import com.example.speech.StoredKey
@@ -52,7 +54,7 @@ import kotlinx.coroutines.withContext
 
 /** What the section shows, read from disk at once. */
 private data class NowcastView(val key: StoredKey.Status, val on: Boolean, val state: NowcastState, val log: NowcastLog, val now: Long,
-  val recording: NowcastRecording, val status: NowcastStatus)
+  val recording: NowcastRecording, val status: NowcastStatus, val stopBlocked: Boolean)
 
 /**
  * Ajustes › Sugerencias proactivas › Lluvia inminente (1.107.0): a trial, off by default and impossible to turn on
@@ -69,6 +71,7 @@ internal fun RainNowcastSettingsSection() {
   var quiet by remember { mutableStateOf(settings.quietInScene()) }
   var radarConfirms by remember { mutableStateOf(settings.radarConfirms()) }
   var radarAlerts by remember { mutableStateOf(settings.radarAlerts()) }
+  var stopAlerts by remember { mutableStateOf(settings.stopAlerts()) }
   var key by remember { mutableStateOf("") }
   var message by remember { mutableStateOf<String?>(null) }
   var logMessage by remember { mutableStateOf<String?>(null) }
@@ -94,7 +97,8 @@ internal fun RainNowcastSettingsSection() {
     view = withContext(Dispatchers.IO) {
       val now = System.currentTimeMillis()
       NowcastView(settings.keyStatus(), settings.on(), RainNowcastScheduler.state(context), RainNowcastScheduler.log(context).expired(now), now,
-        runCatching { RainNowcastScheduler.recording(context) }.getOrDefault(NowcastRecording()), RainNowcastScheduler.status(context, now))
+        runCatching { RainNowcastScheduler.recording(context) }.getOrDefault(NowcastRecording()), RainNowcastScheduler.status(context, now),
+        RainNowcastScheduler.gate(context, RainNowcastScheduler.STOP_CHANNEL) == NoticeGate.CHANNEL)
     }
   }
   // Also on the way back from Android's settings, where the channel may have been allowed: a blocked notice may go out now.
@@ -184,6 +188,12 @@ internal fun RainNowcastSettingsSection() {
     SettingsSwitch("No avisar durante una escena", quiet, { on -> quiet = on; settings.setQuietInScene(on) },
       "La lluvia fuerte se avisa igual; si la escena activa No molestar, sin sonido. Los demás avisos esperan: si la escena termina antes de que llueva, " +
         "se muestran en ese momento. La predicción se registra igual y después se pregunta si llovió.")
+    SettingsSwitch("Avisar cuando esté por parar", stopAlerts, { on ->
+      stopAlerts = on
+      scope.launch(Dispatchers.IO) { runCatching { RainNowcastScheduler.setStopAlerts(context, on) } }
+    }, "Una vez por lluvia, con el sonido común del teléfono, si termina en 20 minutos o menos y después queda media hora seca o más, según Rainbow. " +
+      "Durante una escena no sale, y después tampoco.")
+    if (stopAlerts && shown.stopBlocked) SettingsDescription("En los ajustes de Android está bloqueada la categoría «${RainNowcastScheduler.STOP_CHANNEL_NAME}»: este aviso no se muestra.")
 
     SettingsGroupHeader("Radar")
     shown.status.line(NowcastStatus.Line.RADAR)?.let { SettingsDescription(it) }
@@ -204,7 +214,7 @@ internal fun RainNowcastSettingsSection() {
     SettingsDescription(shown.log.omissions())
     shown.log.causes()?.let { SettingsDescription(it) }
     SettingsDescription(shown.log.rest(shown.state.usage.at(LocalDate.now(zone)).monthCount))
-    listOfNotNull(shown.log.byConfidence(), shown.log.byConfidence(NowcastLog.Judge.AUTO), shown.log.lead(), shown.log.timing(), shown.log.retractedSummary(), shown.log.heavierSummary(), shown.log.noticeSummary(), shown.log.availability(LocalDate.now(zone)), shown.log.homeSummary(), shown.log.earlier())
+    listOfNotNull(shown.log.byConfidence(), shown.log.byConfidence(NowcastLog.Judge.AUTO), shown.log.lead(), shown.log.timing(), shown.log.retractedSummary(), shown.log.heavierSummary(), RainStopRecord.summary(shown.log.stops), shown.log.noticeSummary(), shown.log.availability(LocalDate.now(zone)), shown.log.homeSummary(), shown.log.earlier())
       .forEach { SettingsDescription(it) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       if (shown.on) OutlinedButton(onClick = {

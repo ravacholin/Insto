@@ -207,6 +207,8 @@ data class NowcastState(
   val radarAnsweredAt: Long = 0L,
   /** The rain the notice on screen goes with (1.120.0). Apart from everything a notice is decided with. */
   val follow: RainFollow? = null,
+  /** The rain «Avisar cuando esté por parar» is about (1.120.0). */
+  val stop: RainStop? = null,
 ) {
   data class RadarDay(val day: String, val frames: Int, val bytes: Long)
   fun downloaded(day: LocalDate, frames: Int, bytes: Long): NowcastState {
@@ -332,7 +334,7 @@ data class NowcastState(
   fun silenced(now: Long): List<Warned> = listOfNotNull(warned, homeWarned).filter { it.waiting != null && it.live && !it.retracted && now < it.shownAt }
 
   /** Where the notice [id] was given for, while it can be tapped (1.118.0). [home]: for the habitual locality. */
-  fun notified(id: Long): Notified? = follow?.takeIf { it.id == id }?.let { Notified(it.point, it.home) } ?: listOf(false, true).firstNotNullOfOrNull { home ->
+  fun notified(id: Long): Notified? = follow?.takeIf { it.id == id }?.let { Notified(it.point, it.home) } ?: stop?.takeIf { it.given?.id == id }?.let { Notified(it.point, it.home) } ?: listOf(false, true).firstNotNullOfOrNull { home ->
     val fall = fall(home)
     (listOfNotNull(warned(home), fall.heavy).firstOrNull { it.id == id }?.point ?: fall.begun?.takeIf { it.id == id }?.point)?.let { Notified(it, home) }
   }
@@ -354,7 +356,7 @@ data class NowcastState(
     return copy(warned = warned?.tidy(), homeWarned = homeWarned?.tidy(), fall = fall.tidy(), homeFall = homeFall.tidy(),
       rainPoint = rainPoint.takeIf { now - rainAt < NowcastRules.SAME_RAIN }, homeRainPoint = homeRainPoint.takeIf { now - homeRainAt < NowcastRules.SAME_RAIN },
       radarRain = radarRain?.takeIf { now - it.seenAt < NowcastRules.RADAR_GAP }, uncovered = uncovered.filter { now < it.until }, unserved = unserved.filter { now < it.until }, runs = runs.filter { it.startedAt <= now },
-      recorded = recorded?.takeIf { now - it.id in 0 until NowcastRecording.MEMORY }, follow = follow?.takeIf { it.at <= now && now < it.until })
+      recorded = recorded?.takeIf { now - it.id in 0 until NowcastRecording.MEMORY }, follow = follow?.takeIf { it.at <= now && now < it.until }, stop = stop?.takeIf { it.lasts(now) })
   }
 
   fun withHeavy(home: Boolean, edit: (Warned) -> Warned) = if (home) copy(homeFall = homeFall.copy(heavy = homeFall.heavy?.let(edit)))
@@ -485,7 +487,7 @@ data class NowcastState(
     .put("radarAnsweredAt", radarAnsweredAt).put("print", print?.json()).put("compared", usage.compared).put("changed", usage.changed).put("unchanged", usage.unchanged)
     .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount)
     .put("dated", usage.dated).put("repeated", usage.repeated).put("lag", renewal.lag).put("fastest", renewal.fastest)
-    .put("follow", follow?.json()).toString()
+    .put("follow", follow?.json()).put("stop", stop?.json()).toString()
 
   private fun List<Uncovered>.json() = JSONArray(map { JSONObject().put("point", it.point.json()).put("until", it.until) })
   private fun WeatherPoint.json() = JSONObject().put("lat", latitude).put("lon", longitude)
@@ -563,7 +565,7 @@ data class NowcastState(
         o.optJSONArray("radarUse")?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.map { RadarDay(it.getString("day"), it.getInt("frames"), it.getLong("bytes")) } }.orEmpty(),
         o.optJSONObject("print")?.let(ForecastPrint::of), o.optLong("radarAnsweredAt"),
         // Up to 1.119.0 nothing was followed.
-        o.optJSONObject("follow")?.let(RainFollow::of))
+        o.optJSONObject("follow")?.let(RainFollow::of), o.optJSONObject("stop")?.let(RainStop::of))
     }
   }
 }

@@ -15,7 +15,9 @@ import org.json.JSONObject
  */
 data class NowcastLog(val records: List<Record> = emptyList(),
   /** How many times each source was asked and answered, by day: at most [DAYS]. */
-  val sources: List<SourceDay> = emptyList()) {
+  val sources: List<SourceDay> = emptyList(),
+  /** The notices of a rain about to stop, measured apart (1.120.0). */
+  val stops: List<RainStopRecord> = emptyList()) {
   /**
    * What became of a notice, apart from what became of its rain (1.118.0). [PENDING]: decided and not posted yet, or the
    * process died there. [POSTED]: Android took it with its channel open, which is not that anybody saw it. [BLOCKED]: the
@@ -161,6 +163,11 @@ data class NowcastLog(val records: List<Record> = emptyList(),
     val since = day.minusDays(DAYS - 1L).toString()
     return copy(sources = (sources.filter { it.day != old.day && it.day >= since } + new).sortedBy { it.day })
   }
+
+  fun stopping(record: RainStopRecord) = copy(stops = (stops + record).takeLast(RainStopRecord.MAX))
+  fun stopDelivered(id: Long, result: Delivery) = copy(stops = stops.map { if (it.id == id && it.delivery == Delivery.PENDING) it.copy(delivery = result) else it })
+  /** A check with an answer, for [stops]. */
+  fun stopChecked(at: Long, home: Boolean, episode: Long?, raining: Boolean) = copy(stops = stops.map { it.checked(at, home, episode, raining) })
 
   fun plus(record: Record) = copy(records = (records + record).takeLast(MAX))
 
@@ -498,7 +505,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
         JSONObject().put("id", said.radar).put("view", said.view.name).put("start", said.startAt).put("age", said.ageMinutes).put("quality", said.quality?.name)
       }).put("answers", it.answers).put("confidence", it.confidence?.name).put("worse", it.worse)
   })).put("sources", JSONArray(sources.map { JSONObject().put("day", it.day).put("rainbow", it.rainbow).put("rainbowAnswered", it.rainbowAnswered)
-    .put("radar", it.radar).put("radarAnswered", it.radarAnswered) })).toString()
+    .put("radar", it.radar).put("radarAnswered", it.radarAnswered) })).put("stops", JSONArray(stops.map { it.json() })).toString()
 
   companion object {
     const val MAX = 200
@@ -564,7 +571,8 @@ data class NowcastLog(val records: List<Record> = emptyList(),
           if (it.has("answers")) it.getInt("answers") else null, NowcastConfidence.entries.firstOrNull { level -> level.name == it.optString("confidence") },
           it.optBoolean("worse"))
       }, JSONObject(text).optJSONArray("sources")?.let { days -> (0 until days.length()).map { days.getJSONObject(it) }.map {
-        SourceDay(it.getString("day"), it.optInt("rainbow"), it.optInt("rainbowAnswered"), it.optInt("radar"), it.optInt("radarAnswered")) } }.orEmpty())
+        SourceDay(it.getString("day"), it.optInt("rainbow"), it.optInt("rainbowAnswered"), it.optInt("radar"), it.optInt("radarAnswered")) } }.orEmpty(),
+        JSONObject(text).optJSONArray("stops")?.let { all -> (0 until all.length()).map { RainStopRecord.of(all.getJSONObject(it)) } }.orEmpty())
     }
 
     /** Up to 1.117.0 there was only whether it was shown, and what had no notice said the same as what had no permission. */
