@@ -51,7 +51,7 @@ object NowcastShadow {
         val dry = if (rule == NowcastRule.CELLS) cells == RadarCells.Outlook.Dry else radar?.view == RadarNote.View.DRY && radar.trusted
         val onset = start?.let { NowcastRules.Onset(it, rules.strong, NowcastRules.LONG_SPAN_WET) }
         // That it is raining already is Rainbow's to say: the radar looks ahead.
-        val reading = input.reading?.takeIf { it.raining } ?: if (onset != null || dry) NowcastRules.Reading(false, onset) else null
+        val reading = input.usable?.takeIf { it.raining } ?: if (onset != null || dry) NowcastRules.Reading(false, onset) else null
         if (reading == null) return Result(NowcastRules.arrived(state, place, input.at).state, null)
         NowcastStep.run(state, NowcastInput(input.at, place, reading, snapshot = if (reading.raining) input.snapshot else radar?.frameAt?.let { it / 1_000 }), radarConfirms = false, rules = rules)
       }
@@ -189,7 +189,7 @@ object NowcastReplay {
     var wetAt: Long? = null
     val wet = ArrayList<Long>()
     for (frame in episode.frames) {
-      val raining = frame.input().reading?.raining ?: continue
+      val raining = frame.input().usable?.raining ?: continue
       if (raining) {
         if (dryAt != null && frame.at - dryAt <= NowcastRules.MISSED_AGE && (wetAt == null || frame.at - wetAt >= NowcastRules.SAME_RAIN)) found += frame.at
         wetAt = frame.at
@@ -232,8 +232,8 @@ object NowcastReplay {
       .sortedWith(compareBy({ it.first }, { it.second.at })).forEach { (_, notice, rain) -> if (notice !in pairs && rain !in pairs.values) pairs[notice] = rain }
     val observed = episode.observed()
     // Nobody looked long enough after it, or there was no answer then: it is unknown.
-    fun watched(notice: Given) = episode.frames.any { it.at >= notice.startAt + NowcastRules.MOVED && it.error == null && it.slots.isNotEmpty() } &&
-      episode.frames.any { it.at in notice.at + 1..notice.startAt + NowcastRules.MOVED && it.error == null && it.slots.isNotEmpty() }
+    fun watched(notice: Given) = episode.frames.any { it.at >= notice.startAt + NowcastRules.MOVED && it.useful } &&
+      episode.frames.any { it.at in notice.at + 1..notice.startAt + NowcastRules.MOVED && it.useful }
     fun failed(notice: Given): Evidence = when {
       episode.said.any { !it.rained && NowcastRecording.same(it.at, notice.startAt) } -> Evidence.PERSON
       // It had begun before the notice.

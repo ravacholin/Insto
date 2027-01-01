@@ -71,6 +71,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
       gate != NoticeGate.OPEN -> HealthCode.SYSTEM to "No se pueden mostrar los avisos: ${gate.problem}"
       !hours.open(now, zone) -> HealthCode.PAUSED to "En pausa por horario."
       state.pausedUntil > now -> (if (state.pausedBy == NowcastError.CAP) HealthCode.LIMITED else HealthCode.RATE_LIMIT) to "Rainbow está en pausa por el límite de consultas.${alone()}"
+      answered() && expired() -> HealthCode.LIMITED to "Rainbow responde, pero con datos de hace más de 30 minutos: no sirven para avisar.${alone()}"
       answered() -> HealthCode.VERIFIED to "Funciona: Rainbow respondió hace poco y los avisos se pueden mostrar."
       !online -> HealthCode.OFFLINE to "Sin Internet."
       state.error != null -> code(state.error) to "Sin una respuesta reciente. ${state.error.text}${if (state.error == NowcastError.NO_PLACE) "" else alone()}"
@@ -87,6 +88,9 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
 
     /** From what the monitoring itself asked: what the person asks by hand proves nothing of it (1.119.0). */
     private fun Input.answered() = state.answeredAt > 0 && now - state.answeredAt in 0..RECENT
+
+    /** Its last answer came with data too old to look at (1.123.0). */
+    private fun Input.expired() = state.consults.lastOrNull()?.why == NowcastRules.Why.STALE
 
     private fun code(error: NowcastError) = when (error) {
       NowcastError.KEY -> HealthCode.CREDENTIAL_REJECTED
@@ -111,6 +115,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
           state.keyRejected -> "clave rechazada"
           state.pausedUntil > now -> "en pausa hasta ${NowcastText.moment(state.pausedUntil, now, zone, "")}, por el ${if (state.pausedBy == NowcastError.CAP) "tope de Insto" else "cupo de tu clave"}"
           state.last?.let { state.uncoveredUntil(it.point, now) } != null -> "sin cobertura donde estás"
+          answered() && expired() -> "responde" + (state.data?.let { ", pero con datos ${NowcastText.moment(it * 1_000, now, zone, "de")}" } ?: ", pero con datos viejos")
           answered() -> "responde"
           state.answeredAt > 0 -> "sin respuestas recientes"
           else -> "sin respuestas todavía"

@@ -64,4 +64,63 @@ class NowcastFreshnessTest {
     assertEquals("before 1.118.0 it was not measured", NowcastLog.Score(1, 1, 1, 1), score(null))
     assertEquals(0, score(RadarQuality.LOW).answered)
   }
+
+  /** The case of the owner: at 15:00, data of 14:20 with rain now; at 15:10, fresh data with rain at 15:25. */
+  @Test fun `rain seen only by old data does not silence the notice of the real one`() {
+    val old = decide(NowcastState(), now, 0, age = 40)
+    assertFalse(old.given || old.missed)
+    assertNotNull(decide(old.state, now + 10 * MINUTE, 15).notice)
+  }
+
+  @Test fun `old data changes nothing that is kept of the rain`() {
+    fun NowcastState.rain() = listOf(last, rainAt, warned, fall, print)
+    val dry = decide(NowcastState(), now, null).state
+    val given = decide(NowcastState(), now, 20).state
+    val raining = decide(given, now + 20 * MINUTE, 0).state
+    for (before in listOf(NowcastState(), dry, given, raining)) for (startMinute in listOf(null, 0, 15)) {
+      val after = decide(before, now + 25 * MINUTE, startMinute, rate = 9.0, age = 31)
+      assertEquals("$startMinute", before.rain(), after.state.rain())
+      assertFalse(after.given || after.missed || after.retract != null || after.kept != null)
+    }
+    // Neither does it make the next rain a missed one, nor hide that one was missed.
+    assertTrue(decide(decide(dry, now + 10 * MINUTE, 0, age = 45).state, now + 20 * MINUTE, 0).missed)
+  }
+
+  @Test fun `a rain missed with nothing but old data around it is not one Rainbow did not see`() {
+    var state = decide(NowcastState(), now, null, age = 40).state
+    state = decide(state, now + 10 * MINUTE, null, age = 50).state
+    val hours = NowcastHours(7 * 60, 23 * 60)
+    val cause = NowcastRules.cause(state, state.last, now + 15 * MINUTE, home = false, noted = true, hours, java.time.ZoneOffset.UTC)
+    assertEquals(NowcastRules.Cause(NowcastRules.Cause.Kind.NO_DATA), cause)
+    assertEquals("Omisiones: 1 · sin datos útiles en 1", NowcastLog().omission(now + 15 * MINUTE, null, cause)!!.causes())
+    // With one good check among them, it is Rainbow that did not see it.
+    state = decide(state, now + 12 * MINUTE, null).state
+    assertEquals(NowcastRules.Cause.Kind.UNSEEN, NowcastRules.cause(state, state.last, now + 15 * MINUTE, home = false, noted = true, hours, java.time.ZoneOffset.UTC)?.kind)
+  }
+
+  private fun frame(minute: Int, startMinute: Int?, age: Int? = 5, radar: RadarNote? = null, edit: (NowcastFrame) -> NowcastFrame = { it }) = (now + minute * MINUTE).let { at ->
+    edit(NowcastFrame(at, slots = List(240) { NowcastSlot(at + it * MINUTE, at + (it + 1) * MINUTE, if (startMinute != null && minute + it in startMinute until startMinute + 40) 4.0 else 0.0, null) },
+      snapshot = age?.let { old(at, it) }, radar = radar)) }
+
+  @Test fun `the replay and the shadow leave the old data out as the real checks do`() {
+    val frames = listOf(frame(0, 0, age = 40), frame(10, 25), frame(25, 25), frame(40, 25))
+    val episode = NowcastEpisode(now, now + 90 * MINUTE, frames)
+    for (rule in listOf(NowcastRule.CURRENT, NowcastRule.LOCAL)) assertEquals("$rule", listOf(now + 10 * MINUTE), NowcastReplay.run(episode, rule).map { it.at })
+    assertEquals(NowcastReplay.run(episode, NowcastRule.CURRENT), NowcastReplay.run(NowcastEpisode.decode(episode.encode()), NowcastRule.CURRENT))
+    assertEquals("the only dry check was with old data: no beginning was seen", emptyList<Any>(), NowcastReplay.rains(NowcastEpisode(now, now + 90 * MINUTE, listOf(frame(0, null, age = 40)) + frames.drop(2))))
+    assertEquals("and that is no dry hour", 0L, NowcastRecording().plus(frame(0, null, age = 40), false).first.plus(frame(10, null), false).first.dryMillis)
+  }
+
+  @Test fun `the radar goes on with old data as it does without an answer`() {
+    val on = RuleSet(radarAlerts = true)
+    fun run(before: NowcastState, minute: Int, startMinute: Int, reading: NowcastRules.Reading?) = (now + minute * MINUTE).let { at ->
+      NowcastStep.run(before, NowcastInput(at, place, reading, NowcastReply.Failed(NowcastError.SERVER).takeIf { reading == null }, old(at, 50), radar = radar(at, startMinute, RadarQuality.HIGH)),
+        radarConfirms = false, rules = on) }
+    val first = run(NowcastState(), 0, 20, reading(now, 0))
+    assertEquals(run(NowcastState(), 0, 20, null).decision.notice, first.decision.notice)
+    assertEquals(NowcastLog.Reason.ALONE, first.decision.notice?.reason)
+    assertEquals("the same one, moved", now to now + 24 * MINUTE, run(first.state, 10, 14, reading(now + 10 * MINUTE, null)).decision.kept?.let { it.id to it.startAt })
+    assertEquals("it did answer", now to null, first.state.answeredAt to first.state.error)
+    assertEquals(old(now, 50), NowcastState.decode(first.state.encode()).data)
+  }
 }

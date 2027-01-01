@@ -129,7 +129,7 @@ class RainFollowTest {
   }
 
   @Test fun `the decisions are the ones of before`() {
-    assertEquals(5, NowcastRules.VERSION)
+    assertEquals(6, NowcastRules.VERSION)
     val random = Random(1_119)
     repeat(300) { round ->
       val wet = random.nextDouble()

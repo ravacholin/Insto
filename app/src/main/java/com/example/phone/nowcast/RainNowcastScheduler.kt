@@ -566,11 +566,13 @@ object RainNowcastScheduler {
       Unit
     }
     val reading = slots?.let { NowcastRules.read(it, now) }
-    if (reading == null || place == null) {
-      val failure = answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED)
+    // Old data is an answer, and says nothing of the rain (1.123.0).
+    if (reading == null || place == null || NowcastRules.stale(answer.snapshot, now)) {
+      val failure = (answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED)).takeIf { reading == null || place == null }
       val last = state(app).last
-      val input = NowcastInput(now, place, null, failure, radar = radar.await(), percent = signals.await().percent, warning = signals.await().warning, hourly = signals.await().hourly, asked = rainbow)
-      failed(app, asked, input)?.let { shadow(app, asked, input, emptyList(), it, last, station.await()) }
+      val input = NowcastInput(now, place, reading.takeIf { failure == null }, failure, answer.snapshot.takeIf { failure == null }, null, radar.await(), signals.await().percent, signals.await().warning,
+        signals.await().hourly, asked = rainbow)
+      unanswered(app, asked, input)?.let { shadow(app, asked, input, slots.takeIf { failure == null }.orEmpty(), it, last, station.await()) }
       available(radar.await())
       station.await()?.let { rain -> observe(app, asked, rain, place?.home == true) }
       return@coroutineScope place
@@ -604,15 +606,16 @@ object RainNowcastScheduler {
   private suspend fun station(app: Context, point: WeatherPoint): StationRain? =
     runCatchingCancellable { withTimeoutOrNull(SIGNALS_MILLIS) { stationFor(app, point) } }.getOrNull()
 
-  /** Null when it is not wanted any more. */
-  private fun failed(app: Context, asked: Long, input: NowcastInput): NowcastRules.Decision? = synchronized(lock) {
+  /** Without an answer of Rainbow, or with one too old to look at: only what the radar says counts. Null when it is not wanted any more. */
+  private fun unanswered(app: Context, asked: Long, input: NowcastInput): NowcastRules.Decision? = synchronized(lock) {
     if (!wanted(app, asked)) return@synchronized null
-    if (input.asked) count(app, LocalCounters.Key.NOWCAST_FAILED)
+    if (input.asked && !input.expired) count(app, LocalCounters.Key.NOWCAST_FAILED)
+    if (input.expired && input.snapshot == state(app).latest) count(app, LocalCounters.Key.NOWCAST_REPEATED)
     val now = input.at
     val place = input.place
     val before = state(app)
     val settings = RainNowcastSettings(app)
-    val step = NowcastStep.run(before, input, radarConfirms = false, rules = RuleSet(radarAlerts = settings.radarAlerts()))
+    val step = NowcastStep.run(before, input, radarConfirms = false, answered = if (input.expired) log(app).answered() else emptySet(), rules = RuleSet(radarAlerts = settings.radarAlerts()))
     val decision = step.decision
     val waits = decision.notice != null && settings.quietInScene() && SceneRunner(app).active() != null
     val words = NowcastState.Waiting(null, place?.name?.takeIf { place.home })
@@ -632,6 +635,7 @@ object RainNowcastScheduler {
         var log = stored
         decision.retract?.let { log = log.retracted(it) }
         decision.moved?.let { log = log.moved(it.id, it.startAt) }
+        decision.seconded?.let { id -> if (said != null) log = log.seconded(id, said) }
         decision.radarOnly?.let { log = log.plus(radarRecord(it, place, said, NowcastLog.Watch(now), episode, now)) }
         decision.notice?.let { log = log.radarAlert(alertRecord(it, place, said, NowcastLog.Watch(now), episode, if (waits) NowcastLog.Delivery.SILENCED else NowcastLog.Delivery.PENDING)) }
         log
@@ -757,7 +761,7 @@ object RainNowcastScheduler {
     follow.left?.let { cancelNotice(app, it) }
     if (stop.left) cancelStop(app)
     record(app, decision, before, after, reply, radar, trust?.level, if (waits) NowcastLog.Delivery.SILENCED else NowcastLog.Delivery.PENDING)
-    if (reply.snapshot != null && reply.snapshot == before.last?.snapshot) count(app, LocalCounters.Key.NOWCAST_REPEATED)
+    if (reply.snapshot != null && reply.snapshot == before.latest) count(app, LocalCounters.Key.NOWCAST_REPEATED)
     if (loud && waited) updateLog(app) { it.released(kept!!.id) }
     listOfNotNull(decision.retract, decision.heavierRetract).forEach { id ->
       // The heavy rain is not coming and the one that falls is still followed: the notice says that instead.
@@ -1456,6 +1460,7 @@ object NowcastText {
     NowcastRules.Cause.Kind.NEAR -> "Apareció con menos de 3 minutos de margen."
     NowcastRules.Cause.Kind.NO_CHECK -> "No hubo una consulta en los 25 minutos anteriores${cause.gap?.let { " (${it.text})" }.orEmpty()}."
     NowcastRules.Cause.Kind.UNSEEN -> "Rainbow no la veía."
+    NowcastRules.Cause.Kind.NO_DATA -> "No hubo datos útiles: los de Rainbow tenían más de 30 minutos."
     null -> "No se puede saber la causa."
   }
 

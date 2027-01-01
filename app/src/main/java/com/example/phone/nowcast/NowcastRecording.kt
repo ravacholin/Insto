@@ -41,6 +41,8 @@ data class NowcastFrame(
 
   /** The radar was not asked, on purpose: what it would have seen is not known (1.119.0). */
   val radarIdle: Boolean get() = radar?.let { it.sparse && it.gap == RadarGap.OLD } == true
+  /** Rainbow said something of the rain: it answered, and not with old data (1.123.0). */
+  val useful: Boolean get() = error == null && slots.isNotEmpty() && !NowcastRules.stale(snapshot, at)
   /** [NowcastRules.SAME_PLACE_KM]: farther, they are about two places. */
   fun near(other: NowcastFrame) = kotlin.math.hypot(east - other.east, north - other.north) <= NowcastRules.SAME_PLACE_KM
 
@@ -178,7 +180,7 @@ data class NowcastRecording(
       ?: Open(frame.at, maxOf(frame.at - BEFORE, before.frames.firstOrNull()?.at ?: frame.at), frame.at + AFTER, since = before.endedAt)
     val all = before.frames + frame
     val from = minOf(frame.at - MEMORY, open?.from ?: Long.MAX_VALUE)
-    fun dry(check: NowcastFrame) = check.error == null && check.slots.isNotEmpty() && check.input().reading?.raining == false
+    fun dry(check: NowcastFrame) = check.useful && check.input().reading?.raining == false
     val watched = last?.takeIf { open == null && frame.at - it.at in 0..NowcastLog.WATCH_GAP && dry(it) && dry(frame) }?.let { frame.at - it.at } ?: 0L
     return before.copy(frames = all.filter { it.at in from..frame.at }, open = open, dryMillis = before.dryMillis + watched) to closed
   }

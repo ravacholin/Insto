@@ -399,6 +399,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
       count(NowcastRules.Cause.Kind.NEAR)?.let { "apareció con menos de 3 minutos en $it" },
       count(NowcastRules.Cause.Kind.RETRACTED)?.let { "con el aviso retirado en $it" },
       count(NowcastRules.Cause.Kind.NO_CHECK)?.let { "sin consulta en $it" },
+      count(NowcastRules.Cause.Kind.NO_DATA)?.let { "sin datos útiles en $it" },
       missed.count { it.cause == null }.takeIf { it > 0 }?.let { "causa desconocida en $it" },
       missed.count { it.late }.takeIf { it > 0 }?.let { "avisadas al empezar: $it" }).joinToString(" · ")
   }
