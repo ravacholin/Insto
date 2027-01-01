@@ -1,3 +1,18 @@
+# Insto 1.123.0
+
+Versión Android 162.
+
+- **«Lluvia inminente» ya no se confunde con datos viejos.** Si lo que manda Rainbow tiene más de 30 minutos, no cambia nada: ni da por empezada una
+  lluvia ni calla el aviso siguiente. Ajustes y el Centro de salud lo dicen. El radar sigue igual.
+- **«Ya no llueve», solo cuando está confirmado.** Gotas salteadas, una pausa corta o minutos sin dato muestran «Parece que está parando», sin sonido. Si la
+  lluvia vuelve, sigue la misma notificación; si la cerraste, no reaparece. «Ver otro aviso» suma el ejemplo.
+- **Mirar dos veces el mismo dato cuenta una vez** para confirmar, retirar o dar por terminada una lluvia.
+- **«¿Cuándo llueve?» sabe de cuándo son los datos.** Si vencieron, contesta con Open-Meteo. Si no se sabe la hora, no asegura que no va a llover. Al tocar un
+  aviso con un pronóstico vencido, lo muestra y aclara que ya no es actual.
+- **El laboratorio de lluvia compara mejor.** Las dos reglas se miden sobre los mismos episodios, y cuál avisa antes se mide entre sus avisos para la misma
+  lluvia confirmada. Las mediciones empiezan de nuevo; los episodios grabados y «Aciertos» se conservan. Ninguna regla se activa sola.
+- **«Aciertos»** suma la causa «sin datos útiles» para las lluvias que pasaron mientras Rainbow solo tenía datos viejos.
+
 # Insto 1.122.0
 
 Versión Android 161.
