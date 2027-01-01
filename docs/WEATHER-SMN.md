@@ -763,6 +763,11 @@ El 29/12, Patquía (RMA15) y Termas de Río Hondo (RMA11) tenían siempre más d
 (RMA16) quedaba en el límite: con este umbral, ahí el radar puede no terminar nunca de aprender y queda sin dato. Sigue así en la 1.118.0: subir
 el umbral podría hacer aprender una lluvia extendida como eco fijo, y no hay una prueba con cuadros reales que muestre que no pasa.
 
+**Una imagen vacía no es cielo despejado (1.121.0).** Con cielo seco, el cuadro con menos color de 20 radares tuvo 1.803 píxeles con algún eco (RMA9). Uno con
+menos de 500 no sirve, igual que uno con valores extremos en casi toda la imagen (`RadarReading.useless`): no enseña, no cuenta como seco y no se guarda. Queda leído, para no
+pedirlo otra vez. Si era el más nuevo, vale el anterior mientras tenga 35 minutos o menos; si no hay, es sin dato. Uno que haya guardado la 1.120.0 se
+saltea al leer y en la tarjeta dice «no se pudo leer». El umbral es criterio del dueño. **No verificado** con una imagen vacía real ni en un teléfono.
+
 **Descargas mientras aprende** (1.111.0). En cada consulta, hasta 12 cuadros no leídos de las últimas 4 horas, los más nuevos
 primero y de a 4 a la vez, dentro del mismo límite de tiempo. Lo que no llegó se pide en la siguiente. Un 404 de un cuadro de más
 de 60 minutos no se vuelve a pedir. Los cuadros leídos se recuerdan 5 horas, más que esa ventana, para no aprender dos veces el
@@ -783,7 +788,7 @@ minutos desde ahora. Si el radar ya ve lluvia encima, da el primer momento de es
 | --- | --- |
 | llega lluvia | más del 30 % de los píxeles conocidos de un cuadrado de 7 × 7 con 28 dBZ o más |
 | no ve lluvia | la ventana casi no tiene ecos, o nada de lo que se mueve llega al punto. Hace falta conocer el 50 % de la ventana y el 60 % del camino (1.118.0) |
-| sin dato | fuera de alcance, aprendiendo, último cuadro de más de 35 minutos, falta el anterior, no se pudo medir el movimiento o todo el camino está enmascarado |
+| sin dato | fuera de alcance, aprendiendo, último cuadro útil de más de 35 minutos, falta el anterior, no se pudo medir el movimiento o todo el camino está enmascarado |
 
 **Calidad (1.118.0).** Alta: cuadro de hasta 20 minutos, 85 % conocido, correlación de 0,6 y tres cuadros seguidos. Media: hasta 30 minutos,
 65 %, 0,4 y dos. Baja: el resto. Sin dato: no hay lectura. `RadarNote.trusted` (alta o media) es la única función que dice si sirve para operar
@@ -809,7 +814,7 @@ registra igual su predicción, una por lluvia (1.118.0). «Avisar también solo 
 recorte de unos 120 km de lado. Sale del último cuadro en `rain-radar-frames`, con la máscara aplicada (`SinarameRadar.picture`): no descarga nada y se
 lee aparte, con la tarjeta ya en pantalla. En grises: cuanto más marcado, más fuerte (desde 15, 28, 40 y 50 dBZ). Lo enmascarado y lo que queda fuera del
 cuadro van rayados, nunca como seco. Dos anillos, a 20 y 40 km. La flecha sale solo si el movimiento se midió con ese mismo cuadro, en ese lugar, y el
-radar es confiable (`trusted`); si además ve llegar lluvia, suma una línea punteada desde donde vendría. Sin máscara aprendida o sin un cuadro de 35 minutos o menos, un
+radar es confiable (`trusted`); si además ve llegar lluvia, suma una línea punteada desde donde vendría. Sin máscara aprendida, sin un cuadro de 35 minutos o menos o con uno vacío (1.121.0), un
 renglón dice por qué. `InfoAnswer` lleva solo el punto (`RadarAsk`), nunca la imagen.
 
 ### Confianza (1.118.0)

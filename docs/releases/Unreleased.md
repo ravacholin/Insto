@@ -5,6 +5,8 @@ Versión Android 160.
 - **El radar en el centro de Buenos Aires, a prueba.** Ahí los edificios tapan casi todo lo que el radar tiene cerca, y con lluvia lenta a veces no puede
   contestar. La regla nueva «Radar con vecinos» mira en ese caso los píxeles más cercanos. Solo calcula y registra: no cambia ningún aviso. Se ve en
   Centro de salud › Laboratorio › Lluvia y en «Exportar diagnóstico». Se midió con un solo día seco; falta verla con lluvia.
+- **Una imagen vacía del radar ya no pasa por cielo despejado.** No cuenta como «no veo lluvia» ni se muestra como un mapa limpio. Insto usa la anterior, si
+  todavía sirve, o dice que no tiene dato.
 - **Las mediciones de las reglas en sombra empiezan de nuevo.** Los episodios grabados se conservan.
 
 # Insto 1.120.0

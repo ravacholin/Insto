@@ -173,6 +173,8 @@ object RadarReading {
   const val ECHO = 15
   private const val DRY_DBZ = 20
   private const val DRY_PIXELS = 2_621
+  /** The owner's criterion (1.121.0): with a dry sky, the emptiest image of 20 radars had 1,803 pixels with some color. */
+  private const val LEAST_COLORED = 500
   private const val BROKEN_DBZ = 55
   private const val BROKEN_ACTIVE = 500
   private const val BROKEN_SHARE = 0.25
@@ -208,6 +210,9 @@ object RadarReading {
     val active = levels.count { it != RadarLevels.NO_ECHO }
     return active >= BROKEN_ACTIVE && levels.count { it >= BROKEN_DBZ } > active * BROKEN_SHARE
   }
+
+  /** An image that says nothing: empty, which is a failure and not a clear sky (1.121.0), or [broken]. [levels] is as it came, before [clean]. */
+  fun useless(levels: ByteArray): Boolean = levels.count { it != RadarLevels.NO_ECHO } < LEAST_COLORED || broken(levels)
 
   /** Without widespread rain: the only images the fixed echoes are learned from. */
   fun dry(levels: ByteArray): Boolean = levels.count { it >= DRY_DBZ } < DRY_PIXELS

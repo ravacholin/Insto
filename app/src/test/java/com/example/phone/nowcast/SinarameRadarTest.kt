@@ -18,7 +18,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** The images and masks on disk, without the real site: the «PNG» is one byte and every image is a clear sky. */
+/** The images and masks on disk, without the real site: the «PNG» is one byte and every image is a clear sky, with a faint echo, but the [empty] ones. */
 class SinarameRadarTest {
   @get:Rule val folder = TemporaryFolder()
   private val southSea = WeatherPoint(-38.343, -57.993)
@@ -31,15 +31,18 @@ class SinarameRadarTest {
   /** Images the site does not have. */
   private var missing: (String) -> Boolean = { false }
 
+  private var empty: (String) -> Boolean = { false }
+  private val faint = IntArray(RadarSite.SIZE * RadarSite.SIZE) { 0xff3d5989.toInt() }
+
   private var metered = false
   private var bytes = 0L
 
   private fun look(point: WeatherPoint, attentive: Boolean = false) = runBlocking {
-    SinarameRadar(folder.root, { write -> if (on) write(); on }, downloaded = { _, size -> bytes += size }, metered = { metered }, decode = { IntArray(RadarSite.SIZE * RadarSite.SIZE).takeUnless { broken } }, transport = Interceptor { chain ->
+    SinarameRadar(folder.root, { write -> if (on) write(); on }, downloaded = { _, size -> bytes += size }, metered = { metered }, decode = { png -> (if (png[0] == 'e'.code.toByte()) IntArray(faint.size) else faint).takeUnless { broken } }, transport = Interceptor { chain ->
       synchronized(asked) { asked += chain.request().url.toString().substringAfter("cache/") }
       if (code == 0) throw IOException("sin red")
       val status = if (missing(chain.request().url.toString().substringAfter("cache/"))) 404 else code
-      Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("x").body("x".toResponseBody("image/png".toMediaType())).build()
+      Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("x").body((if (empty(chain.request().url.toString())) "e" else "x").toResponseBody("image/png".toMediaType())).build()
     }).look(point, attentive, now)
   }
   private fun masks() = File(folder.root, SinarameRadar.MASKS_DIR).list().orEmpty().sorted()
@@ -86,6 +89,37 @@ class SinarameRadarTest {
     asked.clear()
     look(southSea)
     assertFalse("RMA6/20261229073000.png" in asked)
+  }
+
+  @Test fun `an empty image teaches nothing, is not kept and is not asked for again`() {
+    empty = { it.endsWith("073000.png") }
+    val emptyAt = Instant.parse("2026-12-29T10:30:00Z").toEpochMilli()
+    val first = look(southSea)
+    assertEquals(12 to 11, asked.size to first.learned)
+    val frames = File(folder.root, SinarameRadar.FRAMES_DIR)
+    assertFalse("RMA6-$emptyAt.png" in frames.list()!!)
+    assertTrue("RMA6-${emptyAt + 10 * MINUTE}.png" in frames.list()!!)
+    asked.clear()
+    look(southSea)
+    assertFalse("RMA6/20261229073000.png" in asked)
+  }
+
+  @Test fun `with the newest image empty the one before it speaks, while it is not too old`() {
+    learn(southSea, 36)
+    val good = look(southSea)
+    assertEquals(RadarNote.View.DRY, good.view)
+    empty = { true }
+    now += 20 * MINUTE
+    val before = look(southSea)
+    assertEquals(RadarNote.View.DRY to good.frameAt, before.view to before.frameAt)
+    // One that 1.120.0 kept is passed over too.
+    val kept = File(folder.root, "${SinarameRadar.FRAMES_DIR}/RMA6-${good.frameAt + 10 * MINUTE}.png").apply { writeText("e") }
+    val over = look(southSea)
+    assertEquals(RadarNote.View.DRY to good.frameAt, over.view to over.frameAt)
+    assertTrue(kept.isFile)
+    now += 20 * MINUTE
+    val none = look(southSea)
+    assertEquals(Triple(RadarNote.View.NONE, RadarGap.OLD, RadarQuality.NONE), Triple(none.view, none.gap, none.quality))
   }
 
   @Test fun `a mask of 1_109_0 does not learn again what it had forgotten`() {

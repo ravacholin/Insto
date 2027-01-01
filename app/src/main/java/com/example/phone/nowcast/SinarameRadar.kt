@@ -185,7 +185,7 @@ class SinarameRadar(
       ensureActive()
       val image = decode(frame.bytes)?.let(levels::read)
       if (image == null) error = RadarError.UNREADABLE
-      val usable = image?.takeUnless(RadarReading::broken)
+      val usable = image?.takeUnless(RadarReading::useless)
       clutter.note(frame.slot, usable)
       if (usable != null) good += frame
     }
@@ -205,13 +205,20 @@ class SinarameRadar(
       errorAt = if (error != null) now else 0L, sparse = sparse)
     if (!kept) return@coroutineScope note.copy(gap = RadarGap.FAILED)
     if (mask == null) return@coroutineScope note.copy(gap = RadarGap.LEARNING)
-    val saved = frames().listFiles().orEmpty().filter { it.name.startsWith("${site.id}-") }.mapNotNull { file -> slot(file)?.let { it to file } }.toMap()
-    val latest = saved.keys.maxOrNull()?.takeIf { now - it in 0..RadarReading.FRAME_AGE } ?: return@coroutineScope note.copy(gap = RadarGap.OLD)
-    val earlier = RadarReading.previous(saved.keys, latest) ?: return@coroutineScope note.copy(gap = RadarGap.NO_PREVIOUS)
-    fun image(slot: Long) = decode(saved.getValue(slot).readBytes())?.let { RadarReading.clean(levels.read(it), mask) }
-    val after = image(latest) ?: return@coroutineScope note.copy(gap = RadarGap.FAILED)
-    ensureActive()
-    val before = image(earlier) ?: return@coroutineScope note.copy(gap = RadarGap.FAILED)
+    val saved = frames().listFiles().orEmpty().filter { it.name.startsWith("${site.id}-") }.mapNotNull { file -> slot(file)?.let { it to file } }.toMap(HashMap())
+    // Up to 1.120.0 an empty image was kept: the next one [pick] gives is used instead. The image is null when it cannot be read.
+    fun image(pick: () -> Long?): Pair<Long, ByteArray?>? {
+      while (true) {
+        ensureActive()
+        val slot = pick() ?: return null
+        val read = decode(saved.getValue(slot).readBytes())?.let(levels::read)
+        if (read == null || !RadarReading.useless(read)) return slot to read?.let { RadarReading.clean(it, mask) }
+        saved -= slot
+      }
+    }
+    val (latest, after) = image { saved.keys.maxOrNull()?.takeIf { now - it in 0..RadarReading.FRAME_AGE } } ?: return@coroutineScope note.copy(gap = RadarGap.OLD)
+    val (earlier, before) = image { RadarReading.previous(saved.keys, latest) } ?: return@coroutineScope note.copy(gap = RadarGap.NO_PREVIOUS)
+    if (after == null || before == null) return@coroutineScope note.copy(gap = RadarGap.FAILED)
     ensureActive()
     val seen = RadarReading.look(before, earlier, after, latest, site, point, now)
     val said = when (val outlook = seen.outlook) {
@@ -225,7 +232,7 @@ class SinarameRadar(
       val view = when (wide.outlook) { is RadarOutlook.Arrival -> RadarNote.View.ARRIVAL; RadarOutlook.Dry -> RadarNote.View.DRY; RadarOutlook.Unknown -> RadarNote.View.NONE }
       RadarNote.Neighbors(view, (wide.outlook as? RadarOutlook.Arrival)?.startAt ?: 0L, quality(view, wide), (wide.known * 100).toInt())
     }
-    said.copy(east = seen.motion?.x, south = seen.motion?.y, known = (seen.known * 100).toInt(), quality = quality(said.view, seen), neighbors = neighbors)
+    said.copy(frameAt = latest, east = seen.motion?.x, south = seen.motion?.y, known = (seen.known * 100).toInt(), quality = quality(said.view, seen), neighbors = neighbors)
   }
 
   /** The cores in the images already here, for the shadow: it downloads nothing. */
@@ -238,7 +245,8 @@ class SinarameRadar(
     val levels = RadarLevels()
     val images = saved.map { (at, file) ->
       ensureActive()
-      RadarCells.Frame(at, RadarReading.clean(decode(file.readBytes())?.let(levels::read) ?: return@withContext RadarCells.Outlook.Unknown, mask))
+      val read = decode(file.readBytes())?.let(levels::read)?.takeUnless(RadarReading::useless) ?: return@withContext RadarCells.Outlook.Unknown
+      RadarCells.Frame(at, RadarReading.clean(read, mask))
     }
     ensureActive()
     RadarCells.look(images, site, point, now)
@@ -257,7 +265,7 @@ class SinarameRadar(
       val (at, file) = File(folder, FRAMES_DIR).listFiles().orEmpty().filter { it.name.startsWith("${site.id}-") }.mapNotNull { file -> slot(file)?.let { it to file } }
         .filter { now - it.first in 0..RadarReading.FRAME_AGE }.maxByOrNull { it.first } ?: return@map RadarPicture.old(site.id)
       // A check may delete it meanwhile.
-      val levels = runCatching { decode(file.readBytes()) }.getOrNull()?.let(RadarLevels()::read)?.takeUnless(RadarReading::broken) ?: return@map RadarPicture.FAILED
+      val levels = runCatching { decode(file.readBytes()) }.getOrNull()?.let(RadarLevels()::read)?.takeUnless(RadarReading::useless) ?: return@map RadarPicture.FAILED
       ensureActive()
       return@withContext RadarPicture.Look.Seen(RadarPicture.of(site, point, at, RadarReading.clean(levels, mask), note, now))
     }

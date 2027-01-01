@@ -39,8 +39,10 @@ class RadarPictureTest {
     val frames = File(folder.root, SinarameRadar.FRAMES_DIR).apply { deleteRecursively(); mkdirs() }
     if (at != null) frames.resolve("${site.id}-$at.png").writeBytes(byteArrayOf(1))
   }
-  private fun look(said: RadarNote? = note, point: WeatherPoint = here, at: Long = now) = runBlocking {
-    SinarameRadar(folder.root, { error("it writes nothing") }, decode = { IntArray(size * size) }, transport = Interceptor { error("it asks nothing") }).picture(point, said, at) }
+  /** A dry sky: a faint echo all over, as every real image has. */
+  private val faint = IntArray(size * size) { 0xff3d5989.toInt() }
+  private fun look(said: RadarNote? = note, point: WeatherPoint = here, at: Long = now, image: IntArray = faint) = runBlocking {
+    SinarameRadar(folder.root, { error("it writes nothing") }, decode = { image }, transport = Interceptor { error("it asks nothing") }).picture(point, said, at) }
   private fun why(look: RadarPicture.Look) = (look as RadarPicture.Look.Nothing).why
 
   @Test fun `a radar that learns, an old image and a place out of reach say why`() {
@@ -53,6 +55,13 @@ class RadarPictureTest {
     save(dry = 36, at = null)
     assertEquals(RadarPicture.old("RMA2"), why(look()))
     assertEquals(RadarPicture.OUT_OF_REACH, why(look(point = WeatherPoint(41.9, 12.5))))
+  }
+
+  @Test fun `an empty image kept by 1_120_0 cannot be read, and is no clear map`() {
+    save(dry = 36)
+    assertEquals(RadarPicture.FAILED, why(look(image = IntArray(size * size))))
+    assertEquals(RadarPicture.FAILED, why(look(image = faint.copyOf().also { it.fill(0, 499) })))
+    assertNotNull(look(image = faint.copyOf().also { it.fill(0, 500) }) as? RadarPicture.Look.Seen)
   }
 
   @Test fun `a fixed echo over the place is hidden, never dry nor rain`() {
