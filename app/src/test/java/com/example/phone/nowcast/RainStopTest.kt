@@ -97,6 +97,15 @@ class RainStopTest {
     assertEquals("none of it is in the score", NowcastLog().sources() to NowcastLog().omissions(), log.sources() to log.omissions())
   }
 
+  @Test fun `the examples say what a real one would`() {
+    fun of(example: NowcastExample) = example.says(now, zone)
+    assertEquals("Llueve, hasta cerca de las 15:40" to "Moderada · luego seco hasta cerca de las 16:50", of(NowcastExample.RAINING))
+    assertEquals("La lluvia afloja, hasta cerca de las 15:30", of(NowcastExample.EASING)?.first)
+    assertEquals("Ya no llueve" to "Seco hasta cerca de las 16:10", of(NowcastExample.DRY))
+    assertEquals("Para cerca de las 15:15" to "Seco hasta cerca de las 16:25", of(NowcastExample.STOPS))
+    assertNull(of(NowcastExample.BEGINS))
+  }
+
   @Test fun `the files of before are read`() {
     val state = NowcastState.decode("""{"rainAt":5,"warned":{"id":1,"first":2,"shown":2,"live":true,"retracted":false},"print":null}""")
     assertEquals(1L to null, state.warned?.id to state.stop)

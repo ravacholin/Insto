@@ -1279,17 +1279,27 @@ object RainNowcastScheduler {
   fun example(context: Context, example: NowcastExample): String? {
     val app = context.applicationContext
     val manager = app.getSystemService(NotificationManager::class.java) ?: return NowcastText.EXAMPLE_FAILED
-    gate(app).problem?.let { return "No se puede mostrar: $it" }
+    val channel = if (example == NowcastExample.STOPS) STOP_CHANNEL else NOTICE_CHANNEL
+    // The problem of a closed channel names the one of rain.
+    gate(app, channel).problem?.let { return "No se puede mostrar: ${it.replace(RainNoticeChannel.NAME, if (channel == STOP_CHANNEL) STOP_CHANNEL_NAME else RainNoticeChannel.NAME)}" }
     return runCatching {
       RainNoticeChannel.ensure(app, manager)
+      RainStopChannel.ensure(manager)
       // A notification with nothing to open is not closed by a tap.
       val close = PendingIntent.getBroadcast(app, REQUEST_EXAMPLE, Intent(app, RainNowcastReceiver::class.java).setAction(ACTION_EXAMPLE),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
       val now = clock()
-      val slots = example.slots(now, if (example == NowcastExample.BEGINS) now else now + EXAMPLE_AHEAD)
+      val said = example.says(now, zone())
+      val slots = example.slots(now, if (example == NowcastExample.BEGINS || said != null) now else now + EXAMPLE_AHEAD)
       val lasts = (RainOutlook.read(slots, now) as? RainOutlook.Ahead.Rain)?.let { RainOutlook.lasts(it) }
       val alone = example == NowcastExample.RADAR
-      manager.notify(EXAMPLE_NOTIFICATION, rainNotice(app, Post(0L, "Ejemplo · ${example.title(now + EXAMPLE_AHEAD, zone())}", example.intensity,
+      if (said != null) {
+        // A stage changes the notice without a sound; the one of a rain about to stop has its own.
+        val (title, detail) = said
+        val dry = example == NowcastExample.DRY
+        manager.notify(EXAMPLE_NOTIFICATION, rainNotice(app, Post(0L, "Ejemplo · $title", example.intensity.takeUnless { dry }, detail, NowcastText.source(null), 0L,
+          if (dry || channel == STOP_CHANNEL) More() else more(slots, now, example.trust)), channel = channel).setSilent(channel != STOP_CHANNEL).setContentIntent(close).setTimeoutAfter(EXAMPLE_LIFE).build())
+      } else manager.notify(EXAMPLE_NOTIFICATION, rainNotice(app, Post(0L, "Ejemplo · ${example.title(now + EXAMPLE_AHEAD, zone())}", example.intensity,
         if (alone) NowcastText.byRadar(null) else NowcastText.detail(example.intensity, lasts, null), if (alone) SinarameRadar.NAME else NowcastText.source(null), 0L,
         if (alone) More() else more(slots, now, example.trust))).setContentIntent(close).setTimeoutAfter(EXAMPLE_LIFE).build())
     }.fold({ null }) {
@@ -1347,9 +1357,23 @@ enum class NowcastExample(val intensity: HourlyRain.Intensity, private val level
   WORSE(HourlyRain.Intensity.HEAVY, NowcastConfidence.HIGH, listOf(15 to 30.0, 15 to 6.0), NowcastText::worse),
   GAPS(HourlyRain.Intensity.MODERATE, NowcastConfidence.UNKNOWN, listOf(15 to 4.0, 10 to 0.0, 12 to 2.0, 10 to null, 15 to 1.0)),
   BEGINS(HourlyRain.Intensity.MODERATE, NowcastConfidence.MEDIUM, listOf(30 to 4.0), { _, _ -> NowcastText.BEGINS }),
-  RADAR(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(20 to 1.0));
+  RADAR(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(20 to 1.0)),
+  /** The rain followed (1.120.0): it falls, it eases and it stopped. And «Avisar cuando esté por parar». */
+  RAINING(HourlyRain.Intensity.MODERATE, NowcastConfidence.MEDIUM, listOf(40 to 4.0, 70 to 0.0, 20 to 2.0)),
+  EASING(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(30 to 1.0, 70 to 0.0, 20 to 2.0)),
+  DRY(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(70 to 0.0, 20 to 2.0)),
+  STOPS(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(15 to 1.5, 70 to 0.0, 20 to 2.0));
 
   val trust get() = NowcastConfidence.Trust(level, if (level == NowcastConfidence.HIGH) listOf(NowcastConfidence.Source.RADAR, NowcastConfidence.Source.SMN) else listOf(NowcastConfidence.Source.OPEN_METEO))
+  /** The title and the detail of the last four, with the words of a real one; null for the others. */
+  internal fun says(now: Long, zone: ZoneId): Pair<String, String>? {
+    val stage = when (this) { RAINING -> RainFollow.Stage.RAINING; EASING -> RainFollow.Stage.EASING; DRY -> RainFollow.Stage.STOPPED; STOPS -> RainFollow.Stage.STOPPING; else -> return null }
+    val slots = slots(now, now)
+    val end = if (this == DRY) RainOutlook.End.At(now) else (RainOutlook.read(slots, now) as RainOutlook.Ahead.Rain).end
+    val after = RainOutlook.after(slots, (end as RainOutlook.End.At).at, now)
+    if (this == STOPS) return RainStop.Says(true, end, after, intensity, now).let { RainStopText.title(it, now, zone) to RainStopText.detail(it, now, null, zone) }
+    return RainFollow.Says(stage, intensity, end, after, now).let { RainFollowText.title(it, zone) to RainFollowText.detail(it, now, null, zone) }
+  }
   internal fun slots(now: Long, startAt: Long): List<NowcastSlot> {
     val rain = rates.flatMap { (minutes, rate) -> List(minutes) { rate } }
     val before = ((startAt - now) / NowcastRules.MINUTE).toInt()
