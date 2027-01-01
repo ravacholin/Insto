@@ -42,12 +42,13 @@ data class RainStop(val home: Boolean, val point: WeatherPoint, val at: Long, va
     fun moved(before: RainStop?, place: NowcastPlace) = (before != null && before.far(place) && before.home == place.home).let { left -> Step(before.takeUnless { left }, left = left) }
 
     /** [on]: the switch. [taken]: another notice sounds in this same check, and this one would come too late after it. */
-    fun step(before: RainStop?, seen: RainFollow.Seen, snapshot: Long?, on: Boolean, taken: Boolean): Step {
+    fun step(before: RainStop?, seen: RainFollow.Seen, snapshot: Long?, on: Boolean, taken: Boolean, duplicate: Boolean = false): Step {
       val now = seen.now
       val moved = moved(before?.takeIf { it.lasts(now) }, seen.place)
       val kept = moved.stop
       if (seen.doubts.stale || kept?.far(seen.place) == true) return moved
-      val next = (if (seen.reading.raining) wet(kept?.takeIf { now - it.wetAt < NowcastRules.SAME_RAIN }, seen, snapshot) else kept?.dry(now, snapshot)) ?: return Step(null, left = moved.left)
+      if (!seen.reading.raining && !seen.clear) return moved
+    val next = (if (seen.reading.raining) wet(kept?.takeIf { now - it.wetAt < NowcastRules.SAME_RAIN }, seen, snapshot, duplicate) else kept?.dry(now, snapshot)) ?: return Step(null, left = moved.left)
       val end = if (seen.reading.raining) (seen.ahead as? RainOutlook.Ahead.Rain)?.end ?: RainOutlook.End.Unknown else RainOutlook.End.At(next.endAt!!)
       val after = (end as? RainOutlook.End.At)?.let { seen.after(maxOf(it.at, now)) }
       val near = if (next.driedAt != null) now - next.driedAt <= RainFollow.NEAR_END else next.endAt != null && next.endAt - now <= RainFollow.NEAR_END
@@ -62,10 +63,10 @@ data class RainStop(val home: Boolean, val point: WeatherPoint, val at: Long, va
     /** Each data counts once; without its date, each check does. */
     private fun other(one: Long?, two: Long?) = one == null || two == null || one != two
 
-    private fun wet(kept: RainStop?, seen: RainFollow.Seen, snapshot: Long?): RainStop {
-      val wets = if (kept != null && kept.driedAt == null) kept.wets + 1 else 1
+    private fun wet(kept: RainStop?, seen: RainFollow.Seen, snapshot: Long?, duplicate: Boolean): RainStop {
+      val wets = if (kept != null && kept.driedAt == null) kept.wets + (if (duplicate || !other(kept.snapshot, snapshot)) 0 else 1) else 1
       val end = ((seen.ahead as? RainOutlook.Ahead.Rain)?.end as? RainOutlook.End.At)?.at
-      val agreed = end != null && if (kept != null && !other(kept.snapshot, snapshot)) kept.agreed else kept?.endAt != null && kept.driedAt == null && abs(kept.endAt - end) <= NowcastRules.CONFIRM_DRIFT
+      val agreed = end != null && if (kept != null && (duplicate || !other(kept.snapshot, snapshot))) kept.agreed else kept?.endAt != null && kept.driedAt == null && abs(kept.endAt - end) <= NowcastRules.CONFIRM_DRIFT
       return RainStop(seen.place.home, kept?.point ?: seen.place.point, seen.now, seen.now, wets,
         kept?.enough == true || wets >= 2 || NowcastRules.level(seen.reading.falling) > Intensity.LIGHT, end, snapshot, agreed, null, kept?.given)
     }

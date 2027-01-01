@@ -756,7 +756,8 @@ object RainNowcastScheduler {
     val seen = RainFollow.Seen(now, place, reply.reading, reply.slots,
       RainOutlook.Doubts(NowcastRules.stale(reply.snapshot, now), radar?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt, signals?.hourly.orEmpty()))
     val follow = RainFollow.step(before, decision, seen)
-    val stop = RainStop.step(before.stop, seen, reply.snapshot, RainNowcastSettings(app).stopAlerts(), taken = decision.given || loud)
+    val stop = RainStop.step(before.stop, seen, reply.snapshot, RainNowcastSettings(app).stopAlerts(), taken = decision.given || loud,
+      duplicate = before.last?.point == place.point && before.print?.same(reply.slots) == true)
     forecasts[place.point] = reply.minutes
     // First the state, which stops a second notice; then the record; the notification; and last how it went.
     val after = update(app) {

@@ -60,6 +60,13 @@ class RainFollowTest {
     assertEquals(now + 120 * MINUTE to Stage.EXPECTED, run(0..120 step 10, rate = whole).last().step.follow?.let { it.id to it.stage })
   }
 
+  @Test fun `intermittent drops do not end a rain`() {
+    val wet = run(0..30 step 10, rate = whole).last().state
+    val patchy = check(wet, 40) { if (it % 3 == 0) 1.0 else 0.0 }
+    assertEquals(Stage.UNCERTAIN, patchy.step.says?.stage)
+    assertEquals(Stage.RAINING, check(patchy.state, 50, rate = whole).step.says?.stage)
+  }
+
   @Test fun `a rain that grows again is not easing`() {
     val checks = run(0..60 step 10) { if (it in 20 until 30) 4.0 else if (it in 30 until 50) 1.0 else if (it in 50 until 120) 4.0 else 0.0 }
     assertTrue(checks.drop(2).all { it.step.follow?.stage == Stage.RAINING })

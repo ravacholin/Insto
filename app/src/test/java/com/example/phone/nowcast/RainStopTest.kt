@@ -45,7 +45,7 @@ class RainStopTest {
     assertEquals("a window of forty", listOf(20), run(0..30 step 10, rate = rain(40, back = 80)).fired())
     assertEquals("nothing is known of what comes", emptyList<Int>(), run(0..40 step 10) { if (it < 40) 1.0 else if (it in 95..110) null else 0.0 }.fired())
     assertEquals("the same data again", emptyList<Int>(), run(0..10 step 10, data = { 0 }, rate = rain(25)).fired())
-    assertEquals("seen dry by another", listOf(20), run(0..20 step 10, data = { if (it < 20) 0 else 20 }, rate = rain(18)).fired())
+    assertEquals("repeated drizzle is still only one observation", emptyList<Int>(), run(0..20 step 10, data = { if (it < 20) 0 else 20 }, rate = rain(18)).fired())
     assertEquals("one check of drizzle", emptyList<Int>(), run(0..10 step 10, rate = rain(6)).fired())
     assertEquals("one check of moderate rain", listOf(10), run(0..10 step 10, rate = rain(6, mm = 4.0)).fired())
     // It said 15:50 and then 15:25: they do not agree, and the next one does.

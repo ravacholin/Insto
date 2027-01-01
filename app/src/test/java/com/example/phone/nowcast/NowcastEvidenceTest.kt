@@ -27,8 +27,8 @@ class NowcastEvidenceTest {
   @Test fun `the person goes before the station, and the station before Rainbow`() {
     fun told(episode: NowcastEpisode) = NowcastReplay.rains(episode).map { Triple(it.by, it.timed, it.km) }
     assertEquals(listOf(Triple(Evidence.RAINBOW, true, null)), told(storm()))
-    assertEquals(listOf(Triple(Evidence.STATION, true, 8)), told(storm(hour(60, true), hour(120, false))))
-    assertEquals(listOf(Triple(Evidence.PERSON, true, null)), told(storm(hour(60, false), said = true)))
+    assertEquals(listOf(Triple(Evidence.STATION, false, 8)), told(storm(hour(60, true), hour(120, false))))
+    assertEquals(listOf(Triple(Evidence.PERSON, false, null)), told(storm(hour(60, false), said = true)))
     assertEquals("one hour alone does not deny it", Evidence.RAINBOW, NowcastReplay.rains(storm(hour(120, false))).single().by)
     // Rainbow marked it and the person denied it, or the station did.
     for ((denied, by) in listOf(storm(hour(60, true), said = false) to Evidence.PERSON, storm(hour(60, false)) to Evidence.STATION)) {

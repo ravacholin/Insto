@@ -19,7 +19,7 @@ enum class NowcastRule(val text: String, val detail: String) {
 
   companion object {
     /** Goes up when one of the shadow changes: what was measured before is of another rule. */
-    const val VERSION = 3
+    const val VERSION = 4
     val SHADOW = listOf(FUSION, LOCAL, CELLS, RADAR, NEIGHBORS)
     /** These only know what the radar saw: an episode where it was hardly asked says nothing of them ([NowcastEpisode.radarIdle]). */
     val OF_RADAR = setOf(CELLS, RADAR, NEIGHBORS)
@@ -202,9 +202,9 @@ object NowcastReplay {
     val marked = found.mapNotNull { at ->
       val station = observed.filter { it.at in hours(at) && it.wet }.minByOrNull { it.at - at }
       when {
-        told.any { NowcastRecording.same(at, it) } -> Rain(at, at, Evidence.PERSON, timed = true)
+        told.any { NowcastRecording.same(at, it) } -> Rain(at, at, Evidence.PERSON, timed = false)
         denied.any { NowcastRecording.same(at, it) } -> null
-        station != null -> Rain(at, at, Evidence.STATION, timed = true, km = station.km)
+        station != null -> Rain(station.at - HOUR, station.at, Evidence.STATION, timed = false, km = station.km)
         dry(observed, at) -> null
         else -> Rain(at, at, Evidence.RAINBOW, timed = true)
       }
@@ -217,7 +217,7 @@ object NowcastReplay {
       run.none { hour -> (found + told).any { hour.at in hours(it) } || wet.any { it in hour.at - HOUR..hour.at } } && run.first().at - HOUR >= episode.frames.first().at &&
         denied.none { it in run.first().at - HOUR - NowcastRules.MOVED..run.first().at + NowcastRules.MOVED }
     }.map { run -> run.first().let { Rain(it.at - HOUR, it.at, Evidence.STATION, timed = false, km = it.km) } }
-    return (marked + answered + alone).filter { it.until > episode.since }.sortedBy { it.from }
+    return (marked.distinct() + answered + alone).filter { it.until > episode.since }.sortedBy { it.from }
   }
 
   /**
@@ -232,8 +232,8 @@ object NowcastReplay {
       .sortedWith(compareBy({ it.first }, { it.second.at })).forEach { (_, notice, rain) -> if (notice !in pairs && rain !in pairs.values) pairs[notice] = rain }
     val observed = episode.observed()
     // Nobody looked long enough after it, or there was no answer then: it is unknown.
-    fun watched(notice: Given) = episode.frames.any { it.at >= notice.startAt + NowcastRules.MOVED && it.error == null && it.slots.isNotEmpty() } &&
-      episode.frames.any { it.at in notice.at + 1..notice.startAt + NowcastRules.MOVED && it.error == null && it.slots.isNotEmpty() }
+    fun watched(notice: Given) = episode.frames.any { it.at >= notice.startAt + NowcastRules.MOVED && it.error == null && !NowcastRules.stale(it.snapshot, it.at) && it.slots.isNotEmpty() } &&
+      episode.frames.any { it.at in notice.at + 1..notice.startAt + NowcastRules.MOVED && it.error == null && !NowcastRules.stale(it.snapshot, it.at) && it.slots.isNotEmpty() }
     fun failed(notice: Given): Evidence = when {
       episode.said.any { !it.rained && NowcastRecording.same(it.at, notice.startAt) } -> Evidence.PERSON
       // It had begun before the notice.
@@ -298,7 +298,7 @@ object NowcastProposal {
     val coverage = (own.coverage ?: 0.0) - (current.coverage ?: 0.0)
     val better = coverage >= BETTER && precision >= -WORSE || precision >= BETTER && coverage >= -WORSE
     if (!better) return Verdict.NotBetter
-    val lead = (own.lead ?: return Verdict.Untimed) - (current.lead ?: 0)
+    val lead = (own.lead ?: return Verdict.Untimed) - (current.lead ?: return Verdict.Untimed)
     return if (lead >= -LEAD) Verdict.Reached else Verdict.NotBetter
   }
 }
