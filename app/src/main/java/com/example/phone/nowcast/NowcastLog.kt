@@ -147,7 +147,8 @@ data class NowcastLog(val records: List<Record> = emptyList(),
       val due = generateSequence(Math.floorDiv(since + HOUR - 1, HOUR) * HOUR) { it + HOUR }.takeWhile { it <= until }
       return if (due.all { hour -> hours.any { it.at == hour } }) copy(auto = Auto.NO) else this
     }
-    val radarPredicted: Boolean get() = radar?.view == RadarNote.View.ARRIVAL
+    /** The radar saw it come. With a low quality it is recorded, and is neither a hit nor a miss (1.119.0). Up to 1.117.0 it was not measured. */
+    val radarPredicted: Boolean get() = radar?.view == RadarNote.View.ARRIVAL && radar.quality != RadarQuality.LOW
   }
 
   /** A check that needed each source: whether it answered, or null when it was not asked. */
@@ -343,7 +344,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
   /** Only what the radar had data for; [id] picks one radar. */
   fun radar(home: Boolean = false, id: String? = null, by: Judge = Judge.PERSON) =
     score(withRadar(home).filter { id == null || it.radar?.radar == id }, by) { it.radarPredicted && it.delivery != Delivery.ABANDONED }
-  private fun withRadar(home: Boolean) = group(home).filter { it.radar != null && it.radar.view != RadarNote.View.NONE }
+  private fun withRadar(home: Boolean) = group(home).filter { it.radar != null && it.radar.view != RadarNote.View.NONE && it.radar.quality != RadarQuality.LOW }
 
   /** What the person says: one line per source, and one per radar when there was more than one. */
   fun sources(home: Boolean = false): List<String> {

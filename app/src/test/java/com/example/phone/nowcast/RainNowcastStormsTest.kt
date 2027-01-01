@@ -30,7 +30,7 @@ class RainNowcastStormsTest {
   private fun check(state: NowcastState, minute: Int, snapshot: Long? = null, place: NowcastPlace = here, late: Int = 0, answered: Set<Long> = emptySet(),
     rate: (Int) -> Double?): NowcastRules.Decision {
     val at = now + minute * MINUTE
-    return NowcastRules.decide(state, NowcastRules.read(slots(at, late, rate), at)!!, place, at, snapshot = snapshot, answered = answered)
+    return NowcastRules.decide(state, NowcastRules.read(slots(at, late, rate), at)!!, place, at, snapshot = snapshot?.let { now / 1_000 + it * 600 }, answered = answered)
   }
   private fun dry(minute: Int = 0, state: NowcastState = NowcastState()) = check(state, minute) { 0.0 }.state
 

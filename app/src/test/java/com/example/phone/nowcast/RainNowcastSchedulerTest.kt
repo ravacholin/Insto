@@ -54,6 +54,7 @@ class RainNowcastSchedulerTest {
   private val realStatus = RainNowcastSettings.readStatus
   private val realCells = RainNowcastScheduler.cellsFor
   private val realElapsed = RainNowcastScheduler.elapsed
+  private val realFix = RainNowcastScheduler.fixFor
   private var key: String? = null
   private var time = now
   private var requests = 0
@@ -62,6 +63,8 @@ class RainNowcastSchedulerTest {
 
   @Before fun setUp() {
     RainNowcastScheduler.clock = { time }
+    // Android's last position, in the habitual locality: what is pending is known to be about here.
+    RainNowcastScheduler.fixFor = { com.example.phone.weather.WeatherFix(WeatherPoint(-34.6, -58.38), time, approximate = false) }
     RainNowcastSettings.readKey = { key }
     RainNowcastScheduler.signalsFor = { RainNowcastScheduler.Signals() }
     RainNowcastScheduler.radarFor = { _, _, _, _ -> error("the radar failed") }
@@ -92,6 +95,7 @@ class RainNowcastSchedulerTest {
     RainNowcastSettings.readStatus = realStatus
     RainNowcastScheduler.cellsFor = realCells
     RainNowcastScheduler.elapsed = realElapsed
+    RainNowcastScheduler.fixFor = realFix
     ShadowAlarmManager.setCanScheduleExactAlarms(false)
   }
 
@@ -166,7 +170,7 @@ class RainNowcastSchedulerTest {
     val before = RainNowcastScheduler.state(app)
     val log = RainNowcastScheduler.log(app)
     val armed = alarms()
-    fun kept(state: NowcastState) = state.copy(usage = before.usage, answeredAt = before.answeredAt, error = null, errorAt = 0L, pausedUntil = 0L, pausedBy = null)
+    fun kept(state: NowcastState) = state.copy(usage = before.usage, manualAt = 0L)
     fun unchanged() {
       assertEquals(before, kept(RainNowcastScheduler.state(app)))
       assertEquals(log, RainNowcastScheduler.log(app))

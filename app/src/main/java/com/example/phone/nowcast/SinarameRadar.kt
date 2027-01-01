@@ -62,7 +62,7 @@ data class RadarNote(
     else -> view != View.NONE || gap == RadarGap.NO_MOTION || gap == RadarGap.HIDDEN
   }
 
-  /** Good enough to weigh in something besides its own record. */
+  /** Good enough to weigh in something besides its own record: the one criterion for everything the radar decides but its own notice, which asks for a high one. */
   val trusted: Boolean get() = quality == RadarQuality.HIGH || quality == RadarQuality.MEDIUM
 
   /** For a record of the log; null without a radar. */
