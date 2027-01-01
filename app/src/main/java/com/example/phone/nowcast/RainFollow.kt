@@ -12,18 +12,25 @@ import org.json.JSONObject
  *
  * [id]: the notice. [at]: the last check that said something of this rain. [until]: when what was said then is too old to stay on
  * screen, and the rain is forgotten. [level]: what was falling then, and [top] the most since it last grew. [endAt]: when it was
- * going to stop. [stoppedAt] and [driedAt]: about when it did, and the first check that saw it.
+ * going to stop. [stoppedAt] and [driedAt]: about when it did, and the first check that saw it. [wetAt]: the last check with rain.
  */
 data class RainFollow(val id: Long, val home: Boolean, val point: WeatherPoint, val at: Long, val until: Long, val stage: Stage = Stage.EXPECTED,
-  val level: Intensity? = null, val top: Intensity? = null, val endAt: Long? = null, val stoppedAt: Long? = null, val driedAt: Long? = null) {
-  /** [EXPECTED]: the notice as it was given, which [NowcastRules.decide] moves. */
-  enum class Stage { EXPECTED, RAINING, EASING, STOPPING, STOPPED }
+  val level: Intensity? = null, val top: Intensity? = null, val endAt: Long? = null, val stoppedAt: Long? = null, val driedAt: Long? = null, val wetAt: Long = at) {
+  /** [EXPECTED]: the notice as it was given, which [NowcastRules.decide] moves. [UNSURE]: it no longer looks like rain and is not known to be over (1.123.0). */
+  enum class Stage { EXPECTED, RAINING, EASING, STOPPING, UNSURE, STOPPED }
 
   fun json(): JSONObject = JSONObject().put("id", id).put("home", home).put("lat", point.latitude).put("lon", point.longitude).put("at", at).put("until", until)
-    .put("stage", stage.name).put("level", level?.name).put("top", top?.name).put("end", endAt).put("stopped", stoppedAt).put("dried", driedAt)
+    .put("stage", stage.name).put("level", level?.name).put("top", top?.name).put("end", endAt).put("stopped", stoppedAt).put("dried", driedAt).put("wet", wetAt)
 
-  /** What one check answered. [ahead] and [after]: what the same forecast says of this rain and of what comes after it. */
-  class Seen(val now: Long, val place: NowcastPlace, val reading: NowcastRules.Reading, val slots: List<NowcastSlot>, val doubts: RainOutlook.Doubts) {
+  /**
+   * What one check answered. [ahead] and [after]: what the same forecast says of this rain and of what comes after it. [end]: whether it is
+   * over, from what was kept [before] of it. [snapshot] and [same]: as in [NowcastData].
+   */
+  class Seen(val now: Long, val place: NowcastPlace, val reading: NowcastRules.Reading, val slots: List<NowcastSlot>, val doubts: RainOutlook.Doubts,
+    val snapshot: Long? = null, val same: Boolean? = null, before: RainEnd? = null, episode: Long? = null) {
+    val end = RainEnd.step(before, reading.raining, slots, now, snapshot, place.home, episode)
+    /** When it may rain again, seen in less than [RainOutlook.WINDOW]. */
+    val back get() = after(now) as? RainOutlook.After.Pause
     val ahead = RainOutlook.read(slots, now)
     fun after(from: Long) = RainOutlook.after(slots, from, now, doubts)
   }
@@ -43,7 +50,9 @@ data class RainFollow(val id: Long, val home: Boolean, val point: WeatherPoint, 
       fun time(key: String) = if (o.has(key)) o.getLong(key) else null
       fun level(key: String) = Intensity.entries.firstOrNull { it.name == o.optString(key) }
       return RainFollow(o.getLong("id"), o.getBoolean("home"), WeatherPoint(o.getDouble("lat"), o.getDouble("lon")), o.getLong("at"), o.getLong("until"),
-        Stage.entries.firstOrNull { it.name == o.optString("stage") } ?: return null, level("level"), level("top"), time("end"), time("stopped"), time("dried"))
+        Stage.entries.firstOrNull { it.name == o.optString("stage") } ?: return null, level("level"), level("top"), time("end"), time("stopped"), time("dried"),
+        // Up to 1.122.0, without drops in between, it was the last check.
+        time("wet") ?: o.getLong("at"))
     }
 
     /** The phone is in another place. The habitual locality, when the phone's position is not known, does not say so. */
@@ -81,6 +90,9 @@ data class RainFollow(val id: Long, val home: Boolean, val point: WeatherPoint, 
     /** A notice of heavy rain that has not come yet stays as it is. */
     fun waits(state: NowcastState, now: Long) = listOfNotNull(state.fall.heavy, state.homeFall.heavy).any { it.live && !it.retracted && now < it.shownAt }
 
+    /** Until when «parece que está parando» can be said of a rain last seen at [wetAt]; null when more rain would be another. */
+    fun unsure(wetAt: Long, now: Long): Long? = minOf(now + LIFE, wetAt + NowcastRules.SAME_RAIN).takeIf { it > now }
+
     /** The notice [id] while its rain has not come. */
     private fun NowcastState.ahead(id: Long, now: Long) =
       listOfNotNull(warned, homeWarned, fall.heavy, homeFall.heavy).firstOrNull { it.id == id && it.alive(now) && !it.retracted }
@@ -89,7 +101,13 @@ data class RainFollow(val id: Long, val home: Boolean, val point: WeatherPoint, 
       val now = seen.now
       if (!seen.reading.raining) {
         if (stage == Stage.EXPECTED) return state.ahead(id, now)?.let { copy(at = now, until = it.shownAt + NowcastRules.NOTICE_LIFE) } to null
-        val stopped = stoppedAt ?: endAt?.takeIf { it in at..now } ?: now
+        if (seen.end.verdict != RainEnd.Verdict.OVER || !seen.end.dry) {
+          // Loose drops once it was said to be over: what is on screen stays until its time.
+          if (stage == Stage.STOPPED) return this to null
+          val until = unsure(wetAt, now) ?: return null to null
+          return copy(at = now, until = until, stage = Stage.UNSURE) to Says(Stage.UNSURE, Intensity.LIGHT, RainOutlook.End.Unknown, seen.back, until)
+        }
+        val stopped = stoppedAt ?: endAt?.takeIf { it in wetAt..now } ?: now
         val dried = driedAt ?: now
         val after = seen.after(stopped)
         val until = minOf(dried + LIFE, (after as? RainOutlook.After.Dry)?.until ?: Long.MAX_VALUE)
@@ -102,7 +120,7 @@ data class RainFollow(val id: Long, val home: Boolean, val point: WeatherPoint, 
       val most = if (level == null || top == null || falling > level) falling else top
       val end = rain?.end ?: RainOutlook.End.Unknown
       val at = (end as? RainOutlook.End.At)?.at
-      val next = copy(at = now, until = now + LIFE, level = falling, top = most, endAt = at, stoppedAt = null, driedAt = null, stage = when {
+      val next = copy(at = now, wetAt = now, until = now + LIFE, level = falling, top = most, endAt = at, stoppedAt = null, driedAt = null, stage = when {
         at != null && at - now <= NEAR_END -> Stage.STOPPING
         falling < most && rain != null && NowcastRules.level(rain.peak) <= falling -> Stage.EASING
         else -> Stage.RAINING
@@ -123,13 +141,19 @@ object RainFollowText {
     return when (says.stage) {
       RainFollow.Stage.EASING -> "La lluvia afloja$end"
       RainFollow.Stage.STOPPING -> "Por parar${end.replace("hasta ", "")}"
+      RainFollow.Stage.UNSURE -> UNSURE
       RainFollow.Stage.STOPPED -> "Ya no llueve"
       else -> "Llueve$end"
     }
   }
 
+  const val UNSURE = "Parece que está parando"
+  /** [back]: when it is seen to rain again. */
+  fun unsure(back: RainOutlook.After?, zone: ZoneId) = if (back is RainOutlook.After.Pause) "Puede volver ${NowcastText.near(back.back, zone)}" else "Todavía puede lloviznar"
+
   /** [home]: as in [NowcastText.detail]. */
   fun detail(says: RainFollow.Says, at: Long, home: String?, zone: ZoneId): String {
+    if (says.stage == RainFollow.Stage.UNSURE) return listOfNotNull(unsure(says.after, zone), home?.let { "en $it, tu localidad habitual" }).joinToString(" · ")
     val after = says.after?.let { after(it, zone) }
     return listOfNotNull(if (says.stage != RainFollow.Stage.STOPPED) says.level.word.replaceFirstChar(Char::uppercase)
       else after?.replaceFirstChar(Char::uppercase) ?: none(at, zone),

@@ -103,12 +103,14 @@ object RainOutlook {
   }
 
   /** What speaks against a dry window, besides Rainbow's own minutes. [arrival]: the rain a trusted radar sees coming. [hourly]: Open-Meteo's chance, by the start of each hour. */
-  data class Doubts(val stale: Boolean = false, val arrival: Long? = null, val hourly: Map<Long, Int> = emptyMap()) {
+  data class Doubts(val stale: Boolean = false, val arrival: Long? = null, val hourly: Map<Long, Int> = emptyMap(),
+    /** The age of the data is not known, and it is said to somebody who asks: it is not sure enough to promise a dry window (1.123.0). */
+    val unknown: Boolean = false) {
     /**
      * An hour that is mostly outside the window says nothing against it: its chance is the one of the rain that ends, or of
      * the one that comes.
      */
-    fun against(dry: After.Dry) = arrival != null && arrival in dry.from until dry.until || hourly.any { (at, percent) ->
+    fun against(dry: After.Dry) = unknown || arrival != null && arrival in dry.from until dry.until || hourly.any { (at, percent) ->
       percent >= HourlyRain.RAIN_PERCENT && minOf(dry.until, at + HOUR) - maxOf(dry.from, at) > HOUR / 2 }
   }
 
@@ -224,16 +226,19 @@ object RainOutlook {
     val clock = PlaceClock(weather?.utcOffsetSeconds)
     val shown = when (ahead) {
       is Ahead.Rain -> rain(stop, ahead, after(ahead, minutes.slots, now, Doubts(NowcastRules.stale(minutes.snapshot, now), minutes.arrival,
-        weather?.hours.orEmpty().mapNotNull { hour -> hour.probability?.let { hour.atMillis to it } }.toMap())), now, clock)
-      is Ahead.Dry -> dry(stop, ahead, weather, days, now, clock)
+        weather?.hours.orEmpty().mapNotNull { hour -> hour.probability?.let { hour.atMillis to it } }.toMap(), unknown = minutes.snapshot == null)), now, clock)
+      is Ahead.Dry -> dry(stop, ahead, weather, days, now, clock, sure = minutes.snapshot != null)
     }
-    val text = if (named) "En $place, ${shown.text.replaceFirstChar(Char::lowercase).replace("rainbow no", "Rainbow no")}" else shown.text
-    val trust = minutes.trust.takeIf { ahead is Ahead.Rain }
+    // Only the notice that was tapped is answered with data this old.
+    val old = minutes.snapshot?.takeIf { NowcastRules.stale(it, now) }?.let { "de las ${clock.time(it * 1_000)}" }
+    fun lower(text: String) = text.replaceFirstChar(Char::lowercase).replace("rainbow no", "Rainbow no")
+    val text = if (old != null) "Con datos $old, que ya no son actuales: ${lower(shown.text)}" else if (named) "En $place, ${lower(shown.text)}" else shown.text
+    val trust = minutes.trust.takeIf { ahead is Ahead.Rain && old == null }
     val sources = trust?.let { NowcastText.sources(it) }
-    val rows = shown.rows + listOfNotNull(trust?.let { InfoAnswer.Row("Confianza", it.level.text) }, sources?.let { InfoAnswer.Row("Fuentes", it) }, minutes.radar?.let { InfoAnswer.Row("Radar", it) }, minutes.record?.let { InfoAnswer.Row("Aciertos", it) })
-    val source = listOfNotNull("${RainbowNowcast.NAME}, datos de las ${clock.clock(minutes.fetchedAt)}", "Open-Meteo".takeIf { shown.openMeteo },
+    val rows = listOfNotNull(old?.let { InfoAnswer.Row("Datos", "$it: ya no son actuales") }) + shown.rows + listOfNotNull(trust?.let { InfoAnswer.Row("Confianza", it.level.text) }, sources?.let { InfoAnswer.Row("Fuentes", it) }, minutes.radar?.let { InfoAnswer.Row("Radar", it) }, minutes.record?.let { InfoAnswer.Row("Aciertos", it) })
+    val source = listOfNotNull(RainbowNowcast.NAME + (minutes.snapshot?.let { ", datos de las ${clock.clock(it * 1_000)}" } ?: ", consultado a las ${clock.clock(minutes.fetchedAt)}"), "Open-Meteo".takeIf { shown.openMeteo },
       "radar ${SinarameRadar.NAME}".takeIf { minutes.radar != null && sources == null }).joinToString(" · ")
-    return InfoAnswer(InfoAnswer.Kind.RAIN, if (stop) "¿Cuándo para?" else "¿Cuándo llueve?", shown.headline, "en $place", rows, source, text,
+    return InfoAnswer(InfoAnswer.Kind.RAIN, if (stop) "¿Cuándo para?" else "¿Cuándo llueve?", shown.headline.takeIf { old == null }, "en $place", rows, source, text,
       weatherCondition = InfoAnswer.WeatherCondition.RAIN.takeIf { shown.wet }, rainStrip = (ahead as? Ahead.Rain)?.let { strip(it, now, clock) })
   }
 
@@ -284,7 +289,7 @@ object RainOutlook {
       strongest(rain, now, clock)?.let { InfoAnswer.Row("Más fuerte", it) }), openMeteo = false, wet = true)
   }
 
-  private fun dry(stop: Boolean, dry: Ahead.Dry, weather: FallbackWeather?, days: List<OpenMeteoDay>?, now: Long, clock: PlaceClock): Shown {
+  private fun dry(stop: Boolean, dry: Ahead.Dry, weather: FallbackWeather?, days: List<OpenMeteoDay>?, now: Long, clock: PlaceClock, sure: Boolean): Shown {
     val span = hours(dry.until, now)
     val known = weather?.takeIf { hourly(it, now) }
     val spell = known?.let { HourlyRain.spell(it.hours, now) }
@@ -295,17 +300,20 @@ object RainOutlook {
       return Shown("Rainbow no ve lluvia en $span, pero Open-Meteo la da como probable $at$chance.", null,
         listOf(InfoAnswer.Row("Rainbow", "sin lluvia en $span"), InfoAnswer.Row("Open-Meteo", "probable $at$chance")), openMeteo = true, wet = false)
     }
-    val no = (if (stop) "Ahora no llueve. " else "") + "En $span, no."
+    val no = if (!sure) "Rainbow no marca lluvia ${if (stop) "ahora ni " else ""}en $span, pero no se sabe de qué hora son sus datos."
+      else (if (stop) "Ahora no llueve. " else "") + "En $span, no."
+    val none = if (sure) "Sin lluvia en $span" else "Rainbow no marca lluvia en $span, con datos de hora desconocida"
+    val calm = "sin lluvia".takeIf { sure }
     if (spell != null) {
       // The two-hour span must not go back into the hours just called dry.
-      val sure = (spell.start.probability ?: 0) >= HourlyRain.SURE_PERCENT || spell.start.atMillis - HOUR < dry.until
-      return Shown("$no Después, es probable ${HourlyRain.around(spell.start, sure, now, clock)}$chance.",
+      val certain = (spell.start.probability ?: 0) >= HourlyRain.SURE_PERCENT || spell.start.atMillis - HOUR < dry.until
+      return Shown("$no Después, es probable ${HourlyRain.around(spell.start, certain, now, clock)}$chance.",
         HourlyRain.short(spell.start.atMillis, now, clock), HourlyRain.spellRows(spell, now, clock), openMeteo = true, wet = true)
     }
-    if (known == null) return Shown("$no Open-Meteo no dio datos para después.", "sin lluvia", listOf(InfoAnswer.Row(null, "Sin lluvia en $span")),
+    if (known == null) return Shown("$no Open-Meteo no dio datos para después.", calm, listOf(InfoAnswer.Row(null, none)),
       openMeteo = false, wet = false)
     val later = later(known, days, now)
-    return Shown("$no ${later.text}", later.headline ?: "sin lluvia", listOf(InfoAnswer.Row(null, "Sin lluvia en $span"), InfoAnswer.Row("Después", later.row)), openMeteo = true, wet = false)
+    return Shown("$no ${later.text}", later.headline ?: calm, listOf(InfoAnswer.Row(null, none), InfoAnswer.Row("Después", later.row)), openMeteo = true, wet = false)
   }
 
   /** Some of the next hours of [weather] has data on the rain. */

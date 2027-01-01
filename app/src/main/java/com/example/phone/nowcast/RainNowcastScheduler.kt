@@ -369,10 +369,11 @@ object RainNowcastScheduler {
   /** The one the notice on screen was given or last changed with, and where: what tapping it must show. */
   private var noticed: Pair<WeatherPoint, RainOutlook.Minutes>? = null
 
-  private fun kept(point: WeatherPoint, tapped: Boolean, now: Long): RainOutlook.Minutes? = synchronized(lock) {
+  /** The forecast to answer with, and whether it is the one of the notice that was tapped. */
+  private fun kept(point: WeatherPoint, tapped: Boolean, now: Long): Pair<RainOutlook.Minutes, Boolean>? = synchronized(lock) {
     forecasts.values.removeAll { now - it.fetchedAt !in 0..QUESTION_KEPT }
-    noticed?.takeIf { (at, forecast) -> tapped && now - forecast.fetchedAt in 0..NOTICE_KEPT && at.distanceTo(point) <= NowcastRules.CONFIRM_KM }?.second
-      ?: forecasts[point]
+    noticed?.takeIf { (at, forecast) -> tapped && now - forecast.fetchedAt in 0..NOTICE_KEPT && at.distanceTo(point) <= NowcastRules.CONFIRM_KM }?.let { it.second to true }
+      ?: forecasts[point]?.let { it to false }
   }
 
   private fun forget() {
@@ -385,22 +386,24 @@ object RainNowcastScheduler {
    * key, it was rejected, requests are paused or over the own limit, or nothing arrived in [QUESTION_MILLIS]. The
    * request counts like any other and, as in [probe], only what it says of the key stays; the last check, the notices, the
    * log and the pace are not touched. [own]: the person's place, where the score of the notice says something. [tapped]: from the
-   * notice, which must be answered with its own forecast.
+   * notice, which must be answered with its own forecast. Null too when the data is too old, just asked or kept ([NowcastQuestion]).
    */
   suspend fun minutes(context: Context, point: WeatherPoint, own: Boolean, tapped: Boolean = false): RainOutlook.Minutes? {
     val app = context.applicationContext
     if (RainNowcastSettings(app).key() == null) return null
     val place = NowcastPlace.of(point, home = false)
-    val now = clock()
-    val state = state(app)
-    val forecast = kept(place.point, tapped, now) ?: run {
+    val kept = clock().let { kept(place.point, tapped, it) }
+    val forecast = kept?.first ?: run {
+      val now = clock()
+      val state = state(app)
       if (state.keyRejected || state.uncoveredUntil(place.point, now, byHand = true) != null || state.pausedUntil > now || state.usage.at(today(now)).blockedUntil(zone()) != null) return null
       val asked = generation.get()
       var uncounted = false
-      val reply = withTimeoutOrNull(QUESTION_MILLIS) { ask(app, place)?.reply.also { uncounted = it == null } }
-        ?: if (uncounted) return null else NowcastReply.Failed(NowcastError.NETWORK)
+      val answer = withTimeoutOrNull(QUESTION_MILLIS) { ask(app, place, snapshot = true).also { uncounted = it == null } }
+        ?: if (uncounted) return null else Asked(NowcastReply.Failed(NowcastError.NETWORK))
+      val reply = answer.reply
       val at = clock()
-      val read = (reply as? NowcastReply.Forecast)?.let { RainOutlook.Minutes(it.slots, at) }
+      val read = (reply as? NowcastReply.Forecast)?.let { RainOutlook.Minutes(it.slots, at, snapshot = answer.snapshot) }
       synchronized(lock) {
         if (generation.get() != asked) return null
         runCatching {
@@ -411,11 +414,12 @@ object RainNowcastScheduler {
       if (read == null) rearm(app)
       read ?: return null
     }
+    // As it is when it answers: a check may have ended while it was asked.
+    val now = clock()
+    val state = state(app)
+    if (!NowcastQuestion.answers(forecast, tapped = kept?.second == true, now)) return null
     val score = if (own) log(app).rainbow() else null
-    // What the last check said of how much to count on it, when it was about this same rain.
-    val trust = state.last?.takeIf { last -> last.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM && now - last.at in 0..NowcastRules.CONFIRM_AGE &&
-      last.onsetAt?.let { at -> NowcastRules.read(forecast.slots, now)?.onset?.let { abs(it.at - at) <= NowcastRules.CONFIRM_DRIFT } } == true }?.trust
-    return NowcastText.doubted(forecast, state, place, now).copy(trust = trust, radar = NowcastText.seen(state, place, now, zone()), record = score?.takeIf { it.answered >= SCORE_MIN }?.hits())
+    return NowcastText.doubted(forecast, state, place, now).copy(trust = NowcastQuestion.trust(forecast, state, place, now), radar = NowcastText.seen(state, place, now, zone()), record = score?.takeIf { it.answered >= SCORE_MIN }?.hits())
   }
 
   // ---- The work of an alarm --------------------------------------------------------------------------------------------
@@ -503,7 +507,7 @@ object RainNowcastScheduler {
     fun trust(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) = NowcastConfidence.trust(input(radar, around, signals), before.last)
     val minutes = RainOutlook.Minutes(slots, now, snapshot = snapshot)
     fun input(radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) =
-      NowcastInput(now, place, reading, null, snapshot, around, radar, signals?.percent, signals?.warning, signals?.hourly.orEmpty())
+      NowcastInput(now, place, reading, null, snapshot, around, radar, signals?.percent, signals?.warning, signals?.hourly.orEmpty(), slots = slots)
     fun decide(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?) = NowcastStep.decide(before, input(radar, around, null), radarConfirms, answered(), rules)
     fun run(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) = NowcastStep.run(before, input(radar, around, signals), radarConfirms, answered(), rules)
   }
@@ -566,11 +570,13 @@ object RainNowcastScheduler {
       Unit
     }
     val reading = slots?.let { NowcastRules.read(it, now) }
-    if (reading == null || place == null) {
-      val failure = answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED)
+    // Old data is an answer, and says nothing of the rain (1.123.0).
+    if (reading == null || place == null || NowcastRules.stale(answer.snapshot, now)) {
+      val failure = (answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED)).takeIf { reading == null || place == null }
       val last = state(app).last
-      val input = NowcastInput(now, place, null, failure, radar = radar.await(), percent = signals.await().percent, warning = signals.await().warning, hourly = signals.await().hourly, asked = rainbow)
-      failed(app, asked, input)?.let { shadow(app, asked, input, emptyList(), it, last, station.await()) }
+      val input = NowcastInput(now, place, reading.takeIf { failure == null }, failure, answer.snapshot.takeIf { failure == null }, null, radar.await(), signals.await().percent, signals.await().warning,
+        signals.await().hourly, asked = rainbow, slots = slots.takeIf { failure == null }.orEmpty())
+      unanswered(app, asked, input)?.let { shadow(app, asked, input, slots.takeIf { failure == null }.orEmpty(), it, last, station.await()) }
       available(radar.await())
       station.await()?.let { rain -> observe(app, asked, rain, place?.home == true) }
       return@coroutineScope place
@@ -604,15 +610,16 @@ object RainNowcastScheduler {
   private suspend fun station(app: Context, point: WeatherPoint): StationRain? =
     runCatchingCancellable { withTimeoutOrNull(SIGNALS_MILLIS) { stationFor(app, point) } }.getOrNull()
 
-  /** Null when it is not wanted any more. */
-  private fun failed(app: Context, asked: Long, input: NowcastInput): NowcastRules.Decision? = synchronized(lock) {
+  /** Without an answer of Rainbow, or with one too old to look at: only what the radar says counts. Null when it is not wanted any more. */
+  private fun unanswered(app: Context, asked: Long, input: NowcastInput): NowcastRules.Decision? = synchronized(lock) {
     if (!wanted(app, asked)) return@synchronized null
-    if (input.asked) count(app, LocalCounters.Key.NOWCAST_FAILED)
+    if (input.asked && !input.expired) count(app, LocalCounters.Key.NOWCAST_FAILED)
+    if (input.expired && input.snapshot == state(app).latest) count(app, LocalCounters.Key.NOWCAST_REPEATED)
     val now = input.at
     val place = input.place
     val before = state(app)
     val settings = RainNowcastSettings(app)
-    val step = NowcastStep.run(before, input, radarConfirms = false, rules = RuleSet(radarAlerts = settings.radarAlerts()))
+    val step = NowcastStep.run(before, input, radarConfirms = false, answered = if (input.expired) log(app).answered() else emptySet(), rules = RuleSet(radarAlerts = settings.radarAlerts()))
     val decision = step.decision
     val waits = decision.notice != null && settings.quietInScene() && SceneRunner(app).active() != null
     val words = NowcastState.Waiting(null, place?.name?.takeIf { place.home })
@@ -632,6 +639,7 @@ object RainNowcastScheduler {
         var log = stored
         decision.retract?.let { log = log.retracted(it) }
         decision.moved?.let { log = log.moved(it.id, it.startAt) }
+        decision.seconded?.let { id -> if (said != null) log = log.seconded(id, said) }
         decision.radarOnly?.let { log = log.plus(radarRecord(it, place, said, NowcastLog.Watch(now), episode, now)) }
         decision.notice?.let { log = log.radarAlert(alertRecord(it, place, said, NowcastLog.Watch(now), episode, if (waits) NowcastLog.Delivery.SILENCED else NowcastLog.Delivery.PENDING)) }
         log
@@ -739,9 +747,10 @@ object RainNowcastScheduler {
       heavier(id, at, heavierLasts(reply.slots, at), home, worse = step.state.fall(place.home).heavy?.floor != null) }
     val more = more(reply.slots, now, trust)
     val seen = RainFollow.Seen(now, place, reply.reading, reply.slots,
-      RainOutlook.Doubts(NowcastRules.stale(reply.snapshot, now), radar?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt, signals?.hourly.orEmpty()))
+      RainOutlook.Doubts(NowcastRules.stale(reply.snapshot, now), radar?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt, signals?.hourly.orEmpty()),
+      reply.snapshot, NowcastStep.same(before, reply.input(radar, around, signals)), before.end, step.state.episode(place.home)?.id)
     val follow = RainFollow.step(before, decision, seen)
-    val stop = RainStop.step(before.stop, seen, reply.snapshot, RainNowcastSettings(app).stopAlerts(), taken = decision.given || loud)
+    val stop = RainStop.step(before.stop, seen, RainNowcastSettings(app).stopAlerts(), taken = decision.given || loud)
     forecasts[place.point] = reply.minutes
     // First the state, which stops a second notice; then the record; the notification; and last how it went.
     val after = update(app) {
@@ -751,13 +760,13 @@ object RainNowcastScheduler {
       // What a scene had silenced sounds now for the first time.
       if (loud && waited) state = state.told(place.home, kept!!.heaviest)
       if (decision.heavier != null || heavierAgain) state = state.withHeavy(place.home) { it.copy(unposted = NowcastState.Waiting(heavierLasts(reply.slots, it.shownAt), home)) }
-      state.trusted(trust).printed(before, reply.slots).copy(follow = follow.follow, stop = stop.stop)
+      state.trusted(trust).copy(follow = follow.follow, stop = stop.stop, end = seen.end.kept)
     }
     abandon(app, decision.abandoned)
     follow.left?.let { cancelNotice(app, it) }
     if (stop.left) cancelStop(app)
     record(app, decision, before, after, reply, radar, trust?.level, if (waits) NowcastLog.Delivery.SILENCED else NowcastLog.Delivery.PENDING)
-    if (reply.snapshot != null && reply.snapshot == before.last?.snapshot) count(app, LocalCounters.Key.NOWCAST_REPEATED)
+    if (reply.snapshot != null && reply.snapshot == before.latest) count(app, LocalCounters.Key.NOWCAST_REPEATED)
     if (loud && waited) updateLog(app) { it.released(kept!!.id) }
     listOfNotNull(decision.retract, decision.heavierRetract).forEach { id ->
       // The heavy rain is not coming and the one that falls is still followed: the notice says that instead.
@@ -775,13 +784,13 @@ object RainNowcastScheduler {
       else refresh(it)
     }
     if (decision.heavierKept != null) if (heavierAgain) deliver(app, shown(storm!!.with(more)), alert, now, LocalCounters.Key.NOWCAST_HEAVIER) else refresh(storm!!)
-    val stopping = stop.says?.let { Post(stop.stop!!.given!!.id, RainStopText.title(it, now, zone()), it.level.takeIf { _ -> it.raining }, RainStopText.detail(it, now, home, zone()), NowcastText.source(home), it.until) }
+    val stopping = stop.says?.let { Post(stop.stop!!.given!!.id, RainStopText.title(it, now, zone()), it.level.takeIf { _ -> it.raining || it.unsure }, RainStopText.detail(it, now, home, zone()), NowcastText.source(home), it.until) }
     // Before the stages below: once it is out, the notice of the rain is not on screen any more.
     if (stop.fires) stops(app, stopping!!, stop.says, reply, after, scene) else if (stopping != null && onScreen(app, STOP_NOTIFICATION, stopping.id)) publishStop(app, stopping, now, silent = true)
-    updateLog(app) { it.stopChecked(now, place.home, after.episode(place.home)?.id, reply.reading.raining) }
+    updateLog(app) { it.stopChecked(now, place.home, after.episode(place.home)?.id, when (seen.end.verdict) { RainEnd.Verdict.RAINING -> true; RainEnd.Verdict.OVER -> false; RainEnd.Verdict.UNSURE -> null }) }
     // Renewed even when it says the same: its time on screen counts from this answer.
     follow.says?.let { followed(follow.follow!!.id, it, now, home) }?.let { post ->
-      if (shown(app, post.id) != null) publish(app, shown(if (follow.says.stage == RainFollow.Stage.STOPPED) post else post.with(more)), alert, now, silent = true) }
+      if (shown(app, post.id) != null) publish(app, shown(if (follow.says.stage >= RainFollow.Stage.UNSURE) post else post.with(more)), alert, now, silent = true) }
     val late = decision.late?.takeIf { !silenced(it.heaviest) }
     val post = (decision.notice?.takeIf { !waits }?.let { usual(it.id, it.startAt, it.heaviest, lasts, home) }
       ?: late?.let { begins ->
@@ -880,7 +889,7 @@ object RainNowcastScheduler {
     if (!heavier && settings.quietInScene() && NowcastRules.level(heaviest) != HourlyRain.Intensity.HEAVY && SceneRunner(app).active() != null) return
     val words = given.unposted!!
     // The forecast itself is only in memory: after the process died, the words are enough.
-    val more = if (given.byRadar) More() else more(given.point?.let { point -> kept(point, tapped = true, now) }?.slots, now, state(app).last?.takeIf { it.home == given.home }?.trust)
+    val more = if (given.byRadar) More() else more(given.point?.let { point -> kept(point, tapped = true, now) }?.first?.slots, now, state(app).last?.takeIf { it.home == given.home }?.trust)
     deliver(app, (if (heavier) heavier(given.id, given.shownAt, words.lasts, words.place, worse = given.floor != null)
       else usual(given.id, given.shownAt, heaviest, words.lasts, words.place)).with(more), null, now,
       if (heavier) LocalCounters.Key.NOWCAST_HEAVIER else LocalCounters.Key.NOWCAST_SHOWN)
@@ -1300,7 +1309,7 @@ object RainNowcastScheduler {
         val (title, detail) = said
         val dry = example == NowcastExample.DRY
         manager.notify(EXAMPLE_NOTIFICATION, rainNotice(app, Post(0L, "Ejemplo · $title", example.intensity.takeUnless { dry }, detail, NowcastText.source(null), 0L,
-          if (dry || channel == STOP_CHANNEL) More() else more(slots, now, example.trust)), channel = channel).setSilent(channel != STOP_CHANNEL).setContentIntent(close).setTimeoutAfter(EXAMPLE_LIFE).build())
+          if (dry || example == NowcastExample.UNSURE || channel == STOP_CHANNEL) More() else more(slots, now, example.trust)), channel = channel).setSilent(channel != STOP_CHANNEL).setContentIntent(close).setTimeoutAfter(EXAMPLE_LIFE).build())
       } else manager.notify(EXAMPLE_NOTIFICATION, rainNotice(app, Post(0L, "Ejemplo · ${example.title(now + EXAMPLE_AHEAD, zone())}", example.intensity,
         if (alone) NowcastText.byRadar(null) else NowcastText.detail(example.intensity, lasts, null), if (alone) SinarameRadar.NAME else NowcastText.source(null), 0L,
         if (alone) More() else more(slots, now, example.trust))).setContentIntent(close).setTimeoutAfter(EXAMPLE_LIFE).build())
@@ -1383,13 +1392,16 @@ enum class NowcastExample(val intensity: HourlyRain.Intensity, private val level
   RAINING(HourlyRain.Intensity.MODERATE, NowcastConfidence.MEDIUM, listOf(40 to 4.0, 70 to 0.0, 20 to 2.0)),
   EASING(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(30 to 1.0, 70 to 0.0, 20 to 2.0)),
   DRY(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(70 to 0.0, 20 to 2.0)),
+  /** It no longer looks like rain and it is not known to be over (1.123.0). */
+  UNSURE(HourlyRain.Intensity.LIGHT, NowcastConfidence.LOW, listOf(6 to 0.0, 1 to 0.5, 7 to 0.0, 1 to 0.5, 35 to 0.0, 20 to 2.0)),
   STOPS(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(15 to 1.5, 70 to 0.0, 20 to 2.0));
 
   val trust get() = NowcastConfidence.Trust(level, if (level == NowcastConfidence.HIGH) listOf(NowcastConfidence.Source.RADAR, NowcastConfidence.Source.SMN) else listOf(NowcastConfidence.Source.OPEN_METEO))
-  /** The title and the detail of the last four, with the words of a real one; null for the others. */
+  /** The title and the detail of the last five, with the words of a real one; null for the others. */
   internal fun says(now: Long, zone: ZoneId): Pair<String, String>? {
-    val stage = when (this) { RAINING -> RainFollow.Stage.RAINING; EASING -> RainFollow.Stage.EASING; DRY -> RainFollow.Stage.STOPPED; STOPS -> RainFollow.Stage.STOPPING; else -> return null }
+    val stage = when (this) { RAINING -> RainFollow.Stage.RAINING; EASING -> RainFollow.Stage.EASING; DRY -> RainFollow.Stage.STOPPED; STOPS -> RainFollow.Stage.STOPPING; UNSURE -> RainFollow.Stage.UNSURE; else -> return null }
     val slots = slots(now, now)
+    if (this == UNSURE) return RainFollow.Says(stage, intensity, RainOutlook.End.Unknown, null, now).let { RainFollowText.title(it, zone) to RainFollowText.detail(it, now, null, zone) }
     val end = if (this == DRY) RainOutlook.End.At(now) else (RainOutlook.read(slots, now) as RainOutlook.Ahead.Rain).end
     val after = RainOutlook.after(slots, (end as RainOutlook.End.At).at, now)
     if (this == STOPS) return RainStop.Says(true, end, after, intensity, now).let { RainStopText.title(it, now, zone) to RainStopText.detail(it, now, null, zone) }
@@ -1405,7 +1417,7 @@ enum class NowcastExample(val intensity: HourlyRain.Intensity, private val level
   companion object {
     /** Each stage and its minute since the first: all four are about the same rain, and say the same end. */
     val LIFE = listOf(MODERATE to 0, RAINING to 15, EASING to 25, DRY to 55)
-    val OTHERS = listOf(STOPS, RADAR, HEAVIER, WORSE, GAPS, BEGINS, LIGHT, HEAVY)
+    val OTHERS = listOf(UNSURE, STOPS, RADAR, HEAVIER, WORSE, GAPS, BEGINS, LIGHT, HEAVY)
   }
 }
 
@@ -1456,6 +1468,7 @@ object NowcastText {
     NowcastRules.Cause.Kind.NEAR -> "Apareció con menos de 3 minutos de margen."
     NowcastRules.Cause.Kind.NO_CHECK -> "No hubo una consulta en los 25 minutos anteriores${cause.gap?.let { " (${it.text})" }.orEmpty()}."
     NowcastRules.Cause.Kind.UNSEEN -> "Rainbow no la veía."
+    NowcastRules.Cause.Kind.NO_DATA -> "No hubo datos útiles: los de Rainbow tenían más de 30 minutos."
     null -> "No se puede saber la causa."
   }
 
@@ -1482,9 +1495,8 @@ object NowcastText {
   internal fun about(state: NowcastState, point: WeatherPoint): RadarNote? = state.radar?.takeIf { note ->
     state.last?.let { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM } == true }
 
-  /** [minutes] with what the last check says against a dry window: how old the data was, and the rain a trusted radar saw coming. */
+  /** [minutes] with what the last check says against a dry window: the rain a trusted radar saw coming. */
   internal fun doubted(minutes: RainOutlook.Minutes, state: NowcastState, place: NowcastPlace, now: Long) = minutes.copy(
-    snapshot = minutes.snapshot ?: state.last?.takeIf { it.stale && now - it.at in 0..SEEN_AGE && it.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM }?.snapshot,
     arrival = looked(state, place, now)?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt)
 
   /** The radar in use, its last image and whether it is still learning. */

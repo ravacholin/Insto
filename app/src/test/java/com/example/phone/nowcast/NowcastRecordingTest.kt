@@ -168,17 +168,20 @@ class NowcastRecordingTest {
 
   @Test fun `a rule is proposed with thirty rains and a clear gain`() {
     fun score(rains: Int, foretold: Int, misses: Int, lead: Int = 15) = NowcastScore(rains, foretold, foretold, misses, 0, List(foretold) { lead })
-    fun verdict(own: NowcastScore, current: NowcastScore = score(40, 20, 5)) = NowcastProposal.of(NowcastRecording.Versus(NowcastTally(mapOf(Evidence.STATION to current)), NowcastTally(mapOf(Evidence.PERSON to own))))
+    fun verdict(own: NowcastScore, current: NowcastScore = score(40, 20, 5), sooner: List<Int> = List(20) { 0 }) = NowcastProposal.of(NowcastRecording.Versus(NowcastTally(mapOf(Evidence.STATION to current)), NowcastTally(mapOf(Evidence.PERSON to own)), sooner))
     assertEquals(NowcastProposal.Verdict.Missing(30), NowcastProposal.of(null))
     assertEquals(NowcastProposal.Verdict.Missing(1), verdict(score(29, 29, 0), score(29, 5, 0)))
     assertEquals(NowcastProposal.Verdict.Reached, verdict(score(40, 24, 6)))
     assertEquals("3 points more", NowcastProposal.Verdict.NotBetter, verdict(score(40, 21, 5)))
     assertEquals("precision falls", NowcastProposal.Verdict.NotBetter, verdict(score(40, 30, 10)))
     assertEquals("the other way round", NowcastProposal.Verdict.Reached, verdict(score(40, 20, 1)))
-    assertEquals("no minute is known", NowcastProposal.Verdict.Untimed, verdict(score(40, 24, 6).copy(leads = emptyList())))
-    assertEquals("later", NowcastProposal.Verdict.NotBetter, verdict(score(40, 24, 6, lead = 12)))
+    assertEquals("too few announced by both", NowcastProposal.Verdict.Untimed, verdict(score(40, 24, 6), sooner = List(4) { 9 }))
+    assertEquals("all there are", NowcastProposal.Verdict.Reached, verdict(score(40, 24, 6), score(40, 2, 1), sooner = listOf(-1, -2)))
+    assertEquals("later", NowcastProposal.Verdict.NotBetter, verdict(score(40, 24, 6), sooner = List(20) { -3 }))
+    assertEquals("the current rule announced none", NowcastProposal.Verdict.Reached, verdict(score(40, 24, 6), score(40, 0, 0), sooner = emptyList()))
+    assertEquals("wrong more often than right", NowcastProposal.Verdict.NotBetter, verdict(score(40, 10, 20), score(40, 0, 0), sooner = emptyList()))
     assertEquals("Faltan 30 lluvias confirmadas por vos o por una estación para poder compararla.", NowcastLabText.verdict(NowcastProposal.of(null)))
-    assertEquals("Precisión: 20 de 25 avisos (80 %) · cobertura: 20 de 40 lluvias (50 %) · anticipación: 15 min.", NowcastLabText.score(score(40, 20, 5)))
+    assertEquals("Precisión: 20 de 25 avisos (80 %) · cobertura: 20 de 40 lluvias (50 %) · anticipación estimada: 15 min.", NowcastLabText.score(score(40, 20, 5)))
   }
 
   @Test fun `the notice of the radar alone is one, and only the radar takes it back`() {

@@ -147,7 +147,7 @@ internal fun RainLabSection(onMessage: (String) -> Unit) {
   if (measured == null) SettingsDescription("Reproduciendo…")
   else for ((rule, score) in measured) SettingsDescription("${if (rule == NowcastRule.CURRENT) "Rainbow, con la regla actual" else rule.text}\n${NowcastLabText.tally(score)}")
   SettingsDescription("Si llovió lo decís vos; si no, la estación del SMN, y si no, Rainbow, que es solo una estimación y favorece a la regla actual. " +
-    "La anticipación se cuenta hasta la primera consulta en que Rainbow marca la lluvia.")
+    "La anticipación estimada se cuenta hasta la primera consulta en que Rainbow marca la lluvia. Para comparar dos reglas se usa otra cosa: cuánto antes avisó una que la otra de la misma lluvia confirmada.")
   OutlinedButton(modifier = Modifier.testTag("rain_lab_export"), enabled = exported == null, onClick = { exporting++ }) { Text("Exportar diagnóstico") }
   TextButton(onClick = { clearing++ }) { Text("Borrar las grabaciones") }
 }

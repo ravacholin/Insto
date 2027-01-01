@@ -40,7 +40,16 @@ data class NowcastInput(
   val hourly: Map<Long, Int> = emptyMap(),
   /** False when Rainbow was not asked because it is blocked (1.119.0): then [failure] says by what, and it is no failure of this check. */
   val asked: Boolean = true,
-)
+  /** What [reading] was read from, to compare it with the check before ([NowcastData]). */
+  val slots: List<NowcastSlot> = emptyList(),
+) {
+  /**
+   * [reading], unless its data is too old (1.123.0): what every rule, the recordings and the measures look at. An expired one
+   * is not an observation: of it there is only what the source answered and when.
+   */
+  val usable: NowcastRules.Reading? get() = reading.takeUnless { NowcastRules.stale(snapshot, at) }
+  val expired: Boolean get() = reading != null && usable == null
+}
 
 /**
  * One check: what was kept and what the sources said give what is kept and what is decided. Nothing here asks, saves,
@@ -52,16 +61,21 @@ object NowcastStep {
   /** [answered]: the records whose outcome is already known. [judge]: see [NowcastRules.decide]. */
   fun decide(before: NowcastState, input: NowcastInput, radarConfirms: Boolean, answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet(),
     judge: ((NowcastRules.Onset) -> Boolean)? = null): NowcastRules.Decision =
-    NowcastRules.decide(before, input.reading!!, input.place!!, input.at, input.radar, radarConfirms, input.snapshot, input.around, answered, rules, judge)
+    NowcastRules.decide(before, input.reading!!, input.place!!, input.at, input.radar, radarConfirms, input.snapshot, input.around, answered, rules, judge, same(before, input))
 
-  fun attentive(input: NowcastInput, last: NowcastState.Check?): Boolean = NowcastRules.attentive(input.reading, last.takeIf { input.reading == null },
-    input.percent, input.warning, input.at, input.radar, input.reading != null && NowcastRules.shifted(last, input.reading.onset, input.place!!, input.at, input.snapshot))
+  /** Whether it says the same as the check before, made about here; null when it cannot be told. */
+  fun same(before: NowcastState, input: NowcastInput): Boolean? = before.print?.takeIf { it.at == before.last?.at && input.place != null &&
+    before.last.point.distanceTo(input.place.point) <= NowcastRules.CONFIRM_KM }?.same(input.slots)
+
+  fun attentive(input: NowcastInput, last: NowcastState.Check?): Boolean = input.usable.let { reading -> NowcastRules.attentive(reading, last.takeIf { reading == null },
+    input.percent, input.warning, input.at, input.radar, reading != null && NowcastRules.shifted(last, reading.onset, input.place!!, input.at, input.snapshot)) }
 
   fun run(before: NowcastState, input: NowcastInput, radarConfirms: Boolean, answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet(),
     judge: ((NowcastRules.Onset) -> Boolean)? = null): Result {
     if (input.reading == null || input.place == null) return failed(before, input, rules)
     val decision = decide(before, input, radarConfirms, answered, rules, judge)
-    val state = decision.state.answered(input.at).heard(input.radar).dated(input.snapshot, before.last?.snapshot, input.at)
+    val state = decision.state.answered(input.at).heard(input.radar).dated(input.snapshot, before.latest, input.at)
+      .let { if (input.expired) it else it.printed(before, input.slots) }
     return Result(NowcastRules.paced(state, attentive(input, before.last), input.at), decision)
   }
 

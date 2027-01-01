@@ -11,8 +11,8 @@ import org.json.JSONObject
  * «Avisar cuando esté por parar» (1.120.0): what is kept of the rain that falls to say once that it is about to stop, whether or
  * not it had a notice. Like [RainFollow], it works with what a check was already answered.
  *
- * [at]: the last check that said something of it. [wetAt] and [wets]: the last one that marked rain, and how many did in a
- * row. [enough]: two in a row did, or one marked more than light rain. [endAt] and [snapshot]: where the last one with rain put its
+ * [at]: the last check that said something of it. [wetAt] and [wets]: the last one that marked rain, and how many observations
+ * ([NowcastData]) did before it was over. [enough]: two did, or one marked more than light rain. [endAt] and [snapshot]: where the last one with rain put its
  * end, and its data. [agreed]: other data had put it about there. [driedAt]: the first check that saw it dry. [given]: it was
  * already said, whatever became of its notice.
  */
@@ -28,7 +28,8 @@ data class RainStop(val home: Boolean, val point: WeatherPoint, val at: Long, va
 
   /** [fires]: say it now, with a sound. Without it, [says] is what its notice says now if it is still on screen. [left]: the phone went somewhere else. */
   class Step(val stop: RainStop?, val says: Says? = null, val fires: Boolean = false, val left: Boolean = false)
-  data class Says(val raining: Boolean, val end: RainOutlook.End, val after: RainOutlook.After?, val level: Intensity, val until: Long)
+  /** [unsure]: it no longer looks like rain, and is not known to be over ([RainEnd]). */
+  data class Says(val raining: Boolean, val end: RainOutlook.End, val after: RainOutlook.After?, val level: Intensity, val until: Long, val unsure: Boolean = false)
 
   companion object {
     fun of(o: JSONObject): RainStop {
@@ -42,12 +43,13 @@ data class RainStop(val home: Boolean, val point: WeatherPoint, val at: Long, va
     fun moved(before: RainStop?, place: NowcastPlace) = (before != null && before.far(place) && before.home == place.home).let { left -> Step(before.takeUnless { left }, left = left) }
 
     /** [on]: the switch. [taken]: another notice sounds in this same check, and this one would come too late after it. */
-    fun step(before: RainStop?, seen: RainFollow.Seen, snapshot: Long?, on: Boolean, taken: Boolean): Step {
+    fun step(before: RainStop?, seen: RainFollow.Seen, on: Boolean, taken: Boolean): Step {
       val now = seen.now
       val moved = moved(before?.takeIf { it.lasts(now) }, seen.place)
       val kept = moved.stop
       if (seen.doubts.stale || kept?.far(seen.place) == true) return moved
-      val next = (if (seen.reading.raining) wet(kept?.takeIf { now - it.wetAt < NowcastRules.SAME_RAIN }, seen, snapshot) else kept?.dry(now, snapshot)) ?: return Step(null, left = moved.left)
+      if (kept != null && !seen.reading.raining && (seen.end.verdict != RainEnd.Verdict.OVER || !seen.end.dry)) return kept.unsure(seen, moved.left)
+      val next = (if (seen.reading.raining) wet(kept?.takeIf { now - it.wetAt < NowcastRules.SAME_RAIN }, seen) else kept?.dry(seen)) ?: return Step(null, left = moved.left)
       val end = if (seen.reading.raining) (seen.ahead as? RainOutlook.Ahead.Rain)?.end ?: RainOutlook.End.Unknown else RainOutlook.End.At(next.endAt!!)
       val after = (end as? RainOutlook.End.At)?.let { seen.after(maxOf(it.at, now)) }
       val near = if (next.driedAt != null) now - next.driedAt <= RainFollow.NEAR_END else next.endAt != null && next.endAt - now <= RainFollow.NEAR_END
@@ -59,25 +61,36 @@ data class RainStop(val home: Boolean, val point: WeatherPoint, val at: Long, va
       return Step(next.copy(given = given), says, fires && says != null, moved.left)
     }
 
-    /** Each data counts once; without its date, each check does. */
-    private fun other(one: Long?, two: Long?) = one == null || two == null || one != two
-
-    private fun wet(kept: RainStop?, seen: RainFollow.Seen, snapshot: Long?): RainStop {
-      val wets = if (kept != null && kept.driedAt == null) kept.wets + 1 else 1
-      val end = ((seen.ahead as? RainOutlook.Ahead.Rain)?.end as? RainOutlook.End.At)?.at
-      val agreed = end != null && if (kept != null && !other(kept.snapshot, snapshot)) kept.agreed else kept?.endAt != null && kept.driedAt == null && abs(kept.endAt - end) <= NowcastRules.CONFIRM_DRIFT
-      return RainStop(seen.place.home, kept?.point ?: seen.place.point, seen.now, seen.now, wets,
-        kept?.enough == true || wets >= 2 || NowcastRules.level(seen.reading.falling) > Intensity.LIGHT, end, snapshot, agreed, null, kept?.given)
+    /** Nothing sounds: only the words of its notice change. What was said to be over stays so, as in [RainFollow]. */
+    private fun RainStop.unsure(seen: RainFollow.Seen, left: Boolean): Step {
+      if (driedAt != null) return Step(this, left = left)
+      val until = given?.let { RainFollow.unsure(wetAt, seen.now) }
+      return Step(copy(at = seen.now, given = given?.copy(until = until ?: given.until)),
+        until?.let { Says(false, RainOutlook.End.Unknown, seen.back, Intensity.LIGHT, it, unsure = true) }, left = left)
     }
 
-    private fun RainStop.dry(now: Long, data: Long?) = if (driedAt != null) copy(at = now, agreed = agreed || other(snapshot, data))
-      else copy(at = now, wets = 0, endAt = endAt?.takeIf { it in at..now } ?: now, agreed = agreed || other(snapshot, data), driedAt = now)
+    /** This check says nothing that the last one with rain had not said. */
+    private fun RainStop.repeated(seen: RainFollow.Seen) = NowcastData.repeated(at, snapshot, seen.now, seen.snapshot, seen.same)
+
+    private fun wet(kept: RainStop?, seen: RainFollow.Seen): RainStop {
+      val repeated = kept?.repeated(seen) == true
+      val wets = if (kept != null && kept.driedAt == null) kept.wets + (if (repeated) 0 else 1) else 1
+      val end = ((seen.ahead as? RainOutlook.Ahead.Rain)?.end as? RainOutlook.End.At)?.at
+      val agreed = end != null && kept?.endAt != null && kept.driedAt == null && abs(kept.endAt - end) <= NowcastRules.CONFIRM_DRIFT && (!repeated || kept.agreed)
+      return RainStop(seen.place.home, kept?.point ?: seen.place.point, seen.now, seen.now, wets,
+        kept?.enough == true || wets >= 2 || NowcastRules.level(seen.reading.falling) > Intensity.LIGHT, end, seen.snapshot, agreed, null, kept?.given)
+    }
+
+    private fun RainStop.dry(seen: RainFollow.Seen) = seen.now.let { now ->
+      if (driedAt != null) copy(at = now, agreed = agreed || !repeated(seen))
+      else copy(at = now, wets = 0, endAt = endAt?.takeIf { it in wetAt..now } ?: now, agreed = agreed || !repeated(seen), driedAt = now) }
   }
 }
 
 /** The words of «Avisar cuando esté por parar», when it goes out and when its rain changes. */
 object RainStopText {
   fun title(says: RainStop.Says, now: Long, zone: ZoneId): String = when {
+    says.unsure -> RainFollowText.UNSURE
     !says.raining -> "Ya no llueve"
     says.end is RainOutlook.End.At && says.end.at - now <= RainFollow.NEAR_END -> "Para ${NowcastText.near(says.end.at, zone)}"
     says.end is RainOutlook.End.At -> "Sigue lloviendo, hasta ${NowcastText.near(says.end.at, zone)}"
@@ -85,7 +98,7 @@ object RainStopText {
     else -> "Sigue lloviendo"
   }
   fun detail(says: RainStop.Says, now: Long, home: String?, zone: ZoneId): String = listOfNotNull(
-    says.after?.let { RainFollowText.after(it, zone).replaceFirstChar(Char::uppercase) } ?: if (says.raining) says.level.word.replaceFirstChar(Char::uppercase) else RainFollowText.none(now, zone),
+    if (says.unsure) RainFollowText.unsure(says.after, zone) else says.after?.let { RainFollowText.after(it, zone).replaceFirstChar(Char::uppercase) } ?: if (says.raining) says.level.word.replaceFirstChar(Char::uppercase) else RainFollowText.none(now, zone),
     home?.let { "en $it, tu localidad habitual" }).joinToString(" · ")
 }
 
@@ -97,9 +110,11 @@ object RainStopText {
  */
 data class RainStopRecord(val id: Long, val home: Boolean, val episode: Long?, val endAt: Long, val until: Long, val delivery: NowcastLog.Delivery, val seenAt: Long = id,
   val dryAt: Long? = null, val againAt: Long? = null, val broken: Boolean = false) {
-  fun checked(at: Long, home: Boolean, episode: Long?, raining: Boolean): RainStopRecord = when {
+  /** [raining]: null while it is not known whether it is over ([RainEnd]): it was looked at, and it is neither dry nor rain again. */
+  fun checked(at: Long, home: Boolean, episode: Long?, raining: Boolean?): RainStopRecord = when {
     broken || home != this.home || seenAt >= until || at <= seenAt -> this
     episode != this.episode || at - seenAt > HOLE -> copy(broken = true)
+    raining == null -> copy(seenAt = at)
     raining -> copy(seenAt = at, againAt = againAt ?: at.takeIf { dryAt != null && it < until - MARGIN })
     else -> copy(seenAt = at, dryAt = dryAt ?: at)
   }

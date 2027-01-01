@@ -167,7 +167,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
   fun stopping(record: RainStopRecord) = copy(stops = (stops + record).takeLast(RainStopRecord.MAX))
   fun stopDelivered(id: Long, result: Delivery) = copy(stops = stops.map { if (it.id == id && it.delivery == Delivery.PENDING) it.copy(delivery = result) else it })
   /** A check with an answer, for [stops]. */
-  fun stopChecked(at: Long, home: Boolean, episode: Long?, raining: Boolean) = copy(stops = stops.map { it.checked(at, home, episode, raining) })
+  fun stopChecked(at: Long, home: Boolean, episode: Long?, raining: Boolean?) = copy(stops = stops.map { it.checked(at, home, episode, raining) })
 
   fun plus(record: Record) = copy(records = (records + record).takeLast(MAX))
 
@@ -399,6 +399,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
       count(NowcastRules.Cause.Kind.NEAR)?.let { "apareció con menos de 3 minutos en $it" },
       count(NowcastRules.Cause.Kind.RETRACTED)?.let { "con el aviso retirado en $it" },
       count(NowcastRules.Cause.Kind.NO_CHECK)?.let { "sin consulta en $it" },
+      count(NowcastRules.Cause.Kind.NO_DATA)?.let { "sin datos útiles en $it" },
       missed.count { it.cause == null }.takeIf { it > 0 }?.let { "causa desconocida en $it" },
       missed.count { it.late }.takeIf { it > 0 }?.let { "avisadas al empezar: $it" }).joinToString(" · ")
   }

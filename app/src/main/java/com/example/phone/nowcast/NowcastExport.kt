@@ -13,7 +13,8 @@ import org.json.JSONObject
  * each episode instead of dates.
  */
 object NowcastExport {
-  const val FORMAT = 1
+  /** 2 (1.123.0): who says when a rain began goes apart from who says that it rained, and the minutes between two notices. */
+  const val FORMAT = 2
 
   fun json(recording: NowcastRecording, episodes: List<NowcastEpisode>, app: String): JSONObject {
     val letters = LinkedHashMap<String, String>()
@@ -21,7 +22,7 @@ object NowcastExport {
     return JSONObject().put("format", FORMAT).put("app", app).put("rule", NowcastRules.VERSION).put("shadowRule", NowcastRule.VERSION)
       .put("dryHours", recording.dryMillis / (60 * MINUTE))
       .put("measured", JSONObject().also { all -> recording.versus.forEach { (rule, versus) ->
-        all.put(rule.name, JSONObject().put("current", versus.current.json()).put("own", versus.own.json())) } })
+        all.put(rule.name, JSONObject().put("current", versus.current.json()).put("own", versus.own.json()).put("sooner", JSONArray(versus.sooner))) } })
       .put("episodes", JSONArray(NowcastReplay.apart(episodes).filter { it.frames.isNotEmpty() }.map { episode(it, ::letter) }))
   }
 
@@ -31,7 +32,7 @@ object NowcastExport {
     fun given(all: List<NowcastReplay.Given>) = JSONArray(all.map { JSONObject().put("at", rel(it.at)).put("start", rel(it.startAt)).put("retracted", it.retracted) })
     return JSONObject().put("until", rel(episode.until)).put("countsFrom", rel(maxOf(episode.since, start))).put("radarIdle", episode.radarIdle)
       .put("said", JSONArray(episode.said.map { JSONObject().put("at", rel(it.at)).put("rained", it.rained) }))
-      .put("rains", JSONArray(NowcastReplay.rains(episode).map { JSONObject().put("from", rel(it.from)).put("until", rel(it.until)).put("by", it.by.name).put("timed", it.timed).put("km", it.km) }))
+      .put("rains", JSONArray(NowcastReplay.rains(episode).map { JSONObject().put("from", rel(it.from)).put("until", rel(it.until)).put("by", it.by.name).put("startBy", it.start.name).put("km", it.km) }))
       .put("given", given(NowcastReplay.given(episode)))
       .put("rules", JSONObject().also { all -> NowcastRule.entries.forEach { all.put(it.name, given(NowcastReplay.run(episode, it))) } })
       .put("checks", JSONArray(episode.frames.map { frame(it, episode.frames.first(), ::rel, letter) }))
