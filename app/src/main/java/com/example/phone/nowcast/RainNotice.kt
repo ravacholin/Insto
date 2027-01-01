@@ -55,11 +55,12 @@ internal object RainNoticeViews {
     Intensity.HEAVY -> R.id.notification_rain_heavy
   }
 
-  fun collapsed(app: Context, intensity: Intensity, title: String, detail: String) =
+  /** [intensity]: null when it does not rain: the cloud alone. */
+  fun collapsed(app: Context, intensity: Intensity?, title: String, detail: String) =
     views(app, R.layout.notification_rain, intensity, title, detail)
 
   /** [strip]: how the rain goes; [more]: when it is heaviest and how much it can be counted on; [sources]: who says it (1.118.0). */
-  fun open(app: Context, intensity: Intensity, title: String, detail: String, alert: String?, strip: RainStrip? = null, more: String? = null, sources: String? = null) =
+  fun open(app: Context, intensity: Intensity?, title: String, detail: String, alert: String?, strip: RainStrip? = null, more: String? = null, sources: String? = null) =
     views(app, R.layout.notification_rain_big, intensity, title, detail).apply {
       fun line(id: Int, text: String?) {
         if (text == null) return
@@ -81,8 +82,9 @@ internal object RainNoticeViews {
   private const val STRIP_WIDTH = 720
   private const val STRIP_HEIGHT = 48
 
-  private fun views(app: Context, layout: Int, intensity: Intensity, title: String, detail: String) = RemoteViews(app.packageName, layout).apply {
+  private fun views(app: Context, layout: Int, intensity: Intensity?, title: String, detail: String) = RemoteViews(app.packageName, layout).apply {
     Intensity.entries.forEach { setViewVisibility(drawing(it), if (it == intensity) View.VISIBLE else View.GONE) }
+    setViewVisibility(R.id.notification_rain_none, if (intensity == null) View.VISIBLE else View.GONE)
     setTextViewText(R.id.notification_rain_title, title)
     setTextViewText(R.id.notification_rain_detail, detail)
   }
