@@ -51,7 +51,7 @@ data class NowcastFrame(
     val reading = slots.takeIf { it.isNotEmpty() && error == null }?.let { NowcastRules.read(it, at) }
     return NowcastInput(at, NowcastPlace.of(place(), home).copy(approximate = approximate), reading, NowcastReply.Failed(error ?: NowcastError.MALFORMED).takeIf { reading == null }, snapshot,
       around?.let { said -> said.count?.let { NowcastRules.Around.Points(it, said.answers).also { points -> points.agree = said.agree } } ?: NowcastRules.Around.Failed(said.answers) },
-      radar, percent, warning, hourly)
+      radar, percent, warning, hourly, slots = slots)
   }
 
   private fun place() = WeatherPoint(ORIGIN.latitude + north / KM_PER_DEGREE, ORIGIN.longitude + east / (KM_PER_DEGREE * cos(Math.toRadians(ORIGIN.latitude))))

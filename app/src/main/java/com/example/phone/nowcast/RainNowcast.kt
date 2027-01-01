@@ -908,7 +908,7 @@ object NowcastRules {
   private fun followed(given: NowcastState.Warned?, live: Boolean, start: Long?, heaviest: Double?, gone: Boolean, now: Long, snapshot: Long?,
     repeated: Boolean, rules: RuleSet): NowcastState.Warned? {
     if (given == null) return null
-    val counts = gone && !repeated && (snapshot == null || given.doubt?.snapshot != snapshot)
+    val counts = gone && !repeated && given.doubt?.let { NowcastData.repeated(it.at, it.snapshot, now, snapshot) } != true
     val retract = counts && given.doubt != null && now - given.doubt.at in 0..rules.doubtAge
     val moved = given.copy(live = live && !retract, retracted = given.retracted || retract, shownAt = start ?: given.shownAt, doubt = when {
       !gone || retract -> null
@@ -933,14 +933,14 @@ object NowcastRules {
    * [radar] is what it said in this same check. It works in the shadow: with [radarConfirms] it can stand in for the
    * second check of a light rain, and in no case does it stop, delay or take back a notice. [snapshot]: the source's
    * data of this check. A check made with the data of an earlier one says nothing new: it neither confirms a rain nor
-   * counts to take a notice back (1.112.0). Without it on either side, each check counts. Data that is [stale] says nothing of the rain (1.123.0): it is
+   * counts to take a notice back (1.112.0): see [NowcastData], which [same] is for. Data that is [stale] says nothing of the rain (1.123.0): it is
    * as if Rainbow had not answered ([unanswered]), and only that it was asked is kept. [around]: null until it is asked.
    * [answered]: the records whose outcome is already known, which another notice must not reuse. [rules]: see [RuleSet]. [judge]: only
    * for the shadow, what decides a rain in the window instead of the usual reasons.
    */
   fun decide(stored: NowcastState, reading: Reading, place: NowcastPlace, now: Long, radar: RadarNote? = null,
     radarConfirms: Boolean = false, snapshot: Long? = null, around: Around? = null,
-    answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet(), judge: ((Onset) -> Boolean)? = null): Decision {
+    answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet(), judge: ((Onset) -> Boolean)? = null, same: Boolean? = null): Decision {
     if (stale(snapshot, now)) return unanswered(stored, radar, place, now, rules, answered).let { it.copy(state = it.state.consulted(
       NowcastState.Consult(now, place.home, why = Why.STALE, episode = it.state.episode(place.home)?.id))) }
     val arrived = arrived(stored, place, now)
@@ -955,7 +955,7 @@ object NowcastRules {
     val rainAt = before.rainAt(place.home)
     val sameRain = now - rainAt < rules.sameRain
     val previous = before.last?.takeIf { (it.home == null || it.home == place.home) && !it.stale }
-    val repeated = snapshot != null && previous?.snapshot == snapshot
+    val repeated = previous != null && NowcastData.repeated(previous.at, previous.snapshot, now, snapshot, same)
     val dryBefore = previous?.raining == false && now - previous.at in 0..MISSED_AGE && previous.point.distanceTo(place.point) <= CONFIRM_KM
 
     // «Se larga fuerte», which goes on while it rains and ends when the heavy rain begins.
@@ -1195,7 +1195,7 @@ object NowcastRules {
   /** The start moved more than [SHIFTED] between two checks made about here with different data. */
   fun shifted(previous: NowcastState.Check?, onset: Onset?, place: NowcastPlace, now: Long, snapshot: Long?): Boolean =
     previous?.onsetAt != null && onset != null && (previous.home == null || previous.home == place.home) && now - previous.at in 0..CONFIRM_AGE &&
-      (snapshot == null || previous.snapshot != snapshot) && previous.point.distanceTo(place.point) <= CONFIRM_KM && abs(previous.onsetAt - onset.at) > SHIFTED
+      !NowcastData.repeated(previous.at, previous.snapshot, now, snapshot) && previous.point.distanceTo(place.point) <= CONFIRM_KM && abs(previous.onsetAt - onset.at) > SHIFTED
 
   /**
    * [planned], moved to just after the source renews its data (1.118.0). [snapshot]: the last data known, in epoch

@@ -503,7 +503,7 @@ object RainNowcastScheduler {
     fun trust(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) = NowcastConfidence.trust(input(radar, around, signals), before.last)
     val minutes = RainOutlook.Minutes(slots, now, snapshot = snapshot)
     fun input(radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) =
-      NowcastInput(now, place, reading, null, snapshot, around, radar, signals?.percent, signals?.warning, signals?.hourly.orEmpty())
+      NowcastInput(now, place, reading, null, snapshot, around, radar, signals?.percent, signals?.warning, signals?.hourly.orEmpty(), slots = slots)
     fun decide(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?) = NowcastStep.decide(before, input(radar, around, null), radarConfirms, answered(), rules)
     fun run(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) = NowcastStep.run(before, input(radar, around, signals), radarConfirms, answered(), rules)
   }
@@ -571,7 +571,7 @@ object RainNowcastScheduler {
       val failure = (answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED)).takeIf { reading == null || place == null }
       val last = state(app).last
       val input = NowcastInput(now, place, reading.takeIf { failure == null }, failure, answer.snapshot.takeIf { failure == null }, null, radar.await(), signals.await().percent, signals.await().warning,
-        signals.await().hourly, asked = rainbow)
+        signals.await().hourly, asked = rainbow, slots = slots.takeIf { failure == null }.orEmpty())
       unanswered(app, asked, input)?.let { shadow(app, asked, input, slots.takeIf { failure == null }.orEmpty(), it, last, station.await()) }
       available(radar.await())
       station.await()?.let { rain -> observe(app, asked, rain, place?.home == true) }
@@ -755,7 +755,7 @@ object RainNowcastScheduler {
       // What a scene had silenced sounds now for the first time.
       if (loud && waited) state = state.told(place.home, kept!!.heaviest)
       if (decision.heavier != null || heavierAgain) state = state.withHeavy(place.home) { it.copy(unposted = NowcastState.Waiting(heavierLasts(reply.slots, it.shownAt), home)) }
-      state.trusted(trust).printed(before, reply.slots).copy(follow = follow.follow, stop = stop.stop)
+      state.trusted(trust).copy(follow = follow.follow, stop = stop.stop)
     }
     abandon(app, decision.abandoned)
     follow.left?.let { cancelNotice(app, it) }
