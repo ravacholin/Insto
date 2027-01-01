@@ -42,7 +42,7 @@ class RainOutlookTest {
   private val calm = hours { 5 }
 
   private fun answer(slots: List<NowcastSlot>, stop: Boolean = false, weather: FallbackWeather? = calm, days: List<OpenMeteoDay>? = null,
-    place: String? = null, minutes: RainOutlook.Minutes = RainOutlook.Minutes(slots, now)) =
+    place: String? = null, minutes: RainOutlook.Minutes = RainOutlook.Minutes(slots, now, snapshot = now / 1_000)) =
     RainOutlook.answer(stop, minutes, RainOutlook.read(slots, now)!!, weather, days, place ?: "Zona de Córdoba", place != null, now)
   private fun said(answer: InfoAnswer) = answer.spoken.replace(InfoAnswer.NBSP, " ")
   private fun row(answer: InfoAnswer, lead: String) = answer.rows.firstOrNull { it.lead == lead }?.text?.replace(InfoAnswer.NBSP, " ")
@@ -133,7 +133,7 @@ class RainOutlookTest {
     assertNull(seen(RadarNote.View.NONE))
     assertNull(seen(RadarNote.View.DRY, minutesAgo = 16))
     assertNull(seen(RadarNote.View.DRY, lat = -34.63))
-    val card = answer(dry, minutes = RainOutlook.Minutes(dry, now, seen(RadarNote.View.DRY), "acertó 14 de 18 (78 %)"))
+    val card = answer(dry, minutes = RainOutlook.Minutes(dry, now, seen(RadarNote.View.DRY), "acertó 14 de 18 (78 %)", snapshot = now / 1_000))
     assertEquals("a las 14:00 no veía lluvia en camino", row(card, "Radar"))
     assertEquals("acertó 14 de 18 (78 %)", row(card, "Aciertos"))
     assertTrue(card.source!!, card.source!!.endsWith("radar SINARAME"))
@@ -146,7 +146,7 @@ class RainOutlookTest {
     })
     val here = WeatherPlace("Zona de Córdoba", WeatherPoint(-31.4, -64.18))
     suspend fun ask(slots: List<NowcastSlot>?, place: WeatherPlace = here) = service.hourlyRain(place, HourlyAsk.Start, refresh = true) {
-      slots?.let { RainOutlook.Minutes(it, now) }
+      slots?.let { RainOutlook.Minutes(it, now, snapshot = now / 1_000) }
     }
     assertTrue(ask(rain(25, 65)).text.startsWith("En unos 25 minutos"))
     val without = ask(null)
@@ -158,5 +158,21 @@ class RainOutlookTest {
     assertTrue(ask(rain(25, 65)).let { it.answered && it.source == null })
     assertFalse(ask(null).answered)
     assertFalse("abroad only Open-Meteo knows the local time", ask(rain(25, 65), here.copy(abroad = true)).answered)
+  }
+
+  @Test fun `a dry answer is no surer than its data`() {
+    fun told(snapshot: Long?) = said(answer(dry, minutes = RainOutlook.Minutes(dry, now, snapshot = snapshot)))
+    assertTrue(told((now - 10 * MINUTE) / 1_000), "no." in told((now - 10 * MINUTE) / 1_000))
+    for (snapshot in listOf(null, (now - 45 * MINUTE) / 1_000)) assertFalse(told(snapshot), told(snapshot).startsWith("En las próximas 4 horas, no."))
+    assertTrue(told(null), told(null).startsWith("Rainbow no marca lluvia en las próximas 4 horas, pero no se sabe de qué hora son sus datos."))
+  }
+
+  @Test fun `the forecast of a notice that is too old is not told as a current one`() {
+    val card = answer(rain(25, 65), minutes = RainOutlook.Minutes(rain(25, 65), now, snapshot = (now - 45 * MINUTE) / 1_000, trust = NowcastConfidence.Trust(NowcastConfidence.HIGH)))
+    assertEquals("Con datos de las 13:25, que ya no son actuales: en unos 25 minutos, cerca de las 14:35. Lluvia débil, unos 40 minutos.", said(card))
+    assertEquals("de las 13:25: ya no son actuales", row(card, "Datos"))
+    assertEquals(null to null, card.headline to row(card, "Confianza"))
+    assertEquals("Rainbow Weather, datos de las 13:25", card.source)
+    assertEquals("Rainbow Weather, consultado a las 14:10", answer(rain(25, 65), minutes = RainOutlook.Minutes(rain(25, 65), now)).source)
   }
 }

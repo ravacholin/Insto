@@ -61,6 +61,7 @@ class RainNowcastSchedulerTest {
   private var requests = 0
   private var failure: NowcastReply.Failed? = null
   private var rate = 3.0
+  private var snapshot: Long? = null
 
   @Before fun setUp() {
     RainNowcastScheduler.clock = { time }
@@ -73,6 +74,7 @@ class RainNowcastSchedulerTest {
     // Dry until a start fixed at 15:20, strong enough to need no confirmation.
     RainNowcastScheduler.sourceFor = { object : RainNowcastSource {
       override val name = "prueba"
+      override suspend fun snapshot() = snapshot
       override suspend fun forecast(point: WeatherPoint): NowcastReply {
         requests++
         failure?.let { return it }
@@ -189,6 +191,19 @@ class RainNowcastSchedulerTest {
     time = now + 12 * MINUTE
     RainNowcastScheduler.tick(app)
     assertEquals("the alarm asks for itself", 3, requests)
+
+    // With old data Open-Meteo answers alone, and it is not asked again at once; the count is the one of a request (1.123.0).
+    snapshot = time / 1_000 - 28 * 60
+    val salta = WeatherPoint(-24.79, -65.41)
+    val used = RainNowcastScheduler.state(app).usage.dayCount
+    assertEquals(snapshot, ask(salta, own = false)!!.snapshot)
+    time += 4 * MINUTE
+    assertEquals("kept, and it expired meanwhile", null, ask(salta, own = false))
+    val jujuy = WeatherPoint(-24.19, -65.30)
+    assertEquals("just asked", null, ask(jujuy, own = false))
+    assertEquals(2 to used + 2, requests - 3 to RainNowcastScheduler.state(app).usage.dayCount)
+    requests -= 2
+    snapshot = null
 
     // A city without coverage does not stop the notice; no requests left does, and then nothing is asked.
     val rosario = WeatherPoint(-32.95, -60.67)

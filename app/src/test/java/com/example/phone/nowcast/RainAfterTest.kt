@@ -68,7 +68,7 @@ class RainAfterTest {
   }
 
   @Test fun `the answers say it`() {
-    fun answer(slots: List<NowcastSlot>, minutes: RainOutlook.Minutes = RainOutlook.Minutes(slots, now), percent: Int = 5) =
+    fun answer(slots: List<NowcastSlot>, minutes: RainOutlook.Minutes = RainOutlook.Minutes(slots, now, snapshot = now / 1_000), percent: Int = 5) =
       RainOutlook.answer(true, minutes, RainOutlook.read(slots, now)!!, FallbackWeather(now, BigDecimal.TEN, null, emptyList(),
         hours = List(48) { OpenMeteoHour(at(14) + it * 60 * MINUTE, percent, null, null, null, null) }, utcOffsetSeconds = -10_800, fetchedAtMillis = now), null, "Zona de Córdoba", false, now)
     fun InfoAnswer.row() = rows.firstOrNull { it.lead == "Después" }?.text?.replace(InfoAnswer.NBSP, " ")
@@ -81,9 +81,11 @@ class RainAfterTest {
     assertEquals("seco al menos hasta las 18:10", answer(slots { if (it < 20) 1.0 else 0.0 }).row())
     assertNull("Open-Meteo gives rain", answer(slots { if (it < 20) 1.0 else 0.0 }, percent = 60).row())
     assertNull("data of forty minutes ago", answer(back(40), RainOutlook.Minutes(back(40), now, snapshot = (now - 40 * MINUTE) / 1_000)).row())
+    assertNull("a dry window of unknown age is not promised", answer(back(40), RainOutlook.Minutes(back(40), now)).row())
+    assertEquals("that it comes back is said", "vuelve ~14:50", answer(back(20), RainOutlook.Minutes(back(20), now)).row())
   }
 
-  @Test fun `the last check says what the radar and the data were like`() {
+  @Test fun `the last check says what the radar was like, and not how old other data is`() {
     val here = NowcastPlace.of(WeatherPoint(-34.604, -58.382), home = false)
     fun doubted(quality: RadarQuality, age: Int) = NowcastText.doubted(RainOutlook.Minutes(back(40), now), NowcastState(
       last = NowcastState.Check(now - 5 * MINUTE, here.point, null, snapshot = (now - age * MINUTE) / 1_000),
@@ -91,6 +93,6 @@ class RainAfterTest {
     assertEquals(now + 30 * MINUTE, doubted(RadarQuality.MEDIUM, 10).arrival)
     assertNull(doubted(RadarQuality.LOW, 10).arrival)
     assertNull(doubted(RadarQuality.LOW, 10).snapshot)
-    assertEquals((now - 50 * MINUTE) / 1_000, doubted(RadarQuality.LOW, 50).snapshot)
+    assertNull("its own is not known", doubted(RadarQuality.LOW, 50).snapshot)
   }
 }

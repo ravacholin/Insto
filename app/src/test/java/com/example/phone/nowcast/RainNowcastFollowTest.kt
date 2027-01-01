@@ -127,6 +127,22 @@ class RainNowcastFollowTest {
     check(32)
     assertNull(notice())
 
+    // Loose drops and a pause are not the end (1.123.0): it says so without a sound, and the rain that comes back goes on with it.
+    val whole = rate
+    for (closed in listOf(false, true)) {
+      again()
+      check(0)
+      check(21)
+      rate = { if (it < 50 && it % 4 == 0) 0.5 else if (it in 50 until 80) 4.0 else 0.0 }
+      check(32)
+      assertEquals("Parece que está parando" to true, title() to silent())
+      assertEquals("Puede volver cerca de las 15:50", notice()!!.extras.getCharSequence("android.text")?.toString())
+      if (closed) manager.cancel(RainNowcastScheduler.NOTICE_NOTIFICATION)
+      check(51)
+      assertEquals("closed: $closed", if (closed) null else "Llueve, hasta cerca de las 16:20", title())
+      rate = whole
+    }
+
     // Fifty kilometres away it leaves the screen.
     again()
     check(0)
