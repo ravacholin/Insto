@@ -104,6 +104,8 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
   }
 
   suspend fun refresh(ids: Collection<String>) {
+    // A rain notice that was blocked may go out now (1.118.0).
+    if ("rainbow.key" in ids) withContext(Dispatchers.IO) { runCatching { com.example.phone.nowcast.RainNowcastScheduler.rearm(context.applicationContext) } }
     ids.forEach { engine.check(it, refresh = true) }
   }
 

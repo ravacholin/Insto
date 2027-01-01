@@ -97,7 +97,13 @@ internal fun RainNowcastSettingsSection() {
         runCatching { RainNowcastScheduler.recording(context) }.getOrDefault(NowcastRecording()), RainNowcastScheduler.status(context, now))
     }
   }
-  LaunchedEffect(Unit) { load() }
+  // Also on the way back from Android's settings, where the channel may have been allowed: a blocked notice may go out now.
+  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+    scope.launch {
+      withContext(Dispatchers.IO) { runCatchingCancellable { RainNowcastScheduler.rearm(context) } }
+      load()
+    }
+  }
   /** Runs [work] off the main thread and shows what it left. Null when it failed. */
   fun <T> run(show: (T?) -> Unit = {}, work: suspend () -> T) {
     if (busy) return
