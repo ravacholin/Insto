@@ -743,9 +743,10 @@ object RainNowcastScheduler {
       heavier(id, at, heavierLasts(reply.slots, at), home, worse = step.state.fall(place.home).heavy?.floor != null) }
     val more = more(reply.slots, now, trust)
     val seen = RainFollow.Seen(now, place, reply.reading, reply.slots,
-      RainOutlook.Doubts(NowcastRules.stale(reply.snapshot, now), radar?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt, signals?.hourly.orEmpty()))
+      RainOutlook.Doubts(NowcastRules.stale(reply.snapshot, now), radar?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt, signals?.hourly.orEmpty()),
+      reply.snapshot, NowcastStep.same(before, reply.input(radar, around, signals)), before.end, step.state.episode(place.home)?.id)
     val follow = RainFollow.step(before, decision, seen)
-    val stop = RainStop.step(before.stop, seen, reply.snapshot, RainNowcastSettings(app).stopAlerts(), taken = decision.given || loud)
+    val stop = RainStop.step(before.stop, seen, RainNowcastSettings(app).stopAlerts(), taken = decision.given || loud)
     forecasts[place.point] = reply.minutes
     // First the state, which stops a second notice; then the record; the notification; and last how it went.
     val after = update(app) {
@@ -755,7 +756,7 @@ object RainNowcastScheduler {
       // What a scene had silenced sounds now for the first time.
       if (loud && waited) state = state.told(place.home, kept!!.heaviest)
       if (decision.heavier != null || heavierAgain) state = state.withHeavy(place.home) { it.copy(unposted = NowcastState.Waiting(heavierLasts(reply.slots, it.shownAt), home)) }
-      state.trusted(trust).copy(follow = follow.follow, stop = stop.stop)
+      state.trusted(trust).copy(follow = follow.follow, stop = stop.stop, end = seen.end.kept)
     }
     abandon(app, decision.abandoned)
     follow.left?.let { cancelNotice(app, it) }
@@ -779,13 +780,13 @@ object RainNowcastScheduler {
       else refresh(it)
     }
     if (decision.heavierKept != null) if (heavierAgain) deliver(app, shown(storm!!.with(more)), alert, now, LocalCounters.Key.NOWCAST_HEAVIER) else refresh(storm!!)
-    val stopping = stop.says?.let { Post(stop.stop!!.given!!.id, RainStopText.title(it, now, zone()), it.level.takeIf { _ -> it.raining }, RainStopText.detail(it, now, home, zone()), NowcastText.source(home), it.until) }
+    val stopping = stop.says?.let { Post(stop.stop!!.given!!.id, RainStopText.title(it, now, zone()), it.level.takeIf { _ -> it.raining || it.unsure }, RainStopText.detail(it, now, home, zone()), NowcastText.source(home), it.until) }
     // Before the stages below: once it is out, the notice of the rain is not on screen any more.
     if (stop.fires) stops(app, stopping!!, stop.says, reply, after, scene) else if (stopping != null && onScreen(app, STOP_NOTIFICATION, stopping.id)) publishStop(app, stopping, now, silent = true)
-    updateLog(app) { it.stopChecked(now, place.home, after.episode(place.home)?.id, reply.reading.raining) }
+    updateLog(app) { it.stopChecked(now, place.home, after.episode(place.home)?.id, when (seen.end.verdict) { RainEnd.Verdict.RAINING -> true; RainEnd.Verdict.OVER -> false; RainEnd.Verdict.UNSURE -> null }) }
     // Renewed even when it says the same: its time on screen counts from this answer.
     follow.says?.let { followed(follow.follow!!.id, it, now, home) }?.let { post ->
-      if (shown(app, post.id) != null) publish(app, shown(if (follow.says.stage == RainFollow.Stage.STOPPED) post else post.with(more)), alert, now, silent = true) }
+      if (shown(app, post.id) != null) publish(app, shown(if (follow.says.stage >= RainFollow.Stage.UNSURE) post else post.with(more)), alert, now, silent = true) }
     val late = decision.late?.takeIf { !silenced(it.heaviest) }
     val post = (decision.notice?.takeIf { !waits }?.let { usual(it.id, it.startAt, it.heaviest, lasts, home) }
       ?: late?.let { begins ->
@@ -1304,7 +1305,7 @@ object RainNowcastScheduler {
         val (title, detail) = said
         val dry = example == NowcastExample.DRY
         manager.notify(EXAMPLE_NOTIFICATION, rainNotice(app, Post(0L, "Ejemplo · $title", example.intensity.takeUnless { dry }, detail, NowcastText.source(null), 0L,
-          if (dry || channel == STOP_CHANNEL) More() else more(slots, now, example.trust)), channel = channel).setSilent(channel != STOP_CHANNEL).setContentIntent(close).setTimeoutAfter(EXAMPLE_LIFE).build())
+          if (dry || example == NowcastExample.UNSURE || channel == STOP_CHANNEL) More() else more(slots, now, example.trust)), channel = channel).setSilent(channel != STOP_CHANNEL).setContentIntent(close).setTimeoutAfter(EXAMPLE_LIFE).build())
       } else manager.notify(EXAMPLE_NOTIFICATION, rainNotice(app, Post(0L, "Ejemplo · ${example.title(now + EXAMPLE_AHEAD, zone())}", example.intensity,
         if (alone) NowcastText.byRadar(null) else NowcastText.detail(example.intensity, lasts, null), if (alone) SinarameRadar.NAME else NowcastText.source(null), 0L,
         if (alone) More() else more(slots, now, example.trust))).setContentIntent(close).setTimeoutAfter(EXAMPLE_LIFE).build())
@@ -1387,13 +1388,16 @@ enum class NowcastExample(val intensity: HourlyRain.Intensity, private val level
   RAINING(HourlyRain.Intensity.MODERATE, NowcastConfidence.MEDIUM, listOf(40 to 4.0, 70 to 0.0, 20 to 2.0)),
   EASING(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(30 to 1.0, 70 to 0.0, 20 to 2.0)),
   DRY(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(70 to 0.0, 20 to 2.0)),
+  /** It no longer looks like rain and it is not known to be over (1.123.0). */
+  UNSURE(HourlyRain.Intensity.LIGHT, NowcastConfidence.LOW, listOf(6 to 0.0, 1 to 0.5, 7 to 0.0, 1 to 0.5, 35 to 0.0, 20 to 2.0)),
   STOPS(HourlyRain.Intensity.LIGHT, NowcastConfidence.MEDIUM, listOf(15 to 1.5, 70 to 0.0, 20 to 2.0));
 
   val trust get() = NowcastConfidence.Trust(level, if (level == NowcastConfidence.HIGH) listOf(NowcastConfidence.Source.RADAR, NowcastConfidence.Source.SMN) else listOf(NowcastConfidence.Source.OPEN_METEO))
-  /** The title and the detail of the last four, with the words of a real one; null for the others. */
+  /** The title and the detail of the last five, with the words of a real one; null for the others. */
   internal fun says(now: Long, zone: ZoneId): Pair<String, String>? {
-    val stage = when (this) { RAINING -> RainFollow.Stage.RAINING; EASING -> RainFollow.Stage.EASING; DRY -> RainFollow.Stage.STOPPED; STOPS -> RainFollow.Stage.STOPPING; else -> return null }
+    val stage = when (this) { RAINING -> RainFollow.Stage.RAINING; EASING -> RainFollow.Stage.EASING; DRY -> RainFollow.Stage.STOPPED; STOPS -> RainFollow.Stage.STOPPING; UNSURE -> RainFollow.Stage.UNSURE; else -> return null }
     val slots = slots(now, now)
+    if (this == UNSURE) return RainFollow.Says(stage, intensity, RainOutlook.End.Unknown, null, now).let { RainFollowText.title(it, zone) to RainFollowText.detail(it, now, null, zone) }
     val end = if (this == DRY) RainOutlook.End.At(now) else (RainOutlook.read(slots, now) as RainOutlook.Ahead.Rain).end
     val after = RainOutlook.after(slots, (end as RainOutlook.End.At).at, now)
     if (this == STOPS) return RainStop.Says(true, end, after, intensity, now).let { RainStopText.title(it, now, zone) to RainStopText.detail(it, now, null, zone) }
@@ -1409,7 +1413,7 @@ enum class NowcastExample(val intensity: HourlyRain.Intensity, private val level
   companion object {
     /** Each stage and its minute since the first: all four are about the same rain, and say the same end. */
     val LIFE = listOf(MODERATE to 0, RAINING to 15, EASING to 25, DRY to 55)
-    val OTHERS = listOf(STOPS, RADAR, HEAVIER, WORSE, GAPS, BEGINS, LIGHT, HEAVY)
+    val OTHERS = listOf(UNSURE, STOPS, RADAR, HEAVIER, WORSE, GAPS, BEGINS, LIGHT, HEAVY)
   }
 }
 

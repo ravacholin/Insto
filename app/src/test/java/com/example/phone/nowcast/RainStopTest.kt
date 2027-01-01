@@ -17,15 +17,19 @@ class RainStopTest {
   private val here = NowcastPlace.of(WeatherPoint(-34.604, -58.382), home = false)
   private fun at(minute: Int) = now + minute * MINUTE
 
-  private fun check(before: RainStop?, minute: Int, on: Boolean = true, data: Int? = minute, place: NowcastPlace = here, taken: Boolean = false, stale: Boolean = false, rate: (Int) -> Double?): RainStop.Step {
+  private fun check(before: RainStop?, minute: Int, on: Boolean = true, data: Int? = minute, place: NowcastPlace = here, taken: Boolean = false, stale: Boolean = false, end: RainEnd? = null, rate: (Int) -> Double?): RainStop.Step {
     val slots = List(240) { NowcastSlot(at(minute + it), at(minute + it + 1), rate(minute + it), null) }
-    val seen = RainFollow.Seen(at(minute), place, NowcastRules.read(slots, at(minute))!!, slots, RainOutlook.Doubts(stale))
-    return RainStop.step(before, seen, data?.let { at(it) / 1_000 }, on, taken)
+    val seen = RainFollow.Seen(at(minute), place, NowcastRules.read(slots, at(minute))!!, slots, RainOutlook.Doubts(stale), data?.let { at(it) / 1_000 }, before = end)
+    ended = seen.end.kept
+    return RainStop.step(before, seen, on, taken)
   }
+  /** What the last check left of the end of the rain. */
+  private var ended: RainEnd? = null
   /** What fired, by minute. */
   private fun run(minutes: IntProgression, on: Boolean = true, data: (Int) -> Int? = { it }, rate: (Int) -> Double?): Map<Int, RainStop.Step> {
     var kept: RainStop? = null
-    return minutes.associateWith { minute -> check(kept, minute, on, data(minute), rate = rate).also { step -> kept = step.stop?.let { RainStop.of(org.json.JSONObject(it.json().toString())) } } }
+    ended = null
+    return minutes.associateWith { minute -> check(kept, minute, on, data(minute), end = ended, rate = rate).also { step -> kept = step.stop?.let { RainStop.of(org.json.JSONObject(it.json().toString())) } } }
   }
   private fun Map<Int, RainStop.Step>.fired() = filterValues { it.fires }.keys.toList()
   private fun rain(until: Int, mm: Double = 1.0, back: Int = 999) = { minute: Int -> if (minute < until || minute >= back) mm else 0.0 }
@@ -45,7 +49,8 @@ class RainStopTest {
     assertEquals("a window of forty", listOf(20), run(0..30 step 10, rate = rain(40, back = 80)).fired())
     assertEquals("nothing is known of what comes", emptyList<Int>(), run(0..40 step 10) { if (it < 40) 1.0 else if (it in 95..110) null else 0.0 }.fired())
     assertEquals("the same data again", emptyList<Int>(), run(0..10 step 10, data = { 0 }, rate = rain(25)).fired())
-    assertEquals("seen dry by another", listOf(20), run(0..20 step 10, data = { if (it < 20) 0 else 20 }, rate = rain(18)).fired())
+    assertEquals("seen dry by another", listOf(20), run(0..20 step 10, data = { if (it < 20) 0 else 20 }, rate = rain(18, mm = 4.0)).fired())
+    assertEquals("the same drizzle looked at twice is one check", emptyList<Int>(), run(0..20 step 10, data = { if (it < 20) 0 else 20 }, rate = rain(18)).fired())
     assertEquals("one check of drizzle", emptyList<Int>(), run(0..10 step 10, rate = rain(6)).fired())
     assertEquals("one check of moderate rain", listOf(10), run(0..10 step 10, rate = rain(6, mm = 4.0)).fired())
     // It said 15:50 and then 15:25: they do not agree, and the next one does.
@@ -123,5 +128,30 @@ class RainStopTest {
     assertEquals(1 to emptyList<RainStopRecord>(), log.records.size to log.stops)
     val kept = check(check(null, 0, rate = rain(30)).stop, 10, rate = rain(30)).stop
     assertEquals(kept, NowcastState.decode(NowcastState(stop = kept).encode()).stop)
+  }
+
+  @Test fun `the same data looked at twice is one check with rain`() {
+    val once = check(null, 0, data = 0, rate = rain(60)).stop!!
+    val again = check(once, 10, data = 0, rate = rain(60)).stop!!
+    assertEquals(1 to false, again.wets to again.enough)
+    assertTrue("other data that says the same is another", check(once, 10, data = 10, rate = rain(60)).stop!!.enough)
+    assertTrue("without its date each one counts", check(check(null, 0, data = null, rate = rain(60)).stop, 10, data = null, rate = rain(60)).stop!!.enough)
+    // The same data with another end shows it, and does not confirm it.
+    val agreed = check(check(null, 0, rate = rain(60)).stop, 10, rate = rain(60)).stop!!
+    val moved = check(agreed, 15, data = 10, rate = rain(30))
+    assertEquals(Triple(at(30), false, false), Triple(moved.stop!!.endAt, moved.stop!!.agreed, moved.fires))
+  }
+
+  @Test fun `while it is not known to be over nothing sounds and its notice says so`() {
+    val drops = { minute: Int -> if (minute < 30 || minute in 30..90 && minute % 4 == 0) 1.0 else 0.0 }
+    assertEquals(emptyList<Int>(), run(0..60 step 10) { if (it < 10) 1.0 else drops(it).takeIf { _ -> it >= 30 } ?: 1.0 }.filterKeys { it >= 30 }.fired())
+    var kept: RainStop? = null
+    for (minute in 0..20 step 10) kept = check(kept, minute, rate = rain(40)).stop
+    val unsure = check(kept, 40, rate = { if (it % 4 == 0) 0.5 else 0.0 })
+    assertFalse(unsure.fires)
+    assertEquals("Parece que está parando" to "Todavía puede lloviznar", unsure.says!!.let { RainStopText.title(it, at(40), zone) to RainStopText.detail(it, at(40), null, zone) })
+    assertEquals("the same notice once it rains again", kept?.given?.id, check(unsure.stop, 50, rate = rain(80)).stop?.given?.id)
+    val record = RainStopRecord(at(0), false, 1L, at(15), at(75), NowcastLog.Delivery.POSTED)
+    assertEquals(null to at(20), record.checked(at(20), false, 1L, null).let { it.dryAt to it.seenAt })
   }
 }

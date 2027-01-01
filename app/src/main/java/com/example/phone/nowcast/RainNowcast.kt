@@ -211,6 +211,8 @@ data class NowcastState(
   val stop: RainStop? = null,
   /** The data of the last answer, also when it was too old to be [last] (1.123.0). Null up to 1.122.0: see [latest]. */
   val data: Long? = null,
+  /** Whether the last rain is over, for [follow] and [stop] (1.123.0). */
+  val end: RainEnd? = null,
 ) {
   val latest: Long? get() = data ?: last?.snapshot
 
@@ -363,7 +365,7 @@ data class NowcastState(
     return copy(warned = warned?.tidy(), homeWarned = homeWarned?.tidy(), fall = fall.tidy(), homeFall = homeFall.tidy(),
       rainPoint = rainPoint.takeIf { now - rainAt < NowcastRules.SAME_RAIN }, homeRainPoint = homeRainPoint.takeIf { now - homeRainAt < NowcastRules.SAME_RAIN },
       radarRain = radarRain?.takeIf { now - it.seenAt < NowcastRules.RADAR_GAP }, uncovered = uncovered.filter { now < it.until }, unserved = unserved.filter { now < it.until }, runs = runs.filter { it.startedAt <= now },
-      recorded = recorded?.takeIf { now - it.id in 0 until NowcastRecording.MEMORY }, follow = follow?.takeIf { it.at <= now && now < it.until }, stop = stop?.takeIf { it.lasts(now) })
+      recorded = recorded?.takeIf { now - it.id in 0 until NowcastRecording.MEMORY }, follow = follow?.takeIf { it.at <= now && now < it.until }, stop = stop?.takeIf { it.lasts(now) }, end = end?.takeIf { it.at <= now })
   }
 
   fun withHeavy(home: Boolean, edit: (Warned) -> Warned) = if (home) copy(homeFall = homeFall.copy(heavy = homeFall.heavy?.let(edit)))
@@ -494,7 +496,7 @@ data class NowcastState(
     .put("radarAnsweredAt", radarAnsweredAt).put("print", print?.json()).put("compared", usage.compared).put("changed", usage.changed).put("unchanged", usage.unchanged)
     .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount)
     .put("dated", usage.dated).put("repeated", usage.repeated).put("lag", renewal.lag).put("fastest", renewal.fastest)
-    .put("follow", follow?.json()).put("stop", stop?.json()).put("data", data).toString()
+    .put("follow", follow?.json()).put("stop", stop?.json()).put("data", data).put("end", end?.json()).toString()
 
   private fun List<Uncovered>.json() = JSONArray(map { JSONObject().put("point", it.point.json()).put("until", it.until) })
   private fun WeatherPoint.json() = JSONObject().put("lat", latitude).put("lon", longitude)
@@ -573,7 +575,7 @@ data class NowcastState(
         o.optJSONObject("print")?.let(ForecastPrint::of), o.optLong("radarAnsweredAt"),
         // Up to 1.119.0 nothing was followed.
         o.optJSONObject("follow")?.let(RainFollow::of), o.optJSONObject("stop")?.let(RainStop::of),
-        o.time("data"))
+        o.time("data"), o.optJSONObject("end")?.let(RainEnd::of))
     }
   }
 }

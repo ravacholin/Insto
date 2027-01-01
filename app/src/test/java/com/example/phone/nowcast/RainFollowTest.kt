@@ -18,24 +18,25 @@ class RainFollowTest {
   private val now = LocalDateTime.of(2026, 12, 29, 15, 0).atZone(zone).toInstant().toEpochMilli()
   private val here = NowcastPlace.of(WeatherPoint(-34.60372, -58.38159), home = false)
 
-  private class Checked(val decision: NowcastRules.Decision, val step: RainFollow.Step) {
-    val state get() = decision.state.copy(follow = step.follow)
+  private class Checked(val decision: NowcastRules.Decision, val step: RainFollow.Step, val seen: RainFollow.Seen) {
+    val state get() = decision.state.copy(follow = step.follow, end = seen.end.kept)
     val sounds get() = listOfNotNull(decision.notice?.id, decision.late?.id, decision.heavier?.id).size + if (decision.kept?.loud == true) 1 else 0
   }
   private fun slots(at: Long, rate: (Int) -> Double?) = List(240) { NowcastSlot(at + it * MINUTE, at + (it + 1) * MINUTE, rate(((at - now) / MINUTE).toInt() + it), null) }
   /** One check at [minute] from 15:00; [rate] by minute from then. */
-  private fun check(state: NowcastState, minute: Int, place: NowcastPlace = here, age: Int = 5, rate: (Int) -> Double?): Checked {
+  private fun check(state: NowcastState, minute: Int, place: NowcastPlace = here, age: Int? = 5, rate: (Int) -> Double?): Checked {
     val at = now + minute * MINUTE
     val slots = slots(at, rate)
     val reading = NowcastRules.read(slots, at)!!
-    val snapshot = (at - age * MINUTE) / 1_000
+    val snapshot = age?.let { (at - it * MINUTE) / 1_000 }
     val before = state.normalized(at)
     val decision = NowcastRules.decide(before, reading, place, at, snapshot = snapshot)
-    return Checked(decision, RainFollow.step(before, decision, RainFollow.Seen(at, place, reading, slots, RainOutlook.Doubts(NowcastRules.stale(snapshot, at)))))
+    val seen = RainFollow.Seen(at, place, reading, slots, RainOutlook.Doubts(NowcastRules.stale(snapshot, at)), snapshot, before = before.end, episode = decision.state.episode(place.home)?.id)
+    return Checked(decision, RainFollow.step(before, decision, seen), seen)
   }
-  private fun run(minutes: IntProgression, from: NowcastState = NowcastState(), rate: (Int) -> Double?): List<Checked> {
+  private fun run(minutes: IntProgression, from: NowcastState = NowcastState(), age: Int? = 5, rate: (Int) -> Double?): List<Checked> {
     var state = from
-    return minutes.map { minute -> check(state, minute, rate = rate).also { state = it.state } }
+    return minutes.map { minute -> check(state, minute, age = age, rate = rate).also { state = it.state } }
   }
   private fun RainFollow.Says.title() = RainFollowText.title(this, zone)
   private fun RainFollow.Says.detail(at: Long = now) = RainFollowText.detail(this, at, null, zone)
@@ -149,5 +150,75 @@ class RainFollowTest {
     val next = check(wet.copy(follow = wet.follow!!.copy(until = now + 200 * MINUTE)), 90) { if (it in 110 until 160) 4.0 else 0.0 }
     assertNotNull(next.decision.notice)
     assertEquals(next.decision.notice!!.id to Stage.EXPECTED, next.step.follow?.let { it.id to it.stage })
+  }
+
+  @Test fun `scattered drops, a short pause and gaps do not end a rain`() {
+    val raining = run(0..30 step 10) { if (it in 20 until 100) 1.0 else 0.0 }.last().state
+    val ways = mapOf<String, (Int) -> Double?>("drops" to { if (it < 100 && it % 3 == 0) 1.0 else 0.0 }, "a pause" to { if (it in 52 until 100) 1.0 else 0.0 },
+      "gaps" to { if (it in 42 until 50) null else 0.0 })
+    for ((name, rate) in ways) for (age in listOf(5, null)) {
+      val unsure = check(raining, 40, age = age, rate = rate)
+      assertEquals(name, raining.follow!!.id to Stage.UNSURE, unsure.step.follow?.let { it.id to it.stage })
+      assertEquals(name, "Parece que está parando" to if (name == "a pause") "Puede volver cerca de las 15:50" else "Todavía puede lloviznar", unsure.step.says!!.let { it.title() to it.detail() })
+      assertEquals("$name: silent", 0, unsure.sounds)
+      assertEquals(unsure.step.follow, NowcastState.decode(unsure.state.encode()).follow)
+      assertEquals(unsure.state.end, NowcastState.decode(unsure.state.encode()).end)
+    }
+  }
+
+  @Test fun `a clear end is said at once, and the other one with a second look, also without the date of the data`() {
+    for (age in listOf(5, null)) {
+      val raining = run(0..30 step 10, age = age) { if (it in 20 until 100) 1.0 else 0.0 }.last().state
+      assertEquals(Stage.STOPPED, check(raining, 40, age = age) { 0.0 }.step.follow?.stage)
+      // Dry for twenty minutes and nothing known after them.
+      val hazy = { minute: Int -> if (minute in 60..70) null else 0.0 }
+      val once = check(raining, 40, age = age, rate = hazy)
+      assertEquals(Stage.UNSURE, once.step.follow?.stage)
+      assertEquals(Stage.STOPPED, check(once.state, 45, age = age, rate = { if (it in 65..75) null else 0.0 }).step.follow?.stage)
+      // The same data looked at again is not a second look.
+      if (age != null) assertEquals(Stage.UNSURE, check(once.state, 44, age = age + 4, rate = hazy).step.follow?.stage)
+      assertEquals("a drop in between begins it again", Stage.UNSURE, check(check(once.state, 50, age = age) { if (it == 55) 1.0 else 0.0 }.state, 60, age = age, rate = { if (it in 80..90) null else 0.0 }).step.follow?.stage)
+    }
+  }
+
+  @Test fun `a rain that comes back goes on with the same notice, and one that is never clear leaves`() {
+    val showers = run(0..120 step 10) { if (it in 20 until 35 || it in 45 until 70 || it in 85 until 110) 4.0 else 0.0 }
+    assertEquals(1, showers.sumOf { it.sounds })
+    assertEquals(setOf(now), showers.mapNotNull { it.step.follow?.id }.toSet())
+    assertTrue("${showers.map { it.step.follow?.stage }}", showers.dropLast(2).none { it.step.follow?.stage == Stage.STOPPED })
+    assertEquals(listOf(Stage.STOPPED, Stage.STOPPED), showers.takeLast(2).map { it.step.follow?.stage })
+    val drops = run(0..80 step 10) { if (it in 20 until 40) 4.0 else if (it >= 40 && it % 4 == 0) 0.5 else 0.0 }
+    assertEquals(listOf(Stage.UNSURE, Stage.UNSURE, Stage.UNSURE, null, null), drops.takeLast(5).map { it.step.follow?.stage })
+    assertEquals("until more rain would be another", now + 70 * MINUTE, drops[6].step.says!!.until)
+  }
+
+  @Test fun `what follows the rain and what says that it stops never contradict each other`() {
+    val random = Random(1_123)
+    repeat(200) { round ->
+      var state = NowcastState()
+      var stop: RainStop? = null
+      val rates = List(600) { minute -> if (random.nextInt(25) == 0) null else if ((minute / 15 + round) % 5 < 3 && random.nextInt(10) < 7) 1.0 + random.nextInt(4) else 0.0 }
+      for (minute in 0..200 step 10) {
+        val at = now + minute * MINUTE
+        if (NowcastRules.read(slots(at) { rates[it] }, at) == null) continue
+        val checked = check(state, minute, age = if (round % 2 == 0) 5 else null) { rates[it] }
+        val step = RainStop.step(stop, checked.seen, on = true, taken = checked.decision.given)
+        state = checked.state
+        stop = step.stop
+        val one = checked.step.says?.stage ?: continue
+        val two = step.says ?: continue
+        assertEquals("$round at $minute", listOf(one == Stage.UNSURE, one == Stage.STOPPED), listOf(two.unsure, !two.raining && !two.unsure))
+      }
+    }
+  }
+
+  @Test fun `a rain followed by an earlier version is read and goes on`() {
+    val raining = run(0..30 step 10, rate = whole).last().state
+    val old = org.json.JSONObject(raining.encode()).also { it.remove("end"); it.getJSONObject("follow").remove("wet") }.toString()
+    val read = NowcastState.decode(old)
+    assertEquals(raining.follow, read.follow)
+    assertEquals(Stage.UNSURE, check(read, 40) { if (it % 4 == 0) 0.5 else 0.0 }.step.follow?.stage)
+    val stopped = run(0..90 step 10, rate = whole).last().state
+    assertEquals("without what was kept of its end", Stage.STOPPED, check(stopped.copy(end = null), 100) { if (it % 4 == 0) 0.5 else 0.0 }.step.follow?.stage)
   }
 }

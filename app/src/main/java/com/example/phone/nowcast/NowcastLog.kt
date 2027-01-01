@@ -167,7 +167,7 @@ data class NowcastLog(val records: List<Record> = emptyList(),
   fun stopping(record: RainStopRecord) = copy(stops = (stops + record).takeLast(RainStopRecord.MAX))
   fun stopDelivered(id: Long, result: Delivery) = copy(stops = stops.map { if (it.id == id && it.delivery == Delivery.PENDING) it.copy(delivery = result) else it })
   /** A check with an answer, for [stops]. */
-  fun stopChecked(at: Long, home: Boolean, episode: Long?, raining: Boolean) = copy(stops = stops.map { it.checked(at, home, episode, raining) })
+  fun stopChecked(at: Long, home: Boolean, episode: Long?, raining: Boolean?) = copy(stops = stops.map { it.checked(at, home, episode, raining) })
 
   fun plus(record: Record) = copy(records = (records + record).takeLast(MAX))
 
