@@ -14,7 +14,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
     RAINBOW("Rainbow"), ANSWERED("Rainbow, última respuesta"), NEXT("Rainbow, próxima consulta"), ERROR("Rainbow, último error"),
     RADAR("Radar"), RADAR_ANSWERED("Radar, última respuesta"), RADAR_NEXT("Radar, próxima consulta"), DOWNLOADS("Descargas del radar"),
     UNDELIVERED("Avisos sin entregar"), MANUAL("Última consulta a mano"), MODE("Ritmo"), DELAY("Demora de Android"), RUNS("Ejecuciones"),
-    PLACE("Ubicación"), NOTICES("Notificaciones"), USAGE("Consultas"), DATA("Datos de Rainbow"), SHADOW("Reglas en sombra")
+    PLACE("Ubicación"), NOTICES("Notificaciones"), STOP("Aviso de que está por parar"), USAGE("Consultas"), DATA("Datos de Rainbow"), SHADOW("Reglas en sombra")
   }
 
   /** What the person can fix, each with its button (`HealthFixes.nowcast`). */
@@ -23,6 +23,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
     PERMISSION("Falta el permiso de notificaciones: los avisos no se ven."),
     APP("Las notificaciones de Insto están apagadas en Android."),
     CHANNEL("La categoría «${RainNoticeChannel.NAME}» está bloqueada en Android."),
+    STOP_CHANNEL("La categoría «${RainStopChannel.NAME}» está bloqueada en Android: «Avisar cuando esté por parar» no se muestra."),
     LOCATION("Falta el permiso de ubicación: consulta por tu localidad habitual."),
     LOCATION_ALWAYS("La ubicación no está permitida todo el tiempo: con Insto cerrado consulta por tu localidad habitual."),
     EXACT_ALARMS("Sin alarmas exactas, Android puede demorar las consultas."),
@@ -35,7 +36,9 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
     val location: Boolean = true, val always: Boolean = true, val exact: Boolean = true, val online: Boolean = true,
     val recording: NowcastRecording = NowcastRecording(), val now: Long, val zone: ZoneId,
     /** «Avisar también solo con el radar». */
-    val radarAlerts: Boolean = false, val undelivered: Map<NowcastLog.Delivery, Int> = emptyMap())
+    val radarAlerts: Boolean = false, val undelivered: Map<NowcastLog.Delivery, Int> = emptyMap(),
+    /** «Avisar cuando esté por parar», and whether Android would show it. */
+    val stopAlerts: Boolean = false, val stopGate: NoticeGate = NoticeGate.OPEN)
 
   companion object {
     /** An answer this old still shows that it works: three checks at the calm pace. */
@@ -52,6 +55,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
           NoticeGate.APP -> Problem.APP
           NoticeGate.CHANNEL -> Problem.CHANNEL
         },
+        Problem.STOP_CHANNEL.takeIf { stopAlerts && stopGate == NoticeGate.CHANNEL },
         if (!location) Problem.LOCATION else Problem.LOCATION_ALWAYS.takeIf { !always },
         Problem.EXACT_ALARMS.takeIf { !exact })
       val (code, headline) = judged()
@@ -125,6 +129,11 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
         runs()?.let { Line.RUNS to it },
         place()?.let { Line.PLACE to it },
         if (!on) null else Line.NOTICES to (gate.problem ?: "habilitadas, con la categoría «${RainNoticeChannel.NAME}»"),
+        if (!on) null else Line.STOP to when {
+          !stopAlerts -> "apagado"
+          stopGate != NoticeGate.OPEN -> "encendido, pero no se puede mostrar"
+          else -> "encendido"
+        },
         Line.USAGE to "hoy ${usage.dayCount} de ${NowcastRules.DAY_MAX}, este mes ${NowcastLog.grouped(usage.monthCount)} de ${NowcastLog.grouped(NowcastRules.MONTH_MAX)}" +
           if (usage.dated > 0) " · ${usage.repeated} de ${usage.dated} trajeron los mismos datos" else "",
         if (usage.compared == 0) null else Line.DATA to "en ${usage.compared} comparaciones del mes, ${usage.changed} ${if (usage.changed == 1) "cambió" else "cambiaron"} con el mismo identificador y " +

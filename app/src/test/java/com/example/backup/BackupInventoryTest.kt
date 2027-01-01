@@ -93,6 +93,11 @@ class BackupInventoryTest {
     }
   }
 
+  @Test fun `every file of the general category has a setting that travels, and the other way round`() {
+    assertEquals(BackupInventory.items.filter { it.category == BackupCategory.GENERAL }.map { it.name }.toSet(),
+      GeneralSection.FIELDS.map { it.key.substringBefore('/') }.toSet())
+  }
+
   @Test fun `what is exportable has a category, what is not has none`() {
     for (item in BackupInventory.items) when (item.cls) {
       BackupInventory.Class.CONFIG, BackupInventory.Class.SECRET -> assertNotNull(item.name, item.category)

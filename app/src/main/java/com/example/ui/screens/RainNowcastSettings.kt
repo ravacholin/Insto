@@ -75,7 +75,8 @@ internal fun RainNowcastSettingsSection() {
   var key by remember { mutableStateOf("") }
   var message by remember { mutableStateOf<String?>(null) }
   var logMessage by remember { mutableStateOf<String?>(null) }
-  var example by remember { mutableIntStateOf(0) }
+  var other by remember { mutableIntStateOf(0) }
+  var showing by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
   var exampleMessage by remember { mutableStateOf<String?>(null) }
   var busy by remember { mutableStateOf(false) }
   var revision by remember { mutableIntStateOf(0) }
@@ -170,13 +171,24 @@ internal fun RainNowcastSettingsSection() {
 
   if (shown.on) {
     Fixes(remember(revision, shown) { missing() }, ::ask)
-    OutlinedButton(onClick = {
-      val examples = NowcastExample.entries
-      run(show = { problem: String? ->
-        exampleMessage = (problem ?: NowcastText.EXAMPLE_FAILED).ifEmpty { null }
-        if (problem == "") example++
-      }) { RainNowcastScheduler.example(context, examples[example % examples.size]).orEmpty() }
-    }, enabled = !busy) { Text("Ver ejemplo") }
+    // Not through [run]: it lasts a while, and the rest of the page keeps working.
+    fun show(example: suspend () -> String?) {
+      showing?.cancel()
+      exampleMessage = null
+      showing = scope.launch {
+        exampleMessage = withContext(Dispatchers.IO) { runCatchingCancellable { example() }.getOrElse { NowcastText.EXAMPLE_FAILED } }
+      }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedButton(onClick = { show { RainNowcastScheduler.exampleLife(context) } }) { Text("Ver ejemplo") }
+      TextButton(onClick = {
+        val others = NowcastExample.OTHERS
+        val next = others[other++ % others.size]
+        show { RainNowcastScheduler.example(context, next) }
+      }) { Text("Ver otro aviso") }
+    }
+    SettingsDescription("«Ver ejemplo» muestra una lluvia entera en medio minuto: el aviso, llueve, afloja y ya no llueve. " +
+      "«Ver otro aviso» pasa por los demás: por parar, solo con el radar, se larga fuerte…")
     exampleMessage?.let { SettingsDescription(it) }
     SettingsGroupHeader("Horario")
     fun save(next: NowcastHours) { hours = next; scope.launch(Dispatchers.IO) { RainNowcastScheduler.setHours(context, next) } }

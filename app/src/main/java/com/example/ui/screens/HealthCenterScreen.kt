@@ -307,6 +307,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
             com.example.phone.WhatsAppReplyStore.shared.status(), System.currentTimeMillis()),
             style = MaterialTheme.typography.bodySmall)
           HolidaysHealthRow()
+          DictationsHealthRow()
           rows.entries.firstOrNull { it.key.id == "ai.router" }?.value?.let { row ->
             Text("Router local: ${row.resolvedInterpretations} interpretaciones resueltas · ${row.semanticRejections} " +
               "rechazos por contenido · ${row.technicalFailures} fallos técnicos", style = MaterialTheme.typography.bodySmall)

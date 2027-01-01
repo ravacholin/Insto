@@ -27,6 +27,12 @@ private fun change(changes: List<String>, warnings: List<String>, attention: Lis
 // Credentials
 // ---------------------------------------------------------------------------------------------------------------
 
+/** A key of a service that only needs to be saved (1.122.0). [field]: its stable name in a copy. */
+enum class ServiceKey(val field: String, val label: String) {
+  RAINBOW("rainbowKey", "Rainbow Weather"),
+  ROUTES("routesKey", "Google Routes"),
+}
+
 /** The app's own secure storage of provider keys (Android Keystore through GroqKeyStore and GeminiSettings). */
 interface CredentialAccess {
   fun groqKey(): String?
@@ -41,7 +47,13 @@ interface CredentialAccess {
   fun setGeminiEnabled(value: Boolean)
   fun localChoice(): Boolean
   fun setLocalChoice(value: Boolean)
+  fun serviceKey(service: ServiceKey): String?
+  fun saveServiceKey(service: ServiceKey, value: String)
+  fun clearServiceKey(service: ServiceKey)
 }
+
+/** «Groq, Gemini y Rainbow Weather». */
+private fun listed(names: List<String>) = if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " y " + names.last()
 
 /**
  * API keys travel only inside the encrypted payload: read here through the app's own storage and written back with
@@ -54,19 +66,24 @@ class CredentialsSection(private val access: CredentialAccess) : BackupSection {
   override suspend fun export(): JSONObject? {
     val groq = access.groqKey()
     val gemini = access.geminiKey()
-    if (groq == null && gemini == null && !access.localChoice()) return null
+    val services = services()
+    if (groq == null && gemini == null && services.isEmpty() && !access.localChoice()) return null
     return JSONObject().apply {
       groq?.let { put("groqKey", it) }
       gemini?.let { put("geminiKey", it); put("geminiEnabled", access.geminiEnabled()) }
       put("geminiLocalChoice", access.localChoice())
+      services.forEach { (service, key) -> put(service.field, key) }
     }
   }
 
-  override suspend fun describeCurrent(): String? = listOfNotNull(
-    "Groq".takeIf { access.groqKey() != null }, "Gemini".takeIf { access.geminiKey() != null },
-  ).takeIf { it.isNotEmpty() }?.joinToString(" y ", prefix = "Claves de ")
+  private fun services(): Map<ServiceKey, String> =
+    ServiceKey.entries.mapNotNull { service -> access.serviceKey(service)?.let { service to it } }.toMap()
 
-  private class Keys(val groq: String?, val gemini: String?, val enabled: Boolean?, val localChoice: Boolean?)
+  override suspend fun describeCurrent(): String? = (listOfNotNull(
+    "Groq".takeIf { access.groqKey() != null }, "Gemini".takeIf { access.geminiKey() != null },
+  ) + services().keys.map { it.label }).takeIf { it.isNotEmpty() }?.let { "Claves de ${listed(it)}" }
+
+  private class Keys(val groq: String?, val gemini: String?, val enabled: Boolean?, val localChoice: Boolean?, val services: Map<ServiceKey, String>)
 
   private fun keys(json: JSONObject): Keys {
     fun key(name: String): String? {
@@ -79,14 +96,16 @@ class CredentialsSection(private val access: CredentialAccess) : BackupSection {
     }
     fun flag(name: String): Boolean? = if (!json.has(name)) null else (json.get(name) as? Boolean
       ?: throw IllegalArgumentException("Un ajuste de proveedores no es válido."))
-    return Keys(key("groqKey"), key("geminiKey"), flag("geminiEnabled"), flag("geminiLocalChoice"))
+    return Keys(key("groqKey"), key("geminiKey"), flag("geminiEnabled"), flag("geminiLocalChoice"),
+      ServiceKey.entries.mapNotNull { service -> key(service.field)?.let { service to it } }.toMap())
   }
 
   override fun validate(json: JSONObject): CategorySummary {
     val keys = keys(json)
-    val parts = listOfNotNull("clave de Groq".takeIf { keys.groq != null }, "clave de Gemini".takeIf { keys.gemini != null })
+    val parts = listOfNotNull("clave de Groq".takeIf { keys.groq != null }, "clave de Gemini".takeIf { keys.gemini != null }) +
+      keys.services.keys.map { "clave de ${it.label}" }
     val decisions = keys.enabled?.let { if (it) " · Gemini Decisions activado" else " · Gemini Decisions desactivado" }.orEmpty()
-    return CategorySummary((if (parts.isEmpty()) "Sin claves" else "Incluye " + parts.joinToString(" y ")) + decisions)
+    return CategorySummary((if (parts.isEmpty()) "Sin claves" else "Incluye " + listed(parts)) + decisions)
   }
 
   override suspend fun prepare(json: JSONObject, mode: RestoreMode, options: RestoreOptions): PreparedChange {
@@ -108,6 +127,8 @@ class CredentialsSection(private val access: CredentialAccess) : BackupSection {
     }
     val writeGroq = decide("Groq", groqNow, incoming.groq, options.replaceGroqKey)
     val writeGemini = decide("Gemini", geminiNow, incoming.gemini, options.replaceGeminiKey)
+    val writeServices = incoming.services.filter { (service, key) ->
+      decide(service.label, access.serviceKey(service), key, service in options.replaceServiceKeys) }
     val geminiAfter = if (writeGemini) incoming.gemini else geminiNow
     // The switch follows the backup when the key came from it, or always in replace mode if a key will exist.
     val enabled = incoming.enabled?.takeIf { geminiAfter != null && (writeGemini || mode == RestoreMode.REPLACE) }
@@ -117,10 +138,12 @@ class CredentialsSection(private val access: CredentialAccess) : BackupSection {
       snapshot = {
         val groq = access.groqKey(); val gemini = access.geminiKey()
         val flag = access.geminiEnabled(); val local = access.localChoice()
+        val services = writeServices.keys.associateWith { access.serviceKey(it) }
         Restorable {
           if (groq == null) access.clearGroqKey() else access.saveGroqKey(groq)
           if (gemini == null) access.clearGeminiKey() else { access.saveGeminiKey(gemini); access.setGeminiEnabled(flag) }
           access.setLocalChoice(local)
+          services.forEach { (service, key) -> if (key == null) access.clearServiceKey(service) else access.saveServiceKey(service, key) }
         }
       },
       commit = {
@@ -128,6 +151,7 @@ class CredentialsSection(private val access: CredentialAccess) : BackupSection {
         if (writeGemini) access.saveGeminiKey(incoming.gemini!!)
         if (enabled != null) access.setGeminiEnabled(enabled)
         if (choice != null) access.setLocalChoice(choice)
+        writeServices.forEach { (service, key) -> access.saveServiceKey(service, key) }
       })
   }
 }

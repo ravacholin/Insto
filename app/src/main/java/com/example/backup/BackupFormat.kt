@@ -26,6 +26,8 @@ enum class BackupCategory(val id: String, val label: String) {
   REWRITES("phrase_rewrites", "Reemplazos de texto"),
   ROUTING("assistant_routing", "Preferencias de destino"),
   SUGGESTIONS("proactive", "Sugerencias proactivas"),
+  /** 1.122.0: the switches that each live in a file of their own. Older copies do not have it. */
+  GENERAL("general", "Inicio, apariencia y otros ajustes"),
   /** 1.20.0: receiving orders, autonomy, log, mailbox, doorbell and recurring orders. Older copies do not have it. */
   INSTINCT("instinct", "Agente: Slack, órdenes, bitácora, buzón y timbre");
 
@@ -36,7 +38,7 @@ enum class BackupCategory(val id: String, val label: String) {
      * after the assistant (its contact) and before the API keys.
      */
     val restoreOrder = listOf(PLACES, SHORTCUTS, ROUTINES, REMINDERS, NOTES, CONTACTS, VOCABULARY, PHRASES, REWRITES, ROUTING,
-      SCENES, SUGGESTIONS, ASSISTANT, INSTINCT, CREDENTIALS)
+      SCENES, SUGGESTIONS, GENERAL, ASSISTANT, INSTINCT, CREDENTIALS)
   }
 }
 

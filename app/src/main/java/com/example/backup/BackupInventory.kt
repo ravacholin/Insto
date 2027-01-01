@@ -33,11 +33,11 @@ object BackupInventory {
       "modelo de Gemini Decisions elegido para diagnóstico; sin el archivo (y al restaurar) vale Automático (recomendado)"),
     Item("insto.groq.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Groq"),
     Item("insto.gemini.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Gemini"),
-    f("routes-key.enc", Class.NOT_EXPORTABLE, null, "clave de Google Routes, cifrada con el Keystore; se vuelve a cargar en Ajustes › Cómo llegar"),
+    f("routes-key.enc", Class.SECRET, BackupCategory.CREDENTIALS, "clave de Google Routes, cifrada con el Keystore; se vuelve a cifrar en el destino (1.122.0)"),
     Item("insto.routes.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Google Routes"),
-    Item("routes", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "modo por defecto de Cómo llegar y destinos elegidos"),
+    Item("routes", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.GENERAL, "modo por defecto de Cómo llegar; los destinos elegidos entre varios van solo en la copia de Android"),
     // 1.107.0: «Lluvia inminente (prueba)», docs/WEATHER-SMN.md.
-    f("rainbow-key.enc", Class.NOT_EXPORTABLE, null, "clave de Rainbow Weather, cifrada con el Keystore; se vuelve a cargar en Ajustes › Sugerencias proactivas"),
+    f("rainbow-key.enc", Class.SECRET, BackupCategory.CREDENTIALS, "clave de Rainbow Weather, cifrada con el Keystore; se vuelve a cifrar en el destino (1.122.0)"),
     Item("insto.rainbow.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Rainbow Weather"),
     f("rain-nowcast-state.json", Class.DEVICE_BOUND, null,
       "lluvia inminente: última consulta con su punto redondeado, próxima alarma, errores y cuenta de consultas, en noBackupFilesDir"),
@@ -58,14 +58,14 @@ object BackupInventory {
     // 1.50.1: la cuenta de Spotify, solo para encontrar qué reproducir (Ajustes › Spotify).
     f("spotify-key.enc", Class.NOT_EXPORTABLE, null, "permiso de Spotify (refresh token), cifrado con el Keystore; se vuelve a conectar en Ajustes › Spotify"),
     Item("insto.spotify.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra el permiso de Spotify"),
-    Item("spotify", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "Client ID de la app de Spotify de la persona (no es secreto)"),
+    Item("spotify", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.GENERAL, "reconocimiento de música; el Client ID (no es secreto) va solo en la copia de Android"),
     f("scenes.json", Class.CONFIG, BackupCategory.SCENES, "escenas de la persona: nombre, alias y pasos"),
     f("scene-active.json", Class.DEVICE_BOUND, null, "escena activa y la foto del estado previo para restaurarlo"),
     // 1.46.0: sugerencias proactivas y «avisale a X que llego».
     // 1.52.0: «Notificaciones en curso» (before 1.60.0, «En la barra de estado»).
-    Item("inicio_layout", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "qué pestañas, secciones y partes muestran Inicio y «Mi día»"),
+    Item("inicio_layout", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.GENERAL, "qué pestañas, secciones y partes muestran Inicio y «Mi día»"),
     Item("phrase_rewrites", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.REWRITES, "reemplazos de texto enseñados desde «Aprendizaje»"),
-    Item("live_updates", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de las notificaciones en curso: general y cronómetro"),
+    Item("live_updates", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.GENERAL, "interruptores de las notificaciones en curso: general y cronómetro"),
     Item("live_updates_diag", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null,
       "diagnóstico de la notificación del cronómetro: última publicación y lectura de las activas (Centro de salud)"),
     Item("proactive", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.SUGGESTIONS, "interruptores y horarios de las sugerencias proactivas"),
@@ -77,8 +77,8 @@ object BackupInventory {
     Item("ambient", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null, "copia del interruptor «Sugerencias según tus hábitos» para no leer DataStore"),
     // 1.58.0 (clasificados en 1.59.0; BackupInventoryTest los pedía).
     f("holidays-status.json", Class.TRANSIENT, null, "feriados: última descarga, su año y el último fallo; se vuelve a generar"),
-    Item("voice_capture_focus", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null,
-      "interruptor «Pausar el audio mientras escucho» y estado de la red de seguridad del foco de audio"),
+    Item("voice_capture_focus", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.GENERAL,
+      "interruptor «Pausar el audio mientras escucho»; no viaja el estado de la red de seguridad del foco de audio"),
     // 1.59.0: Insto Lab (docs/LAB.md).
     f("lab-cases.json", Class.HISTORY, null,
       "Laboratorio: casos de prueba elegidos por la persona, en noBackupFilesDir; solo sale del teléfono si los exporta"),
@@ -88,10 +88,10 @@ object BackupInventory {
       "pedidos enviados a ChatGPT o al agente: texto, destino y estado, 3 días, en noBackupFilesDir; nunca sale del teléfono"),
     f("context-memory.json", Class.HISTORY, null,
       "Context: direcciones, eventos, fechas y enlaces conservados (nunca el texto ni la imagen), en noBackupFilesDir; nunca sale del teléfono"),
-    Item("context", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de Context: entender, leer con Gemini y recordar"),
+    Item("context", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.GENERAL, "interruptores de Context: entender, leer con Gemini y recordar"),
     Item("media_last", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null, "última app de música que sonó, para «poné lo que estaba escuchando»"),
     // Assistant
-    Item("insto_appearance", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "perfil de movimiento de Insto Carbon"),
+    Item("insto_appearance", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.GENERAL, "perfil de movimiento de Insto Carbon"),
     Item("ping_assist_prefs", Kind.DATASTORE, Class.CONFIG, BackupCategory.ASSISTANT, "preferencias del asistente (nombre histórico)"),
     Item("assistant_routing", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.ROUTING,
       "palabras de envío directo al agente, alias de consultas del clima, enrutamiento automático y preferencias de destino; " +
@@ -217,7 +217,7 @@ object BackupInventory {
     // 1.80.0: «Seguimiento de pedidos» to the agent.
     f("dot-tracking.json", Class.HISTORY, null,
       "seguimiento de pedidos al agente: estado verificado, ts y respuesta detectada; 7 días, nunca sale del teléfono"),
-    Item("dot-tracking", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null, "minutos sin respuesta verificada antes de avisar la demora"),
+    Item("dot-tracking", Kind.SHARED_PREFERENCES, Class.CONFIG, BackupCategory.GENERAL, "minutos sin respuesta verificada antes de avisar la demora"),
     Item("agent-attachments", Kind.DIRECTORY, Class.TRANSIENT, null, "caché: adjuntos copiados antes de pasar a la cola de Slack"),
     f("dot-migration.json", Class.DEVICE_BOUND, null, "mudanza al Dot hecha en este teléfono: una restauración nunca muda ni deshace"),
     f("dot-migration-progress.json", Class.TRANSIENT, null, "mudanza en curso, para deshacerla si se cortó"),

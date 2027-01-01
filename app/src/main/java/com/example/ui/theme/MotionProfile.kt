@@ -89,6 +89,12 @@ object MotionProfiles {
     }
   }
 
+  /** The file was written from outside: a restored copy. */
+  fun reload(context: Context) {
+    loaded = false
+    ensureLoaded(context)
+  }
+
   /** For tests: a profile without storage, or back to the default ([reset]). */
   internal fun use(profile: MotionProfile) {
     loaded = true

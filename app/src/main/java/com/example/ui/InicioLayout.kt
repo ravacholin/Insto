@@ -145,6 +145,9 @@ class InicioLayoutStore(context: Context) {
     /** Changes when a switch moves, so an Inicio already open redraws at once. */
     val updates: StateFlow<Long> = revision.asStateFlow()
 
+    /** The switches were written from outside: a restored copy. */
+    fun restored() = changed()
+
     private fun changed() = revision.update { it + 1 }
   }
 }

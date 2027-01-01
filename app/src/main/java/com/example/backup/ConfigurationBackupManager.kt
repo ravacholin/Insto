@@ -14,7 +14,9 @@ enum class RestoreMode { MERGE, REPLACE }
 /** Choices that need explicit consent. Existing keys are never replaced by a merge without them. */
 data class RestoreOptions(val replaceGroqKey: Boolean = false, val replaceGeminiKey: Boolean = false,
   /** 1.20.0: in a merge, replace the log's token and the mailbox's key when the copy's differ. */
-  val replaceInstinctSecrets: Boolean = false)
+  val replaceInstinctSecrets: Boolean = false,
+  /** 1.122.0: in a merge, the services whose key is replaced when the copy's differs. */
+  val replaceServiceKeys: Set<ServiceKey> = emptySet())
 
 /** What a category holds, for the preview. Never contains a secret. */
 data class CategorySummary(val description: String)
@@ -51,6 +53,8 @@ interface BackupSection {
   fun migrate(json: JSONObject, from: Int): JSONObject =
     throw IllegalArgumentException("La categoría usa una versión que esta versión de Insto no sabe leer.")
   suspend fun prepare(json: JSONObject, mode: RestoreMode, options: RestoreOptions): PreparedChange
+  /** A restore that had this category ended, written or rolled back: for what also depends on another category. */
+  fun settled() {}
 }
 
 /** Marks a restore in progress, without data, so an interrupted one is reported on the next start. */
@@ -250,6 +254,7 @@ class ConfigurationBackupManager(
           }
         }
         if (notRolledBack.isEmpty()) marker.end()
+        settle(chosen)
         currentCoroutineContext().ensureActive()
         val tail = if (notRolledBack.isEmpty()) " Se volvió a la configuración anterior."
           else " No se pudo volver al estado anterior de: ${notRolledBack.joinToString { it.label }}. Revisalas."
@@ -258,9 +263,13 @@ class ConfigurationBackupManager(
       }
     }
     marker.end()
+    settle(chosen)
     return RestoreReport(true, prepared.flatMap { (category, change) -> change.changes.map { "${category.label}: $it" } },
       prepared.flatMap { it.second.attention })
   }
+
+  private fun settle(chosen: List<BackupCategory>) = chosen.forEach { category -> runCatching { section(category).settled() }
+    .onFailure { com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.GUARDADO, it) } }
 
   private fun hasInstinctSecrets(json: JSONObject): Boolean =
     json.optJSONObject("mailbox")?.has("key") == true || json.optJSONObject("log")?.has("token") == true

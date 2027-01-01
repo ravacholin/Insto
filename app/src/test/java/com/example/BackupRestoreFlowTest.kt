@@ -42,6 +42,10 @@ class BackupRestoreFlowTest {
     override fun setGeminiEnabled(value: Boolean) { enabled = value }
     override fun localChoice() = local
     override fun setLocalChoice(value: Boolean) { local = value }
+    val services = HashMap<com.example.backup.ServiceKey, String>()
+    override fun serviceKey(service: com.example.backup.ServiceKey) = services[service]
+    override fun saveServiceKey(service: com.example.backup.ServiceKey, value: String) { services[service] = value }
+    override fun clearServiceKey(service: com.example.backup.ServiceKey) { services.remove(service) }
   }
 
   private fun manager(keys: CredentialAccess, phrases: LearnedPhraseStore) = ConfigurationBackupManager(

@@ -193,6 +193,17 @@ internal fun FullBackupDueRow(onOpen: () -> Unit) {
   }
 }
 
+/** Centro de salud (1.122.0): the dictations kept and the parts of them still without text. */
+@Composable
+internal fun DictationsHealthRow() {
+  val context = LocalContext.current
+  var line by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(Unit) {
+    line = withContext(Dispatchers.IO) { runCatching { com.example.speech.DictationStore.healthLine(context) }.getOrNull() }
+  }
+  Text(line ?: return, style = MaterialTheme.typography.bodyMedium)
+}
+
 /** Centro de salud (1.58.0): the holiday list's last update, its source and the last failure. */
 @Composable
 internal fun HolidaysHealthRow() {

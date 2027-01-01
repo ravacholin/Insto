@@ -96,6 +96,21 @@ class StoreCredentialAccess(context: Context) : CredentialAccess {
   override fun setGeminiEnabled(value: Boolean) = gemini.setEnabled(value)
   override fun localChoice() = gemini.hasLocalChoice()
   override fun setLocalChoice(value: Boolean) = gemini.setLocalChoice(value)
+
+  private val app = context.applicationContext
+  override fun serviceKey(service: ServiceKey) = when (service) {
+    ServiceKey.RAINBOW -> com.example.phone.nowcast.RainNowcastSettings(app).key()
+    ServiceKey.ROUTES -> com.example.phone.RouteSettings(app).key()
+  }
+  // Through the scheduler, so a key rejected before is forgotten and the alarm is armed or taken away.
+  override fun saveServiceKey(service: ServiceKey, value: String) = when (service) {
+    ServiceKey.RAINBOW -> com.example.phone.nowcast.RainNowcastScheduler.saveKey(app, value)
+    ServiceKey.ROUTES -> com.example.phone.RouteSettings(app).saveKey(value)
+  }
+  override fun clearServiceKey(service: ServiceKey) = when (service) {
+    ServiceKey.RAINBOW -> com.example.phone.nowcast.RainNowcastScheduler.clearKey(app)
+    ServiceKey.ROUTES -> com.example.phone.RouteSettings(app).clearKey()
+  }
 }
 
 class RepositoryAssistantAccess(private val repository: AssistantPreferencesRepository) : AssistantAccess {
@@ -141,9 +156,14 @@ object AndroidBackup {
         ScenesSection(StoreScenesAccess(app)),
         RewritesSection(StoreRewritesAccess(app)),
         RoutingSection(AndroidPreferencesAccess(app, "assistant_routing")),
-        SuggestionsSection(AndroidPreferencesAccess(app, "proactive") {
-          com.example.phone.ProactiveScheduler.signal(app)
-          com.example.phone.nowcast.RainNowcastScheduler.restored(app)
+        // «Lluvia inminente» needs its key, which is written after: it is settled when both are.
+        SuggestionsSection(AndroidPreferencesAccess(app, "proactive") { com.example.phone.ProactiveScheduler.signal(app) },
+          onSettled = { com.example.phone.nowcast.RainNowcastScheduler.restored(app) }),
+        GeneralSection(AndroidPreferenceFiles(app) {
+          com.example.ui.theme.MotionProfiles.reload(app)
+          com.example.ui.InicioLayoutStore.restored()
+          com.example.phone.LiveUpdates.refresh(app)
+          com.example.phone.RouteDefaults.mode = com.example.phone.RouteSettings(app).mode()
         }),
       ),
       appVersionName = info?.versionName ?: "",

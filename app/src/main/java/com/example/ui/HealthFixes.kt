@@ -105,6 +105,7 @@ internal object HealthFixes {
     NowcastStatus.Problem.PERMISSION -> HealthFix.Permissions(listOf(POST_NOTIFICATIONS), "las notificaciones")
     NowcastStatus.Problem.APP -> HealthFix.Android("rainbow.app", "Activar notificaciones")
     NowcastStatus.Problem.CHANNEL -> HealthFix.Android("rainbow.channel", "Activar la categoría")
+    NowcastStatus.Problem.STOP_CHANNEL -> HealthFix.Android("rainbow.stop_channel", "Activar la categoría")
     NowcastStatus.Problem.LOCATION -> HealthFix.Permissions(listOf(FINE, COARSE), "la ubicación")
     NowcastStatus.Problem.LOCATION_ALWAYS -> HealthFix.Panel(PanelFix.LocationAlways)
     NowcastStatus.Problem.EXACT_ALARMS -> HealthFix.Android("system.exact_alarms", "Permitir alarmas exactas")

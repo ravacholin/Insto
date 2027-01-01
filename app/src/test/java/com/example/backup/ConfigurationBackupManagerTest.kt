@@ -40,6 +40,10 @@ class ConfigurationBackupManagerTest {
     override fun setGeminiEnabled(value: Boolean) { enabled = value }
     override fun localChoice() = local
     override fun setLocalChoice(value: Boolean) { local = value }
+    val services = HashMap<ServiceKey, String>()
+    override fun serviceKey(service: ServiceKey) = services[service]
+    override fun saveServiceKey(service: ServiceKey, value: String) { if (failOnSave) error("disk full"); services[service] = value }
+    override fun clearServiceKey(service: ServiceKey) { services.remove(service) }
   }
 
   class FakeAssistant : AssistantAccess {
@@ -376,5 +380,48 @@ class ConfigurationBackupManagerTest {
     assertEquals("2 ajustes", section.validate(old).description)
     section.prepare(old, RestoreMode.MERGE, RestoreOptions()).commit()
     assertEquals(mapOf<String, Any>("floating_pill_mode" to "OFF", "confirm_hold" to false), assistant.stored)
+  }
+
+  @Test fun `the keys of the other services travel in the full copy and never replace another without consent`() = runBlocking<Unit> {
+    val source = configured().apply { credentials.services += mapOf(ServiceKey.RAINBOW to "rainbow-key-of-the-copy", ServiceKey.ROUTES to "routes-key-of-the-copy") }
+    assertEquals("Claves de Groq, Gemini, Rainbow Weather y Google Routes", source.manager.describeCurrent()[BackupCategory.CREDENTIALS])
+    fun plan(phone: Phone, secrets: Boolean = true) = runBlocking { source.manager.export(BackupCategory.entries.toSet(), password.copyOf(), secrets) }
+      .let { (phone.manager.open(it, password.copyOf()) as OpenResult.Ready).plan }
+    assertFalse("a copy without secrets has none", BackupCategory.CREDENTIALS in plan(Phone(), secrets = false).categories)
+
+    val keys = mapOf(BackupCategory.CREDENTIALS to RestoreMode.MERGE)
+    val clean = Phone()
+    assertTrue(clean.manager.restore(plan(clean), keys, RestoreOptions()).success)
+    assertEquals(source.credentials.services, clean.credentials.services)
+
+    val used = Phone().apply { credentials.services[ServiceKey.RAINBOW] = "the-one-of-this-phone" }
+    val kept = used.manager.restore(plan(used), keys, RestoreOptions())
+    assertEquals("the-one-of-this-phone" to "routes-key-of-the-copy", used.credentials.services[ServiceKey.RAINBOW] to used.credentials.services[ServiceKey.ROUTES])
+    assertTrue("${kept.attention}", kept.attention.any { "Rainbow Weather" in it })
+    used.manager.restore(plan(used), keys, RestoreOptions(replaceServiceKeys = setOf(ServiceKey.RAINBOW)))
+    assertEquals("rainbow-key-of-the-copy", used.credentials.services[ServiceKey.RAINBOW])
+  }
+
+  /** «Lluvia inminente» is switched on before its key is written: it is looked at only when both are. */
+  @Test fun `a category is settled after the keys are written, and also when they fail`() = runBlocking<Unit> {
+    val stored = hashMapOf<String, Any>("nowcast" to true)
+    val seen = mutableListOf<Pair<Any?, String?>>()
+    val credentials = FakeCredentials().apply { services[ServiceKey.RAINBOW] = "rainbow-key-of-the-copy" }
+    val access = object : PreferencesAccess {
+      override fun read(key: String): Any? = stored[key]
+      override fun write(values: Map<String, Any?>) = values.forEach { (key, value) -> if (value == null) stored.remove(key) else stored[key] = value }
+    }
+    val manager = ConfigurationBackupManager(listOf(CredentialsSection(credentials),
+      SuggestionsSection(access) { seen += stored["nowcast"] to credentials.services[ServiceKey.RAINBOW] }), "1.122.0", 161,
+      Phone().marker, random = SecureRandom(), iterations = BackupCrypto.MIN_ITERATIONS)
+    val bytes = manager.export(BackupCategory.entries.toSet(), password.copyOf())
+    stored.clear(); credentials.services.clear()
+    val plan = (manager.open(bytes, password.copyOf()) as OpenResult.Ready).plan
+    val all = plan.categories.associateWith { RestoreMode.MERGE }
+    credentials.failOnSave = true
+    assertFalse(manager.restore(plan, all, RestoreOptions()).success)
+    credentials.failOnSave = false
+    assertTrue(manager.restore(plan, all, RestoreOptions()).success)
+    assertEquals(listOf<Pair<Any?, String?>>(null to null, true to "rainbow-key-of-the-copy"), seen)
   }
 }

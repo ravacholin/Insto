@@ -106,6 +106,16 @@ class RainStopTest {
     assertNull(of(NowcastExample.BEGINS))
   }
 
+  @Test fun `the example goes through one rain, with the same end in every stage`() {
+    val (first, _) = NowcastExample.LIFE.first()
+    val rain = RainOutlook.read(first.slots(now, at(15)), now) as RainOutlook.Ahead.Rain
+    assertEquals(at(15) to RainOutlook.End.At(at(55)), rain.start to rain.end)
+    val said = NowcastExample.LIFE.drop(1).map { (example, minutes) -> example.says(at(minutes), zone) }
+    assertEquals(listOf("Llueve, hasta cerca de las 15:55", "La lluvia afloja, hasta cerca de las 15:55", "Ya no llueve"), said.map { it?.first })
+    assertTrue("$said", said.all { "hasta cerca de las 17:05" in it!!.second })
+    assertEquals("none is left out", NowcastExample.entries.toSet(), NowcastExample.LIFE.map { it.first }.toSet() + NowcastExample.OTHERS)
+  }
+
   @Test fun `the files of before are read`() {
     val state = NowcastState.decode("""{"rainAt":5,"warned":{"id":1,"first":2,"shown":2,"live":true,"retracted":false},"print":null}""")
     assertEquals(1L to null, state.warned?.id to state.stop)
