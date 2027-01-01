@@ -38,6 +38,8 @@ data class NowcastInput(
   val warning: Boolean? = null,
   /** Open-Meteo's probability of rain of each hour, by its beginning. */
   val hourly: Map<Long, Int> = emptyMap(),
+  /** False when Rainbow was not asked because it is blocked (1.119.0): then [failure] says by what, and it is no failure of this check. */
+  val asked: Boolean = true,
 )
 
 /**
@@ -63,13 +65,14 @@ object NowcastStep {
     return Result(NowcastRules.paced(state, attentive(input, before.last), input.at), decision)
   }
 
-  /** Rainbow did not answer: what the radar predicts is kept all the same. */
+  /** Rainbow did not answer, or was not asked: what the radar predicts is kept all the same. */
   private fun failed(before: NowcastState, input: NowcastInput, rules: RuleSet): Result {
     val failure = input.failure ?: NowcastReply.Failed(NowcastError.MALFORMED)
     val place = input.place
     val decision = if (place == null) NowcastRules.Decision(before) else NowcastRules.unanswered(before, input.radar, place, input.at, rules)
-    val state = decision.state.failed(failure, input.at, place?.point).heard(input.radar)
+    val state = (if (input.asked) decision.state.failed(failure, input.at, place?.point) else decision.state).heard(input.radar)
       .consulted(NowcastState.Consult(input.at, place?.home, failure.error, episode = place?.let { decision.state.episode(it.home)?.id }))
-    return Result(NowcastRules.pacedAfter(failure.error, state, attentive(input, before.last), input.at), decision)
+    val attentive = attentive(input, before.last)
+    return Result(if (input.asked) NowcastRules.pacedAfter(failure.error, state, attentive, input.at) else NowcastRules.radarPaced(state, attentive, input.at), decision)
   }
 }

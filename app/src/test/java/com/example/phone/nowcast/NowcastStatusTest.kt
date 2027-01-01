@@ -72,4 +72,47 @@ class NowcastStatusTest {
     assertFalse("no coordinates", status.toString().let { "34.6" in it || "58.3" in it })
     assertEquals("habitual", "tu localidad habitual", NowcastStatus.of(well.copy(state = well.state.copy(last = well.state.last!!.copy(home = true)))).line(Line.PLACE))
   }
+
+  @Test fun `it says what the radar took and what was measured of Rainbow's data`() {
+    val status = NowcastStatus.of(well.copy(state = well.state.copy(radarUse = listOf(NowcastState.RadarDay("2026-12-29", 9, 9), NowcastState.RadarDay("2026-12-30", 97, 3_240_000),
+      NowcastState.RadarDay("2026-12-31", 1, 34_400)), usage = NowcastUsage("2026-12-31", 41, "2026-12", 1_204, 40, 6, 31, 1, 4))))
+    assertEquals("hoy 1 cuadro, 34 kB · ayer 97 cuadros, 3,2 MB", status.line(Line.DOWNLOADS))
+    assertEquals("en 31 comparaciones del mes, 1 cambió con el mismo identificador y 4 siguieron iguales con otro", status.line(Line.DATA))
+    assertNull(NowcastStatus.of(well).line(Line.DOWNLOADS))
+  }
+
+  @Test fun `with Rainbow down and the radar working it says exactly that`() {
+    val radar = RadarNote(now - 5 * MINUTE, "RMA2", RadarNote.View.DRY, frameAt = now - 14 * MINUTE, learned = 72, quality = RadarQuality.HIGH)
+    val base = NowcastState(nextCheckAt = now + 8 * MINUTE, radarCheckAt = now + 15 * MINUTE).heard(radar)
+    val down = listOf(base.failed(NowcastReply.Failed(NowcastError.KEY), now) to HealthCode.CREDENTIAL_REJECTED, base.failed(NowcastReply.Failed(NowcastError.QUOTA, 90 * MINUTE), now) to HealthCode.RATE_LIMIT,
+      base.failed(NowcastReply.Failed(NowcastError.SERVER), now) to HealthCode.PROVIDER_DOWN)
+    for ((state, code) in down) {
+      val status = NowcastStatus.of(well.copy(state = state))
+      assertEquals(code, status.code)
+      assertTrue(status.headline, status.headline.endsWith("El radar sí funciona, pero solo avisa si encendés «Avisar también solo con el radar»."))
+      assertTrue(NowcastStatus.of(well.copy(state = state, radarAlerts = true)).headline.endsWith("El radar sí funciona, y avisa solo cuando su calidad es alta."))
+      assertFalse("too long ago", "radar" in NowcastStatus.of(well.copy(state = state.copy(radarAnsweredAt = now - 61 * MINUTE))).headline)
+      assertEquals("a las 14:55", status.line(Line.RADAR_ANSWERED))
+      assertEquals("a las 15:15", status.line(Line.RADAR_NEXT))
+    }
+    assertEquals(listOf("ninguna hasta que cambies la clave", "a las 16:30", "a las 15:08"), down.map { NowcastStatus.of(well.copy(state = it.first)).line(Line.NEXT) })
+    assertEquals(NowcastState.decode(base.encode()), base)
+    assertEquals("a failure is no answer", now - 5 * MINUTE, base.heard(RadarNote(now, "RMA2", error = RadarError.NETWORK, errorAt = now)).radarAnsweredAt)
+  }
+
+  @Test fun `what was asked by hand does not say that it works`() {
+    val byHand = NowcastStatus.of(well.copy(state = NowcastState(nextCheckAt = now).answeredByHand(now - 2 * MINUTE)))
+    assertEquals(HealthCode.PREFLIGHT, byHand.code)
+    assertEquals("todavía ninguna", byHand.line(Line.ANSWERED))
+    assertTrue(byHand.line(Line.MANUAL)!!.startsWith("a las 14:58"))
+  }
+
+  @Test fun `the notices that were not delivered are told for a day`() {
+    fun record(hours: Int, delivery: NowcastLog.Delivery, posted: Long? = null) = (now - hours * 60 * MINUTE).let { NowcastLog.Record(it, it + 20 * MINUTE, delivery = delivery, postedAt = posted) }
+    val log = NowcastLog(listOf(record(30, NowcastLog.Delivery.BLOCKED), record(5, NowcastLog.Delivery.BLOCKED), record(4, NowcastLog.Delivery.ABANDONED), record(3, NowcastLog.Delivery.BLOCKED),
+      record(2, NowcastLog.Delivery.POSTED, now), record(1, NowcastLog.Delivery.SILENCED).copy(withdrawn = true)))
+    val undelivered = log.undelivered(now - NowcastStatus.TOLD)
+    assertEquals("3 en las últimas 24 horas: 2 con las notificaciones bloqueadas, 1 descartado porque ya estabas en otro lugar", NowcastStatus.of(well.copy(undelivered = undelivered)).line(Line.UNDELIVERED))
+    assertNull(NowcastStatus.of(well).line(Line.UNDELIVERED))
+  }
 }

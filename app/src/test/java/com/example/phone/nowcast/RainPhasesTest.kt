@@ -63,7 +63,7 @@ class RainPhasesTest {
 
   private fun check(state: NowcastState, minute: Int, snapshot: Long? = minute.toLong(), place: NowcastPlace = here, rate: (Int) -> Double?): NowcastRules.Decision {
     val at = now + minute * MINUTE
-    return NowcastRules.decide(state, NowcastRules.read(slots(at, rate), at)!!, place, at, snapshot = snapshot)
+    return NowcastRules.decide(state, NowcastRules.read(slots(at, rate), at)!!, place, at, snapshot = snapshot?.let { now / 1_000 + it })
   }
   /** Announced as heavy, at 8 mm/h, for minute 20. */
   private val announced = check(NowcastState(), 0) { if (it >= 20) 8.0 else 0.0 }

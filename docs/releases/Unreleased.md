@@ -1,3 +1,21 @@
+# Insto 1.119.0
+
+Versión Android 158.
+
+- **El radar ya no depende de Rainbow.** Si Rainbow rechaza la clave, se queda sin cupo o falla, el radar sigue consultando. Para que avise solo hace
+  falta «Avisar también solo con el radar». No hay más alarmas que antes.
+- **El radar mira también cuando nadie anuncia lluvia.** Con wifi baja unos 2 cuadros por consulta, hasta 12 MB por día como techo teórico. Con una
+  conexión medida sigue con uno cada 6 horas mientras no haya lluvia cerca.
+- **Ningún aviso con datos viejos ni para un lugar que ya dejaste.** Con datos de Rainbow de más de 30 minutos no avisa, no confirma y no retira. Un
+  aviso pendiente sale solo si seguís a 10 km o menos de su lugar.
+- **«¿Llovió?» no se pierde.** Si la notificación estaba bloqueada, la pregunta espera y aparece cuando la habilitás, una sola vez.
+- **Un radar de mala calidad ya no confirma** una lluvia ni suma aciertos.
+- **Centro de salud más claro.** Rainbow y el radar tienen cada uno su estado, y se ven los avisos que no se pudieron entregar. Preguntar a mano ya no
+  hace que diga «Funciona».
+- **Laboratorio de lluvia más honesto.** Si llovió lo decís vos o la estación del SMN; Rainbow queda como estimación y no cuenta para proponer una
+  regla. Las mediciones de las reglas en sombra empiezan de nuevo.
+- **«Exportar diagnóstico»** en Laboratorio › Lluvia: un archivo sin claves, coordenadas, lugares ni fechas, que ves antes de compartir.
+
 # Insto 1.118.0
 
 Versión Android 157.

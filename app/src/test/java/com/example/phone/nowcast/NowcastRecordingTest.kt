@@ -33,15 +33,15 @@ class NowcastRecordingTest {
     val full = frame(10, 40).copy(home = true, approximate = true, east = 1.2, north = -0.4, around = NowcastFrame.Around(3, 4, listOf(true, false, true, false)), radar = radar(10, 35),
       cells = RadarCells.Outlook.Arrival(now, RadarCells.Trend.GROWS), percent = 60, warning = true, hourly = mapOf(now to 60),
       decided = NowcastFrame.Decided(now, NowcastLog.Reason.AROUND, retracted = true, missed = true, radarOnly = true, confidence = NowcastConfidence.LOW),
-      shadow = mapOf(NowcastRule.FUSION to now), cut = true)
+      shadow = mapOf(NowcastRule.FUSION to now), cut = true, station = StationRain(now, true, 7))
     val holes = full.copy(slots = full.slots.filterIndexed { i, _ -> i !in 50..60 }.map { if (it.beginMillis % 7 == 0L) it.copy(rate = null) else it })
     val failed = NowcastFrame(now, error = NowcastError.NETWORK, cells = RadarCells.Outlook.Unknown)
-    val episode = NowcastEpisode(now, now + 1, listOf(full, holes, failed, NowcastFrame(now, cells = RadarCells.Outlook.Dry)), listOf(NowcastSaid(now, true)))
+    val episode = NowcastEpisode(now, now + 1, listOf(full, holes, failed, NowcastFrame(now, cells = RadarCells.Outlook.Dry)), listOf(NowcastSaid(now, true)), since = 9)
     assertEquals(episode, NowcastEpisode.decode(episode.encode()))
     assertEquals(NowcastError.NETWORK, failed.input().failure!!.error)
     assertEquals(full.input().reading, NowcastRules.read(full.slots, full.at))
-    val recording = NowcastRecording(listOf(full), NowcastRecording.Open(1, 2, 3, listOf(NowcastSaid(4, false))), 5, mapOf(NowcastRule.CELLS to NowcastState(lastRunAt = 6)), mapOf(7L to 8L),
-      mapOf(NowcastRule.LOCAL to NowcastRecording.Versus(NowcastScore(1, 2, 3, 4, 5, listOf(6), 7))))
+    val recording = NowcastRecording(listOf(full), NowcastRecording.Open(1, 2, 3, listOf(NowcastSaid(4, false)), 9), 5, mapOf(NowcastRule.CELLS to NowcastState(lastRunAt = 6)), mapOf(7L to 8L),
+      mapOf(NowcastRule.LOCAL to NowcastRecording.Versus(NowcastTally(mapOf(Evidence.STATION to NowcastScore(1, 2, 3, 4, 5, listOf(6), 7, 8, 9))))), 10)
     assertEquals(recording, NowcastRecording.decode(recording.encode()))
   }
 
@@ -77,10 +77,10 @@ class NowcastRecordingTest {
       val text = GZIPInputStream(file.inputStream()).use { it.readBytes().decodeToString() }
       assertFalse(file.name, "34.6" in text || "58.3" in text || "\"lat\"" in text)
     }
-    recorder.said(now + 60 * MINUTE, rained = true)
+    recorder.said(now + 40 * MINUTE, now + 60 * MINUTE, rained = true)
     assertEquals(listOf(NowcastSaid(now + 60 * MINUTE, true)), recorder.episode(closed.id)!!.said)
     assertEquals("nothing more will be said of it", emptyMap<Long, Long>(), recorder.save(recording, null, closed.until + 13 * 60 * MINUTE).also { recording = it }.unsettled)
-    assertEquals(1, recording.versus.getValue(NowcastRule.FUSION).current.rains)
+    assertEquals(1, recording.versus.getValue(NowcastRule.FUSION).current.solid.rains)
     assertEquals(recording, recorder.recording())
     assertTrue(recorder.clear())
     assertEquals(NowcastRecording() to emptyList<Long>(), recorder.recording() to recorder.ids())
@@ -91,21 +91,21 @@ class NowcastRecordingTest {
     // 1.5 mm/h waits for the second check: seen at 30, confirmed at 40.
     assertEquals(listOf(NowcastReplay.Given(now + 40 * MINUTE, now + 60 * MINUTE)), first)
     repeat(3) { assertEquals(first, NowcastReplay.run(NowcastEpisode.decode(storm.encode()), NowcastRule.CURRENT)) }
-    assertEquals(listOf(now + 60 * MINUTE), NowcastReplay.rains(storm))
-    assertEquals(NowcastScore(1, 1, 1, 0, 0, listOf(20), 8), NowcastReplay.compare(listOf(storm), NowcastRule.CURRENT))
+    assertEquals(listOf(now + 60 * MINUTE), NowcastReplay.rains(storm).map { it.from })
+    assertEquals(NowcastTally(mapOf(Evidence.RAINBOW to NowcastScore(1, 1, 1, 0, 0, listOf(20)), Evidence.NONE to NowcastScore(checks = 8))), NowcastReplay.compare(listOf(storm), NowcastRule.CURRENT))
     assertEquals(listOf(0, 20, 40, 60, 80, 120), NowcastReplay.frames(storm, NowcastRules.CALM).map { ((it.at - now) / MINUTE).toInt() })
     assertEquals("with a lower threshold it does not wait", now + 40 * MINUTE, NowcastReplay.run(storm, NowcastRule.CURRENT, RuleSet(strong = 1.0), NowcastRules.CALM).single().at)
     assertEquals(emptyList<Any>(), NowcastReplay.run(storm, NowcastRule.CURRENT, RuleSet(leadMax = 10 * MINUTE), NowcastRules.CALM))
   }
 
   @Test fun `what the person says goes before what Rainbow marked`() {
-    assertEquals(emptyList<Long>(), NowcastReplay.rains(storm.copy(said = listOf(NowcastSaid(now + 62 * MINUTE, false)))))
+    assertEquals(emptyList<Any>(), NowcastReplay.rains(storm.copy(said = listOf(NowcastSaid(now + 62 * MINUTE, false)))))
     val denied = storm.copy(said = listOf(NowcastSaid(now + 60 * MINUTE, false)))
-    assertEquals(0 to 1, NowcastReplay.compare(listOf(denied), NowcastRule.CURRENT).let { it.hits to it.misses })
+    assertEquals(0 to 1, NowcastReplay.compare(listOf(denied), NowcastRule.CURRENT)[Evidence.PERSON].let { it.hits to it.misses })
     val dry = episode(frame(0, null), frame(20, null), said = listOf(NowcastSaid(now + 10 * MINUTE, true)))
-    assertEquals(NowcastScore(rains = 1, checks = 2), NowcastReplay.compare(listOf(dry), NowcastRule.CURRENT))
+    assertEquals(NowcastTally(mapOf(Evidence.PERSON to NowcastScore(rains = 1), Evidence.NONE to NowcastScore(checks = 2))), NowcastReplay.compare(listOf(dry), NowcastRule.CURRENT))
     val unknown = episode(frame(30, 60), frame(40, 60))
-    assertEquals("nobody looked afterwards", 0 to 0, NowcastReplay.compare(listOf(unknown), NowcastRule.CURRENT).let { it.hits to it.misses })
+    assertEquals("nobody looked afterwards", NowcastTally(mapOf(Evidence.NONE to NowcastScore(unknown = 1, checks = 2))), NowcastReplay.compare(listOf(unknown), NowcastRule.CURRENT))
   }
 
   @Test fun `each rule of the shadow has its own way`() {
@@ -141,16 +141,17 @@ class NowcastRecordingTest {
 
   @Test fun `a rule is proposed with thirty rains and a clear gain`() {
     fun score(rains: Int, foretold: Int, misses: Int, lead: Int = 15) = NowcastScore(rains, foretold, foretold, misses, 0, List(foretold) { lead })
-    fun verdict(own: NowcastScore, current: NowcastScore = score(40, 20, 5)) = NowcastProposal.of(NowcastRecording.Versus(current, own))
+    fun verdict(own: NowcastScore, current: NowcastScore = score(40, 20, 5)) = NowcastProposal.of(NowcastRecording.Versus(NowcastTally(mapOf(Evidence.STATION to current)), NowcastTally(mapOf(Evidence.PERSON to own))))
     assertEquals(NowcastProposal.Verdict.Missing(30), NowcastProposal.of(null))
     assertEquals(NowcastProposal.Verdict.Missing(1), verdict(score(29, 29, 0), score(29, 5, 0)))
     assertEquals(NowcastProposal.Verdict.Reached, verdict(score(40, 24, 6)))
     assertEquals("3 points more", NowcastProposal.Verdict.NotBetter, verdict(score(40, 21, 5)))
     assertEquals("precision falls", NowcastProposal.Verdict.NotBetter, verdict(score(40, 30, 10)))
     assertEquals("the other way round", NowcastProposal.Verdict.Reached, verdict(score(40, 20, 1)))
+    assertEquals("no minute is known", NowcastProposal.Verdict.Untimed, verdict(score(40, 24, 6).copy(leads = emptyList())))
     assertEquals("later", NowcastProposal.Verdict.NotBetter, verdict(score(40, 24, 6, lead = 12)))
-    assertEquals("Faltan 30 lluvias para poder compararla.", NowcastLabText.verdict(NowcastProposal.of(null)))
-    assertEquals("Precisión: 20 de 25 avisos (80 %) · cobertura: 20 de 40 lluvias (50 %) · anticipación: 15 min · 0 consultas.", NowcastLabText.score(score(40, 20, 5)))
+    assertEquals("Faltan 30 lluvias confirmadas por vos o por una estación para poder compararla.", NowcastLabText.verdict(NowcastProposal.of(null)))
+    assertEquals("Precisión: 20 de 25 avisos (80 %) · cobertura: 20 de 40 lluvias (50 %) · anticipación: 15 min.", NowcastLabText.score(score(40, 20, 5)))
   }
 
   @Test fun `the notice of the radar alone is one, and only the radar takes it back`() {

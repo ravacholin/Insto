@@ -31,8 +31,11 @@ class SinarameRadarTest {
   /** Images the site does not have. */
   private var missing: (String) -> Boolean = { false }
 
+  private var metered = false
+  private var bytes = 0L
+
   private fun look(point: WeatherPoint, attentive: Boolean = false) = runBlocking {
-    SinarameRadar(folder.root, { write -> if (on) write(); on }, decode = { IntArray(RadarSite.SIZE * RadarSite.SIZE).takeUnless { broken } }, transport = Interceptor { chain ->
+    SinarameRadar(folder.root, { write -> if (on) write(); on }, downloaded = { _, size -> bytes += size }, metered = { metered }, decode = { IntArray(RadarSite.SIZE * RadarSite.SIZE).takeUnless { broken } }, transport = Interceptor { chain ->
       synchronized(asked) { asked += chain.request().url.toString().substringAfter("cache/") }
       if (code == 0) throw IOException("sin red")
       val status = if (missing(chain.request().url.toString().substringAfter("cache/"))) 404 else code
@@ -59,14 +62,14 @@ class SinarameRadarTest {
     assertEquals("no image twice", asked.size, asked.toSet().size)
     asked.clear()
     now += 60 * MINUTE
-    assertEquals("calm and learned: nothing to ask, nothing to say", RadarGap.OLD, look(southSea).gap)
-    assertEquals(emptyList<String>(), asked)
-    val seen = look(southSea, attentive = true)
-    assertEquals(RadarNote.View.DRY, seen.view)
-    val requests = asked.size
-    assertTrue(requests in 2..5)
+    val seen = look(southSea)
+    assertEquals("calm and learned: what is missing of the last 50 minutes", RadarNote.View.DRY, seen.view)
+    assertEquals(4, asked.size)
     look(southSea, attentive = true)
-    assertEquals("no image is asked for twice", requests, asked.size)
+    assertEquals("no image is asked for twice", 4, asked.size)
+    now += 20 * MINUTE
+    assertEquals(RadarQuality.HIGH, look(southSea).quality)
+    assertEquals("and then two in each check", 6, asked.size)
   }
 
   @Test fun `an image that is not there is asked again only while it may appear`() {
@@ -136,11 +139,38 @@ class SinarameRadarTest {
     now += 20 * MINUTE
     look(between, attentive = true)
     assertEquals(setOf(first), asked.map { it.substringBefore('/') }.toSet())
-    // At the calm pace neither is asked.
+    // At the calm pace, on a metered connection, neither is asked.
     asked.clear()
     now += 60 * MINUTE
+    metered = true
     assertEquals(RadarGap.OLD, look(between).gap)
     assertEquals(emptyList<String>(), asked)
+  }
+
+  @Test fun `a metered connection keeps one image every six hours, unless rain is near`() {
+    learn(southSea, 36)
+    asked.clear()
+    bytes = 0
+    metered = true
+    now += 60 * MINUTE
+    val note = look(southSea)
+    assertEquals(Triple(0, RadarGap.OLD, null), Triple(asked.size, note.gap, note.available()))
+    assertTrue(note.sparse)
+    now += RadarSlots.CALM_EVERY
+    look(southSea)
+    assertEquals(1, asked.size)
+    assertFalse(look(southSea, attentive = true).sparse)
+    assertEquals("one byte each", asked.size.toLong(), bytes)
+    assertTrue(asked.size in 4..5)
+  }
+
+  @Test fun `a calm day takes 96 images at most`() {
+    learn(southSea, 36)
+    now = Instant.parse("2026-12-30T10:00:00Z").toEpochMilli()
+    asked.clear()
+    repeat(16 * 3) { look(southSea); now += 20 * MINUTE }
+    // The first check of the day also brings the 50 minutes before it.
+    assertTrue("${asked.size}", asked.size in 94..99)
   }
 
   @Test fun `a damaged mask is learned again`() {

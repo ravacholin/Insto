@@ -74,11 +74,15 @@ lista en «Mostrar sobre otras apps») y no lo necesita, porque la píldora flot
 | Falla pasajera con reparación registrada | «Reparar» |
 | Desactivada por vos o configuración de Insto | La sección de Ajustes donde se activa o se configura |
 
-### Lluvia inminente (1.118.0)
+### Lluvia inminente (1.118.0; una fuente y otra desde 1.119.0)
 
 `NowcastStatus` (`phone/nowcast/NowcastStatus.kt`, puro) arma todo desde lo guardado; lo usan esta pantalla y Ajustes. `rainbow.key` ya no se da por
 verificada con la clave: hace falta una respuesta de Rainbow de la última hora, dentro del horario, y poder notificar. Fuera de horario dice «En
-pausa por horario» (`HealthCode.PAUSED`), que no es una falla.
+pausa por horario» (`HealthCode.PAUSED`), que no es una falla. Lo que se pregunta a mano no cuenta: tiene su renglón (1.119.0).
+
+Rainbow y el radar tienen cada uno su estado: última respuesta automática, próxima consulta, falla y motivo (1.119.0). Con Rainbow caído y el radar
+con una respuesta de la última hora, el encabezado dice las dos cosas y aclara que el radar solo avisa con «Avisar también solo con el radar»
+encendido. «Avisos sin entregar» cuenta los de las últimas 24 horas, con el motivo; «Descargas del radar», los cuadros y bytes de hoy y de ayer.
 
 El plegado «Lluvia inminente» muestra última y próxima consulta, demora real, ejecuciones e interrumpidas, antigüedad y precisión de la ubicación
 (sin coordenadas), Rainbow, radar con su calidad y antigüedad, notificaciones y canal, consultas del día y del mes, último error, ritmo y las reglas

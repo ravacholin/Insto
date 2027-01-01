@@ -30,6 +30,7 @@ enum class NowcastConfidence(val text: String) {
   companion object {
     /** Fewer known minutes than this in the first hour: more than 20 % of gaps. */
     const val KNOWN_MINUTES = 48
+    /** Older data gives no notice either (1.119.0): see [NowcastRules.stale]. */
     const val SNAPSHOT_AGE = 30 * MINUTE
 
     fun of(evidence: Evidence): NowcastConfidence = when {
@@ -57,7 +58,7 @@ enum class NowcastConfidence(val text: String) {
         radarDry = radar?.view == RadarNote.View.DRY && onset.at - input.at <= RadarReading.START_MAX,
         shifted = NowcastRules.shifted(previous, onset, place, input.at, input.snapshot),
         apart = (input.around as? NowcastRules.Around.Points)?.let { it.count < NowcastRules.AROUND_AGREE } == true,
-        unreadable = reading.known < KNOWN_MINUTES || input.snapshot?.let { input.at - it * 1_000 > SNAPSHOT_AGE } == true)
+        unreadable = reading.known < KNOWN_MINUTES || NowcastRules.stale(input.snapshot, input.at))
     }
 
     fun of(input: NowcastInput, last: NowcastState.Check?): NowcastConfidence? = evidence(input, last)?.let(::of)

@@ -4,5 +4,6 @@
         name="voice_notes"
         path="voice_notes/" />
     <cache-path name="instinct_screenshots" path="instinct_screenshots/" />
+    <cache-path name="rain_export" path="rain_export/" />
     <files-path name="captures" path="captures/" />
 </paths>

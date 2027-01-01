@@ -30,7 +30,7 @@ class RainNowcastRulesTest {
   private fun rainFrom(minute: Int, mm: Double = 0.5) = slots { if (it >= minute) mm else 0.0 }
   private fun reading(slots: List<NowcastSlot>, at: Long = now) = NowcastRules.read(slots, at)!!
   private fun check(state: NowcastState, at: Long, startsAt: Long?, mm: Double = 0.5, place: NowcastPlace = here, snapshot: Long? = null) = NowcastRules.decide(state,
-    reading(slots(at) { if (startsAt != null && at + it * MINUTE >= startsAt) mm else 0.0 }, at), place, at, snapshot = snapshot)
+    reading(slots(at) { if (startsAt != null && at + it * MINUTE >= startsAt) mm else 0.0 }, at), place, at, snapshot = snapshot?.let { now / 1_000 + it })
 
   @Test fun `it starts raining with five wet minutes out of eight`() {
     assertEquals(now + 15 * MINUTE, reading(rainFrom(15)).onset!!.at)
@@ -154,7 +154,7 @@ class RainNowcastRulesTest {
   }
 
   private fun radar(startsAt: Long?, at: Long = now, view: RadarNote.View = if (startsAt == null) RadarNote.View.DRY else RadarNote.View.ARRIVAL) =
-    RadarNote(at, "RMA2", view, startsAt ?: 0L, at - 15 * MINUTE)
+    RadarNote(at, "RMA2", view, startsAt ?: 0L, at - 15 * MINUTE, quality = RadarQuality.MEDIUM)
 
   @Test fun `the radar confirms a light rain only when it is allowed to`() {
     val light = reading(rainFrom(20))
@@ -334,7 +334,7 @@ class RainNowcastRulesTest {
     val dry = check(warned, now + 5 * MINUTE, null, snapshot = 2).state
     val same = check(dry, now + 10 * MINUTE, null, snapshot = 2)
     assertNull(same.retract)
-    assertEquals(NowcastState.Doubt(now + 5 * MINUTE, 2), same.state.warned!!.doubt)
+    assertEquals(NowcastState.Doubt(now + 5 * MINUTE, now / 1_000 + 2), same.state.warned!!.doubt)
     assertEquals(same.state, NowcastState.decode(same.state.encode()))
     assertEquals(now, check(same.state, now + 20 * MINUTE, null, snapshot = 3).retract)
     assertEquals("without it the control is off", now, check(same.state, now + 20 * MINUTE, null).retract)
@@ -497,7 +497,7 @@ class RainNowcastRulesTest {
     assertEquals(now + 15 * MINUTE, alarm(state, now + 15 * MINUTE))
     assertEquals(now + 10 * MINUTE, alarm(state, now + 2 * MINUTE))
     assertEquals(now + 10 * MINUTE, alarm(state.copy(nextCheckAt = 0)))
-    assertNull(alarm(state.copy(keyRejected = true)))
+    assertEquals("the radar goes on", now + 20 * MINUTE, alarm(state.copy(keyRejected = true)))
     assertEquals(now + 20 * MINUTE, alarm(state.copy(keyRejected = true), now + 20 * MINUTE))
     val back = state.copy(lastRunAt = now + 600 * MINUTE, nextCheckAt = now + 600 * MINUTE).normalized(now)
     assertEquals("the clock went back", now + 20 * MINUTE, NowcastRules.alarmAt(back, NowcastHours(), null, now, zone))
