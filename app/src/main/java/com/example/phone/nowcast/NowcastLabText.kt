@@ -35,7 +35,8 @@ object NowcastLabText {
   }
 
   fun idle(episodes: List<NowcastEpisode>): String? = episodes.count { it.radarIdle }.takeIf { it > 0 }?.let {
-    "${count(it, "episodio se grabó", "episodios se grabaron")} mientras el radar casi no consultaba: no ${if (it == 1) "cuenta" else "cuentan"} para «${NowcastRule.CELLS.text}» ni «${NowcastRule.RADAR.text}»." }
+    "${count(it, "episodio se grabó", "episodios se grabaron")} mientras el radar casi no consultaba: no ${if (it == 1) "cuenta" else "cuentan"} para " +
+      NowcastRule.OF_RADAR.map { "«${it.text}»" }.let { "${it.dropLast(1).joinToString(", ")} ni ${it.last()}." } }
 
   /** What the file to share has, before it leaves the phone. */
   fun export(episodes: Int, checks: Int, bytes: Int): String =

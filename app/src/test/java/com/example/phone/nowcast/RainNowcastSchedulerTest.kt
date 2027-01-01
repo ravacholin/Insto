@@ -388,7 +388,7 @@ class RainNowcastSchedulerTest {
     assertEquals("only Rainbow's own request", 1, requests)
     assertEquals(0, shown().size)
     val frame = RainNowcastScheduler.recording(app).frames.single()
-    assertEquals(setOf(NowcastRule.CELLS, NowcastRule.RADAR), frame.shadow.keys)
+    assertEquals(setOf(NowcastRule.CELLS, NowcastRule.RADAR, NowcastRule.NEIGHBORS), frame.shadow.keys)
     assertEquals(null, frame.decided!!.notice)
     // No time left: it is skipped, and said.
     var spent = 0L

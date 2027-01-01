@@ -494,7 +494,7 @@ guardada usada por el pronóstico y por las condiciones de Instinct.
 Falta probarlo en un teléfono real, sobre todo si Cloudflare permite la portada desde una IP
 móvil argentina.
 
-## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0; regla 4, entrega, sombra y medición desde 1.118.0; fuentes independientes y regla 5 desde 1.119.0; seguimiento, aviso de final y radar en la tarjeta desde 1.120.0)
+## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0; regla 4, entrega, sombra y medición desde 1.118.0; fuentes independientes y regla 5 desde 1.119.0; seguimiento, aviso de final y radar en la tarjeta desde 1.120.0; segunda lectura del radar, en sombra, desde 1.121.0)
 
 Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, para medir durante dos o tres semanas si el
 pronóstico minuto a minuto de Rainbow Weather acierta, y compararlo con el radar argentino en cada lluvia. Es independiente del
@@ -790,6 +790,15 @@ minutos desde ahora. Si el radar ya ve lluvia encima, da el primer momento de es
 (1.119.0): para confirmar, para mover un aviso solo por radar, para «el radar también la ve» y para el ritmo. Lo de calidad baja se registra y no suma
 entre los aciertos del radar. El aviso solo por radar sigue pidiendo alta.
 
+**Segunda lectura, con vecinos (1.121.0, solo en sombra).** Con 51 cuadros secos de Ezeiza del 1/1/2027, la máscara tapa cerca del 80 % de los píxeles a
+menos de 5 km del centro de Buenos Aires: en el 7 × 7 del lugar quedan 3 conocidos y hacen falta 10. Con lluvia lenta eso alcanza para quedar sin dato: a
+20 km/h, en el 22 a 25 % de las direcciones; a 10 km/h, en el 31 a 44 %. En Mar del Sud (RMA6) no pasa. La segunda lectura solo cambia ese cuadrado: si
+tiene menos de 10 conocidos, crece de a 1 píxel por lado hasta 15 × 15 (unos 6,6 km para cada lado) y usa el primero que llega a 10, con los mismos 28 dBZ y 30 %.
+Si no llega, sigue desconocido; un píxel tapado nunca cuenta como seco ni como mojado. Usa los cuadros ya leídos y el movimiento ya medido. Se guarda en
+`RadarNote.neighbors` solo cuando hizo falta agrandar, y la mira únicamente la regla en sombra «Radar con vecinos»: confirmar, avisar solo con el radar, la
+confianza, el ritmo, el registro, «Después», la tarjeta y los textos siguen con la primera. **No verificado** con lluvia real ni en un teléfono: se midió
+con un solo día seco. Mirar más lejos puede ver una lluvia que pasa al lado.
+
 **Para qué se usa.** Por defecto trabaja en sombra: registra y no cambia ningún aviso. Con «Usar el radar para confirmar» encendido
 suma la razón «radar» de la tabla de arriba. Nunca frena ni retira un aviso, y solo no genera ninguno: en una prueba previa con 8
 radares acertó el 78 % y anticipó el 31 % de las llegadas. Si Rainbow no responde o no tiene cobertura, el radar
@@ -823,7 +832,8 @@ Rainbow puede usar los mismos radares que SINARAME: que coincidan **no es una pr
 ### Reglas en sombra (1.118.0)
 
 Fusión (la confianza alta o media decide), localizada (pide menos coincidencia de los alrededores y pesa más por donde llega la lluvia), células
-(sigue los núcleos de 35 dBZ o más en tres o más cuadros) y solo radar (calidad alta, aunque Rainbow no responda). Cada una tiene su estado y sus
+(sigue los núcleos de 35 dBZ o más en tres o más cuadros), solo radar (calidad alta, aunque Rainbow no responda) y radar
+con vecinos (1.121.0: igual que solo radar, con la segunda lectura cuando existe). Cada una tiene su estado y sus
 resultados. Corren después de publicar el aviso real y dentro del tiempo de la ejecución; si no alcanza, se saltean y se anota. No consultan, no
 notifican y no cambian ningún aviso. **Ninguna pasa a operativa sola**: la pantalla dice cuándo alcanzó el criterio y lo decide el dueño.
 

@@ -187,6 +187,8 @@ object RadarReading {
   private const val RAIN_DBZ = 28
   private const val RAIN_SHARE = 0.3
   private const val AROUND = 3
+  /** How far the second reading widens it: 15 × 15 pixels, some 6.6 km to each side (1.121.0). */
+  private const val WIDEST = 7
   private const val KNOWN_PIXELS = 10
   private const val STEP = 5
   private const val REACH = 50
@@ -305,11 +307,15 @@ object RadarReading {
     return if (score < MIN_CORRELATION) null else Motion(shift.first / minutes, shift.second / minutes, score)
   }
 
-  /** Whether there is rain in the 7 × 7 pixels around a place; null when too few of them are known. */
-  private fun rainAt(levels: ByteArray, x: Int, y: Int): Boolean? {
+  /**
+   * Whether there is rain in the 7 × 7 pixels around a place; null when too few of them are known. With a larger [widest] the
+   * square grows one pixel to each side until enough are: a hidden one is never dry nor wet.
+   */
+  private fun rainAt(levels: ByteArray, x: Int, y: Int, widest: Int): Boolean? = (AROUND..widest).firstNotNullOfOrNull { rainWithin(levels, x, y, it) }
+  private fun rainWithin(levels: ByteArray, x: Int, y: Int, around: Int): Boolean? {
     var known = 0
     var wet = 0
-    for (ny in y - AROUND..y + AROUND) for (nx in x - AROUND..x + AROUND) {
+    for (ny in y - around..y + around) for (nx in x - around..x + around) {
       if (!visible(levels, nx, ny)) continue
       val level = levels[ny * SIZE + nx]
       known++
@@ -318,8 +324,11 @@ object RadarReading {
     return if (known < KNOWN_PIXELS) null else wet > known * RAIN_SHARE
   }
 
-  /** [known]: the least of the part of the window and of the way that can be seen. [correlation]: null when there was nothing to follow. */
-  data class Look(val outlook: RadarOutlook, val known: Double = 0.0, val correlation: Double? = null, val motion: Motion? = null)
+  /**
+   * [known]: the least of the part of the window and of the way that can be seen. [correlation]: null when there was nothing to follow.
+   * [neighbors]: the same with the square of [rainAt] widened, only when it had to be (1.121.0).
+   */
+  data class Look(val outlook: RadarOutlook, val known: Double = 0.0, val correlation: Double? = null, val motion: Motion? = null, val neighbors: Look? = null)
 
   /** [before] and [after] are already [clean]; their times are those of the images. */
   fun look(before: ByteArray, beforeAt: Long, after: ByteArray, afterAt: Long, site: RadarSite, point: WeatherPoint, now: Long): Look {
@@ -331,9 +340,12 @@ object RadarReading {
     val previous = Window(before, x, y)
     if (previous.pixels < WEIGHT_PIXELS) return Look(RadarOutlook.Unknown, near)
     val motion = motion(previous, latest, (afterAt - beforeAt) / MINUTE.toDouble(), site.kmPerPixel(point.latitude)) ?: return Look(RadarOutlook.Unknown, near)
-    val way = way(after, afterAt, motion, x, y, now)
-    val outlook = arrival(after, afterAt, motion, x, y, now).let { if (it == RadarOutlook.Dry && latest.known < KNOWN_WINDOW) RadarOutlook.Unknown else it }
-    return Look(outlook, minOf(latest.known, way), motion.correlation, motion)
+    fun read(widest: Int): Look {
+      val outlook = arrival(after, afterAt, motion, x, y, now, widest).let { if (it == RadarOutlook.Dry && latest.known < KNOWN_WINDOW) RadarOutlook.Unknown else it }
+      return Look(outlook, minOf(latest.known, way(after, afterAt, motion, x, y, now, widest)), motion.correlation, motion)
+    }
+    val hidden = steps(afterAt, now).any { rainAhead(after, motion, x, y, it, AROUND) == null }
+    return read(AROUND).copy(neighbors = if (hidden) read(WIDEST) else null)
   }
 
   fun outlook(before: ByteArray, beforeAt: Long, after: ByteArray, afterAt: Long, site: RadarSite, point: WeatherPoint, now: Long): RadarOutlook =
@@ -341,15 +353,15 @@ object RadarReading {
 
   /** The minutes after the image in which its rain would come in time to matter. */
   private fun steps(at: Long, now: Long) = (0..REACH step STEP).filter { at + it * MINUTE - now in START_MIN..START_MAX }
-  private fun rainAhead(levels: ByteArray, motion: Motion, x: Int, y: Int, ahead: Int) =
-    rainAt(levels, (x - motion.x * ahead).roundToInt(), (y - motion.y * ahead).roundToInt())
+  private fun rainAhead(levels: ByteArray, motion: Motion, x: Int, y: Int, ahead: Int, widest: Int) =
+    rainAt(levels, (x - motion.x * ahead).roundToInt(), (y - motion.y * ahead).roundToInt(), widest)
   /** The part of the way of the rain to the place that can be seen. */
-  private fun way(levels: ByteArray, at: Long, motion: Motion, x: Int, y: Int, now: Long): Double =
-    steps(at, now).let { steps -> if (steps.isEmpty()) 0.0 else steps.count { rainAhead(levels, motion, x, y, it) != null } / steps.size.toDouble() }
+  private fun way(levels: ByteArray, at: Long, motion: Motion, x: Int, y: Int, now: Long, widest: Int): Double =
+    steps(at, now).let { steps -> if (steps.isEmpty()) 0.0 else steps.count { rainAhead(levels, motion, x, y, it, widest) != null } / steps.size.toDouble() }
 
-  fun arrival(levels: ByteArray, at: Long, motion: Motion, x: Int, y: Int, now: Long): RadarOutlook =
-    steps(at, now).firstOrNull { rainAhead(levels, motion, x, y, it) == true }?.let { RadarOutlook.Arrival(at + it * MINUTE) }
-      ?: if (way(levels, at, motion, x, y, now) >= KNOWN_WAY) RadarOutlook.Dry else RadarOutlook.Unknown
+  fun arrival(levels: ByteArray, at: Long, motion: Motion, x: Int, y: Int, now: Long, widest: Int = AROUND): RadarOutlook =
+    steps(at, now).firstOrNull { rainAhead(levels, motion, x, y, it, widest) == true }?.let { RadarOutlook.Arrival(at + it * MINUTE) }
+      ?: if (way(levels, at, motion, x, y, now, widest) >= KNOWN_WAY) RadarOutlook.Dry else RadarOutlook.Unknown
 
   /** The image to compare the one of [latest] with: 15 to 30 minutes older, the nearest one. */
   fun previous(slots: Collection<Long>, latest: Long): Long? = slots.filter { latest - it in 15 * MINUTE..30 * MINUTE }.maxOrNull()

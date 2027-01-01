@@ -14,14 +14,15 @@ enum class NowcastRule(val text: String, val detail: String) {
   FUSION("Fusión", "avisa cuando la confianza es alta o media"),
   LOCAL("Localizada", "pide menos coincidencia de los alrededores, y más por donde llega la lluvia"),
   CELLS("Células", "sigue cada núcleo de tormenta en el radar"),
-  RADAR("Solo radar", "avisa con un radar de calidad alta, aunque Rainbow no responda");
+  RADAR("Solo radar", "avisa con un radar de calidad alta, aunque Rainbow no responda"),
+  NEIGHBORS("Radar con vecinos", "cuando los edificios tapan el lugar, mira los píxeles más cercanos");
 
   companion object {
     /** Goes up when one of the shadow changes: what was measured before is of another rule. */
-    const val VERSION = 2
-    val SHADOW = listOf(FUSION, LOCAL, CELLS, RADAR)
+    const val VERSION = 3
+    val SHADOW = listOf(FUSION, LOCAL, CELLS, RADAR, NEIGHBORS)
     /** These only know what the radar saw: an episode where it was hardly asked says nothing of them ([NowcastEpisode.radarIdle]). */
-    val OF_RADAR = setOf(CELLS, RADAR)
+    val OF_RADAR = setOf(CELLS, RADAR, NEIGHBORS)
   }
 }
 
@@ -43,8 +44,8 @@ object NowcastShadow {
         NowcastConfidence.of(input, state.last).let { it == NowcastConfidence.HIGH || it == NowcastConfidence.MEDIUM } })
       NowcastRule.LOCAL -> NowcastStep.run(state, input.copy(around = around(input)), radarConfirms = false, rules = rules.copy(aroundAgree = NowcastRules.AROUND_AGREE))
       // They see no millimetres: a rain they see come is announced as one that needs no confirmation.
-      NowcastRule.CELLS, NowcastRule.RADAR -> {
-        val radar = input.radar
+      NowcastRule.CELLS, NowcastRule.RADAR, NowcastRule.NEIGHBORS -> {
+        val radar = if (rule == NowcastRule.NEIGHBORS) input.radar?.widened() else input.radar
         val start = if (rule == NowcastRule.CELLS) (cells as? RadarCells.Outlook.Arrival)?.startAt
           else radar?.takeIf { it.view == RadarNote.View.ARRIVAL && it.quality == RadarQuality.HIGH }?.startAt
         val dry = if (rule == NowcastRule.CELLS) cells == RadarCells.Outlook.Dry else radar?.view == RadarNote.View.DRY && radar.trusted

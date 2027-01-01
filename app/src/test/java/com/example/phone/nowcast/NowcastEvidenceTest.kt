@@ -87,7 +87,7 @@ class NowcastEvidenceTest {
     assertEquals(listOf(true, false), listOf(idle, asked).map { it.radarIdle })
     assertEquals(setOf(NowcastRule.FUSION, NowcastRule.LOCAL), NowcastRecording().settled(idle).versus.filterValues { it != NowcastRecording.Versus() }.keys)
     assertEquals(NowcastTally(), NowcastReplay.compare(listOf(idle), NowcastRule.RADAR))
-    assertEquals("1 episodio se grabó mientras el radar casi no consultaba: no cuenta para «Células» ni «Solo radar».", NowcastLabText.idle(listOf(idle, asked)))
+    assertEquals("1 episodio se grabó mientras el radar casi no consultaba: no cuenta para «Células», «Solo radar» ni «Radar con vecinos».", NowcastLabText.idle(listOf(idle, asked)))
     // 1.118.0 did not say, and the calm pace did not ask on purpose.
     val old = org.json.JSONObject(idle.encode()).also { o -> o.remove("since"); o.getJSONArray("frames").let { all -> for (i in 0 until all.length()) all.getJSONObject(i).getJSONObject("radar").remove("sparse") } }
     assertEquals(idle, NowcastEpisode.decode(old.toString()))
@@ -101,6 +101,19 @@ class NowcastEvidenceTest {
     assertEquals(NowcastRecording.Open(5, 1, 9, listOf(NowcastSaid(6, true))), recording.open)
     assertEquals(Triple(7L, mapOf(3L to 4L), emptyMap<Any, Any>()), Triple(recording.dryMillis, recording.unsettled, recording.versus))
     assertNull(recording.frames.single().station)
+  }
+
+  @Test fun `the recordings of 1_120_0 have no second reading, and the rules are measured again`() {
+    val score = """{"rains":30,"foretold":9,"hits":9,"misses":1,"retracted":0,"leads":[10],"checks":5}"""
+    val radar = """{"at":5,"radar":"RMA2","view":"NONE","start":0,"frame":4,"learned":36,"gap":"HIDDEN","errorAt":0,"quality":"NONE","known":20,"east":0.5,"south":0.1,"sparse":false}"""
+    val note = RadarNote(5, "RMA2", frameAt = 4, learned = 36, gap = RadarGap.HIDDEN, known = 20, east = 0.5, south = 0.1)
+    val recording = NowcastRecording.decode("""{"version":2,"frames":[{"at":5,"slots":[],"radar":$radar}],"dry":7,"shadows":{},"unsettled":{},"versus":{"RADAR":{"current":{"STATION":$score},"own":{"STATION":$score}}}}""")
+    assertEquals(note, recording.frames.single().radar)
+    assertEquals(emptyMap<Any, Any>(), recording.versus)
+    val state = org.json.JSONObject(NowcastState(radar = note).encode()).put("radar", org.json.JSONObject(radar))
+    assertEquals(note, NowcastState.decode(state.toString()).radar)
+    val wide = note.copy(neighbors = RadarNote.Neighbors(RadarNote.View.ARRIVAL, 9, RadarQuality.MEDIUM, 70))
+    assertEquals(wide, NowcastState.decode(NowcastState(radar = wide).encode()).radar)
   }
 
   @Test fun `what is exported says neither where nor when`() {

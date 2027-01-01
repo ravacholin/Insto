@@ -122,6 +122,33 @@ class NowcastRecordingTest {
     assertEquals(50, first(cells, NowcastRule.CELLS))
   }
 
+  @Test fun `what the neighbors say only reaches their own rule`() {
+    val hidden = radar(40, null).copy(view = RadarNote.View.NONE, gap = RadarGap.HIDDEN, quality = RadarQuality.NONE)
+    val wide = hidden.copy(neighbors = RadarNote.Neighbors(RadarNote.View.ARRIVAL, now + 60 * MINUTE, RadarQuality.HIGH, 90))
+    fun given(rule: NowcastRule, note: RadarNote) = NowcastReplay.run(episode(frame(20, null), frame(40, null) { it.copy(radar = note) }), rule).map { it.startAt }
+    assertEquals(listOf(now + 60 * MINUTE), given(NowcastRule.NEIGHBORS, wide))
+    for (rule in NowcastRule.entries - NowcastRule.NEIGHBORS) assertEquals("$rule", emptyList<Long>(), given(rule, wide))
+    assertEquals(emptyList<Long>(), given(NowcastRule.NEIGHBORS, hidden))
+    assertEquals("without a second reading, the first", listOf(now + 60 * MINUTE), given(NowcastRule.NEIGHBORS, radar(40, 60)))
+
+    // The notices, with every switch of the radar on, the confidence, the pace, «Después» and the card.
+    val place = NowcastPlace.of(WeatherPoint(-34.604, -58.382), home = false)
+    val at = now + 40 * MINUTE
+    val site = RadarSites.nearest(place.point)!!
+    val zone = java.time.ZoneOffset.UTC
+    fun told(note: RadarNote, rainFrom: Int?): List<Any?> {
+      val input = NowcastInput(at, place, NowcastRules.read(slots(at, rainFrom), at), snapshot = at / 1_000 - 60, radar = note)
+      val step = NowcastStep.run(NowcastState(), input, radarConfirms = true, rules = RuleSet(radarAlerts = true))
+      val blind = NowcastStep.run(NowcastState(), input.copy(reading = null, failure = NowcastReply.Failed(NowcastError.SERVER)), radarConfirms = true, rules = RuleSet(radarAlerts = true))
+      val minutes = RainOutlook.Minutes(slots(at, rainFrom), at)
+      val picture = RadarPicture.of(site, place.point, note.frameAt, ByteArray(RadarSite.SIZE * RadarSite.SIZE), note, at)
+      return listOf(step, blind).flatMap { listOf(it.decision.notice, it.decision.radarOnly, it.decision.askAround, it.state.copy(radar = null)) } +
+        listOf(NowcastConfidence.trust(input, null), NowcastRules.attentive(input.reading, null, null, null, at, note), note.said(), note.available(),
+          NowcastText.doubted(minutes, step.state, place, at), NowcastText.seen(step.state, place, at, zone), NowcastText.radar(note, at, zone), picture.heading, picture.arriving, picture.spoken(zone))
+    }
+    for (rainFrom in listOf(null, 60)) assertEquals(told(hidden, rainFrom), told(wide, rainFrom))
+  }
+
   @Test fun `a localized storm needs the point the rain comes over, or two others`() {
     fun around(agree: List<Boolean>, radar: RadarNote? = null) =
       NowcastShadow.around(frame(0, 20).copy(around = NowcastFrame.Around(1 + agree.count { it }, 4, agree), radar = radar).input()) as NowcastRules.Around.Points

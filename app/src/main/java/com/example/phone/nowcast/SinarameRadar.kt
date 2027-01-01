@@ -52,8 +52,23 @@ data class RadarNote(
   val south: Double? = null,
   /** It was hardly asked on purpose: at the calm pace on a metered connection (1.119.0). */
   val sparse: Boolean = false,
+  /** Only for the shadow (1.121.0): nothing that warns, trusts, paces or shows looks at it. */
+  val neighbors: Neighbors? = null,
 ) {
   enum class View { ARRIVAL, DRY, NONE }
+
+  /** What the same images say when the square around the place is widened, because fixed echoes hide too much of it. */
+  data class Neighbors(val view: View, val startAt: Long = 0L, val quality: RadarQuality = RadarQuality.NONE, val known: Int = 0) {
+    fun json(): JSONObject = JSONObject().put("view", view.name).put("start", startAt).put("quality", quality.name).put("known", known)
+
+    companion object {
+      fun of(o: JSONObject) = Neighbors(View.entries.firstOrNull { it.name == o.optString("view") } ?: View.NONE, o.optLong("start"),
+        RadarQuality.entries.firstOrNull { it.name == o.optString("quality") } ?: RadarQuality.NONE, o.optInt("known"))
+    }
+  }
+
+  /** As if [neighbors] were what it said, when there is such a reading; as it is when there is not. */
+  fun widened(): RadarNote = neighbors?.let { copy(view = it.view, startAt = it.startAt, quality = it.quality, known = it.known, neighbors = null) } ?: this
 
   /**
    * Whether it could be read, for the count of each source; null when it had nothing to answer: out of reach, still
@@ -75,6 +90,7 @@ data class RadarNote(
   fun json(): JSONObject = JSONObject().put("at", at).put("radar", radar).put("view", view.name).put("start", startAt).put("frame", frameAt)
     .put("learned", learned).put("gap", gap?.name).put("error", error?.name).put("errorAt", errorAt)
     .put("quality", quality.name).put("known", known).put("east", east).put("south", south).put("sparse", sparse)
+    .put("neighbors", neighbors?.json())
 
   companion object {
     fun of(o: JSONObject) = RadarNote(o.getLong("at"), if (o.has("radar")) o.getString("radar") else null,
@@ -84,7 +100,9 @@ data class RadarNote(
       RadarQuality.entries.firstOrNull { it.name == o.optString("quality") } ?: RadarQuality.NONE, if (o.has("known")) o.getInt("known") else null,
       if (o.has("east")) o.getDouble("east") else null, if (o.has("south")) o.getDouble("south") else null,
       // Up to 1.118.0 it did not say, and the calm pace hardly asked on any connection.
-      o.optBoolean("sparse", o.optString("gap") == RadarGap.OLD.name))
+      o.optBoolean("sparse", o.optString("gap") == RadarGap.OLD.name),
+      // Up to 1.120.0 there was no second reading.
+      o.optJSONObject("neighbors")?.let(Neighbors::of))
   }
 }
 
@@ -201,8 +219,13 @@ class SinarameRadar(
       RadarOutlook.Dry -> note.copy(view = RadarNote.View.DRY)
       RadarOutlook.Unknown -> note.copy(gap = if (seen.known < RadarReading.KNOWN_WINDOW) RadarGap.HIDDEN else RadarGap.NO_MOTION)
     }
-    said.copy(east = seen.motion?.x, south = seen.motion?.y, known = (seen.known * 100).toInt(), quality = RadarQuality.of(said.view, now - latest, seen.known, seen.correlation,
-      generateSequence(latest) { it - RadarSlots.STEP }.takeWhile { it in saved }.count()))
+    val inRow = generateSequence(latest) { it - RadarSlots.STEP }.takeWhile { it in saved }.count()
+    fun quality(view: RadarNote.View, look: RadarReading.Look) = RadarQuality.of(view, now - latest, look.known, look.correlation, inRow)
+    val neighbors = seen.neighbors?.let { wide ->
+      val view = when (wide.outlook) { is RadarOutlook.Arrival -> RadarNote.View.ARRIVAL; RadarOutlook.Dry -> RadarNote.View.DRY; RadarOutlook.Unknown -> RadarNote.View.NONE }
+      RadarNote.Neighbors(view, (wide.outlook as? RadarOutlook.Arrival)?.startAt ?: 0L, quality(view, wide), (wide.known * 100).toInt())
+    }
+    said.copy(east = seen.motion?.x, south = seen.motion?.y, known = (seen.known * 100).toInt(), quality = quality(said.view, seen), neighbors = neighbors)
   }
 
   /** The cores in the images already here, for the shadow: it downloads nothing. */
