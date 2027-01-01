@@ -241,17 +241,17 @@ object RainOutlook {
 
   /** The row «Después». */
   private fun row(after: After, now: Long, clock: PlaceClock) = when (after) {
-    is After.Dry -> if (after.least) "seco al menos hasta ${the(clock.hour(least(after.until, clock)))} ${clock.time(least(after.until, clock))}" else "seco hasta ${short(after.until, now, clock)}"
-    is After.Pause -> "vuelve ${short(after.back, now, clock)}"
+    is After.Dry -> if (after.least) "seco al menos hasta ${the(clock.hour(least(after.until, clock)))} ${clock.time(least(after.until, clock))}" else "seco hasta ~${clock.time(clock.rounded(after.until, 10))}"
+    is After.Pause -> "vuelve ~${clock.time(clock.rounded(after.back, 10))}"
   }
 
   /** Only when the rain is seen to come back: without it, the row is enough. */
   private fun spoken(after: After?, now: Long, clock: PlaceClock): String = when {
     after is After.Pause -> " Volvería ${moment(after.back, now, clock)}."
-    after is After.Dry && !after.least -> " Después, " + (if (after.until - after.from <= HOUR) "unos ${minutes(after.until - after.from)} minutos secos." else "seco hasta ${hour(after.until, now, clock)}.")
+    after is After.Dry && !after.least -> " Después, " + (if (after.until - after.from <= HOUR) "unos ${minutes(after.until - after.from)} minutos secos." else "seco hasta ${hour(after.until, clock)}.")
     else -> ""
   }
-  private fun hour(at: Long, now: Long, clock: PlaceClock) = clock.rounded(at, if (at - now <= 2 * HOUR) 10 else 30).let { "cerca de ${the(clock.hour(it))} ${clock.time(it)}" }
+  private fun hour(at: Long, clock: PlaceClock) = clock.rounded(at, 10).let { "cerca de ${the(clock.hour(it))} ${clock.time(it)}" }
 
   private fun rain(stop: Boolean, rain: Ahead.Rain, after: After?, now: Long, clock: PlaceClock): Shown {
     val end = rain.end

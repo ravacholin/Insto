@@ -36,6 +36,8 @@ data class InfoAnswer(
   val draftAction: InfoAction.SendDraft? = null,
   /** How the rain goes, stretch by stretch (1.118.0). */
   val rainStrip: com.example.phone.nowcast.RainStrip? = null,
+  /** Where the card shows the radar (1.120.0). The image is read by the card itself. */
+  val radar: com.example.phone.nowcast.RadarAsk? = null,
 ) {
   enum class Kind { TEMPERATURE, RAIN, FORECAST, AGENDA, TEXT }
 

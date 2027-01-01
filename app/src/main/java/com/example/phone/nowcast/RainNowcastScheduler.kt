@@ -52,10 +52,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** «Lluvia inminente (prueba)» (1.107.0): its switches, in the preferences of the proactive suggestions, and its key. */
@@ -184,6 +186,14 @@ object RainNowcastScheduler {
   internal var cellsFor: suspend (Context, radar: String, WeatherPoint, now: Long) -> RadarCells.Outlook = { app, radar, point, now ->
     SinarameRadar(app.noBackupFilesDir, { false }).cells(radar, point, now) }
   internal var elapsed: () -> Long = SystemClock::elapsedRealtime
+
+  /** What the card shows of the radar around [point], with the images already here (1.120.0). Null: the feature was never set up. */
+  suspend fun picture(context: Context, point: WeatherPoint): RadarPicture.Look? = withContext(Dispatchers.IO) {
+    val app = context.applicationContext
+    val settings = RainNowcastSettings(app)
+    if (!settings.on()) return@withContext RadarPicture.Look.Nothing(RadarPicture.OFF).takeIf { settings.keyStatus() == StoredKey.Status.PRESENT }
+    SinarameRadar(app.noBackupFilesDir, { false }).picture(point, NowcastText.about(state(app), point), clock())
+  }
 
   /** Hands the notice to Android. */
   internal var publisher: (NotificationManager, Notification) -> Unit = { manager, notice -> manager.notify(NOTICE_NOTIFICATION, notice) }
@@ -1415,9 +1425,11 @@ object NowcastText {
   private const val SEEN_AGE = 15 * NowcastRules.MINUTE
 
   /** What the radar said about [place] a while ago, when it said something. */
-  private fun looked(state: NowcastState, place: NowcastPlace, now: Long): RadarNote? = state.radar?.takeIf { note ->
-    note.view != RadarNote.View.NONE && now - note.at in 0..SEEN_AGE &&
-      state.last?.let { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM } == true }
+  private fun looked(state: NowcastState, place: NowcastPlace, now: Long): RadarNote? =
+    about(state, place.point)?.takeIf { note -> note.view != RadarNote.View.NONE && now - note.at in 0..SEEN_AGE }
+  /** What the radar last said, if it was about [point]. */
+  internal fun about(state: NowcastState, point: WeatherPoint): RadarNote? = state.radar?.takeIf { note ->
+    state.last?.let { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM } == true }
 
   /** [minutes] with what the last check says against a dry window: how old the data was, and the rain a trusted radar saw coming. */
   internal fun doubted(minutes: RainOutlook.Minutes, state: NowcastState, place: NowcastPlace, now: Long) = minutes.copy(

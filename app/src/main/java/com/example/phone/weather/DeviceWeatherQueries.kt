@@ -13,6 +13,7 @@ import com.example.phone.WeatherIntentParser
 import com.example.phone.WeatherLocationCard
 import com.example.phone.nowcast.NowcastRules
 import com.example.phone.nowcast.NowcastState
+import com.example.phone.nowcast.RadarAsk
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainOutlook
 import com.example.phone.nowcast.StationRain
@@ -236,6 +237,10 @@ internal class DeviceWeatherQueries(
       ask == HourlyAsk.Alerts || ask == HourlyAsk.Storms -> smn.alertReply(place(target, abroad), ask == HourlyAsk.Storms, refresh)
       ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh, named = query.content != null) {
         (target.exact ?: target.point)?.let { minutes(it, query.content == null, here) }
+      }.let { reply ->
+        // The radar, only around the person's own place or the one of the notice.
+        val around = (target.exact ?: target.point).takeIf { query.content == null && (ask == HourlyAsk.Start || ask == HourlyAsk.Stop) }
+        reply.copy(display = reply.display?.copy(radar = around?.let(::RadarAsk)))
       }
       // A command kept from another day (the history, «otra vez»).
       asked != null && asked !in today..lastDay ->

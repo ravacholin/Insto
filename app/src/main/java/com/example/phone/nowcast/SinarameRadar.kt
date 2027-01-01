@@ -221,6 +221,26 @@ class SinarameRadar(
     RadarCells.look(images, site, point, now)
   }
 
+  /**
+   * The newest image already here around [point], for the card (1.120.0): it downloads nothing. The radar of [note] goes first;
+   * of the others within reach, the nearest with something to show. While a radar learns, its image is not shown.
+   */
+  suspend fun picture(point: WeatherPoint, note: RadarNote?, now: Long): RadarPicture.Look = withContext(Dispatchers.Default) {
+    val sites = RadarSites.near(point).sortedBy { it.id != note?.radar }
+    if (sites.isEmpty()) return@withContext RadarPicture.Look.Nothing(RadarPicture.OUT_OF_REACH)
+    val whys = sites.map { site ->
+      ensureActive()
+      val mask = clutter(site.id).mask() ?: return@map RadarPicture.learning(site.id)
+      val (at, file) = File(folder, FRAMES_DIR).listFiles().orEmpty().filter { it.name.startsWith("${site.id}-") }.mapNotNull { file -> slot(file)?.let { it to file } }
+        .filter { now - it.first in 0..RadarReading.FRAME_AGE }.maxByOrNull { it.first } ?: return@map RadarPicture.old(site.id)
+      // A check may delete it meanwhile.
+      val levels = runCatching { decode(file.readBytes()) }.getOrNull()?.let(RadarLevels()::read)?.takeUnless(RadarReading::broken) ?: return@map RadarPicture.FAILED
+      ensureActive()
+      return@withContext RadarPicture.Look.Seen(RadarPicture.of(site, point, at, RadarReading.clean(levels, mask), note, now))
+    }
+    RadarPicture.Look.Nothing(whys.first())
+  }
+
   private suspend fun fetch(radar: String, slot: Long): Answer = try {
     val response = ProviderHttp.bounded("GET", RadarSlots.url(radar, slot), mapOf("Accept" to "image/png"), null, LIMITS, MAX_BYTES, transport,
       retainErrorStatus = true)
