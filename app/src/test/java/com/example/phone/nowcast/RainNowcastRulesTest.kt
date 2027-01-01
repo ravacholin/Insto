@@ -497,7 +497,7 @@ class RainNowcastRulesTest {
     assertEquals(now + 15 * MINUTE, alarm(state, now + 15 * MINUTE))
     assertEquals(now + 10 * MINUTE, alarm(state, now + 2 * MINUTE))
     assertEquals(now + 10 * MINUTE, alarm(state.copy(nextCheckAt = 0)))
-    assertNull(alarm(state.copy(keyRejected = true)))
+    assertEquals("the radar goes on", now + 20 * MINUTE, alarm(state.copy(keyRejected = true)))
     assertEquals(now + 20 * MINUTE, alarm(state.copy(keyRejected = true), now + 20 * MINUTE))
     val back = state.copy(lastRunAt = now + 600 * MINUTE, nextCheckAt = now + 600 * MINUTE).normalized(now)
     assertEquals("the clock went back", now + 20 * MINUTE, NowcastRules.alarmAt(back, NowcastHours(), null, now, zone))

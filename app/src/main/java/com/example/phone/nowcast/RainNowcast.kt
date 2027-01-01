@@ -37,7 +37,7 @@ sealed interface NowcastReply {
 }
 
 enum class NowcastError(val text: String) {
-  KEY("Rainbow rechazó la clave. Las consultas quedan detenidas hasta que la cambies o «Probar» funcione."),
+  KEY("Rainbow rechazó la clave. Sus consultas quedan detenidas hasta que la cambies o «Probar» funcione."),
   QUOTA("Rainbow pidió esperar: se alcanzó el límite de consultas."),
   NO_COVERAGE("Rainbow no tiene cobertura en este lugar."),
   NETWORK("No hubo conexión con Rainbow o tardó demasiado."),
@@ -102,17 +102,24 @@ data class NowcastHours(val from: Int = 7 * 60, val until: Int = 23 * 60) {
 /** The app's own limit of requests, whatever the plan of the key allows. Counted before each request. */
 data class NowcastUsage(val day: String = "", val dayCount: Int = 0, val month: String = "", val monthCount: Int = 0,
   /** Of the month (1.118.0): the checks that said how new their data was, and how many of them brought the data of the one before. */
-  val dated: Int = 0, val repeated: Int = 0) {
+  val dated: Int = 0, val repeated: Int = 0,
+  /**
+   * Of the month (1.119.0): the forecasts compared with the one before by what they say ([ForecastPrint]), and how many
+   * times the snapshot said the opposite: [changed], the same data with other content; [unchanged], new data with the same one.
+   */
+  val compared: Int = 0, val changed: Int = 0, val unchanged: Int = 0) {
   fun at(date: LocalDate): NowcastUsage {
     val today = date.toString()
     val thisMonth = today.take(7)
-    return NowcastUsage(today, if (day == today) dayCount else 0, thisMonth, if (month == thisMonth) monthCount else 0,
-      if (month == thisMonth) dated else 0, if (month == thisMonth) repeated else 0)
+    return (if (month == thisMonth) this else NowcastUsage()).copy(day = today, dayCount = if (day == today) dayCount else 0, month = thisMonth)
   }
 
   fun plus(requests: Int) = copy(dayCount = dayCount + requests, monthCount = monthCount + requests)
 
   fun answered(repeated: Boolean) = copy(dated = dated + 1, repeated = this.repeated + if (repeated) 1 else 0)
+
+  /** [dated]: the snapshot was the one of the check before; [said]: so was what the forecast says. */
+  fun compared(dated: Boolean, said: Boolean) = copy(compared = compared + 1, changed = changed + if (dated && !said) 1 else 0, unchanged = unchanged + if (!dated && said) 1 else 0)
 
   /** The points around are a luxury: with this many requests made, what is left is for the checks. */
   fun roomAround() = dayCount <= NowcastRules.AROUND_DAY_MAX && monthCount <= NowcastRules.AROUND_MONTH_MAX
@@ -146,12 +153,13 @@ data class NowcastState(
   val attentive: Boolean = false,
   /** The last time the work ran, so two alarms are never closer than [NowcastRules.ALARM_GAP]. */
   val lastRunAt: Long = 0L,
+  /** Rainbow's next moment; [pausedUntil] and [keyRejected] hold it, and nothing else (1.119.0). */
   val nextCheckAt: Long = 0L,
   /** After a 429 or the own limit. Up to 1.117.0, also after a 404: see [uncovered]. */
   val pausedUntil: Long = 0L,
   /** Why it is paused; null when it is not. */
   val pausedBy: NowcastError? = null,
-  /** 401 or 403: no request until the key changes or «Probar» works. */
+  /** 401 or 403: no request to Rainbow until the key changes or «Probar» works. */
   val keyRejected: Boolean = false,
   val answeredAt: Long = 0L,
   val error: NowcastError? = null,
@@ -189,7 +197,30 @@ data class NowcastState(
   val manualAt: Long = 0L,
   /** Where a question found no coverage: only questions are not asked there again. */
   val unserved: List<Uncovered> = emptyList(),
+  /** The radar's next moment (1.119.0): Rainbow's own while Rainbow is asked, so that one alarm serves both. */
+  val radarCheckAt: Long = nextCheckAt,
+  /** What the radar's images took, by day: the last [NowcastRules.RADAR_DAYS]. */
+  val radarUse: List<RadarDay> = emptyList(),
+  /** Of the forecast of [last]. */
+  val print: ForecastPrint? = null,
 ) {
+  data class RadarDay(val day: String, val frames: Int, val bytes: Long)
+  fun downloaded(day: LocalDate, frames: Int, bytes: Long): NowcastState {
+    val old = radarUse.firstOrNull { it.day == day.toString() } ?: RadarDay(day.toString(), 0, 0L)
+    return copy(radarUse = (radarUse - old + old.copy(frames = old.frames + frames, bytes = old.bytes + bytes)).takeLast(NowcastRules.RADAR_DAYS))
+  }
+
+  /** Why Rainbow is not asked now; null when it can be. */
+  fun blockedBy(now: Long): NowcastError? = if (keyRejected) NowcastError.KEY else (pausedBy ?: NowcastError.QUOTA).takeIf { pausedUntil > now + 1_000L }
+
+  /** What the check after [before] was answered, compared with the one before and kept for the next (1.119.0). It decides nothing. */
+  fun printed(before: NowcastState, slots: List<NowcastSlot>): NowcastState {
+    val now = last ?: return this
+    val old = before.last?.takeIf { it.point == now.point && it.snapshot != null && now.snapshot != null && before.print?.at == it.at }
+    val said = old?.let { before.print!!.same(slots) }
+    return copy(print = ForecastPrint.of(slots, now.at), usage = if (said == null) usage else usage.compared(old.snapshot == now.snapshot, said))
+  }
+
   /**
    * [raining]: whether it said it was raining; null when 1.107.0 did not keep it. [home]: made for the habitual
    * locality; null up to 1.111.0, which did not keep it. [positionedAt]: the check whose position [point] is.
@@ -256,7 +287,8 @@ data class NowcastState(
 
   /** [plannedAt]: when the alarm was due. Without an end, the process died in the middle. */
   data class Run(val plannedAt: Long, val startedAt: Long, val endedAt: Long? = null, val result: Result? = null) {
-    enum class Result { ASKED, NOT_DUE, ERROR, TIMEOUT }
+    /** [RADAR]: only the radar was asked, because Rainbow could not be (1.119.0). */
+    enum class Result { ASKED, NOT_DUE, ERROR, TIMEOUT, RADAR }
   }
   /**
    * One check: its answer or its [error], and [why] it gave no notice; null when it gave one or there was no rain ahead.
@@ -352,20 +384,21 @@ data class NowcastState(
 
   /**
    * How the run that began at [started] ended. [due]: it was one to ask. [cut]: its time was over: when nothing of its
-   * check was kept yet, that is what is kept, and it is tried again soon like any other failure.
+   * check was kept yet, that is what is kept, and it is tried again soon like any other failure. [rainbow]: it was asked.
    */
-  fun ended(started: Long, now: Long, due: Boolean, cut: Boolean): NowcastState {
+  fun ended(started: Long, now: Long, due: Boolean, cut: Boolean, rainbow: Boolean = true): NowcastState {
     if (runs.none { it.startedAt == started && it.endedAt == null }) return this
     val check = consults.lastOrNull()?.takeIf { it.at >= started }
     val lost = due && cut && check == null
     val result = when {
       !due -> Run.Result.NOT_DUE
       lost -> Run.Result.TIMEOUT
+      !rainbow -> Run.Result.RADAR
       check != null && check.error == null -> Run.Result.ASKED
       else -> Run.Result.ERROR
     }
     val ended = copy(runs = runs.map { if (it.startedAt == started && it.endedAt == null) it.copy(endedAt = now, result = result) else it })
-    return if (!lost) ended else NowcastRules.pacedAfter(NowcastError.TIMEOUT,
+    return if (!lost || !rainbow) ended else NowcastRules.pacedAfter(NowcastError.TIMEOUT,
       ended.copy(error = NowcastError.TIMEOUT, errorAt = now).consulted(Consult(now, null, NowcastError.TIMEOUT)), attentive, now)
   }
 
@@ -373,7 +406,7 @@ data class NowcastState(
   fun normalized(now: Long) = copy(
     last = last?.takeIf { it.at <= now }, rainAt = rainAt.takeIf { it <= now } ?: 0L, warned = warned?.takeIf { it.id <= now },
     homeRainAt = homeRainAt.takeIf { it <= now } ?: 0L, homeWarned = homeWarned?.takeIf { it.id <= now }, lastRunAt = lastRunAt.takeIf { it <= now } ?: 0L,
-    nextCheckAt = nextCheckAt.coerceAtMost(now + NowcastRules.CALM), radarRain = radarRain?.takeIf { it.seenAt <= now },
+    nextCheckAt = nextCheckAt.coerceAtMost(now + NowcastRules.CALM), radarCheckAt = radarCheckAt.coerceAtMost(now + if (radar?.gap == RadarGap.OUT_OF_REACH) NowcastRules.RADAR_FAR else NowcastRules.CALM), radarRain = radarRain?.takeIf { it.seenAt <= now },
     radar = radar?.takeIf { it.at <= now }, checkedAt = checkedAt.takeIf { it <= now } ?: 0L,
     fall = fall.normalized(rainAt, now), homeFall = homeFall.normalized(homeRainAt, now), consults = consults.filter { it.at <= now },
     uncovered = uncovered.filter { it.until <= now + NowcastRules.LONG_PAUSE }, unserved = unserved.filter { it.until <= now + NowcastRules.LONG_PAUSE }).tidy(now)
@@ -395,8 +428,8 @@ data class NowcastState(
     }
   }
 
-  /** What turning it off forgets: everything but the usage, and the last run, so on and off do not multiply requests. */
-  fun stopped() = NowcastState(lastRunAt = lastRunAt, usage = usage, renewal = renewal)
+  /** What turning it off forgets: everything but the usage of both sources, and the last run, so on and off do not multiply requests. */
+  fun stopped() = NowcastState(lastRunAt = lastRunAt, usage = usage, renewal = renewal, radarUse = radarUse)
 
   fun answered(now: Long) = copy(answeredAt = now, error = null, errorAt = 0L, keyRejected = false, pausedUntil = 0L, pausedBy = null, failures = 0)
 
@@ -415,7 +448,7 @@ data class NowcastState(
 
   /**
    * What each failure does to the next requests. The last check stays: a failure says nothing about the rain. Only the
-   * key and the limits stop everything: without coverage at [point], the source is not asked about there (1.118.0).
+   * key and the limits stop every request to it: without coverage at [point], the source is not asked about there (1.118.0).
    */
   fun failed(failure: NowcastReply.Failed, now: Long, point: WeatherPoint? = null): NowcastState {
     val noted = copy(error = failure.error, errorAt = now)
@@ -441,6 +474,8 @@ data class NowcastState(
     .put("rainPoint", rainPoint?.json()).put("homeRainPoint", homeRainPoint?.json()).put("episode", episode?.json()).put("homeEpisode", homeEpisode?.json())
     .put("recorded", recorded?.json()).put("runs", JSONArray(runs.map { JSONObject().put("planned", it.plannedAt).put("start", it.startedAt).put("end", it.endedAt).put("result", it.result?.name) }))
     .put("uncovered", uncovered.json()).put("unserved", unserved.json()).put("manualAt", manualAt)
+    .put("radarCheckAt", radarCheckAt).put("radarUse", JSONArray(radarUse.map { JSONObject().put("day", it.day).put("frames", it.frames).put("bytes", it.bytes) }))
+    .put("print", print?.json()).put("compared", usage.compared).put("changed", usage.changed).put("unchanged", usage.unchanged)
     .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount)
     .put("dated", usage.dated).put("repeated", usage.repeated).put("lag", renewal.lag).put("fastest", renewal.fastest).toString()
 
@@ -502,7 +537,8 @@ data class NowcastState(
         o.optJSONObject("radar")?.let { RadarNote.of(it) },
         o.optBoolean("attentive"), o.optLong("lastRunAt"), o.optLong("nextCheckAt"), if (error("pausedBy") == pausedBy) o.optLong("pausedUntil") else 0L, pausedBy,
         o.optBoolean("keyRejected"), o.optLong("answeredAt"), error("error"), o.optLong("errorAt"),
-        NowcastUsage(o.optString("day"), o.optInt("dayCount"), o.optString("month"), o.optInt("monthCount"), o.optInt("dated"), o.optInt("repeated")),
+        NowcastUsage(o.optString("day"), o.optInt("dayCount"), o.optString("month"), o.optInt("monthCount"), o.optInt("dated"), o.optInt("repeated"),
+          o.optInt("compared"), o.optInt("changed"), o.optInt("unchanged")),
         // Before 1.112.0 the rain seen could be of either origin: it counts for both, so none is notified twice.
         o.optLong("homeRainAt", rainAt), o.optJSONObject("homeWarned")?.let(::warned),
         o.optLong("checkedAt", last?.at ?: 0L), o.optInt("failures"),
@@ -513,7 +549,11 @@ data class NowcastState(
         o.uncovered("uncovered"),
         o.optJSONArray("runs")?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.map {
           Run(it.getLong("planned"), it.getLong("start"), it.time("end"), Run.Result.entries.firstOrNull { result -> result.name == it.optString("result") }) } }.orEmpty(),
-        Renewal(o.optLong("lag"), o.time("fastest")), o.episode("recorded"), o.optLong("manualAt"), o.uncovered("unserved"))
+        Renewal(o.optLong("lag"), o.time("fastest")), o.episode("recorded"), o.optLong("manualAt"), o.uncovered("unserved"),
+        // Up to 1.118.0 the radar was only asked with Rainbow.
+        o.optLong("radarCheckAt", o.optLong("nextCheckAt")),
+        o.optJSONArray("radarUse")?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.map { RadarDay(it.getString("day"), it.getInt("frames"), it.getLong("bytes")) } }.orEmpty(),
+        o.optJSONObject("print")?.let(ForecastPrint::of))
     }
   }
 }
@@ -628,6 +668,10 @@ object NowcastRules {
   const val WORSE_TIMES = 2.0
   /** From which rate what comes is news, after having announced [told]. */
   fun floor(told: Double) = maxOf(WORSE_MM_H, told * WORSE_TIMES)
+
+  /** With Rainbow blocked and no radar within reach, how often it is looked whether there is one now (1.119.0). */
+  const val RADAR_FAR = 60 * MINUTE
+  const val RADAR_DAYS = 7
 
   /** How far from its start the rain is looked at to say how heavy it is. */
   const val HEAVIEST_MINUTES = 60
@@ -1138,21 +1182,33 @@ object NowcastRules {
   }
 
   /** With a notice in force it is always the attentive pace: it may have to move or be taken back. */
+  private fun soon(state: NowcastState, attentive: Boolean, now: Long) =
+    attentive || listOfNotNull(state.warned, state.homeWarned, state.fall.heavy, state.homeFall.heavy).any { it.alive(now) }
+  private fun radarAt(state: NowcastState, soon: Boolean, now: Long) =
+    now + if (soon) ATTENTIVE else if (state.radar?.gap == RadarGap.OUT_OF_REACH) RADAR_FAR else CALM
+
+  /** The next moment of both sources: the same one, unless Rainbow is blocked. */
   fun paced(state: NowcastState, attentive: Boolean, now: Long): NowcastState {
-    val soon = attentive || listOfNotNull(state.warned, state.homeWarned, state.fall.heavy, state.homeFall.heavy).any { it.alive(now) }
-    return state.copy(attentive = soon, nextCheckAt = aligned(now + if (soon) ATTENTIVE else CALM, soon, state.last?.snapshot, state.renewal.lag, now))
+    val soon = soon(state, attentive, now)
+    return state.copy(attentive = soon, nextCheckAt = aligned(now + if (soon) ATTENTIVE else CALM, soon, state.last?.snapshot, state.renewal.lag, now)).together(soon, now)
   }
+  private fun NowcastState.together(soon: Boolean, now: Long) =
+    copy(radarCheckAt = if (keyRejected || pausedUntil > nextCheckAt) radarAt(this, soon, now) else nextCheckAt)
+
+  /** After a run that only asked the radar (1.119.0): Rainbow's moment stays where it was. */
+  fun radarPaced(state: NowcastState, attentive: Boolean, now: Long): NowcastState =
+    soon(state, attentive, now).let { state.copy(attentive = it, radarCheckAt = radarAt(state, it, now)) }
 
   /** The pace after a failed check: without network, or with the source down, it tries again in ten minutes, [RETRIES] times. */
   fun pacedAfter(error: NowcastError, state: NowcastState, attentive: Boolean, now: Long): NowcastState {
     val paced = paced(state, attentive, now)
     if (error != NowcastError.NETWORK && error != NowcastError.SERVER && error != NowcastError.MALFORMED && error != NowcastError.TIMEOUT) return paced
     val failures = state.failures + 1
-    return paced.copy(failures = failures, nextCheckAt = if (failures <= RETRIES) now + ATTENTIVE else paced.nextCheckAt)
+    return paced.copy(failures = failures, nextCheckAt = if (failures <= RETRIES) now + ATTENTIVE else paced.nextCheckAt).together(paced.attentive, now)
   }
 
   /**
-   * Whether this run asks the source, and not only «¿Llovió?». [question]: one is due, so the phone is awake anyway: a
+   * Whether this run asks Rainbow, and not only the radar or «¿Llovió?». [question]: one is due, so the phone is awake anyway: a
    * check that would come within ten minutes is made now, if the last one was not just before.
    */
   fun due(state: NowcastState, hours: NowcastHours, now: Long, zone: ZoneId, question: Boolean = false): Boolean {
@@ -1160,17 +1216,27 @@ object NowcastRules {
     return state.nextCheckAt <= now + 1_000L || question && state.nextCheckAt - now <= ATTENTIVE && now - state.checkedAt >= ATTENTIVE
   }
 
+  /** Whether this run asks the radar (1.119.0), by the same criterion. With Rainbow due it is always asked. */
+  fun radarDue(state: NowcastState, hours: NowcastHours, now: Long, zone: ZoneId, question: Boolean = false): Boolean = hours.open(now, zone) &&
+    (state.radarCheckAt <= now + 1_000L || question && state.radarCheckAt - now <= ATTENTIVE && now - maxOf(state.checkedAt, state.radar?.at ?: 0L) >= ATTENTIVE)
+
+  /** The next check of either source, from [earliest]. A rejected key leaves only the radar's. */
+  private fun checkAt(state: NowcastState, hours: NowcastHours, earliest: Long, zone: ZoneId): Long =
+    hours.next(maxOf(earliest, listOfNotNull(maxOf(state.nextCheckAt, state.pausedUntil).takeUnless { state.keyRejected }, state.radarCheckAt).min()), zone)
+
   /** When the run that begins at [now] had been due, from what the one before left: for its delay. */
   fun planned(state: NowcastState, hours: NowcastHours, questionAt: Long?, now: Long, zone: ZoneId): Long {
     if (state.nextCheckAt == 0L) return now
     val earliest = state.lastRunAt + ALARM_GAP
-    return listOfNotNull(hours.next(maxOf(state.nextCheckAt, state.pausedUntil, earliest), zone), questionAt?.let { NowcastLog.awake(maxOf(it, earliest), zone) }).min()
+    return listOfNotNull(checkAt(state, hours, earliest, zone), questionAt?.let { NowcastLog.awake(maxOf(it, earliest), zone) }).min()
   }
 
-  /** The one alarm: the next check or the next question, never less than [ALARM_GAP] after the last run. A question never wakes the phone at night. */
-  fun alarmAt(state: NowcastState, hours: NowcastHours, questionAt: Long?, now: Long, zone: ZoneId): Long? {
+  /**
+   * The one alarm: the next check of either source or the next question, never less than [ALARM_GAP] after the last run,
+   * six an hour at most whatever the sources. A question never wakes the phone at night.
+   */
+  fun alarmAt(state: NowcastState, hours: NowcastHours, questionAt: Long?, now: Long, zone: ZoneId): Long {
     val earliest = maxOf(now + 5_000L, state.lastRunAt + ALARM_GAP)
-    val check = if (state.keyRejected) null else hours.next(maxOf(state.nextCheckAt, state.pausedUntil, earliest), zone)
-    return listOfNotNull(check, questionAt?.let { NowcastLog.awake(maxOf(it, earliest), zone) }).minOrNull()
+    return listOfNotNull(checkAt(state, hours, earliest, zone), questionAt?.let { NowcastLog.awake(maxOf(it, earliest), zone) }).min()
   }
 }

@@ -104,8 +104,8 @@ class RainNowcastPlacesTest {
     assertEquals(log, NowcastLog.decode(log.encode()))
     assertEquals(30, (1..40L).fold(log) { all, n -> all.asked(day.plusDays(n), true, true) }.sources.size)
     fun note(gap: RadarGap?, view: RadarNote.View = RadarNote.View.NONE) = RadarNote(now, "RMA2", view, gap = gap)
-    assertEquals(listOf(null, null, false, true, true), listOf(note(RadarGap.LEARNING).available(true), note(RadarGap.OLD).available(false), note(RadarGap.OLD).available(true),
-      note(RadarGap.HIDDEN).available(true), note(null, RadarNote.View.DRY).available(false)))
+    assertEquals(listOf(null, null, false, true, true), listOf(note(RadarGap.LEARNING).available(), note(RadarGap.OLD).copy(sparse = true).available(), note(RadarGap.OLD).available(),
+      note(RadarGap.HIDDEN).available(), note(null, RadarNote.View.DRY).available()))
   }
 
   @Test fun `a known position of fifty-five minutes keeps its age`() {

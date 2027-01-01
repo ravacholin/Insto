@@ -189,4 +189,31 @@ class RainNowcastReliabilityTest {
     RainNowcastScheduler.probe(app)
     assertEquals(false to before, RainNowcastScheduler.state(app).keyRejected to kept())
   }
+
+  @Test fun `what stops Rainbow does not stop the radar`() = runBlocking<Unit> {
+    val alarms = app.getSystemService(android.app.AlarmManager::class.java)
+    fun armed() = shadowOf(alarms).scheduledAlarms.firstOrNull { shadowOf(it.operation).savedIntent.action == RainNowcastScheduler.ACTION_TICK }?.triggerAtTime ?: Long.MAX_VALUE
+    val said = ArrayList<String>()
+    for (blocked in listOf(NowcastReply.Failed(NowcastError.KEY), NowcastReply.Failed(NowcastError.QUOTA, 20 * 24 * 60 * MINUTE), null)) {
+      pending(null)
+      val looks = ArrayList<Long>()
+      RainNowcastScheduler.radarFor = { _, _, _, _ -> looks += time; RadarNote(time, "RMA2", RadarNote.View.DRY, frameAt = time - 12 * MINUTE, quality = RadarQuality.HIGH) }
+      rate = 0.0
+      failure = blocked
+      time = now + 20 * MINUTE
+      if (blocked == null) java.io.File(app.noBackupFilesDir, RainNowcastScheduler.STATE_FILE).let { file ->
+        val state = NowcastState.decode(file.readText())
+        file.writeText(state.copy(usage = state.usage.copy(dayCount = NowcastRules.DAY_MAX)).encode())
+      }
+      RainNowcastScheduler.tick(app)
+      val asked = requests
+      val until = time + 2 * 60 * MINUTE
+      while (armed() <= until) { time = armed(); RainNowcastScheduler.tick(app) }
+      said += "${blocked?.error}: ${looks.size} looks, ${requests - asked} requests, ${looks.zipWithNext().minOfOrNull { (a, b) -> (b - a) / MINUTE }} min"
+      failure = null
+      rate = 3.0
+    }
+    // Every ten minutes while the notice was in force, and every twenty after it.
+    assertEquals(listOf("KEY", "QUOTA", "null").map { "$it: 8 looks, 0 requests, 10 min" }, said)
+  }
 }

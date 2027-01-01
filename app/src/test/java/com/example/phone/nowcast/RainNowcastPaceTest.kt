@@ -89,4 +89,63 @@ class RainNowcastPaceTest {
     assertTrue(attentive(radar = RadarNote.View.ARRIVAL))
     assertFalse(attentive(radar = RadarNote.View.ARRIVAL, quality = RadarQuality.LOW))
   }
+
+  /** [hours] of alarms against Rainbow as [asks] leaves it after each of its checks. Returns the runs and how many asked it. */
+  private fun chain(attentive: Boolean, hours: Int = 3, asks: (NowcastState, Long) -> NowcastState): Pair<List<Long>, Int> {
+    var state = NowcastState()
+    var now = seven + 60 * MINUTE
+    var asked = 0
+    val runs = ArrayList<Long>()
+    while (now < seven + (60 + hours * 60) * MINUTE) {
+      val rainbow = NowcastRules.due(state, NowcastHours(), now, zone)
+      assertTrue("each run has something to ask", rainbow || NowcastRules.radarDue(state, NowcastHours(), now, zone))
+      runs += now
+      state = state.copy(lastRunAt = now)
+      state = if (rainbow) NowcastRules.paced(asks(state.copy(checkedAt = now), now).also { asked++ }, attentive, now) else NowcastRules.radarPaced(state, attentive, now)
+      state = NowcastState.decode(state.encode())
+      now = NowcastRules.alarmAt(state, NowcastHours(), null, now, zone)
+    }
+    return runs to asked
+  }
+
+  @Test fun `one alarm serves both sources, six an hour at most`() {
+    val states = mapOf<String, (NowcastState, Long) -> NowcastState>(
+      "both" to { state, now -> state.copy(last = NowcastState.Check(now, here.point, null, snapshot = Math.floorDiv(now, NowcastRules.RENEWAL) * 600)) },
+      "a wait that ends between two checks" to { state, now -> state.failed(NowcastReply.Failed(NowcastError.QUOTA, 33 * MINUTE), now) },
+      "a short wait" to { state, now -> state.failed(NowcastReply.Failed(NowcastError.QUOTA, 3 * MINUTE), now) },
+      "the key" to { state, now -> state.failed(NowcastReply.Failed(NowcastError.KEY), now) },
+      "a month" to { state, now -> state.failed(NowcastReply.Failed(NowcastError.QUOTA, 31 * 24 * 60 * MINUTE), now) })
+    for ((name, asks) in states) for (attentive in listOf(true, false)) {
+      val (runs, asked) = chain(attentive, asks = asks)
+      assertTrue(name, runs.zipWithNext().all { (a, b) -> b - a >= NowcastRules.ALARM_GAP })
+      assertTrue("$name: ${runs.size}", runs.size <= 18 && runs.size >= if (attentive) 15 else 9)
+      assertEquals(name, when (name) { "the key", "a month" -> 1; "both", "a short wait" -> runs.size; else -> asked }, asked)
+    }
+    assertEquals("no radar within reach", 60 * MINUTE, NowcastRules.radarPaced(NowcastState(radar = RadarNote(seven, null, gap = RadarGap.OUT_OF_REACH)), false, seven).radarCheckAt - seven)
+    assertEquals("the wait of Rainbow is not moved by the radar", 7L, NowcastRules.radarPaced(NowcastState(nextCheckAt = 7), true, seven).nextCheckAt)
+  }
+
+  @Test fun `what two forecasts share is compared, and it only counts`() {
+    fun slots(from: Int, rate: (Int) -> Double?) = List(240) { NowcastSlot(seven + (from + it) * MINUTE, seven + (from + it + 1) * MINUTE, rate(from + it), null) }
+    val rain = { minute: Int -> if (minute in 60..100) 1.5 else 0.0 }
+    val print = ForecastPrint.of(slots(3, rain), seven)!!
+    assertEquals(true, print.same(slots(14, rain)))
+    assertEquals(false, print.same(slots(14) { if (it in 65..100) 1.5 else 0.0 }))
+    assertEquals("its rain has gone by: dry and dry proves nothing", null, print.same(slots(110, rain)))
+    assertEquals("too little in common", null, print.same(slots(200, rain)))
+    assertEquals(print, ForecastPrint.of(print.json()))
+    fun NowcastState.check(minute: Int, snapshot: Long, rate: (Int) -> Double?) =
+      copy(last = NowcastState.Check(seven + minute * MINUTE, here.point, null, snapshot = snapshot)).printed(this, slots(minute, rate))
+    val state = NowcastState().check(0, 1, rain).check(10, 1, rain).check(20, 2, rain).check(30, 2) { 0.7 }.check(40, 3) { 0.9 }
+    assertEquals("four compared: one with new data and the same words, one the other way round", Triple(4, 1, 1), state.usage.let { Triple(it.compared, it.changed, it.unchanged) })
+    assertEquals(state, NowcastState.decode(state.encode()))
+  }
+
+  @Test fun `a radar day counts its images and bytes`() {
+    val day = java.time.LocalDate.of(2026, 12, 29)
+    val state = (0..8).fold(NowcastState()) { all, i -> all.downloaded(day.plusDays(i.toLong()), 2, 90_000).downloaded(day.plusDays(i.toLong()), 1, 50_000) }
+    assertEquals(NowcastState.RadarDay("2027-01-06", 3, 140_000) to 7, state.radarUse.last() to state.radarUse.size)
+    assertEquals(state.radarUse, NowcastState.decode(state.encode()).stopped().radarUse)
+    assertEquals("without it, as of 1.118.0", 9L, NowcastState.decode("""{"nextCheckAt":9}""").radarCheckAt)
+  }
 }

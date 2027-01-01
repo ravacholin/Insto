@@ -12,7 +12,7 @@ import java.time.ZoneId
 internal data class NowcastStatus(val code: HealthCode, val headline: String, val lines: List<Pair<Line, String>>, val problems: List<Problem>) {
   enum class Line(val label: String) {
     ANSWERED("Última consulta con respuesta"), NEXT("Próxima consulta"), MODE("Ritmo"), DELAY("Demora de Android"), RUNS("Ejecuciones"),
-    PLACE("Ubicación"), RAINBOW("Rainbow"), RADAR("Radar"), NOTICES("Notificaciones"), USAGE("Consultas"), ERROR("Último error"), SHADOW("Reglas en sombra")
+    PLACE("Ubicación"), RAINBOW("Rainbow"), RADAR("Radar"), DOWNLOADS("Descargas del radar"), NOTICES("Notificaciones"), USAGE("Consultas"), DATA("Datos de Rainbow"), ERROR("Último error"), SHADOW("Reglas en sombra")
   }
 
   /** What the person can fix, each with its button (`HealthFixes.nowcast`). */
@@ -102,9 +102,12 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
           else -> "sin respuestas todavía"
         },
         if (!on) null else Line.RADAR to radar(),
+        downloads()?.let { Line.DOWNLOADS to it },
         if (!on) null else Line.NOTICES to (gate.problem ?: "habilitadas, con la categoría «${RainNoticeChannel.NAME}»"),
         Line.USAGE to "hoy ${usage.dayCount} de ${NowcastRules.DAY_MAX}, este mes ${NowcastLog.grouped(usage.monthCount)} de ${NowcastLog.grouped(NowcastRules.MONTH_MAX)}" +
           if (usage.dated > 0) " · ${usage.repeated} de ${usage.dated} trajeron los mismos datos" else "",
+        if (usage.compared == 0) null else Line.DATA to "en ${usage.compared} comparaciones del mes, ${usage.changed} ${if (usage.changed == 1) "cambió" else "cambiaron"} con el mismo identificador y " +
+          "${usage.unchanged} ${if (usage.unchanged == 1) "siguió igual" else "siguieron iguales"} con otro",
         state.error?.let { Line.ERROR to "${moment(state.errorAt)}: ${it.text}" },
         if (!on) null else Line.SHADOW to NowcastLabText.shadow(recording))
     }
@@ -122,7 +125,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
       // One that began and has had its time is not running any more: the process died on the way.
       val cut = state.runs.count { it.endedAt == null && now - it.startedAt > RainNowcastReceiver.WORK_MILLIS }
       fun some(result: NowcastState.Run.Result, text: String) = state.runs.count { it.result == result }.takeIf { it > 0 }?.let { "$it $text" }
-      return listOfNotNull("${state.runs.size} guardadas", some(NowcastState.Run.Result.ASKED, "con consulta"), some(NowcastState.Run.Result.ERROR, "con error"),
+      return listOfNotNull("${state.runs.size} guardadas", some(NowcastState.Run.Result.ASKED, "con consulta"), some(NowcastState.Run.Result.RADAR, "solo con el radar"), some(NowcastState.Run.Result.ERROR, "con error"),
         some(NowcastState.Run.Result.TIMEOUT, "sin tiempo"), "$cut ${if (cut == 1) "interrumpida" else "interrumpidas"}").joinToString(" · ")
     }
 
@@ -130,6 +133,16 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
       if (last.home == true) "tu localidad habitual"
       else "del teléfono, ${if (last.approximate) "aproximada" else "precisa"}, de hace ${minutes((now - last.positionedAt).coerceAtLeast(0) / NowcastRules.MINUTE)}"
     }
+
+    /** What the radar's images took today and, when there were any, the day before. */
+    private fun Input.downloads(): String? {
+      val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+      fun day(date: java.time.LocalDate) = state.radarUse.firstOrNull { it.day == date.toString() }
+        ?.let { "${it.frames} ${if (it.frames == 1) "cuadro" else "cuadros"}, ${size(it.bytes)}" }
+      return listOfNotNull(day(today)?.let { "hoy $it" }, day(today.minusDays(1))?.let { "ayer $it" }).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+    /** «850 kB», «3,2 MB». */
+    private fun size(bytes: Long) = if (bytes < 1_000_000) "${(bytes + 500) / 1_000} kB" else ((bytes + 50_000) / 100_000).let { "${it / 10},${it % 10} MB" }
 
     private fun Input.radar(): String = NowcastText.radar(state.radar, now, zone).removeSuffix(".") +
       (state.radar?.takeIf { it.radar != null && it.frameAt > 0 }?.let { " · calidad ${it.quality.text}, de hace ${minutes((now - it.frameAt).coerceAtLeast(0) / NowcastRules.MINUTE)}" } ?: "")

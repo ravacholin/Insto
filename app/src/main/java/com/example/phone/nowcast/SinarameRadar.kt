@@ -50,15 +50,17 @@ data class RadarNote(
   /** Where its rain goes, in pixels per minute; null when it could not be measured or there is none. */
   val east: Double? = null,
   val south: Double? = null,
+  /** It was hardly asked on purpose: at the calm pace on a metered connection (1.119.0). */
+  val sparse: Boolean = false,
 ) {
   enum class View { ARRIVAL, DRY, NONE }
 
   /**
    * Whether it could be read, for the count of each source; null when it had nothing to answer: out of reach, still
-   * learning, or at the calm pace ([attentive] false), when it is not asked on purpose.
+   * learning, or [sparse], when it is not asked on purpose.
    */
-  fun available(attentive: Boolean): Boolean? = when {
-    radar == null || gap == RadarGap.LEARNING || !attentive && gap == RadarGap.OLD -> null
+  fun available(): Boolean? = when {
+    radar == null || gap == RadarGap.LEARNING || sparse && gap == RadarGap.OLD -> null
     else -> view != View.NONE || gap == RadarGap.NO_MOTION || gap == RadarGap.HIDDEN
   }
 
@@ -72,7 +74,7 @@ data class RadarNote(
 
   fun json(): JSONObject = JSONObject().put("at", at).put("radar", radar).put("view", view.name).put("start", startAt).put("frame", frameAt)
     .put("learned", learned).put("gap", gap?.name).put("error", error?.name).put("errorAt", errorAt)
-    .put("quality", quality.name).put("known", known).put("east", east).put("south", south)
+    .put("quality", quality.name).put("known", known).put("east", east).put("south", south).put("sparse", sparse)
 
   companion object {
     fun of(o: JSONObject) = RadarNote(o.getLong("at"), if (o.has("radar")) o.getString("radar") else null,
@@ -80,7 +82,7 @@ data class RadarNote(
       RadarGap.entries.firstOrNull { it.name == o.optString("gap") }, RadarError.entries.firstOrNull { it.name == o.optString("error") }, o.optLong("errorAt"),
       // Up to 1.117.0 it was not measured.
       RadarQuality.entries.firstOrNull { it.name == o.optString("quality") } ?: RadarQuality.NONE, if (o.has("known")) o.getInt("known") else null,
-      if (o.has("east")) o.getDouble("east") else null, if (o.has("south")) o.getDouble("south") else null)
+      if (o.has("east")) o.getDouble("east") else null, if (o.has("south")) o.getDouble("south") else null, o.optBoolean("sparse"))
   }
 }
 
@@ -93,9 +95,12 @@ class SinarameRadar(
   private val folder: File,
   /** Runs the block that writes, or returns false when the feature was turned off meanwhile. */
   private val save: (() -> Unit) -> Boolean = { it(); true },
-  private val downloaded: (Int) -> Unit = {},
+  /** How many images arrived and their bytes. */
+  private val downloaded: (Int, Long) -> Unit = { _, _ -> },
   private val decode: (ByteArray) -> IntArray? = ::pixels,
   private val transport: Interceptor? = null,
+  /** On a metered connection the calm pace downloads one image every [RadarSlots.CALM_EVERY] (1.119.0). */
+  private val metered: () -> Boolean = { false },
 ) {
   private class Fetched(val slot: Long, val bytes: ByteArray)
   private sealed interface Answer {
@@ -111,6 +116,7 @@ class SinarameRadar(
    */
   suspend fun look(point: WeatherPoint, attentive: Boolean, now: Long): RadarNote {
     val sites = RadarSites.near(point)
+    val sparse = !attentive && metered()
     val site = sites.firstOrNull() ?: return RadarNote(now, null, gap = RadarGap.OUT_OF_REACH)
     var first: RadarNote? = null
     return withTimeoutOrNull(TOTAL_MILLIS) {
@@ -118,20 +124,20 @@ class SinarameRadar(
         coroutineScope {
           val spare = sites.getOrNull(1)
           // It is known beforehand that the first one will say nothing: both are asked at once.
-          val second = spare?.takeIf { !clutter(site.id).learned }?.let { async { look(it, point, attentive, now) } }
-          val note = look(site, point, attentive, now).also { first = it }
-          // At the calm pace a radar that has learned is not asked, on purpose.
-          val useless = note.view == RadarNote.View.NONE && note.gap in USELESS && (attentive || note.gap == RadarGap.LEARNING)
-          val other = if (!useless) null else second?.await() ?: spare?.takeIf { second == null }?.let { look(it, point, attentive, now) }
+          val second = spare?.takeIf { !clutter(site.id).learned }?.let { async { look(it, point, sparse, now) } }
+          val note = look(site, point, sparse, now).also { first = it }
+          // A radar that has learned and is hardly asked, on purpose, is not replaced by another.
+          val useless = note.view == RadarNote.View.NONE && note.gap in USELESS && (!sparse || note.gap == RadarGap.LEARNING)
+          val other = if (!useless) null else second?.await() ?: spare?.takeIf { second == null }?.let { look(it, point, sparse, now) }
           other?.takeIf { it.view != RadarNote.View.NONE } ?: note
         }
       }
     } ?: first ?: RadarNote(now, site.id, gap = RadarGap.FAILED, error = RadarError.NETWORK, errorAt = now)
   }
 
-  private suspend fun look(site: RadarSite, point: WeatherPoint, attentive: Boolean, now: Long): RadarNote = coroutineScope {
+  private suspend fun look(site: RadarSite, point: WeatherPoint, sparse: Boolean, now: Long): RadarNote = coroutineScope {
     val clutter = clutter(site.id)
-    val slots = RadarSlots.wanted(clutter.read, clutter.learned, attentive, now)
+    val slots = RadarSlots.wanted(clutter.read, clutter.learned, sparse, now)
     var error: RadarError? = null
     val fetched = ArrayList<Fetched>()
     val missing = ArrayList<Long>()
@@ -145,13 +151,13 @@ class SinarameRadar(
     // What arrived in time is used even when another image did not.
     withTimeoutOrNull(DOWNLOAD_MILLIS) {
       val turns = Semaphore(if (clutter.learned) slots.size.coerceAtLeast(1) else LEARN_AT_ONCE)
-      if (attentive || !clutter.learned) slots.map { slot -> async { turns.withPermit { take(slot, fetch(site.id, slot)) } } }.awaitAll()
+      if (!sparse || !clutter.learned) slots.map { slot -> async { turns.withPermit { take(slot, fetch(site.id, slot)) } } }.awaitAll()
       else for (slot in slots) if (take(slot, fetch(site.id, slot))) break
       true
     } ?: synchronized(fetched) { error = RadarError.NETWORK }
     val arrived = synchronized(fetched) { fetched.sortedBy { it.slot } }
     val never = if (clutter.learned) emptyList() else synchronized(fetched) { missing.filter { now - it > RadarSlots.LATE } }
-    if (arrived.isNotEmpty()) downloaded(arrived.size)
+    if (arrived.isNotEmpty()) downloaded(arrived.size, arrived.sumOf { it.bytes.size.toLong() })
 
     val levels = RadarLevels()
     val good = ArrayList<Fetched>()
@@ -176,7 +182,7 @@ class SinarameRadar(
       masks().listFiles().orEmpty().filter { it.name.endsWith(MASK) }.sortedByDescending { it.lastModified() }.drop(MAX_MASKS).forEach { it.delete() }
     } }
     val note = RadarNote(now, site.id, frameAt = clutter.lastFrameAt, learned = minOf(clutter.dry, RadarClutter.NEEDED), error = error,
-      errorAt = if (error != null) now else 0L)
+      errorAt = if (error != null) now else 0L, sparse = sparse)
     if (!kept) return@coroutineScope note.copy(gap = RadarGap.FAILED)
     if (mask == null) return@coroutineScope note.copy(gap = RadarGap.LEARNING)
     val saved = frames().listFiles().orEmpty().filter { it.name.startsWith("${site.id}-") }.mapNotNull { file -> slot(file)?.let { it to file } }.toMap()

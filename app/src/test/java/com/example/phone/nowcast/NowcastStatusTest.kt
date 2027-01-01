@@ -72,4 +72,12 @@ class NowcastStatusTest {
     assertFalse("no coordinates", status.toString().let { "34.6" in it || "58.3" in it })
     assertEquals("habitual", "tu localidad habitual", NowcastStatus.of(well.copy(state = well.state.copy(last = well.state.last!!.copy(home = true)))).line(Line.PLACE))
   }
+
+  @Test fun `it says what the radar took and what was measured of Rainbow's data`() {
+    val status = NowcastStatus.of(well.copy(state = well.state.copy(radarUse = listOf(NowcastState.RadarDay("2026-12-29", 9, 9), NowcastState.RadarDay("2026-12-30", 97, 3_240_000),
+      NowcastState.RadarDay("2026-12-31", 1, 34_400)), usage = NowcastUsage("2026-12-31", 41, "2026-12", 1_204, 40, 6, 31, 1, 4))))
+    assertEquals("hoy 1 cuadro, 34 kB · ayer 97 cuadros, 3,2 MB", status.line(Line.DOWNLOADS))
+    assertEquals("en 31 comparaciones del mes, 1 cambió con el mismo identificador y 4 siguieron iguales con otro", status.line(Line.DATA))
+    assertNull(NowcastStatus.of(well).line(Line.DOWNLOADS))
+  }
 }
