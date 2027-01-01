@@ -715,6 +715,10 @@ object NowcastRules {
 
   internal fun wet(slot: NowcastSlot?) = (slot?.rate ?: 0.0) >= WET_MM_H
 
+  /** «Empieza a llover» at minute [i]. [wet]: what counts as a wet minute. */
+  internal fun begins(minutes: List<NowcastSlot?>, i: Int, wet: (NowcastSlot?) -> Boolean = ::wet) =
+    wet(minutes[i]) && minutes.subList(i, minOf(i + SPAN, minutes.size)).count(wet) >= SPAN_WET
+
   private fun heaviest(minutes: List<NowcastSlot?>, from: Int) =
     minutes.subList(from, minutes.size).let { it.take(minOf(RainOutlook.dryFrom(it) ?: it.size, HEAVIEST_MINUTES)) }.maxOf { it?.rate ?: 0.0 }
 
@@ -731,9 +735,7 @@ object NowcastRules {
   /** Null when the forecast has too many gaps to say it stays dry: not an answer. */
   fun read(slots: List<NowcastSlot>, now: Long): Reading? {
     val minutes = minutes(slots, now)
-    val first = minutes.indices.firstOrNull { i ->
-      wet(minutes[i]) && minutes.subList(i, minOf(i + SPAN, minutes.size)).count(::wet) >= SPAN_WET
-    }
+    val first = minutes.indices.firstOrNull { begins(minutes, it) }
     val onset = first?.let { i ->
       Onset(maxOf(now, minutes[i]!!.beginMillis), minutes.subList(i, minOf(i + SPAN, minutes.size)).maxOf { it?.rate ?: 0.0 },
         minutes.subList(i, minOf(i + LONG_SPAN, minutes.size)).count(::wet),

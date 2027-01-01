@@ -385,7 +385,7 @@ object RainNowcastScheduler {
     // What the last check said of how much to count on it, when it was about this same rain.
     val trust = state.last?.takeIf { last -> last.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM && now - last.at in 0..NowcastRules.CONFIRM_AGE &&
       last.onsetAt?.let { at -> NowcastRules.read(forecast.slots, now)?.onset?.let { abs(it.at - at) <= NowcastRules.CONFIRM_DRIFT } } == true }?.trust
-    return forecast.copy(trust = trust, radar = NowcastText.seen(state, place, now, zone()), record = score?.takeIf { it.answered >= SCORE_MIN }?.hits())
+    return NowcastText.doubted(forecast, state, place, now).copy(trust = trust, radar = NowcastText.seen(state, place, now, zone()), record = score?.takeIf { it.answered >= SCORE_MIN }?.hits())
   }
 
   // ---- The work of an alarm --------------------------------------------------------------------------------------------
@@ -471,7 +471,7 @@ object RainNowcastScheduler {
   private class Reply(val place: NowcastPlace, val slots: List<NowcastSlot>, val reading: NowcastRules.Reading, val now: Long, val snapshot: Long?, val radarConfirms: Boolean, val rules: RuleSet,
     private val answered: () -> Set<Long>) {
     fun trust(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) = NowcastConfidence.trust(input(radar, around, signals), before.last)
-    val minutes = RainOutlook.Minutes(slots, now)
+    val minutes = RainOutlook.Minutes(slots, now, snapshot = snapshot)
     fun input(radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?) =
       NowcastInput(now, place, reading, null, snapshot, around, radar, signals?.percent, signals?.warning, signals?.hourly.orEmpty())
     fun decide(before: NowcastState, radar: RadarNote?, around: NowcastRules.Around?) = NowcastStep.decide(before, input(radar, around, null), radarConfirms, answered(), rules)
@@ -1333,13 +1333,21 @@ object NowcastText {
 
   /** What the radar said in the last check, for a question asked about there and soon after; null otherwise. */
   fun seen(state: NowcastState, place: NowcastPlace, now: Long, zone: ZoneId): String? {
-    val note = state.radar?.takeIf { it.view != RadarNote.View.NONE && now - it.at in 0..SEEN_AGE } ?: return null
-    val last = state.last?.takeIf { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM }
-    if (last == null) return null
+    val note = looked(state, place, now) ?: return null
     return "${moment(note.at, now, zone)} " + if (note.view == RadarNote.View.DRY) "no veía lluvia en camino"
       else "veía llegar lluvia ${moment(note.startAt, now, zone, "cerca de")}"
   }
   private const val SEEN_AGE = 15 * NowcastRules.MINUTE
+
+  /** What the radar said about [place] a while ago, when it said something. */
+  private fun looked(state: NowcastState, place: NowcastPlace, now: Long): RadarNote? = state.radar?.takeIf { note ->
+    note.view != RadarNote.View.NONE && now - note.at in 0..SEEN_AGE &&
+      state.last?.let { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM } == true }
+
+  /** [minutes] with what the last check says against a dry window: how old the data was, and the rain a trusted radar saw coming. */
+  internal fun doubted(minutes: RainOutlook.Minutes, state: NowcastState, place: NowcastPlace, now: Long) = minutes.copy(
+    snapshot = minutes.snapshot ?: state.last?.takeIf { it.stale && now - it.at in 0..SEEN_AGE && it.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM }?.snapshot,
+    arrival = looked(state, place, now)?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt)
 
   /** The radar in use, its last image and whether it is still learning. */
   fun radar(note: RadarNote?, now: Long, zone: ZoneId): String {
