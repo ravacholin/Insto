@@ -4,7 +4,7 @@ Desde la 1.59.0. Convierte errores reales de interpretación y ejecución en cas
 regresión. Está en **Centro de salud › Laboratorio**. Código: `app/src/main/java/com/example/lab/`; pantalla:
 `ui/screens/LabSection.kt`.
 
-## Lluvia (1.118.0; evidencia y exportación desde 1.119.0)
+## Lluvia (1.118.0; evidencia y exportación desde 1.119.0; comparación de a pares desde 1.123.0)
 
 **Centro de salud › Laboratorio › Lluvia** es aparte del Lab de frases: no comparte código, casos ni exportación (`ui/screens/RainLabSection.kt`,
 `phone/nowcast/NowcastShadow.kt`). Reproduce los episodios grabados en el teléfono con la regla actual y las cinco en sombra, y con otros umbrales.
@@ -13,8 +13,13 @@ No consulta ni notifica, y la misma secuencia da siempre el mismo resultado.
 - **Ritmo:** compara 10 y 20 minutos. Solo se pueden quitar consultas a lo grabado, no inventar otras más frecuentes; la pantalla lo dice.
 - **Quién dice si llovió** (`Evidence`, 1.119.0), en este orden: la persona; la estación del SMN más cercana, con su distancia; Rainbow, solo como
   estimación; sin evidencia suficiente. Cada resultado va en su renglón y no se suman. La estación informa por hora: dice si llovió, no en qué minuto.
-  La anticipación se cuenta hasta la primera consulta en que Rainbow marca esa lluvia; si nadie vio el minuto, no se mide.
+  Que llovió y cuándo empezó son dos evidencias con su fuente (`Rain.by` y `Rain.start`, 1.123.0). Nadie sabe el minuto: la persona confirma la
+  lluvia, la estación da una hora entera y Rainbow, su primera consulta con lluvia. Esa estimación sirve para separar una lluvia de otra, y la
+  «anticipación estimada» se muestra solo para las lluvias que nada más que Rainbow marcó. No decide nada.
+- **Una respuesta o una hora de estación confirma una sola lluvia** (1.123.0), la más cercana.
 - **Uno a uno:** cada aviso va con una sola lluvia y cada lluvia con un solo aviso, el más cercano. Otro aviso de la misma lluvia es «de más».
+- **Mismos episodios, misma vara** (1.123.0): la regla actual también se reproduce, en vez de leer los avisos que dio. Cuentan los avisos decididos,
+  llegaran o no: un canal bloqueado no dice nada de la regla. La reproducción usa los umbrales de fábrica, sin los avisos solo por radar.
 - **Radar sin consultar:** un episodio en el que alguna consulta salteó el radar a propósito (todos los tranquilos hasta la 1.118.0, o con conexión
   medida) no juzga a «Células», «Solo radar» ni «Radar con vecinos».
 - **Radar con vecinos** (1.121.0): igual que «Solo radar», pero donde los edificios tapan el lugar mira los píxeles más cercanos. En un episodio grabado antes
@@ -22,8 +27,11 @@ No consulta ni notifica, y la misma secuencia da siempre el mismo resultado.
 - **Límite:** la estación se consulta solo cuando el registro espera un resultado. Un aviso que solo habría dado una regla en sombra suele quedar
   estimado con Rainbow o sin evidencia, y no entra en el criterio: los falsos avisos de esas reglas pueden ser más de los que se ven confirmados.
 - **Criterio para proponer una regla:** al menos 30 lluvias confirmadas por la persona o la estación (1.119.0), medidas con las dos reglas sobre los mismos episodios; 10 puntos
-  más de cobertura sin perder más de 3 de precisión, o al revés; y una mediana de anticipación que no empeore más de 2 minutos. Con menos casos
-  dice «faltan N lluvias». La versión 3 de las reglas en sombra (1.121.0) empieza a contar de cero; los episodios guardados se siguen leyendo. Son criterios del dueño, y llegar a ellos no cambia nada solo.
+  más de cobertura sin perder más de 3 de precisión, o al revés; y que no avise más de 2 minutos más tarde. Eso se mide de a pares (1.123.0): para cada lluvia confirmada que
+  anunciaron las dos, la diferencia entre las horas de sus avisos, y su mediana. Hacen falta 5, o todas las que anunció la actual si son menos; si no, el resultado es
+  indeterminado. Una lluvia que anunció una sola cuenta para la cobertura. Si la actual no anunció ninguna, deciden cobertura y precisión; sin avisos
+  de la actual con resultado, la otra tiene que acertar más veces de las que falla. Con menos casos
+  dice «faltan N lluvias». La versión 4 de las reglas en sombra (1.123.0) empieza a contar de cero; los episodios guardados se siguen leyendo. Son criterios del dueño, y llegar a ellos no cambia nada solo.
 - **Exportar diagnóstico** (1.119.0, `NowcastExport`) arma un JSON, muestra qué lleva y cómo empieza, y abre la hoja de compartir. Sin claves,
   coordenadas, nombres de lugares ni fechas: cada radar es una letra y los horarios son segundos desde el comienzo de cada episodio. Lleva las versiones
   de Insto y de las reglas. Se comparte como archivo porque puede superar lo que Android deja pasar como texto.

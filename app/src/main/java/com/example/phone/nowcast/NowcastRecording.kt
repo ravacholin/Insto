@@ -155,8 +155,8 @@ data class NowcastRecording(
   val endedAt: Long = 0L,
 ) {
   data class Open(val id: Long, val from: Long, val until: Long, val said: List<NowcastSaid> = emptyList(), val since: Long = 0L)
-  /** The current rule and another one, measured on the same episodes. */
-  data class Versus(val current: NowcastTally = NowcastTally(), val own: NowcastTally = NowcastTally())
+  /** The current rule and another one, measured on the same episodes. [sooner]: as in [NowcastReplay.sooner], the last ones. */
+  data class Versus(val current: NowcastTally = NowcastTally(), val own: NowcastTally = NowcastTally(), val sooner: List<Int> = emptyList())
 
   /** Where the next check is: [step] from the last one, or a new beginning. A new sequence has a place of its own, and no rule in the shadow remembers another. */
   fun begin(at: Long, step: Pair<Double, Double>?): Pair<NowcastRecording, Pair<Double, Double>> {
@@ -194,15 +194,17 @@ data class NowcastRecording(
     return copy(open = null, unsettled = unsettled + (kept.id to kept.until), endedAt = kept.until) to kept
   }
 
-  /** How it went for each rule, once nobody will say anything else about it. */
+  /** How it went for each rule, once nobody will say anything else about it. Both are decided again from the same checks (1.123.0). */
   fun settled(episode: NowcastEpisode): NowcastRecording {
     val rains = NowcastReplay.rains(episode)
-    val current = NowcastReplay.score(episode, NowcastReplay.given(episode), rains)
+    val given = NowcastReplay.run(episode, NowcastRule.CURRENT)
+    val current = NowcastReplay.score(episode, given, rains)
     return copy(unsettled = unsettled - episode.id, versus = NowcastRule.SHADOW.associateWith { rule ->
       val old = versus[rule] ?: Versus()
       // A check without time for the shadow: it would compare the two on different data. And the radar's rules, where it was asked.
       if (episode.frames.any { it.cut } || !NowcastReplay.judges(episode, rule)) old
-        else Versus(old.current + current, old.own + NowcastReplay.score(episode, NowcastReplay.run(episode, rule), rains))
+        else NowcastReplay.run(episode, rule).let { own -> Versus(old.current + current, old.own + NowcastReplay.score(episode, own, rains),
+          (old.sooner + NowcastReplay.sooner(episode, given, own, rains)).takeLast(SOONER)) }
     })
   }
 
@@ -211,7 +213,8 @@ data class NowcastRecording(
       .put("said", JSONArray(it.said.map { said -> JSONObject().put("at", said.at).put("rained", said.rained) })) })
     .put("dry", dryMillis).put("shadows", JSONObject(shadows.entries.associate { it.key.name to it.value.encode() }))
     .put("unsettled", JSONObject(unsettled.mapKeys { it.key.toString() }))
-    .put("versus", JSONObject(versus.entries.associate { it.key.name to JSONObject().put("current", it.value.current.json()).put("own", it.value.own.json()) })).toString()
+    .put("versus", JSONObject(versus.entries.associate { it.key.name to JSONObject().put("current", it.value.current.json()).put("own", it.value.own.json())
+      .put("sooner", JSONArray(it.value.sooner)) })).toString()
 
   companion object {
     const val MEMORY = 3 * 60 * MINUTE
@@ -222,6 +225,7 @@ data class NowcastRecording(
     /** After this nobody will say whether it rained: «¿Llovió?» waits less. */
     const val SETTLED = NowcastLog.ASK_LIMIT
     const val EPISODES = 60
+    private const val SOONER = 300
     const val BYTES = 3 * 1024 * 1024L
 
     fun decode(text: String): NowcastRecording {
@@ -234,7 +238,8 @@ data class NowcastRecording(
         o.optLong("dry"), if (!same) emptyMap() else o.getJSONObject("shadows").let { all -> NowcastRule.entries.filter { all.has(it.name) }.associateWith { NowcastState.decode(all.getString(it.name)) } },
         o.getJSONObject("unsettled").let { all -> all.keys().asSequence().associate { it.toLong() to all.getLong(it) } },
         if (!same) emptyMap() else o.getJSONObject("versus").let { all -> NowcastRule.entries.filter { all.has(it.name) }.associateWith { rule ->
-          all.getJSONObject(rule.name).let { Versus(NowcastTally.of(it.getJSONObject("current")), NowcastTally.of(it.getJSONObject("own"))) } } }, o.optLong("endedAt"))
+          all.getJSONObject(rule.name).let { Versus(NowcastTally.of(it.getJSONObject("current")), NowcastTally.of(it.getJSONObject("own")),
+            it.optJSONArray("sooner")?.let { all -> List(all.length(), all::getInt) }.orEmpty()) } } }, o.optLong("endedAt"))
     }
 
     /** Which files of episodes, by id and size, are too many or too large: the oldest first. */

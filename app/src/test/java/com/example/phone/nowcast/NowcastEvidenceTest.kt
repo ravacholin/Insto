@@ -25,10 +25,10 @@ class NowcastEvidenceTest {
     *station.mapIndexed { i, hour -> frame(130 + i * 10, null, station = hour) }.toTypedArray(), said = listOfNotNull(said?.let { NowcastSaid(now + 40 * MINUTE, it) }))
 
   @Test fun `the person goes before the station, and the station before Rainbow`() {
-    fun told(episode: NowcastEpisode) = NowcastReplay.rains(episode).map { Triple(it.by, it.timed, it.km) }
-    assertEquals(listOf(Triple(Evidence.RAINBOW, true, null)), told(storm()))
-    assertEquals(listOf(Triple(Evidence.STATION, true, 8)), told(storm(hour(60, true), hour(120, false))))
-    assertEquals(listOf(Triple(Evidence.PERSON, true, null)), told(storm(hour(60, false), said = true)))
+    fun told(episode: NowcastEpisode) = NowcastReplay.rains(episode).map { Triple(it.by, it.start, it.km) }
+    assertEquals(listOf(Triple(Evidence.RAINBOW, Evidence.RAINBOW, null)), told(storm()))
+    assertEquals(listOf(Triple(Evidence.STATION, Evidence.RAINBOW, 8)), told(storm(hour(60, true), hour(120, false))))
+    assertEquals(listOf(Triple(Evidence.PERSON, Evidence.RAINBOW, null)), told(storm(hour(60, false), said = true)))
     assertEquals("one hour alone does not deny it", Evidence.RAINBOW, NowcastReplay.rains(storm(hour(120, false))).single().by)
     // Rainbow marked it and the person denied it, or the station did.
     for ((denied, by) in listOf(storm(hour(60, true), said = false) to Evidence.PERSON, storm(hour(60, false)) to Evidence.STATION)) {
@@ -41,7 +41,7 @@ class NowcastEvidenceTest {
   @Test fun `a rain only the station saw counts, without its minute`() {
     val dry = arrayOf(frame(0, null), frame(20, null), frame(40, null), frame(60, null), frame(80, null, station = hour(60, true, km = 12)), frame(130, null, station = hour(120, true)))
     val missed = episode(*dry)
-    assertEquals(listOf(NowcastReplay.Rain(now, now + 60 * MINUTE, Evidence.STATION, timed = false, km = 12)), NowcastReplay.rains(missed))
+    assertEquals(listOf(NowcastReplay.Rain(now, now + 60 * MINUTE, Evidence.STATION, Evidence.STATION, km = 12)), NowcastReplay.rains(missed))
     assertEquals(NowcastScore(rains = 1), missed.scored()[Evidence.STATION])
     val foretold = missed.copy(frames = missed.frames.map { if (it.at == now + 20 * MINUTE) it.copy(decided = NowcastFrame.Decided(now + 40 * MINUTE)) else it })
     assertEquals("a hit, and no minutes", NowcastScore(rains = 1, foretold = 1, hits = 1), foretold.scored()[Evidence.STATION])
@@ -133,5 +133,51 @@ class NowcastEvidenceTest {
     assertEquals("PERSON", episode.getJSONArray("rains").getJSONObject(0).getString("by"))
     assertEquals("dry, rain, dry", 3, checks.getJSONObject(1).getJSONArray("rain").length())
     assertTrue("${text.length}", text.length < 12_000)
+  }
+
+  @Test fun `neither the hour of a station nor an answer says the minute`() {
+    for (episode in listOf(storm(hour(60, true)), storm(said = true))) assertEquals(emptyList<Int>(), episode.scored().solid.leads)
+  }
+
+  @Test fun `minutes that are not known are not zero`() {
+    fun score(foretold: Int, leads: List<Int>) = NowcastTally(mapOf(Evidence.STATION to NowcastScore(40, foretold, foretold, 0, leads = leads)))
+    val verdict = NowcastProposal.of(NowcastRecording.Versus(score(20, emptyList()), score(36, List(36) { 1 })))
+    assertEquals(NowcastProposal.Verdict.Untimed, verdict)
+  }
+
+  @Test fun `an hour of a station or an answer confirms one rain`() {
+    val two = episode(frame(0, null), frame(20, 20), frame(64, null), frame(70, 70), frame(110, 70), frame(130, null))
+    fun told(episode: NowcastEpisode) = NowcastReplay.rains(episode).map { ((it.from - now) / MINUTE).toInt() to it.by }
+    assertEquals(listOf(20 to Evidence.RAINBOW, 70 to Evidence.RAINBOW), told(two))
+    val station = two.copy(frames = two.frames.map { if (it.at == now + 70 * MINUTE) it.copy(station = hour(60, true)) else it })
+    assertEquals("the hour before the second one", listOf(20 to Evidence.STATION, 70 to Evidence.RAINBOW), told(station))
+    assertEquals("the nearest", listOf(20 to Evidence.RAINBOW, 70 to Evidence.PERSON), told(two.copy(said = listOf(NowcastSaid(now + 46 * MINUTE, true)))))
+  }
+
+  /** Light rain at 40 that the radar sees too: the fusion announces it at 18, and the current rule only with a [second] check. */
+  private fun confirmed(second: Boolean, person: Boolean): NowcastEpisode {
+    fun seen(minute: Int) = frame(minute, 40, radar = RadarNote(now + minute * MINUTE, "RMA2", RadarNote.View.ARRIVAL, now + 40 * MINUTE, now + (minute - 5) * MINUTE, quality = RadarQuality.HIGH))
+    return episode(*listOfNotNull(frame(0, null), seen(18), if (second) seen(28) else null, frame(40, 40), frame(60, 40), frame(90, null),
+      frame(130, null, station = if (person) null else hour(60, true))).toTypedArray(), said = if (person) listOf(NowcastSaid(now + 40 * MINUTE, true)) else emptyList())
+  }
+
+  @Test fun `a rule that is clearly better reaches the criterion with thirty confirmed rains`() {
+    fun versus(both: Int, alone: Int) = ((1..both).map { true } + (1..alone).map { false }).foldIndexed(NowcastRecording()) { i, all, second -> all.settled(confirmed(second, person = i % 2 == 0)) }
+      .versus.getValue(NowcastRule.FUSION)
+    val mixed = versus(both = 12, alone = 18)
+    assertEquals(listOf(30, 12, 30, 30), listOf(mixed.current.solid.rains, mixed.current.solid.foretold, mixed.own.solid.rains, mixed.own.solid.foretold))
+    assertEquals("only what both announced", List(12) { 10 }, mixed.sooner)
+    assertEquals(NowcastProposal.Verdict.Reached, NowcastProposal.of(mixed))
+    assertEquals("the current rule announced none", NowcastProposal.Verdict.Reached, NowcastProposal.of(versus(both = 0, alone = 30)))
+    assertEquals(NowcastProposal.Verdict.Missing(1), NowcastProposal.of(versus(both = 12, alone = 17)))
+    val recording = NowcastRecording(versus = mapOf(NowcastRule.FUSION to mixed))
+    assertEquals(recording, NowcastRecording.decode(recording.encode()))
+  }
+
+  @Test fun `a notice counts as it was decided, delivered or not`() {
+    val episode = confirmed(second = true, person = true)
+    val silent = episode.copy(frames = episode.frames.map { it.copy(decided = null) })
+    val posted = episode.copy(frames = episode.frames.map { if (it.at == now + 28 * MINUTE) it.copy(decided = NowcastFrame.Decided(now + 40 * MINUTE)) else it })
+    assertEquals(NowcastRecording().settled(posted).versus, NowcastRecording().settled(silent).versus)
   }
 }

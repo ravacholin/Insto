@@ -6,14 +6,14 @@ import kotlin.math.roundToInt
 object NowcastLabText {
   private fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
 
-  /** «Precisión: 7 de 9 avisos · cobertura: 7 de 12 lluvias · anticipación: 14 min · 40 consultas». Amounts first; a percentage only from ten. */
+  /** «Precisión: 7 de 9 avisos · cobertura: 7 de 12 lluvias · anticipación estimada: 14 min · 40 consultas». Amounts first; a percentage only from ten. */
   fun score(score: NowcastScore): String {
     fun share(part: Int, whole: Int, of: String) = "$part de $whole $of${if (whole >= NowcastLog.PERCENT_FROM) " (${(part * 100.0 / whole).roundToInt()} %)" else ""}"
     val known = score.hits + score.misses
     return listOfNotNull(
       if (known == 0) "Precisión: sin avisos con resultado" else "Precisión: ${share(score.hits, known, if (known == 1) "aviso" else "avisos")}",
       if (score.rains == 0) "cobertura: sin lluvias" else "cobertura: ${share(score.foretold, score.rains, if (score.rains == 1) "lluvia" else "lluvias")}",
-      score.lead?.let { "anticipación: $it min" },
+      score.lead?.let { "anticipación estimada: $it min" },
       score.repeated.takeIf { it > 0 }?.let { count(it, "aviso de más por la misma lluvia", "avisos de más por la misma lluvia") }).joinToString(" · ") + "."
   }
 
@@ -51,7 +51,7 @@ object NowcastLabText {
       else "Faltan ${verdict.rains} lluvias confirmadas por vos o por una estación para poder compararla."
     NowcastProposal.Verdict.Reached -> "Alcanzó el criterio para proponerla. No cambia nada sola: lo decidís vos."
     NowcastProposal.Verdict.NotBetter -> "Con los casos medidos no mejora la regla actual."
-    NowcastProposal.Verdict.Untimed -> "Mejora a la actual, pero ninguna de esas lluvias tiene un minuto conocido para medir la anticipación."
+    NowcastProposal.Verdict.Untimed -> "Mejora a la actual, pero todavía no hay bastantes lluvias confirmadas que hayan anunciado las dos para comparar cuál avisa antes."
   }
 
   fun stored(recorded: RainNowcastScheduler.Recorded): String {
@@ -73,7 +73,7 @@ object NowcastLabText {
       is NowcastProposal.Verdict.Missing -> if (verdict.rains == 1) "falta 1 lluvia" else "faltan ${verdict.rains} lluvias"
       NowcastProposal.Verdict.Reached -> "alcanzó el criterio"
       NowcastProposal.Verdict.NotBetter -> "no mejora la actual"
-      NowcastProposal.Verdict.Untimed -> "sin anticipación medida"
+      NowcastProposal.Verdict.Untimed -> "falta comparar la anticipación"
     }
   }
 }

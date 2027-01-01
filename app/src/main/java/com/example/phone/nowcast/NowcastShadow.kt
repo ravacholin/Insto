@@ -1,6 +1,7 @@
 package com.example.phone.nowcast
 
 import com.example.phone.nowcast.NowcastRules.MINUTE
+import kotlin.math.abs
 import kotlin.math.hypot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,7 +20,7 @@ enum class NowcastRule(val text: String, val detail: String) {
 
   companion object {
     /** Goes up when one of the shadow changes: what was measured before is of another rule. */
-    const val VERSION = 3
+    const val VERSION = 4
     val SHADOW = listOf(FUSION, LOCAL, CELLS, RADAR, NEIGHBORS)
     /** These only know what the radar saw: an episode where it was hardly asked says nothing of them ([NowcastEpisode.radarIdle]). */
     val OF_RADAR = setOf(CELLS, RADAR, NEIGHBORS)
@@ -83,7 +84,8 @@ enum class Evidence(val text: String) {
 
 /**
  * How a rule did. [rains]: the ones whose start was seen, and [foretold] of them announced; [hits] and [misses]: the notices
- * with a known outcome. [leads]: minutes from the notice to the first sign of rain. [checks]: how many times it asked.
+ * with a known outcome. [leads]: minutes from the notice to Rainbow's first wet check, only for the rains Rainbow alone marked: an estimate,
+ * that decides nothing (1.123.0). [checks]: how many times it asked.
  * [unknown]: the notices nobody can say anything of. [repeated]: the ones of a rain that already had another.
  */
 data class NowcastScore(val rains: Int = 0, val foretold: Int = 0, val hits: Int = 0, val misses: Int = 0, val retracted: Int = 0, val leads: List<Int> = emptyList(), val checks: Int = 0,
@@ -121,7 +123,7 @@ data class NowcastTally(val by: Map<Evidence, NowcastScore> = emptyMap()) {
 
 /** Recorded episodes, decided again. The same ones with the same rule always give the same. */
 object NowcastReplay {
-  /** A notice: when it was given and the start it announced. */
+  /** A notice as it was decided, delivered or not: a blocked channel says nothing of the rule. When it was given and the start it announced. */
   data class Given(val at: Long, val startAt: Long, val retracted: Boolean = false)
 
   /**
@@ -147,7 +149,7 @@ object NowcastReplay {
     return given.values.toList()
   }
 
-  /** The notices that were really given, as they were recorded. */
+  /** The notices that were decided then, with the settings of then, as they were recorded: for the file to share. The rules are measured by [run], all alike. */
   fun given(episode: NowcastEpisode): List<Given> {
     val out = ArrayList<Given>()
     for (frame in episode.frames) {
@@ -158,11 +160,12 @@ object NowcastReplay {
   }
 
   /**
-   * A rain whose beginning was watched, and [by] whom it is known. It began between [from] and [until]: the same minute,
-   * but for a station, which reports by the hour. [timed]: [from] is a minute somebody saw, Rainbow's first wet check; what
-   * the person answers about, and the hour of a station, are not. [km]: how far the station is.
+   * A rain whose beginning was watched, and [by] whom it is known that it rained. That it began between [from] and [until] is another
+   * thing, and [start] says whose (1.123.0): [Evidence.RAINBOW], its first wet check, also when somebody else confirms the rain;
+   * [Evidence.STATION], the hour it reports; [Evidence.NONE], only the time the person was asked about. Neither of them is a known
+   * minute: it is used to tell one rain from another. [km]: how far the station is.
    */
-  data class Rain(val from: Long, val until: Long, val by: Evidence, val timed: Boolean, val km: Int? = null) {
+  data class Rain(val from: Long, val until: Long, val by: Evidence, val start: Evidence, val km: Int? = null) {
     /** How far the start announced is from it; null when it is another rain, or it had begun before the notice. */
     internal fun off(notice: Given): Long? = distance(notice).takeIf { it <= NowcastRules.MOVED && until >= notice.at }
     internal fun distance(notice: Given) = maxOf(from - notice.startAt, notice.startAt - until, 0L)
@@ -181,7 +184,8 @@ object NowcastReplay {
 
   /**
    * The rains of an episode (1.119.0). What the person says goes first, then the nearest SMN station, and Rainbow's first
-   * wet check is only an estimate: whoever goes first takes out what the next one says.
+   * wet check is only an estimate: whoever goes first takes out what the next one says. An answer, or an hour of a station, confirms one
+   * rain, the nearest (1.123.0).
    */
   fun rains(episode: NowcastEpisode): List<Rain> {
     val found = ArrayList<Long>()
@@ -199,25 +203,52 @@ object NowcastReplay {
     val observed = episode.observed()
     val told = episode.said.filter { it.rained }.map { it.at }
     val denied = episode.said.filter { !it.rained }.map { it.at }
+    val confirmed = nearest(found, told) { at, said -> abs(said - at).takeIf { NowcastRecording.same(at, said) } }
+    val asked = found.filter { at -> at !in confirmed && denied.none { NowcastRecording.same(at, it) } }
+    val stations = nearest(asked, observed.filter { it.wet }) { at, hour ->
+      // The report after it is the one that has it; the one just before, only if no other is left.
+      (hour.at - at).let { if (it < 0) HOUR - it else it }.takeIf { hour.at in hours(at) } }
     val marked = found.mapNotNull { at ->
-      val station = observed.filter { it.at in hours(at) && it.wet }.minByOrNull { it.at - at }
       when {
-        told.any { NowcastRecording.same(at, it) } -> Rain(at, at, Evidence.PERSON, timed = true)
-        denied.any { NowcastRecording.same(at, it) } -> null
-        station != null -> Rain(at, at, Evidence.STATION, timed = true, km = station.km)
+        at in confirmed -> Rain(at, at, Evidence.PERSON, Evidence.RAINBOW)
+        at !in asked -> null
+        at in stations -> Rain(at, at, Evidence.STATION, Evidence.RAINBOW, km = stations.getValue(at).km)
         dry(observed, at) -> null
-        else -> Rain(at, at, Evidence.RAINBOW, timed = true)
+        else -> Rain(at, at, Evidence.RAINBOW, Evidence.RAINBOW)
       }
     }
-    val answered = told.filter { said -> found.none { NowcastRecording.same(it, said) } }.map { Rain(it, it, Evidence.PERSON, timed = false) }
+    val answered = told.filter { said -> found.none { NowcastRecording.same(it, said) } }.map { Rain(it, it, Evidence.PERSON, Evidence.NONE) }
     // The hours in a row with rain that nothing above explains: only the station saw it.
     val runs = observed.filter { it.wet }.fold(emptyList<List<StationRain>>()) { all, hour ->
       if (all.isNotEmpty() && hour.at - all.last().last().at <= HOUR) all.dropLast(1) + listOf(all.last() + hour) else all + listOf(listOf(hour)) }
     val alone = runs.filter { run ->
       run.none { hour -> (found + told).any { hour.at in hours(it) } || wet.any { it in hour.at - HOUR..hour.at } } && run.first().at - HOUR >= episode.frames.first().at &&
         denied.none { it in run.first().at - HOUR - NowcastRules.MOVED..run.first().at + NowcastRules.MOVED }
-    }.map { run -> run.first().let { Rain(it.at - HOUR, it.at, Evidence.STATION, timed = false, km = it.km) } }
+    }.map { run -> run.first().let { Rain(it.at - HOUR, it.at, Evidence.STATION, Evidence.STATION, km = it.km) } }
     return (marked + answered + alone).filter { it.until > episode.since }.sortedBy { it.from }
+  }
+
+  /** Each one of [all] with one of [others] at most, and the other way around: the ones least apart go first. */
+  private fun <A, B> nearest(all: List<A>, others: List<B>, apart: (A, B) -> Long?): Map<A, B> {
+    val pairs = LinkedHashMap<A, B>()
+    val taken = HashSet<Int>()
+    all.flatMap { one -> others.mapIndexedNotNull { i, other -> apart(one, other)?.let { Triple(it, one, i) } } }.sortedBy { it.first }
+      .forEach { (_, one, i) -> if (one !in pairs && taken.add(i)) pairs[one] = others[i] }
+    return pairs
+  }
+
+  /** The notices that stand, each with its rain. */
+  private fun pairs(episode: NowcastEpisode, given: List<Given>, rains: List<Rain>): Map<Given, Rain> =
+    nearest(given.filter { it.at > episode.since && !it.retracted }.sortedBy { it.at }, rains) { notice, rain -> rain.off(notice) }
+
+  /**
+   * How much sooner [own] announced, in minutes, each rain somebody confirmed that both announced (1.123.0): the time between the two
+   * notices, for which nobody has to know when it began. A rain only one of them announced counts for the coverage.
+   */
+  fun sooner(episode: NowcastEpisode, current: List<Given>, own: List<Given>, rains: List<Rain>): List<Int> {
+    fun announced(given: List<Given>) = pairs(episode, given, rains).entries.associate { (notice, rain) -> rain to notice.at }
+    val other = announced(own)
+    return announced(current).filterKeys { it.by == Evidence.PERSON || it.by == Evidence.STATION }.mapNotNull { (rain, at) -> other[rain]?.let { ((at - it) / MINUTE).toInt() } }
   }
 
   /**
@@ -227,9 +258,7 @@ object NowcastReplay {
   fun score(episode: NowcastEpisode, given: List<Given>, rains: List<Rain>, checks: Int = episode.frames.count { it.at > episode.since }): NowcastTally {
     val counted = given.filter { it.at > episode.since }
     val standing = counted.filter { !it.retracted }
-    val pairs = HashMap<Given, Rain>()
-    standing.flatMap { notice -> rains.mapNotNull { rain -> rain.off(notice)?.let { Triple(it, notice, rain) } } }
-      .sortedWith(compareBy({ it.first }, { it.second.at })).forEach { (_, notice, rain) -> if (notice !in pairs && rain !in pairs.values) pairs[notice] = rain }
+    val pairs = pairs(episode, given, rains)
     val observed = episode.observed()
     // Nobody looked long enough after it, or there was no answer then: it is unknown.
     fun watched(notice: Given) = episode.frames.any { it.at >= notice.startAt + NowcastRules.MOVED && it.useful } &&
@@ -249,7 +278,7 @@ object NowcastReplay {
     for (notice in standing) {
       val rain = pairs[notice]
       val other = if (rain == null) rains.firstOrNull { it.off(notice) != null } else null
-      if (rain != null) add(rain.by, NowcastScore(foretold = 1, hits = 1, leads = listOfNotNull(((rain.from - notice.at) / MINUTE).toInt().takeIf { rain.timed })))
+      if (rain != null) add(rain.by, NowcastScore(foretold = 1, hits = 1, leads = listOfNotNull(((rain.from - notice.at) / MINUTE).toInt().takeIf { rain.by == Evidence.RAINBOW })))
       else if (other != null) add(other.by, NowcastScore(repeated = 1))
       else failed(notice).let { add(it, if (it == Evidence.NONE) NowcastScore(unknown = 1) else NowcastScore(misses = 1)) }
     }
@@ -273,19 +302,22 @@ object NowcastReplay {
 /**
  * When a rule of the shadow is worth proposing (1.118.0). The numbers are the owner's criterion, not a measurement, and
  * reaching them changes nothing by itself: it is said on screen and a person decides. Only what a person or a station said
- * counts (1.119.0): Rainbow is no judge of itself.
+ * counts (1.119.0): Rainbow is no judge of itself. What they gain or lose in minutes is what there is between their notices for the same
+ * rain ([NowcastReplay.sooner], 1.123.0).
  */
 object NowcastProposal {
   const val RAINS = 30
   const val BETTER = 10.0
   const val WORSE = 3.0
   const val LEAD = 2
+  /** The rains both announced it takes to compare the minutes, or all of the ones the current rule announced when they are fewer. */
+  const val SHARED = 5
 
   sealed interface Verdict {
     data class Missing(val rains: Int) : Verdict
     data object Reached : Verdict
     data object NotBetter : Verdict
-    /** No rain with a known minute: what they gain or lose in minutes cannot be said (1.119.0). */
+    /** Too few rains announced by both: what it gains or loses in minutes cannot be said, and it is not zero (1.123.0). */
     data object Untimed : Verdict
   }
 
@@ -294,11 +326,17 @@ object NowcastProposal {
     val own = versus?.own?.solid ?: NowcastScore()
     val missing = RAINS - current.rains
     if (missing > 0) return Verdict.Missing(missing)
-    val precision = (own.precision ?: return Verdict.NotBetter) - (current.precision ?: 0.0)
+    // A current rule without one notice to measure has no precision to compare with: the other has to be right more often than not.
+    val right = own.precision ?: return Verdict.NotBetter
+    if (current.precision == null && own.hits <= own.misses) return Verdict.NotBetter
+    val precision = right - (current.precision ?: right)
     val coverage = (own.coverage ?: 0.0) - (current.coverage ?: 0.0)
     val better = coverage >= BETTER && precision >= -WORSE || precision >= BETTER && coverage >= -WORSE
     if (!better) return Verdict.NotBetter
-    val lead = (own.lead ?: return Verdict.Untimed) - (current.lead ?: 0)
-    return if (lead >= -LEAD) Verdict.Reached else Verdict.NotBetter
+    // Nothing to be later than: the coverage and the precision decide.
+    if (current.foretold == 0) return Verdict.Reached
+    val sooner = versus!!.sooner.takeIf { it.size >= minOf(SHARED, current.foretold) }?.sorted() ?: return Verdict.Untimed
+    val median = (sooner[(sooner.size - 1) / 2] + sooner[sooner.size / 2]) / 2.0
+    return if (median >= -LEAD) Verdict.Reached else Verdict.NotBetter
   }
 }
