@@ -494,7 +494,7 @@ guardada usada por el pronóstico y por las condiciones de Instinct.
 Falta probarlo en un teléfono real, sobre todo si Cloudflare permite la portada desde una IP
 móvil argentina.
 
-## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0)
+## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0; regla 4, entrega, sombra y medición desde 1.118.0)
 
 Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, para medir durante dos o tres semanas si el
 pronóstico minuto a minuto de Rainbow Weather acierta, y compararlo con el radar argentino en cada lluvia. Es independiente del
@@ -503,7 +503,10 @@ pronóstico minuto a minuto de Rainbow Weather acierta, y compararlo con el rada
 **Código.** Todo vive en `phone/nowcast`. Sin Android ni reloj: `RainNowcast.kt` (interfaz `RainNowcastSource`, regla, ritmos,
 horario, topes y estado), `NowcastLog.kt` (registro y resumen), `StationRain.kt` (descripciones del SMN con lluvia), `RadarSites.kt` (radares, proyección y cuadros que se piden) y
 `RadarReading.kt` (colores, ecos fijos, movimiento y llegada) y `RainOutlook.kt` (la respuesta a «¿Cuándo llueve?»). Con red o disco: `RainbowNowcast.kt`, `SinarameRadar.kt` y
-`RainNowcastScheduler.kt` (alarma, receiver, notificaciones). `RainNotice.kt` tiene el canal y las vistas del aviso. La pantalla es `ui/screens/RainNowcastSettings.kt`.
+`RainNowcastScheduler.kt` (alarma, receiver, notificaciones). `RainNotice.kt` tiene el canal y las vistas del aviso.
+Desde la 1.118.0: `NowcastStep.kt` (el paso «estado + datos de la consulta → estado + decisión» y los umbrales, `RuleSet`), `NowcastConfidence.kt`,
+`RadarCells.kt`, `NowcastShadow.kt` y `NowcastRecording.kt` (reglas en sombra y reproducción), `NowcastRecorder.kt` (sus archivos), `RainPhases.kt`
+(la tira) y `NowcastStatus.kt` (lo que dicen Ajustes y el Centro de salud). La pantalla es `ui/screens/RainNowcastSettings.kt`.
 
 **Fuente.** `GET https://api.rainbow.ai/nowcast/v1/precip-global/{lon}/{lat}`, con la clave en `Ocp-Apim-Subscription-Key`
 (guardada con `GroqKeyStore`, proveedor `rainbow`; no viaja en el respaldo). Una consulta por ciclo, hasta 128 KB, sin
@@ -521,7 +524,8 @@ pronóstico por punto use el mismo snapshot que los mapas (no está documentado)
 | --- | --- |
 | 401, 403 | detiene las consultas hasta cambiar la clave o que «Probar» funcione |
 | 429 | espera lo que indique `Retry-After`; si no lo indica, 6 horas |
-| 404 | sin cobertura: espera 6 horas |
+| 404 | sin cobertura: no consulta a 25 km o menos de ese punto durante 6 horas; en otro lugar consulta normalmente (1.118.0) |
+| ejecución que agota los 15 segundos | queda registrada como «sin tiempo» y reintenta (1.118.0) |
 | red, demora, 5xx, respuesta ilegible o con demasiados huecos | prueba de nuevo a los 10 minutos; desde la cuarta falla seguida, al ritmo normal |
 | tope propio (200 por día, 9.000 por mes, contados antes de consultar) | espera al día o al mes siguiente |
 
@@ -540,8 +544,14 @@ solo el punto redondeado de la última consulta. El registro no guarda coordenad
 
 **Dos orígenes separados (1.112.0).** La posición real y la localidad habitual tienen cada una su `rainAt` y su aviso (`rainAt` y
 `warned`; `homeRainAt` y `homeWarned`). Una consulta de un origen no mueve, retira ni confirma un aviso del otro, ni usa su última
-consulta. Lo único que mira del otro es si tiene un aviso vivo de esa misma lluvia, para no avisarla dos veces. Los casos de la
+consulta. Lo único que mira del otro es si tiene un aviso vivo de esa misma lluvia a 10 km o menos, para no avisarla dos veces. Los casos de la
 localidad habitual se resumen aparte.
+
+**El lugar de cada lluvia (1.118.0).** La lluvia vista, el aviso y lo que vio el radar guardan su punto redondeado en el estado. A más de
+`SAME_PLACE_KM` (10 km, un criterio del dueño y no una medición) lo guardado es de otra lluvia: el aviso vivo queda **abandonado**, sale de la
+pantalla y no cuenta como retirado, acierto ni error, ni se pregunta por él. Entre 2 y 10 km sigue su curso; confirmar pide 2 km o menos. El
+registro no lleva coordenadas: un identificador de episodio, que cambia al superar esa distancia, evita unir lluvias de lugares distintos. El
+punto de un aviso se borra cuando terminó y ya no se puede tocar. La posición conserva la hora en que se leyó y si era aproximada.
 
 **Regla** (`NowcastRules`, con todas las constantes). Empieza a llover en el primer minuto de un tramo con 5 de 8 minutos de al
 menos 0,3 mm/h. «Llueve ahora» es que ya empezó o que faltan menos de 3 minutos, al segundo (1.116.0). Avisa si no llueve ahora, si faltan entre 3 y 25 minutos y si se cumple una de estas razones, que queda registrada:
@@ -549,7 +559,8 @@ menos 0,3 mm/h. «Llueve ahora» es que ya empezó o que faltan menos de 3 minut
 | Razón | Cuándo |
 | --- | --- |
 | confirmada | la consulta anterior (de hasta 25 minutos, a no más de 2 km y con otros datos) previó lo mismo con hasta 15 minutos de diferencia |
-| intensa | el máximo de esos 8 minutos llega a 2,5 mm/h, o llega a 1 mm/h y no se pudo consultar a los alrededores |
+| intensa | el máximo de esos 8 minutos llega a 2,5 mm/h |
+| sin poder consultar los alrededores | el máximo está entre 1 y 2,5 mm/h y respondieron menos de 3 de los 4 puntos (1.118.0, `UNCHECKED`; antes quedaba como intensa) |
 | alrededores | el máximo está entre 1 y 2,5 mm/h y al menos 3 de 5 puntos prevén el comienzo con hasta 15 minutos de diferencia |
 | tardía | faltan menos de 13 minutos, otra consulta no llegaría a tiempo, y 12 de los 20 minutos desde el comienzo tienen 0,3 mm/h o más |
 | radar | faltan 13 minutos o más, o el máximo llega a 1 mm/h; «Usar el radar para confirmar» está encendido y el radar prevé llegada con hasta 20 minutos de diferencia |
@@ -558,7 +569,7 @@ menos 0,3 mm/h. «Llueve ahora» es que ya empezó o que faltan menos de 3 minut
 cuando deciden un aviso en ese momento: no si ya lo confirma la consulta anterior o el radar, si es la misma lluvia de otro aviso o
 si la regla tardía ya se cumple. Cuentan en `NowcastUsage` antes de salir. Si no coinciden y faltan 13 minutos o más, espera la
 próxima consulta; si faltan menos, vale la regla tardía. Si responden menos de 3 de los 4, o ya hubo más de 160 consultas en el día u
-8.000 en el mes, avisa como antes. Una falla nunca hace perder un aviso.
+8.000 en el mes, avisa con la razón «sin poder consultar los alrededores». Se guarda cuántos puntos respondieron. Una falla nunca hace perder un aviso.
 
 **Intensidad (1.112.0).** La regla mira 8 minutos. El texto usa el máximo hasta el fin de la lluvia (`RainOutlook.dryFrom`, 15 minutos
 secos) o hasta 60 minutos desde su comienzo. Las categorías son las de `HourlyRain.intensityOf`. Si cambia la categoría, se actualiza la misma
@@ -586,7 +597,8 @@ del comienzo, la segunda consulta llega después de la hora mostrada y el aviso 
 Después de un retiro, y hasta 60 minutos después del comienzo original, el siguiente aviso solo sale con la razón «confirmada». El
 título lleva la hora («Lluvia probable cerca de las 14:35», de a 5 minutos). Con la localidad habitual por falta de ubicación, el
 texto lo dice. La notificación se va sola 15 minutos después de la hora mostrada. Al tocarla abre «¿Cuándo llueve?» del lugar del
-aviso, en cualquier modo del clima, con un argumento interno (`start_here`) que no está en la gramática ni en los catálogos.
+aviso, en cualquier modo del clima. El intent lleva solo el id (1.118.0): el lugar sale del estado en disco, así que sirve con el proceso
+nuevo o en otra ciudad. Si ya no estás ahí, la respuesta lo dice; si el lugar ya no está guardado, responde por el actual y lo aclara.
 
 El estado de 1.107.0 a 1.111.0 se lee: `episode` y `drySince` se ignoran y `live` pasa a ser un aviso vivo. Lo que no decía de qué
 origen era sirve para los dos en la regla, y su punto no se usa como posición del teléfono.
@@ -598,6 +610,10 @@ comienzo, salvo que se haya retirado. Vive en `Fall.heavy`, aparte de `warned`, 
 30 minutos, se retira tras dos consultas seguidas con datos distintos que no lo muestran y termina cuando empieza lo fuerte o 15 minutos
 después de la hora mostrada. Después de un retiro, y hasta 60 minutos después de su primer comienzo, hacen falta dos consultas que lo muestren.
 
+**«Viene más fuerte» (1.118.0).** Si ya se anunció lluvia fuerte y viene una mucho peor: el máximo nuevo llega a 15 mm/h, es al menos el doble de
+lo anunciado (en mm/h), empieza entre 3 y 25 minutos y sale de datos nuevos. Una vez por lluvia. Son umbrales del dueño (`WORSE_MM_H`,
+`WORSE_TIMES`).
+
 **«Está empezando a llover» (1.116.0).** Es una omisión detectada con la consulta anterior de hasta 25 minutos y un máximo de 2,5 mm/h o más en
 los primeros 8 minutos. Una vez por lluvia; no se corre ni se retira y vence a los 15 minutos. También sale si la lluvia era más débil, paró y
 vuelve más fuerte que lo visto y lo anunciado. Se registra como omisión, con la marca `late`: no suma a los aciertos ni a «previó».
@@ -605,8 +621,18 @@ vuelve más fuerte que lo visto y lo anunciado. Se registra como omisión, con l
 **Escenas (1.116.0).** Con «No avisar durante una escena», lo fuerte se muestra igual, sin saltear No molestar. Un aviso normal silenciado queda
 pendiente (`Warned.waiting`, con sus palabras). Cuando la escena termina, por la persona, por su hora o por «hasta que…», `SceneRunner.over` llama en segundo
 plano a `RainNowcastScheduler.sceneOver`: si no hay otra escena y todavía no llegó la hora, lo muestra con sonido y sin consultar, y el registro
-pasa de SILENCED a SHOWN. El planificador consulta `SceneRunner.active()` con su candado tomado, así que nunca hay que llamarlo con el de
+pasa de SILENCED a POSTED. El planificador consulta `SceneRunner.active()` con su candado tomado, así que nunca hay que llamarlo con el de
 `SceneRunner`. Si el proceso muere, lo muestra la ejecución siguiente. «Está empezando a llover» no queda pendiente.
+
+**Entrega (1.118.0).** Un aviso se recupera si todavía sirve y nunca se duplica. Se guardan la decisión y `PENDING`, se publica y se guarda el
+resultado: `POSTED` (Android lo aceptó con el canal habilitado; no quiere decir que se haya visto), `BLOCKED` (permiso, app o canal), `FAILED`,
+`SILENCED`, `RETRACTED` o `ABANDONED`, más la marca `opened`. En la ejecución siguiente, al rearmar o al recuperar el permiso o el canal, uno
+`PENDING`, `BLOCKED` o `FAILED` se publica una vez con el mismo id si la lluvia todavía no debía empezar, no se retiró ni se abandonó y no está en
+pantalla. Si ya pasó la hora, se cierra sin mostrarlo. `RainNowcastScheduler.gate` es la única función que decide si se puede notificar.
+
+**Ejecuciones (1.118.0).** El estado guarda las últimas 24, sin lugar: hora prevista, inicio, fin y resultado. Con inicio y sin fin es una
+interrumpida. Después de una falla por red, un trabajo con condición de red (`JobIds.RAIN_NOWCAST_NETWORK`) puede adelantar la consulta, nunca a
+menos de 10 minutos de la ejecución anterior.
 
 **Omisión detectada.** Rainbow marca lluvia ahora, no hubo lluvia ni la hora de un aviso no retirado a menos de 40 minutos (hasta 1.115.0 también contaban los retirados) y la consulta anterior, de hasta 60 minutos y a no más de
 2 km, no marcaba lluvia en curso. Se registra una vez. Si es débil no se notifica. Con la primera consulta, una más vieja o un
@@ -619,6 +645,12 @@ METAR de Aeroparque contra Open-Meteo: una hora antes de llover, el ritmo rápid
 consultas por día como máximo, más las de los alrededores. Hay una sola alarma pendiente, a 10 minutos o más de la ejecución anterior. La misma alarma sirve
 para «¿Llovió?»; de 23:00 a 7:00 una pregunta nunca la adelanta. Si una ejecución despierta por una pregunta, la próxima consulta vence
 en 10 minutos o menos y la anterior fue hace 10 o más, consulta en esa misma ejecución.
+
+**Alineación con los datos nuevos (1.118.0).** Rainbow publica que renueva sus datos cada 10 minutos: consultar más seguido gasta cupo en la misma
+respuesta, así que no hay ritmos de 5 o 3 minutos. Con la antigüedad del snapshot, una función pura mueve la consulta a un minuto después de la
+renovación: en ritmo tranquilo la adelanta hasta 10 minutos y en ritmo atento no la demora más de 2. Sin snapshot, todo queda como antes. También
+pasan a ritmo atento un comienzo que se movió más de 15 minutos entre datos distintos y un radar de calidad alta o media que ve llegar lluvia.
+Se cuentan las consultas que trajeron datos repetidos. **No verificado:** cada cuánto se renuevan de verdad.
 
 **Tiempos.** Una ejecución tiene 15 segundos: hasta 3 para la ubicación, 7 para Rainbow y 3 para los alrededores. Open-Meteo, el
 SMN y el radar van al mismo tiempo que Rainbow, con 6. Un aviso que ya cumple la regla sale sin esperarlos, salvo que el radar sea lo
@@ -649,8 +681,12 @@ cuadro, el que queda con las animaciones apagadas, ya es lluvia. El dibujo es bl
 claro. Cerrada, el título y el detalle se achican para no cortar la hora ni pasar de 48 dp con cualquier tamaño de letra. El título, el detalle y el texto con el SMN siguen en los extras. Si no se
 pueden armar las vistas, sale la notificación anterior y queda anotado en `SwallowedFailures`.
 
+**Fases, confianza y fuentes (1.118.0).** Desplegada, la notificación suma comienzo y final posible, lo más fuerte, una tira de hasta 6 fases, la
+confianza y las fuentes. La misma tira y las filas «Más fuerte», «Confianza» y «Fuentes» van en «¿Cuándo llueve?» y «¿Cuándo para?», solo si hay
+dato. Un tramo sin datos se dibuja distinto de uno seco y nunca vale cero.
+
 **«Ver ejemplo» (1.115.0).** Con el aviso encendido, muestra la misma notificación por el mismo canal, con «Ejemplo · » en el título, otro id
-y un minuto de vida. Cada toque pasa al ejemplo siguiente: las tres intensidades, «Se larga fuerte» y «Está empezando a llover». No consulta nada ni toca el estado, el registro, los contadores o la
+y un minuto de vida. Cada toque pasa al ejemplo siguiente: las tres intensidades, «Se larga fuerte», «Viene más fuerte», una lluvia con pausa y sin datos, «Está empezando a llover» y el aviso solo por radar. No consulta nada ni toca el estado, el registro, los contadores o la
 alarma. Al tocarla solo se cierra. Si falta el permiso o el canal está bloqueado, la pantalla lo dice.
 
 **No verificado** en un teléfono: el sonido, la fluidez, el texto con duración y cantidad, el aviso al terminar una escena, la pantalla bloqueada y cómo queda en Android 16 de Motorola.
@@ -670,7 +706,7 @@ minutos. Son PNG de 512 × 512 en Web Mercator, unos 0,94 km por píxel. Hasta 1
 mismo tiempo que Rainbow y con 6 segundos en total. La dirección lleva el radar y la hora, nunca la ubicación. La tabla de radares y
 la leyenda son de [smn-ar-ha](https://github.com/pabloantonelli/smn-ar-ha) (licencia MIT, copiada en `RadarSites.kt`).
 
-**Qué radar.** El más cercano a la posición que se usa para Rainbow, a 180 km o menos de su centro. Cada radar tiene sus cuadros y
+**Qué radar.** El más cercano a la posición que se usa para Rainbow, a 180 km o menos de su centro. Si no tiene cuadros útiles o todavía aprende, prueba el segundo (1.118.0): nunca más de dos por consulta, dentro de los mismos 6 segundos. Cada radar tiene sus cuadros y
 su máscara: al cambiar no se mezclan ni se pierden.
 
 **Ecos fijos.** Edificios y sierras se ven siempre: sobre el centro de Buenos Aires hay 45 a 55 dBZ con cielo despejado. Cada radar
@@ -679,7 +715,8 @@ con menos de 2.621 píxeles de 20 dBZ o más; de los demás no aprende. Hacen fa
 Desde los 72, los cuadros viejos pierden peso. Un píxel enmascarado es desconocido, nunca seco. Las máscaras están comprimidas en
 `noBackupFilesDir/rain-radar-masks`, 3 como máximo; una dañada se aprende de nuevo.
 El 29/12, Patquía (RMA15) y Termas de Río Hondo (RMA11) tenían siempre más de 2.621 píxeles por las sierras, y Villa Reynolds
-(RMA16) quedaba en el límite: con este umbral, ahí el radar puede no terminar nunca de aprender y queda sin dato.
+(RMA16) quedaba en el límite: con este umbral, ahí el radar puede no terminar nunca de aprender y queda sin dato. Sigue así en la 1.118.0: subir
+el umbral podría hacer aprender una lluvia extendida como eco fijo, y no hay una prueba con cuadros reales que muestre que no pasa.
 
 **Descargas mientras aprende** (1.111.0). En cada consulta, hasta 12 cuadros no leídos de las últimas 4 horas, los más nuevos
 primero y de a 4 a la vez, dentro del mismo límite de tiempo. Lo que no llegó se pide en la siguiente. Un 404 de un cuadro de más
@@ -698,13 +735,45 @@ minutos desde ahora. Si el radar ya ve lluvia encima, da el primer momento de es
 | Resultado | Cuándo |
 | --- | --- |
 | llega lluvia | más del 30 % de los píxeles conocidos de un cuadrado de 7 × 7 con 28 dBZ o más |
-| no ve lluvia | la ventana casi no tiene ecos, o nada de lo que se mueve llega al punto |
+| no ve lluvia | la ventana casi no tiene ecos, o nada de lo que se mueve llega al punto. Hace falta conocer el 50 % de la ventana y el 60 % del camino (1.118.0) |
 | sin dato | fuera de alcance, aprendiendo, último cuadro de más de 35 minutos, falta el anterior, no se pudo medir el movimiento o todo el camino está enmascarado |
+
+**Calidad (1.118.0).** Alta: cuadro de hasta 20 minutos, 85 % conocido, correlación de 0,6 y tres cuadros seguidos. Media: hasta 30 minutos,
+65 %, 0,4 y dos. Baja: el resto. Sin dato: no hay lectura.
 
 **Para qué se usa.** Por defecto trabaja en sombra: registra y no cambia ningún aviso. Con «Usar el radar para confirmar» encendido
 suma la razón «radar» de la tabla de arriba. Nunca frena ni retira un aviso, y solo no genera ninguno: en una prueba previa con 8
-radares acertó el 78 % y anticipó el 31 % de las llegadas. Si Rainbow no responde, el radar tampoco registra predicciones: no
-habría con qué compararlo. Una falla del radar no afecta la consulta.
+radares acertó el 78 % y anticipó el 31 % de las llegadas. Si Rainbow no responde o no tiene cobertura, el radar
+registra igual su predicción, una por lluvia (1.118.0). «Avisar también solo con el radar (experimental)» está apagado; encendido, el aviso dice
+«según el radar», pide calidad alta y usa el mismo estado, id y control de duplicados. Una falla del radar no afecta la consulta.
+
+### Confianza (1.118.0)
+
+`NowcastConfidence` es pura y no decide avisos: se muestra y se registra, sin porcentajes.
+
+A favor: (a) dos consultas con datos distintos coinciden en 15 minutos o menos; (b) el radar con calidad alta o media prevé la llegada con 20
+minutos o menos de diferencia; (c) hay un aviso a corto plazo del SMN en el punto; (d) Open-Meteo da 50 % o más en esa hora; (e) coinciden los
+alrededores. En contra: un radar con calidad alta o media que no ve lluvia, un comienzo que se movió más de 15 minutos y alrededores que no coinciden.
+
+| Nivel | Cuándo |
+| --- | --- |
+| indeterminada | huecos en más del 20 % de la primera hora, o snapshot de más de 30 minutos |
+| alta | (a) y además (b) o (c), sin nada en contra |
+| media | al menos una de (a), (b), (c) o (e), y no más de una en contra |
+| baja | el resto; (d) no sube el nivel por sí sola |
+
+Rainbow puede usar los mismos radares que SINARAME: que coincidan **no es una prueba independiente**.
+
+### Reglas en sombra (1.118.0)
+
+Fusión (la confianza alta o media decide), localizada (pide menos coincidencia de los alrededores y pesa más por donde llega la lluvia), células
+(sigue los núcleos de 35 dBZ o más en tres o más cuadros) y solo radar (calidad alta, aunque Rainbow no responda). Cada una tiene su estado y sus
+resultados. Corren después de publicar el aviso real y dentro del tiempo de la ejecución; si no alcanza, se saltean y se anota. No consultan, no
+notifican y no cambian ningún aviso. **Ninguna pasa a operativa sola**: la pantalla dice cuándo alcanzó el criterio y lo decide el dueño.
+
+**Grabación.** Cada consulta se graba en `noBackupFilesDir/rain-recordings`, comprimida y sin coordenadas: solo el desplazamiento en km. Hay una
+memoria de 3 horas y se conserva como episodio, de 2 horas antes a 90 minutos después, lo que tuvo una predicción, una omisión, una lluvia del radar
+o un aviso que solo una regla en sombra habría dado. Máximo 60 episodios o 3 MB. La pantalla y el criterio están en [`LAB.md`](LAB.md).
 
 ### «¿Cuándo llueve?» y «¿Cuándo para?» (1.111.0)
 
@@ -718,8 +787,8 @@ Habitual, la localidad habitual; una ciudad nombrada, las suyas. No se consulta 
 alcanzado. Cada consulta cuenta en `NowcastUsage` antes de salir y sus fallas quedan como en «Probar»; la excepción es una ciudad
 nombrada sin cobertura, que no dice nada del lugar del aviso y no lo pausa. La pregunta no toca la última consulta de la regla, los
 avisos, el registro ni el ritmo. La respuesta se guarda 5 minutos en memoria por punto redondeado, junto
-con la de la alarma (1.112.0); la alarma nunca lee ese mapa. Al tocar el aviso (`start_here`) vale el pronóstico que lo generó o lo
-actualizó por última vez, hasta 10 minutos y a 2 km o menos. Está solo en memoria: si Android cerró el proceso, consulta de nuevo.
+con la de la alarma (1.112.0); la alarma nunca lee ese mapa. Al tocar el aviso vale el pronóstico que lo generó o lo
+actualizó por última vez, hasta 10 minutos; si venció o Android cerró el proceso, consulta de nuevo ese lugar (1.118.0).
 
 **Cálculo** (`RainOutlook`, puro). El comienzo es el de la regla. El fin es el primer tramo de 15 minutos seguidos sin lluvia; si no
 aparece, «al menos hasta las…»; con huecos en el medio, no se dice. La cantidad solo se dice si no faltan minutos.
@@ -743,7 +812,7 @@ solo para el lugar propio y desde 10 predicciones de Rainbow con respuesta. La f
 Hay un registro por lluvia (hasta 200), aunque hablen las dos fuentes, sin coordenadas. Distingue predicción de Rainbow, predicción
 solo del radar, omisión anotada a mano y omisión detectada, y guarda qué dijo el radar, el comienzo que preveía, la edad del cuadro
 y qué radar era. En una omisión, vale lo que dijo en la última consulta si tenía 30 minutos o menos. Registros de la misma lluvia, a
-menos de 30 minutos, se unen: una omisión detectada que también se anota a mano queda confirmada. Los archivos de 1.107.0 a 1.111.0 se leen.
+menos de 30 minutos, se unen: una omisión detectada que también se anota a mano queda confirmada. Los archivos de 1.107.0 a 1.117.0 se leen.
 
 El registro conserva el comienzo original para medir y, aparte, el corregido. A los 70 minutos del corregido (20 hasta 1.111.0) pregunta «¿Llovió?» sin sonido, si no se resolvió antes; de 23:00 a 7:00 espera a la mañana. Sin respuesta en 3 horas queda
 «sin respuesta». En una omisión detectada, «No» la descarta: fue un falso «llueve ahora».
@@ -763,6 +832,16 @@ estación, así que se lee en cada consulta de la ventana. Tienen lluvia las des
 anterior» y «con llovizna en la hora anterior», tomadas de `tiepre-20261120.zip`. Una tormenta, la nieve, una precipitación a la vista
 o una descripción desconocida son «sin dato». La respuesta de la persona siempre manda. Se guarda aparte (`auto`).
 
+**Según vos y automático, aparte (1.118.0).** Cada resultado tiene su cuenta y no se suman en un porcentaje; si existen los dos, vale el de la
+persona. Se guarda la distancia a la estación del SMN: a varios kilómetros es un indicio, no lo que pasó en el lugar. «Aciertos» suma falsos
+avisos, lluvias sin prever, aciertos por nivel de confianza, abandonados e intensificaciones (según lo que después marcó Rainbow).
+
+**Anticipación (1.118.0).** La mediana desde que se publicó el aviso hasta la primera señal de lluvia. Es aproximada: se consulta cada 10 minutos.
+
+**Entrega y disponibilidad (1.118.0).** Publicados, abiertos, bloqueados, fallidos, silenciados y abandonados van aparte. Una lluvia prevista cuyo
+aviso no llegó no es un error del pronóstico: «Está lloviendo y no me avisó» la anota con la causa de entrega. También se cuenta qué parte de las
+consultas de los últimos 30 días respondieron Rainbow y el radar.
+
 **Retirados.** No cuentan como acierto, error ni lluvia prevista: «3 avisos retirados · llovió en 1». Si igual llovió, cuenta entre las
 lluvias que no previó. Si después del retiro se vuelve a avisar una lluvia a menos de 40 minutos, sigue el mismo registro, salvo que ya
 tenga respuesta.
@@ -777,12 +856,13 @@ marcaba lluvia, comienzo, máximo y el motivo (`NowcastRules.Why`) que da `decid
 | menos de 3 minutos | la consulta que la marcó decía que todavía no había empezado |
 | sin consulta | ninguna con respuesta en los 25 minutos anteriores; si se sabe, dice por qué |
 | Rainbow no la vio | hubo consulta y no la preveía |
-| sin causa | hubo un aviso, o lo guardado no alcanza para saberlo |
+| falló la entrega | estaba prevista y el aviso no llegó a mostrarse (1.118.0) |
+| causa desconocida | hubo un aviso, o lo guardado no alcanza para saberlo |
 
 Una omisión cuyo aviso se retiró usa el mismo registro: esa lluvia cuenta una vez. «Se larga fuerte» tiene su tipo (`HEAVIER`) y su renglón: no
 se pregunta, no entra en «acertó» ni en «previó» y no se une con otros. Los archivos de 1.115.0 y anteriores se leen; lo que no decían queda sin causa.
 
-**Versión de la regla.** Cada registro lleva `NowcastRules.VERSION`, que solo sube cuando cambia `decide`. Los que no la tienen son de
+**Versión de la regla.** Cada registro lleva `NowcastRules.VERSION` (4 desde la 1.118.0), que solo sube cuando cambia `decide`. Los que no la tienen son de
 la 1. El resumen cuenta la versión actual y deja las anteriores en un renglón.
 
 **Error típico.** La mediana de los minutos entre el comienzo previsto y la primera consulta que marcó lluvia, desde 10 lluvias. Es
