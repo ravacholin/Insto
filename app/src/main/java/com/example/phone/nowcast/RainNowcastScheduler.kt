@@ -117,6 +117,7 @@ object RainNowcastScheduler {
   const val ACTION_ANSWER = "com.example.phone.RAIN_NOWCAST_ANSWER"
   const val EXTRA_ID = "nowcast.id"
   const val EXTRA_ANSWER = "nowcast.answer"
+  private const val EXPORT_DIR = "rain_export"
   const val STATE_FILE = "rain-nowcast-state.json"
   const val LOG_FILE = "rain-nowcast-log.json"
   const val ACTION_EXAMPLE = "com.example.phone.RAIN_NOWCAST_EXAMPLE"
@@ -291,7 +292,7 @@ object RainNowcastScheduler {
     cancelQuestions(app, closed)
     if (!added) return NowcastText.NOTED_BEFORE
     count(app, LocalCounters.Key.NOWCAST_OMISSION)
-    told(app, now, rained = true)
+    told(app, now, now, rained = true)
     return log.noted(now, episode).let { NowcastText.noted(it?.cause, it?.delivery) }
   }
 
@@ -536,7 +537,7 @@ object RainNowcastScheduler {
       val failure = answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED)
       val last = state(app).last
       val input = NowcastInput(now, place, null, failure, radar = radar.await(), percent = signals.await().percent, warning = signals.await().warning, hourly = signals.await().hourly, asked = rainbow)
-      failed(app, asked, input)?.let { shadow(app, asked, input, emptyList(), it, last) }
+      failed(app, asked, input)?.let { shadow(app, asked, input, emptyList(), it, last, station.await()) }
       available(radar.await())
       station.await()?.let { rain -> observe(app, asked, rain, place?.home == true) }
       return@coroutineScope place
@@ -557,7 +558,7 @@ object RainNowcastScheduler {
       else commit(app, asked, reply, heard, around, null)?.also { settle(app, asked, reply, it, radar.await(), around, signals.await()) }
     available(radar.await())
     station.await()?.let { observe(app, asked, it, place.home) }
-    if (done != null) shadow(app, asked, reply.input(radar.await(), around, signals.await()), slots, done.decision, done.before.last)
+    if (done != null) shadow(app, asked, reply.input(radar.await(), around, signals.await()), slots, done.decision, done.before.last, station.await())
     place
   }
 
@@ -613,7 +614,7 @@ object RainNowcastScheduler {
    * The rules of the shadow (1.118.0), once the notice, if any, is out: what they would have done is recorded with what
    * the sources said. They ask nobody and notify nothing. Without time left they are skipped, and that is recorded too.
    */
-  private suspend fun shadow(app: Context, asked: Long, input: NowcastInput, slots: List<NowcastSlot>, decision: NowcastRules.Decision, last: NowcastState.Check?) {
+  private suspend fun shadow(app: Context, asked: Long, input: NowcastInput, slots: List<NowcastSlot>, decision: NowcastRules.Decision, last: NowcastState.Check?, station: StationRain?) {
     runCatchingCancellable {
       val room = RainNowcastReceiver.WORK_MILLIS - SHADOW_SAVES - (elapsed() - beganAt)
       val radar = input.radar?.radar
@@ -629,7 +630,7 @@ object RainNowcastScheduler {
         val frame = NowcastFrame(input.at, place?.home == true, place?.approximate == true, at.first, at.second, slots, input.snapshot,
           input.around?.let { around -> (around as? NowcastRules.Around.Points).let { NowcastFrame.Around(it?.count, around.answers, it?.agree.orEmpty()) } }, input.radar, cells,
           input.percent, input.warning, input.hourly, input.failure?.error,
-          NowcastFrame.Decided(decision.notice?.startAt, decision.notice?.reason, decision.retract != null, decision.missed, decision.radarOnly != null, NowcastConfidence.of(input, last)), cut = cut)
+          NowcastFrame.Decided(decision.notice?.startAt, decision.notice?.reason, decision.retract != null, decision.missed, decision.radarOnly != null, NowcastConfidence.of(input, last)), cut = cut, station = station)
         val tried = if (cut) emptyMap() else frame.input().let { same -> NowcastRule.SHADOW.associateWith { NowcastShadow.step(it, recording.shadows[it] ?: NowcastState(), same, cells) } }
         val shadow = tried.mapNotNull { (rule, result) -> result.decision?.notice?.let { rule to it.startAt } }.toMap()
         val marked = decision.notice != null || decision.missed || decision.radarOnly != null || shadow.isNotEmpty()
@@ -648,15 +649,19 @@ object RainNowcastScheduler {
 
   fun recording(context: Context): NowcastRecording = synchronized(lock) { recorder(context.applicationContext).recording() }
 
+  /** Where the file to share is left: one, which the next one replaces. */
+  internal fun exportFile(context: Context) = File(File(context.cacheDir, EXPORT_DIR).apply { mkdirs() }, "insto-lluvia.json")
+
   /** Deletes every recording and what was measured with them. The log and the notices go on. */
   fun clearRecorded(context: Context): Boolean = synchronized(lock) {
     val app = context.applicationContext
+    File(app.cacheDir, EXPORT_DIR).deleteRecursively()
     recorder(app).clear().also { update(app) { it.copy(recorded = null) } }
   }
 
   /** What the person said of a rain also settles the episode it belongs to. */
-  private fun told(app: Context, at: Long, rained: Boolean) {
-    runCatching { synchronized(lock) { recorder(app).said(at, rained) } }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
+  private fun told(app: Context, id: Long, at: Long, rained: Boolean) {
+    runCatching { synchronized(lock) { recorder(app).said(id, at, rained) } }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
   }
 
   /** The notices of a place that was left (1.118.0): off the screen, and nothing is counted nor asked of them. */
@@ -1013,7 +1018,7 @@ object RainNowcastScheduler {
     val app = context.applicationContext
     val log = updateLog(app) { it.expired(clock()).answered(id, answer) }
     if (answer == NowcastLog.Answer.YES || answer == NowcastLog.Answer.NO)
-      log.records.firstOrNull { it.id == id && it.answer == answer }?.let { told(app, it.expectedAt, answer == NowcastLog.Answer.YES) }
+      log.records.firstOrNull { it.id == id && it.answer == answer }?.let { told(app, id, it.expectedAt, answer == NowcastLog.Answer.YES) }
     cancelQuestions(app, listOf(id))
   }
 

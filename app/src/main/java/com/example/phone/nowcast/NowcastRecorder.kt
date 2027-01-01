@@ -38,13 +38,13 @@ class NowcastRecorder(folder: File) {
     return next
   }
 
-  /** What the person said of the rain of [at], in the episode it belongs to. */
-  fun said(at: Long, rained: Boolean) {
+  /** What the person said of the rain of [at], in the episode it belongs to: the one where its record was made, at [id]. */
+  fun said(id: Long, at: Long, rained: Boolean) {
     val said = NowcastSaid(at, rained)
     fun List<NowcastSaid>.with() = filterNot { NowcastRecording.same(it.at, at) } + said
     val now = recording()
-    now.open?.takeIf { at in it.from..it.until }?.let { return write(recent, now.copy(open = it.copy(said = it.said.with())).encode()) }
-    val episode = now.unsettled.keys.sortedDescending().firstNotNullOfOrNull { id -> episode(id)?.takeIf { it.frames.isNotEmpty() && at in it.frames.first().at..it.until } } ?: return
+    now.open?.takeIf { id > it.since && id in it.from..it.until }?.let { return write(recent, now.copy(open = it.copy(said = it.said.with())).encode()) }
+    val episode = now.unsettled.keys.sortedDescending().firstNotNullOfOrNull { episode(it)?.takeIf { kept -> kept.frames.isNotEmpty() && id > kept.since && id in kept.frames.first().at..kept.until } } ?: return
     write(file(episode.id), episode.copy(said = episode.said.with()).encode())
   }
 

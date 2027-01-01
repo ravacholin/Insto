@@ -31,11 +31,18 @@ data class NowcastFrame(
   val decided: Decided? = null,
   val shadow: Map<NowcastRule, Long> = emptyMap(),
   val cut: Boolean = false,
+  /** What the nearest SMN station said then, when the log had asked it; null up to 1.118.0 (1.119.0). */
+  val station: StationRain? = null,
 ) {
   data class Around(val count: Int?, val answers: Int, val agree: List<Boolean>)
   /** [notice]: when the rain it announces begins. */
   data class Decided(val notice: Long? = null, val reason: NowcastLog.Reason? = null, val retracted: Boolean = false, val missed: Boolean = false, val radarOnly: Boolean = false,
     val confidence: NowcastConfidence? = null)
+
+  /** The radar was not asked, on purpose: what it would have seen is not known (1.119.0). */
+  val radarIdle: Boolean get() = radar?.let { it.sparse && it.gap == RadarGap.OLD } == true
+  /** [NowcastRules.SAME_PLACE_KM]: farther, they are about two places. */
+  fun near(other: NowcastFrame) = kotlin.math.hypot(east - other.east, north - other.north) <= NowcastRules.SAME_PLACE_KM
 
   /** The same input the check had, around a made-up place that every sequence shares. */
   fun input(): NowcastInput {
@@ -57,6 +64,7 @@ data class NowcastFrame(
     .put("decided", decided?.let { JSONObject().put("notice", it.notice).put("reason", it.reason?.name).put("retracted", it.retracted).put("missed", it.missed)
       .put("radarOnly", it.radarOnly).put("confidence", it.confidence?.name) })
     .put("shadow", JSONObject(shadow.mapKeys { it.key.name })).put("cut", cut)
+    .put("station", station?.let { JSONObject().put("at", it.at).put("wet", it.wet).put("km", it.km) })
 
   /** The stretches in a row of the same length share where they begin: [begin, length, rate, rate, …]. */
   private fun runs(): List<JSONArray> {
@@ -100,7 +108,8 @@ data class NowcastFrame(
         NowcastError.entries.firstOrNull { it.name == o.optString("error") },
         o.optJSONObject("decided")?.let { said -> Decided(time(said, "notice"), NowcastLog.Reason.entries.firstOrNull { it.name == said.optString("reason") }, said.optBoolean("retracted"),
           said.optBoolean("missed"), said.optBoolean("radarOnly"), NowcastConfidence.entries.firstOrNull { it.name == said.optString("confidence") }) },
-        o.optJSONObject("shadow")?.let { shadow -> NowcastRule.entries.filter { shadow.has(it.name) }.associateWith { shadow.getLong(it.name) } }.orEmpty(), o.optBoolean("cut"))
+        o.optJSONObject("shadow")?.let { shadow -> NowcastRule.entries.filter { shadow.has(it.name) }.associateWith { shadow.getLong(it.name) } }.orEmpty(), o.optBoolean("cut"),
+        o.optJSONObject("station")?.let { StationRain(it.getLong("at"), it.getBoolean("wet"), if (it.has("km")) it.getInt("km") else null) })
     }
   }
 }
@@ -108,15 +117,21 @@ data class NowcastFrame(
 /** What the person said of a rain that should have begun at [at]. */
 data class NowcastSaid(val at: Long, val rained: Boolean)
 
-/** The checks around something worth keeping: from two hours before to an hour and a half after. */
-data class NowcastEpisode(val id: Long, val until: Long, val frames: List<NowcastFrame>, val said: List<NowcastSaid> = emptyList()) {
-  fun encode(): String = JSONObject().put("id", id).put("until", until).put("frames", JSONArray(frames.map { it.json() }))
+/**
+ * The checks around something worth keeping: from two hours before to an hour and a half after. [since]: when the episode
+ * before ended; what happened until then is of that one (1.119.0).
+ */
+data class NowcastEpisode(val id: Long, val until: Long, val frames: List<NowcastFrame>, val said: List<NowcastSaid> = emptyList(), val since: Long = 0L) {
+  /** In some check the radar was not asked, on purpose: it is no measure of the rules that only look at it (1.119.0). */
+  val radarIdle: Boolean get() = frames.any { it.radarIdle }
+
+  fun encode(): String = JSONObject().put("id", id).put("until", until).put("since", since).put("frames", JSONArray(frames.map { it.json() }))
     .put("said", JSONArray(said.map { JSONObject().put("at", it.at).put("rained", it.rained) })).toString()
 
   companion object {
     fun decode(text: String): NowcastEpisode = JSONObject(text).let { o ->
       NowcastEpisode(o.getLong("id"), o.getLong("until"), o.getJSONArray("frames").let { all -> (0 until all.length()).map { NowcastFrame.of(all.getJSONObject(it)) } },
-        o.getJSONArray("said").let { all -> (0 until all.length()).map { all.getJSONObject(it) }.map { NowcastSaid(it.getLong("at"), it.getBoolean("rained")) } })
+        o.getJSONArray("said").let { all -> (0 until all.length()).map { all.getJSONObject(it) }.map { NowcastSaid(it.getLong("at"), it.getBoolean("rained")) } }, o.optLong("since"))
     }
   }
 }
@@ -134,10 +149,12 @@ data class NowcastRecording(
   val shadows: Map<NowcastRule, NowcastState> = emptyMap(),
   val unsettled: Map<Long, Long> = emptyMap(),
   val versus: Map<NowcastRule, Versus> = emptyMap(),
+  /** When the last episode ended (1.119.0). */
+  val endedAt: Long = 0L,
 ) {
-  data class Open(val id: Long, val from: Long, val until: Long, val said: List<NowcastSaid> = emptyList())
+  data class Open(val id: Long, val from: Long, val until: Long, val said: List<NowcastSaid> = emptyList(), val since: Long = 0L)
   /** The current rule and another one, measured on the same episodes. */
-  data class Versus(val current: NowcastScore = NowcastScore(), val own: NowcastScore = NowcastScore())
+  data class Versus(val current: NowcastTally = NowcastTally(), val own: NowcastTally = NowcastTally())
 
   /** Where the next check is: [step] from the last one, or a new beginning. A new sequence has a place of its own, and no rule in the shadow remembers another. */
   fun begin(at: Long, step: Pair<Double, Double>?): Pair<NowcastRecording, Pair<Double, Double>> {
@@ -147,13 +164,18 @@ data class NowcastRecording(
 
   /**
    * Another check. When it is worth keeping ([marked]) an episode begins, or goes on for longer. Returns the episode that
-   * ended before it, too.
+   * ended before it, too. An episode is about one place (1.119.0): a check more than [NowcastRules.SAME_PLACE_KM] from
+   * where it began ends it, and the checks of elsewhere are not the hours before another.
    */
   fun plus(frame: NowcastFrame, marked: Boolean): Pair<NowcastRecording, NowcastEpisode?> {
-    val (before, closed) = close(frame.at)
+    val (timely, over) = close(frame.at)
+    val moved = timely.open?.let { open -> timely.frames.firstOrNull { it.at >= open.id } }?.near(frame) == false
+    val (still, left) = if (moved) timely.end(timely.open!!.copy(until = timely.frames.last().at)) else timely to null
+    val closed = over ?: left
+    val before = if (still.open != null) still else still.copy(frames = still.frames.filter(frame::near))
     val last = before.frames.lastOrNull()
     val open = if (!marked) before.open else before.open?.copy(until = minOf(frame.at + AFTER, before.open.from + LONGEST))
-      ?: Open(frame.at, frame.at - BEFORE, frame.at + AFTER)
+      ?: Open(frame.at, maxOf(frame.at - BEFORE, before.frames.firstOrNull()?.at ?: frame.at), frame.at + AFTER, since = before.endedAt)
     val all = before.frames + frame
     val from = minOf(frame.at - MEMORY, open?.from ?: Long.MAX_VALUE)
     fun dry(check: NowcastFrame) = check.error == null && check.slots.isNotEmpty() && check.input().reading?.raining == false
@@ -163,9 +185,11 @@ data class NowcastRecording(
 
   /** The episode under way, when its time is over by [now]. */
   fun close(now: Long): Pair<NowcastRecording, NowcastEpisode?> {
-    val ended = open?.takeIf { now > it.until || now < it.id } ?: return this to null
-    val kept = NowcastEpisode(ended.id, ended.until, frames.filter { it.at in ended.from..ended.until }, ended.said)
-    return copy(open = null, unsettled = unsettled + (kept.id to kept.until)) to kept
+    return end(open?.takeIf { now > it.until || now < it.id } ?: return this to null)
+  }
+  private fun end(ended: Open): Pair<NowcastRecording, NowcastEpisode> {
+    val kept = NowcastEpisode(ended.id, ended.until, frames.filter { it.at in ended.from..ended.until }, ended.said, ended.since)
+    return copy(open = null, unsettled = unsettled + (kept.id to kept.until), endedAt = kept.until) to kept
   }
 
   /** How it went for each rule, once nobody will say anything else about it. */
@@ -174,14 +198,14 @@ data class NowcastRecording(
     val current = NowcastReplay.score(episode, NowcastReplay.given(episode), rains)
     return copy(unsettled = unsettled - episode.id, versus = NowcastRule.SHADOW.associateWith { rule ->
       val old = versus[rule] ?: Versus()
-      // A check without time for the shadow: it would compare the two on different data.
-      if (episode.frames.any { it.cut }) old
+      // A check without time for the shadow: it would compare the two on different data. And the radar's rules, where it was asked.
+      if (episode.frames.any { it.cut } || !NowcastReplay.judges(episode, rule)) old
         else Versus(old.current + current, old.own + NowcastReplay.score(episode, NowcastReplay.run(episode, rule), rains))
     })
   }
 
   fun encode(): String = JSONObject().put("version", NowcastRule.VERSION).put("frames", JSONArray(frames.map { it.json() }))
-    .put("open", open?.let { JSONObject().put("id", it.id).put("from", it.from).put("until", it.until)
+    .put("endedAt", endedAt).put("open", open?.let { JSONObject().put("since", it.since).put("id", it.id).put("from", it.from).put("until", it.until)
       .put("said", JSONArray(it.said.map { said -> JSONObject().put("at", said.at).put("rained", said.rained) })) })
     .put("dry", dryMillis).put("shadows", JSONObject(shadows.entries.associate { it.key.name to it.value.encode() }))
     .put("unsettled", JSONObject(unsettled.mapKeys { it.key.toString() }))
@@ -204,11 +228,11 @@ data class NowcastRecording(
       val same = o.optInt("version") == NowcastRule.VERSION
       return NowcastRecording(o.getJSONArray("frames").let { all -> (0 until all.length()).map { NowcastFrame.of(all.getJSONObject(it)) } },
         o.optJSONObject("open")?.let { open -> Open(open.getLong("id"), open.getLong("from"), open.getLong("until"),
-          open.getJSONArray("said").let { all -> (0 until all.length()).map { all.getJSONObject(it) }.map { NowcastSaid(it.getLong("at"), it.getBoolean("rained")) } }) },
+          open.getJSONArray("said").let { all -> (0 until all.length()).map { all.getJSONObject(it) }.map { NowcastSaid(it.getLong("at"), it.getBoolean("rained")) } }, open.optLong("since")) },
         o.optLong("dry"), if (!same) emptyMap() else o.getJSONObject("shadows").let { all -> NowcastRule.entries.filter { all.has(it.name) }.associateWith { NowcastState.decode(all.getString(it.name)) } },
         o.getJSONObject("unsettled").let { all -> all.keys().asSequence().associate { it.toLong() to all.getLong(it) } },
         if (!same) emptyMap() else o.getJSONObject("versus").let { all -> NowcastRule.entries.filter { all.has(it.name) }.associateWith { rule ->
-          all.getJSONObject(rule.name).let { Versus(NowcastScore.of(it.getJSONObject("current")), NowcastScore.of(it.getJSONObject("own"))) } } })
+          all.getJSONObject(rule.name).let { Versus(NowcastTally.of(it.getJSONObject("current")), NowcastTally.of(it.getJSONObject("own"))) } } }, o.optLong("endedAt"))
     }
 
     /** Which files of episodes, by id and size, are too many or too large: the oldest first. */

@@ -82,7 +82,9 @@ data class RadarNote(
       RadarGap.entries.firstOrNull { it.name == o.optString("gap") }, RadarError.entries.firstOrNull { it.name == o.optString("error") }, o.optLong("errorAt"),
       // Up to 1.117.0 it was not measured.
       RadarQuality.entries.firstOrNull { it.name == o.optString("quality") } ?: RadarQuality.NONE, if (o.has("known")) o.getInt("known") else null,
-      if (o.has("east")) o.getDouble("east") else null, if (o.has("south")) o.getDouble("south") else null, o.optBoolean("sparse"))
+      if (o.has("east")) o.getDouble("east") else null, if (o.has("south")) o.getDouble("south") else null,
+      // Up to 1.118.0 it did not say, and the calm pace hardly asked on any connection.
+      o.optBoolean("sparse", o.optString("gap") == RadarGap.OLD.name))
   }
 }
 

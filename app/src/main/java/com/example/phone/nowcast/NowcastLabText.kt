@@ -14,14 +14,43 @@ object NowcastLabText {
       if (known == 0) "Precisión: sin avisos con resultado" else "Precisión: ${share(score.hits, known, if (known == 1) "aviso" else "avisos")}",
       if (score.rains == 0) "cobertura: sin lluvias" else "cobertura: ${share(score.foretold, score.rains, if (score.rains == 1) "lluvia" else "lluvias")}",
       score.lead?.let { "anticipación: $it min" },
-      score.retracted.takeIf { it > 0 }?.let { count(it, "retirado", "retirados") },
-      count(score.checks, "consulta", "consultas")).joinToString(" · ") + "."
+      score.repeated.takeIf { it > 0 }?.let { count(it, "aviso de más por la misma lluvia", "avisos de más por la misma lluvia") }).joinToString(" · ") + "."
   }
 
+  /** One line for each who tells how it turned out, and never added up (1.119.0). */
+  fun tally(tally: NowcastTally): String {
+    fun known(score: NowcastScore) = score.rains + score.hits + score.misses + score.repeated > 0
+    val rest = tally[Evidence.NONE]
+    return (listOf(Evidence.PERSON, Evidence.STATION, Evidence.RAINBOW).filter { known(tally[it]) }.map { "${it.text.replaceFirstChar(Char::uppercase)}. ${score(tally[it])}" } +
+      listOfNotNull("${count(rest.unknown, "aviso", "avisos")} ${Evidence.NONE.text}".takeIf { rest.unknown > 0 }, rest.retracted.takeIf { it > 0 }?.let { count(it, "retirado", "retirados") },
+        count(rest.checks, "consulta", "consultas")).joinToString(" · ", postfix = ".")).joinToString("\n")
+  }
+
+  /** How far the stations that said something were; null when none did. */
+  fun stations(episodes: List<NowcastEpisode>): String? {
+    val km = episodes.flatMap { episode -> episode.frames.mapNotNull { it.station?.km } }
+    if (km.isEmpty()) return null
+    val far = if (km.min() == km.max()) "${km.min()} km" else "entre ${km.min()} y ${km.max()} km"
+    return "Las estaciones del SMN estaban a $far: dicen si llovió cerca en esa hora, no en qué minuto."
+  }
+
+  fun idle(episodes: List<NowcastEpisode>): String? = episodes.count { it.radarIdle }.takeIf { it > 0 }?.let {
+    "${count(it, "episodio se grabó", "episodios se grabaron")} mientras el radar casi no consultaba: no ${if (it == 1) "cuenta" else "cuentan"} para «${NowcastRule.CELLS.text}» ni «${NowcastRule.RADAR.text}»." }
+
+  /** What the file to share has, before it leaves the phone. */
+  fun export(episodes: Int, checks: Int, bytes: Int): String =
+    "Lleva: ${count(episodes, "episodio", "episodios")} con ${count(checks, "consulta", "consultas")}, lo que dijeron Rainbow, el radar, Open-Meteo, el SMN y la estación en cada una, " +
+      "tus respuestas a «¿Llovió?», los avisos dados, lo que habría hecho cada regla y las versiones de Insto y de las reglas.\n\n" +
+      "No lleva: claves, coordenadas, nombres de lugares ni fechas. Cada radar es una letra y los horarios son segundos desde el comienzo de cada episodio. " +
+      "Sí dice a cuántos kilómetros te moviste dentro de un episodio, sin decir hacia dónde, y a cuántos estaba la estación.\n\n" +
+      "Tamaño: ${((bytes + 512) / 1_024).coerceAtLeast(1)} KB. Así empieza:"
+
   fun verdict(verdict: NowcastProposal.Verdict): String = when (verdict) {
-    is NowcastProposal.Verdict.Missing -> if (verdict.rains == 1) "Falta 1 lluvia para poder compararla." else "Faltan ${verdict.rains} lluvias para poder compararla."
+    is NowcastProposal.Verdict.Missing -> if (verdict.rains == 1) "Falta 1 lluvia confirmada por vos o por una estación para poder compararla."
+      else "Faltan ${verdict.rains} lluvias confirmadas por vos o por una estación para poder compararla."
     NowcastProposal.Verdict.Reached -> "Alcanzó el criterio para proponerla. No cambia nada sola: lo decidís vos."
     NowcastProposal.Verdict.NotBetter -> "Con los casos medidos no mejora la regla actual."
+    NowcastProposal.Verdict.Untimed -> "Mejora a la actual, pero ninguna de esas lluvias tiene un minuto conocido para medir la anticipación."
   }
 
   fun stored(recorded: RainNowcastScheduler.Recorded): String {
@@ -33,8 +62,8 @@ object NowcastLabText {
   }
 
   /** Beside the switch of the notices of the radar alone. */
-  fun radarAlone(versus: NowcastRecording.Versus?): String = versus?.own?.takeIf { it.rains > 0 || it.hits + it.misses > 0 }?.let { "Medido hasta ahora en sombra. ${score(it)}" }
-    ?: "Sin medir todavía."
+  fun radarAlone(versus: NowcastRecording.Versus?): String = versus?.own?.takeIf { tally -> tally.by.values.any { it.rains > 0 || it.hits + it.misses > 0 } }
+    ?.let { "Medido hasta ahora en sombra.\n${tally(it)}" } ?: "Sin medir todavía."
 
   /** What is running, for the Centro de salud. */
   fun shadow(recording: NowcastRecording): String = NowcastRule.SHADOW.joinToString(" · ") { rule ->
@@ -43,6 +72,7 @@ object NowcastLabText {
       is NowcastProposal.Verdict.Missing -> if (verdict.rains == 1) "falta 1 lluvia" else "faltan ${verdict.rains} lluvias"
       NowcastProposal.Verdict.Reached -> "alcanzó el criterio"
       NowcastProposal.Verdict.NotBetter -> "no mejora la actual"
+      NowcastProposal.Verdict.Untimed -> "sin anticipación medida"
     }
   }
 }
