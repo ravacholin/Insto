@@ -154,6 +154,26 @@ class RadarReadingTest {
     assertEquals(RadarOutlook.Unknown, way(60, 25))
   }
 
+  /** Rain that gets here 30 minutes after the image, or passes [aside], with the rows of its way hidden but for three pixels in every seven columns of one. */
+  private fun behind(rows: Int, aside: Int = 0, open: Boolean = true): RadarReading.Look {
+    val (x, y) = rma6.pixel(southSea)
+    val mask = BooleanArray(size * size) { i -> abs(i / size - y) <= rows && i % size in x - 70..x + 30 && !(open && i / size == y + 3 && i % size % 7 < 3) }
+    fun seen(shift: Int) = RadarReading.clean(image(Blob(x - 40 - shift, y - aside, 12, 40)), mask)
+    return RadarReading.look(seen(20), at - 20 * MINUTE, seen(0), at, rma6, southSea, at + 12 * MINUTE)
+  }
+
+  @Test fun `with the place hidden the second reading looks at its neighbors, and the first one does not`() {
+    val seen = behind(rows = 3)
+    assertEquals(RadarOutlook.Unknown, seen.outlook)
+    assertTrue("${seen.known}", seen.known < RadarReading.KNOWN_WINDOW)
+    assertEquals(RadarOutlook.Arrival(at + 30 * MINUTE), seen.neighbors!!.outlook)
+    assertEquals("the same movement", seen.motion, seen.neighbors!!.motion)
+    assertEquals("it passes by", RadarOutlook.Unknown to RadarOutlook.Dry, behind(rows = 3, aside = 40).let { it.outlook to it.neighbors!!.outlook })
+    assertEquals("hidden up to 15 × 15", RadarOutlook.Unknown to RadarOutlook.Unknown, behind(rows = 7, open = false).let { it.outlook to it.neighbors!!.outlook })
+    val clear = behind(rows = -1, open = false)
+    assertEquals(RadarOutlook.Arrival(at + 30 * MINUTE) to null, clear.outlook to clear.neighbors)
+  }
+
   @Test fun `the quality is the one of its weakest part`() {
     fun of(age: Int = 12, known: Double = 0.95, correlation: Double? = 0.9, frames: Int = 4, view: RadarNote.View = RadarNote.View.ARRIVAL) =
       RadarQuality.of(view, age * MINUTE, known, correlation, frames)

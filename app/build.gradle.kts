@@ -42,8 +42,8 @@ android {
     applicationId = "com.aistudio.pingassist.qvrtkm"
     minSdk = 33
     targetSdk = 36
-    versionCode = 159
-    versionName = "1.120.0"
+    versionCode = 160
+    versionName = "1.121.0"
     // Fixed: a debug build is not recompiled for every commit. The distributable ones carry theirs (androidComponents below).
     buildConfigField("String", "COMMIT", "\"debug\"")
 

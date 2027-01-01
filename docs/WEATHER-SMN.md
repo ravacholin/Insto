@@ -494,7 +494,7 @@ guardada usada por el pronóstico y por las condiciones de Instinct.
 Falta probarlo en un teléfono real, sobre todo si Cloudflare permite la portada desde una IP
 móvil argentina.
 
-## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0; regla 4, entrega, sombra y medición desde 1.118.0; fuentes independientes y regla 5 desde 1.119.0; seguimiento, aviso de final y radar en la tarjeta desde 1.120.0)
+## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0; regla 4, entrega, sombra y medición desde 1.118.0; fuentes independientes y regla 5 desde 1.119.0; seguimiento, aviso de final y radar en la tarjeta desde 1.120.0; segunda lectura del radar, en sombra, desde 1.121.0)
 
 Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, para medir durante dos o tres semanas si el
 pronóstico minuto a minuto de Rainbow Weather acierta, y compararlo con el radar argentino en cada lluvia. Es independiente del
@@ -763,6 +763,11 @@ El 29/12, Patquía (RMA15) y Termas de Río Hondo (RMA11) tenían siempre más d
 (RMA16) quedaba en el límite: con este umbral, ahí el radar puede no terminar nunca de aprender y queda sin dato. Sigue así en la 1.118.0: subir
 el umbral podría hacer aprender una lluvia extendida como eco fijo, y no hay una prueba con cuadros reales que muestre que no pasa.
 
+**Una imagen vacía no es cielo despejado (1.121.0).** Con cielo seco, el cuadro con menos color de 20 radares tuvo 1.803 píxeles con algún eco (RMA9). Uno con
+menos de 500 no sirve, igual que uno con valores extremos en casi toda la imagen (`RadarReading.useless`): no enseña, no cuenta como seco y no se guarda. Queda leído, para no
+pedirlo otra vez. Si era el más nuevo, vale el anterior mientras tenga 35 minutos o menos; si no hay, es sin dato. Uno que haya guardado la 1.120.0 se
+saltea al leer y en la tarjeta dice «no se pudo leer». El umbral es criterio del dueño. **No verificado** con una imagen vacía real ni en un teléfono.
+
 **Descargas mientras aprende** (1.111.0). En cada consulta, hasta 12 cuadros no leídos de las últimas 4 horas, los más nuevos
 primero y de a 4 a la vez, dentro del mismo límite de tiempo. Lo que no llegó se pide en la siguiente. Un 404 de un cuadro de más
 de 60 minutos no se vuelve a pedir. Los cuadros leídos se recuerdan 5 horas, más que esa ventana, para no aprender dos veces el
@@ -783,12 +788,21 @@ minutos desde ahora. Si el radar ya ve lluvia encima, da el primer momento de es
 | --- | --- |
 | llega lluvia | más del 30 % de los píxeles conocidos de un cuadrado de 7 × 7 con 28 dBZ o más |
 | no ve lluvia | la ventana casi no tiene ecos, o nada de lo que se mueve llega al punto. Hace falta conocer el 50 % de la ventana y el 60 % del camino (1.118.0) |
-| sin dato | fuera de alcance, aprendiendo, último cuadro de más de 35 minutos, falta el anterior, no se pudo medir el movimiento o todo el camino está enmascarado |
+| sin dato | fuera de alcance, aprendiendo, último cuadro útil de más de 35 minutos, falta el anterior, no se pudo medir el movimiento o todo el camino está enmascarado |
 
 **Calidad (1.118.0).** Alta: cuadro de hasta 20 minutos, 85 % conocido, correlación de 0,6 y tres cuadros seguidos. Media: hasta 30 minutos,
 65 %, 0,4 y dos. Baja: el resto. Sin dato: no hay lectura. `RadarNote.trusted` (alta o media) es la única función que dice si sirve para operar
 (1.119.0): para confirmar, para mover un aviso solo por radar, para «el radar también la ve» y para el ritmo. Lo de calidad baja se registra y no suma
 entre los aciertos del radar. El aviso solo por radar sigue pidiendo alta.
+
+**Segunda lectura, con vecinos (1.121.0, solo en sombra).** Con 51 cuadros secos de Ezeiza del 1/1/2027, la máscara tapa cerca del 80 % de los píxeles a
+menos de 5 km del centro de Buenos Aires: en el 7 × 7 del lugar quedan 3 conocidos y hacen falta 10. Con lluvia lenta eso alcanza para quedar sin dato: a
+20 km/h, en el 22 a 25 % de las direcciones; a 10 km/h, en el 31 a 44 %. En Mar del Sud (RMA6) no pasa. La segunda lectura solo cambia ese cuadrado: si
+tiene menos de 10 conocidos, crece de a 1 píxel por lado hasta 15 × 15 (unos 6,6 km para cada lado) y usa el primero que llega a 10, con los mismos 28 dBZ y 30 %.
+Si no llega, sigue desconocido; un píxel tapado nunca cuenta como seco ni como mojado. Usa los cuadros ya leídos y el movimiento ya medido. Se guarda en
+`RadarNote.neighbors` solo cuando hizo falta agrandar, y la mira únicamente la regla en sombra «Radar con vecinos»: confirmar, avisar solo con el radar, la
+confianza, el ritmo, el registro, «Después», la tarjeta y los textos siguen con la primera. **No verificado** con lluvia real ni en un teléfono: se midió
+con un solo día seco. Mirar más lejos puede ver una lluvia que pasa al lado.
 
 **Para qué se usa.** Por defecto trabaja en sombra: registra y no cambia ningún aviso. Con «Usar el radar para confirmar» encendido
 suma la razón «radar» de la tabla de arriba. Nunca frena ni retira un aviso, y solo no genera ninguno: en una prueba previa con 8
@@ -800,7 +814,7 @@ registra igual su predicción, una por lluvia (1.118.0). «Avisar también solo 
 recorte de unos 120 km de lado. Sale del último cuadro en `rain-radar-frames`, con la máscara aplicada (`SinarameRadar.picture`): no descarga nada y se
 lee aparte, con la tarjeta ya en pantalla. En grises: cuanto más marcado, más fuerte (desde 15, 28, 40 y 50 dBZ). Lo enmascarado y lo que queda fuera del
 cuadro van rayados, nunca como seco. Dos anillos, a 20 y 40 km. La flecha sale solo si el movimiento se midió con ese mismo cuadro, en ese lugar, y el
-radar es confiable (`trusted`); si además ve llegar lluvia, suma una línea punteada desde donde vendría. Sin máscara aprendida o sin un cuadro de 35 minutos o menos, un
+radar es confiable (`trusted`); si además ve llegar lluvia, suma una línea punteada desde donde vendría. Sin máscara aprendida, sin un cuadro de 35 minutos o menos o con uno vacío (1.121.0), un
 renglón dice por qué. `InfoAnswer` lleva solo el punto (`RadarAsk`), nunca la imagen.
 
 ### Confianza (1.118.0)
@@ -823,7 +837,8 @@ Rainbow puede usar los mismos radares que SINARAME: que coincidan **no es una pr
 ### Reglas en sombra (1.118.0)
 
 Fusión (la confianza alta o media decide), localizada (pide menos coincidencia de los alrededores y pesa más por donde llega la lluvia), células
-(sigue los núcleos de 35 dBZ o más en tres o más cuadros) y solo radar (calidad alta, aunque Rainbow no responda). Cada una tiene su estado y sus
+(sigue los núcleos de 35 dBZ o más en tres o más cuadros), solo radar (calidad alta, aunque Rainbow no responda) y radar
+con vecinos (1.121.0: igual que solo radar, con la segunda lectura cuando existe). Cada una tiene su estado y sus
 resultados. Corren después de publicar el aviso real y dentro del tiempo de la ejecución; si no alcanza, se saltean y se anota. No consultan, no
 notifican y no cambian ningún aviso. **Ninguna pasa a operativa sola**: la pantalla dice cuándo alcanzó el criterio y lo decide el dueño.
 
