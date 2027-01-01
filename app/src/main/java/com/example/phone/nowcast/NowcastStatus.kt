@@ -11,8 +11,10 @@ import java.time.ZoneId
  */
 internal data class NowcastStatus(val code: HealthCode, val headline: String, val lines: List<Pair<Line, String>>, val problems: List<Problem>) {
   enum class Line(val label: String) {
-    ANSWERED("Última consulta con respuesta"), NEXT("Próxima consulta"), MODE("Ritmo"), DELAY("Demora de Android"), RUNS("Ejecuciones"),
-    PLACE("Ubicación"), RAINBOW("Rainbow"), RADAR("Radar"), DOWNLOADS("Descargas del radar"), NOTICES("Notificaciones"), USAGE("Consultas"), DATA("Datos de Rainbow"), ERROR("Último error"), SHADOW("Reglas en sombra")
+    RAINBOW("Rainbow"), ANSWERED("Rainbow, última respuesta"), NEXT("Rainbow, próxima consulta"), ERROR("Rainbow, último error"),
+    RADAR("Radar"), RADAR_ANSWERED("Radar, última respuesta"), RADAR_NEXT("Radar, próxima consulta"), DOWNLOADS("Descargas del radar"),
+    UNDELIVERED("Avisos sin entregar"), MANUAL("Última consulta a mano"), MODE("Ritmo"), DELAY("Demora de Android"), RUNS("Ejecuciones"),
+    PLACE("Ubicación"), NOTICES("Notificaciones"), USAGE("Consultas"), DATA("Datos de Rainbow"), SHADOW("Reglas en sombra")
   }
 
   /** What the person can fix, each with its button (`HealthFixes.nowcast`). */
@@ -31,11 +33,15 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
   /** All it is made of. [location] and [always]: the two permissions of the position. */
   data class Input(val key: StoredKey.Status, val on: Boolean, val state: NowcastState, val hours: NowcastHours, val gate: NoticeGate,
     val location: Boolean = true, val always: Boolean = true, val exact: Boolean = true, val online: Boolean = true,
-    val recording: NowcastRecording = NowcastRecording(), val now: Long, val zone: ZoneId)
+    val recording: NowcastRecording = NowcastRecording(), val now: Long, val zone: ZoneId,
+    /** «Avisar también solo con el radar». */
+    val radarAlerts: Boolean = false, val undelivered: Map<NowcastLog.Delivery, Int> = emptyMap())
 
   companion object {
     /** An answer this old still shows that it works: three checks at the calm pace. */
     const val RECENT = 3 * NowcastRules.CALM
+    /** The notices that were not delivered are told for a day (1.119.0). */
+    const val TOLD = 24 * 60 * NowcastRules.MINUTE
 
     fun of(input: Input): NowcastStatus = with(input) {
       val problems = if (!on) listOfNotNull(Problem.KEY.takeIf { key == StoredKey.Status.UNREADABLE || state.keyRejected && key == StoredKey.Status.PRESENT }) else listOfNotNull(
@@ -55,18 +61,27 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
     private fun Input.judged(): Pair<HealthCode, String> = when {
       key == StoredKey.Status.MISSING -> HealthCode.DISABLED to "Sin clave de Rainbow."
       key == StoredKey.Status.UNREADABLE -> HealthCode.CREDENTIAL_UNREADABLE to "No se pudo leer la clave guardada."
-      state.keyRejected -> HealthCode.CREDENTIAL_REJECTED to "Rainbow rechazó la clave."
+      state.keyRejected -> HealthCode.CREDENTIAL_REJECTED to "Rainbow rechazó la clave.${alone()}"
       !on -> if (online) HealthCode.PREFLIGHT to "Aviso apagado. La clave se usa para «¿Cuándo llueve?»." else HealthCode.OFFLINE to "Aviso apagado y sin Internet."
       gate == NoticeGate.PERMISSION -> HealthCode.PERMISSION to "No se pueden mostrar los avisos: ${gate.problem}"
       gate != NoticeGate.OPEN -> HealthCode.SYSTEM to "No se pueden mostrar los avisos: ${gate.problem}"
       !hours.open(now, zone) -> HealthCode.PAUSED to "En pausa por horario."
-      state.pausedUntil > now -> (if (state.pausedBy == NowcastError.CAP) HealthCode.LIMITED else HealthCode.RATE_LIMIT) to "En pausa por el límite de consultas."
+      state.pausedUntil > now -> (if (state.pausedBy == NowcastError.CAP) HealthCode.LIMITED else HealthCode.RATE_LIMIT) to "Rainbow está en pausa por el límite de consultas.${alone()}"
       answered() -> HealthCode.VERIFIED to "Funciona: Rainbow respondió hace poco y los avisos se pueden mostrar."
       !online -> HealthCode.OFFLINE to "Sin Internet."
-      state.error != null -> code(state.error) to "Sin una respuesta reciente. ${state.error.text}"
+      state.error != null -> code(state.error) to "Sin una respuesta reciente. ${state.error.text}${if (state.error == NowcastError.NO_PLACE) "" else alone()}"
       else -> HealthCode.PREFLIGHT to "Todavía sin una respuesta reciente que lo confirme."
     }
 
+    private fun Input.radarAnswered() = state.radarAnsweredAt > 0 && now - state.radarAnsweredAt in 0..RECENT
+    /** With Rainbow down and the radar working, what is left (1.119.0). */
+    private fun Input.alone() = when {
+      !on || !radarAnswered() -> ""
+      radarAlerts -> " El radar sí funciona, y avisa solo cuando su calidad es alta."
+      else -> " El radar sí funciona, pero solo avisa si encendés «Avisar también solo con el radar»."
+    }
+
+    /** From what the monitoring itself asked: what the person asks by hand proves nothing of it (1.119.0). */
     private fun Input.answered() = state.answeredAt > 0 && now - state.answeredAt in 0..RECENT
 
     private fun code(error: NowcastError) = when (error) {
@@ -82,35 +97,50 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
     private fun Input.lines(): List<Pair<Line, String>> {
       fun moment(at: Long) = NowcastText.moment(at, now, zone)
       val usage = state.usage.at(Instant.ofEpochMilli(now).atZone(zone).toLocalDate())
+      fun next(at: Long) = when {
+        at <= 0 -> "sin programar"
+        at < now -> "demorada: estaba prevista ${moment(at)}"
+        else -> moment(at)
+      }
       return listOfNotNull(
-        Line.ANSWERED to if (state.answeredAt > 0) moment(state.answeredAt) else "todavía ninguna",
-        if (!on) null else Line.NEXT to when {
-          state.nextCheckAt <= 0 -> "sin programar"
-          state.nextCheckAt < now -> "demorada: estaba prevista ${moment(state.nextCheckAt)}"
-          else -> moment(state.nextCheckAt)
-        },
-        if (!on) null else Line.MODE to if (state.attentive) "atento, cada 10 minutos" else "tranquilo, cada 20 minutos",
-        delay()?.let { Line.DELAY to it },
-        runs()?.let { Line.RUNS to it },
-        place()?.let { Line.PLACE to it },
         Line.RAINBOW to when {
           state.keyRejected -> "clave rechazada"
-          state.pausedUntil > now -> "en pausa hasta ${NowcastText.moment(state.pausedUntil, now, zone, "")}"
+          state.pausedUntil > now -> "en pausa hasta ${NowcastText.moment(state.pausedUntil, now, zone, "")}, por el ${if (state.pausedBy == NowcastError.CAP) "tope de Insto" else "cupo de tu clave"}"
           state.last?.let { state.uncoveredUntil(it.point, now) } != null -> "sin cobertura donde estás"
           answered() -> "responde"
           state.answeredAt > 0 -> "sin respuestas recientes"
           else -> "sin respuestas todavía"
         },
+        Line.ANSWERED to if (state.answeredAt > 0) moment(state.answeredAt) else "todavía ninguna",
+        if (!on) null else Line.NEXT to if (state.keyRejected) "ninguna hasta que cambies la clave" else next(maxOf(state.nextCheckAt, state.pausedUntil)),
+        state.error?.let { Line.ERROR to "${moment(state.errorAt)}: ${it.text}" },
         if (!on) null else Line.RADAR to radar(),
+        if (!on) null else Line.RADAR_ANSWERED to if (state.radarAnsweredAt > 0) moment(state.radarAnsweredAt) else "todavía ninguna",
+        if (!on) null else Line.RADAR_NEXT to next(state.radarCheckAt),
         downloads()?.let { Line.DOWNLOADS to it },
+        undelivered()?.let { Line.UNDELIVERED to it },
+        if (state.manualAt > 0) Line.MANUAL to "${moment(state.manualAt)}. No cuenta para saber si el monitoreo funciona" else null,
+        if (!on) null else Line.MODE to if (state.attentive) "atento, cada 10 minutos" else "tranquilo, cada 20 minutos",
+        delay()?.let { Line.DELAY to it },
+        runs()?.let { Line.RUNS to it },
+        place()?.let { Line.PLACE to it },
         if (!on) null else Line.NOTICES to (gate.problem ?: "habilitadas, con la categoría «${RainNoticeChannel.NAME}»"),
         Line.USAGE to "hoy ${usage.dayCount} de ${NowcastRules.DAY_MAX}, este mes ${NowcastLog.grouped(usage.monthCount)} de ${NowcastLog.grouped(NowcastRules.MONTH_MAX)}" +
           if (usage.dated > 0) " · ${usage.repeated} de ${usage.dated} trajeron los mismos datos" else "",
         if (usage.compared == 0) null else Line.DATA to "en ${usage.compared} comparaciones del mes, ${usage.changed} ${if (usage.changed == 1) "cambió" else "cambiaron"} con el mismo identificador y " +
           "${usage.unchanged} ${if (usage.unchanged == 1) "siguió igual" else "siguieron iguales"} con otro",
-        state.error?.let { Line.ERROR to "${moment(state.errorAt)}: ${it.text}" },
         if (!on) null else Line.SHADOW to NowcastLabText.shadow(recording))
     }
+
+    private fun Input.undelivered(): String? = undelivered.takeIf { it.isNotEmpty() }?.let { all ->
+      "${all.values.sum()} en las últimas 24 horas: " + all.entries.sortedBy { it.key }.joinToString(", ") { (delivery, n) -> "$n " + when (delivery) {
+        NowcastLog.Delivery.PENDING -> if (n == 1) "pendiente" else "pendientes"
+        NowcastLog.Delivery.BLOCKED -> "con las notificaciones bloqueadas"
+        NowcastLog.Delivery.FAILED -> "que Android no mostró"
+        NowcastLog.Delivery.SILENCED -> if (n == 1) "silenciado por una escena" else "silenciados por una escena"
+        NowcastLog.Delivery.ABANDONED -> if (n == 1) "descartado porque ya estabas en otro lugar" else "descartados porque ya estabas en otro lugar"
+        NowcastLog.Delivery.POSTED, NowcastLog.Delivery.RETRACTED -> if (n == 1) "sin detalle" else "sin detalles"
+      } } }
 
     /** From when the alarm was due to when it ran, in the last [NowcastRules.RUNS_MAX] runs. */
     private fun Input.delay(): String? {
@@ -145,6 +175,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
     private fun size(bytes: Long) = if (bytes < 1_000_000) "${(bytes + 500) / 1_000} kB" else ((bytes + 50_000) / 100_000).let { "${it / 10},${it % 10} MB" }
 
     private fun Input.radar(): String = NowcastText.radar(state.radar, now, zone).removeSuffix(".") +
+      (if (state.radar?.sparse == true) " · con conexión medida y ritmo tranquilo, un cuadro cada ${RadarSlots.CALM_EVERY / (60 * NowcastRules.MINUTE)} horas" else "") +
       (state.radar?.takeIf { it.radar != null && it.frameAt > 0 }?.let { " · calidad ${it.quality.text}, de hace ${minutes((now - it.frameAt).coerceAtLeast(0) / NowcastRules.MINUTE)}" } ?: "")
   }
 }

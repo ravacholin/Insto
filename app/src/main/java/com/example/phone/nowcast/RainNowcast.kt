@@ -203,6 +203,8 @@ data class NowcastState(
   val radarUse: List<RadarDay> = emptyList(),
   /** Of the forecast of [last]. */
   val print: ForecastPrint? = null,
+  /** The last time the radar had something to say, rain or not. */
+  val radarAnsweredAt: Long = 0L,
 ) {
   data class RadarDay(val day: String, val frames: Int, val bytes: Long)
   fun downloaded(day: LocalDate, frames: Int, bytes: Long): NowcastState {
@@ -418,7 +420,9 @@ data class NowcastState(
    * The last error of the radar stays until one of its images can be read again, and a check that read none keeps what
    * was known of its images.
    */
-  fun heard(note: RadarNote?): NowcastState {
+  fun heard(note: RadarNote?): NowcastState =
+    if (note != null && note.error == null && note.available() == true) noted(note).copy(radarAnsweredAt = note.at) else noted(note)
+  private fun noted(note: RadarNote?): NowcastState {
     val before = radar?.takeIf { it.radar == note?.radar }
     return when {
       note == null -> this
@@ -475,7 +479,7 @@ data class NowcastState(
     .put("recorded", recorded?.json()).put("runs", JSONArray(runs.map { JSONObject().put("planned", it.plannedAt).put("start", it.startedAt).put("end", it.endedAt).put("result", it.result?.name) }))
     .put("uncovered", uncovered.json()).put("unserved", unserved.json()).put("manualAt", manualAt)
     .put("radarCheckAt", radarCheckAt).put("radarUse", JSONArray(radarUse.map { JSONObject().put("day", it.day).put("frames", it.frames).put("bytes", it.bytes) }))
-    .put("print", print?.json()).put("compared", usage.compared).put("changed", usage.changed).put("unchanged", usage.unchanged)
+    .put("radarAnsweredAt", radarAnsweredAt).put("print", print?.json()).put("compared", usage.compared).put("changed", usage.changed).put("unchanged", usage.unchanged)
     .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount)
     .put("dated", usage.dated).put("repeated", usage.repeated).put("lag", renewal.lag).put("fastest", renewal.fastest).toString()
 
@@ -553,7 +557,7 @@ data class NowcastState(
         // Up to 1.118.0 the radar was only asked with Rainbow.
         o.optLong("radarCheckAt", o.optLong("nextCheckAt")),
         o.optJSONArray("radarUse")?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.map { RadarDay(it.getString("day"), it.getInt("frames"), it.getLong("bytes")) } }.orEmpty(),
-        o.optJSONObject("print")?.let(ForecastPrint::of))
+        o.optJSONObject("print")?.let(ForecastPrint::of), o.optLong("radarAnsweredAt"))
     }
   }
 }

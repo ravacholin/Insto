@@ -245,6 +245,10 @@ data class NowcastLog(val records: List<Record> = emptyList(),
   /** The records whose outcome is known, or that became an omission: another notice of that rain is another record. */
   fun answered(): Set<Long> = records.filter { it.answer != Answer.PENDING || it.auto != null || it.kind == Kind.DETECTED }.map { it.id }.toSet()
 
+  /** The notices planned since [from] that the person did not get in time (1.119.0), by why. */
+  fun undelivered(from: Long): Map<Delivery, Int> = records.filter { it.id >= from && (it.undelivered && !it.takenBack || it.delivery == Delivery.ABANDONED) }
+    .groupingBy { it.delivery!! }.eachCount()
+
   // ---- How each rain turned out --------------------------------------------------------------------------------------
 
   /** Whether the SMN's stations say something now for a record. */

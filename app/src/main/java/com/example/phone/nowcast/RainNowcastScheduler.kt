@@ -1121,7 +1121,8 @@ object RainNowcastScheduler {
     return NowcastStatus.of(NowcastStatus.Input(settings.keyStatus(), settings.switched(), state(app), settings.hours(), gate(app),
       location = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION),
       always = granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION), exact = app.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true,
-      online = app.internetValidated(), recording = runCatching { recording(app) }.getOrDefault(NowcastRecording()), now = now, zone = zone()))
+      online = app.internetValidated(), recording = runCatching { recording(app) }.getOrDefault(NowcastRecording()), now = now, zone = zone(),
+      radarAlerts = settings.radarAlerts(), undelivered = log(app).undelivered(now - NowcastStatus.TOLD)))
   }
 
   private fun manager(app: Context): NotificationManager? = app.getSystemService(NotificationManager::class.java)?.apply {
