@@ -59,6 +59,12 @@ object NowcastStep {
 
   fun run(before: NowcastState, input: NowcastInput, radarConfirms: Boolean, answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet(),
     judge: ((NowcastRules.Onset) -> Boolean)? = null): Result {
+    if (input.place != null && NowcastRules.stale(input.snapshot, input.at)) {
+      val decision = NowcastRules.unanswered(before, input.radar, input.place, input.at, rules)
+      val state = decision.state.answered(input.at).heard(input.radar).dated(input.snapshot, before.last?.snapshot, input.at)
+        .consulted(NowcastState.Consult(input.at, input.place.home, why = NowcastRules.Why.STALE, episode = decision.state.episode(input.place.home)?.id))
+      return Result(NowcastRules.paced(state, attentive(input.copy(reading = null), before.last), input.at), decision)
+    }
     if (input.reading == null || input.place == null) return failed(before, input, rules)
     val decision = decide(before, input, radarConfirms, answered, rules, judge)
     val state = decision.state.answered(input.at).heard(input.radar).dated(input.snapshot, before.last?.snapshot, input.at)

@@ -576,7 +576,7 @@ object NowcastRules {
    * 4 (1.118.0): the place of each rain, and [NowcastLog.Reason.UNCHECKED]. 5 (1.119.0): data older than
    * [NowcastConfidence.SNAPSHOT_AGE] and a radar of low quality decide nothing.
    */
-  const val VERSION = 5
+  const val VERSION = 6
   const val MINUTE = 60_000L
   /** Below this a minute is dry. */
   const val WET_MM_H = 0.3
@@ -932,6 +932,7 @@ object NowcastRules {
   fun decide(stored: NowcastState, reading: Reading, place: NowcastPlace, now: Long, radar: RadarNote? = null,
     radarConfirms: Boolean = false, snapshot: Long? = null, around: Around? = null,
     answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet(), judge: ((Onset) -> Boolean)? = null): Decision {
+    if (stale(snapshot, now)) return unanswered(stored, radar, place, now, rules)
     val arrived = arrived(stored, place, now)
     val before = arrived.state
     val episode = before.episode(place.home)!!.id

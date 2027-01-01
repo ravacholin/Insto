@@ -41,6 +41,15 @@ class NowcastFreshnessTest {
     assertNull(decide(decide(NowcastState(), now, null).state, now + 10 * MINUTE, 0, age = 31).late)
   }
 
+  @Test fun `expired wet readings cannot silence a fresh alert or an independent radar`() {
+    val old = decide(NowcastState(), now, 0, age = 31)
+    assertNull(old.state.last)
+    assertFalse(old.missed)
+    assertNotNull(decide(old.state, now + 10 * MINUTE, 15).notice)
+    val alone = decide(NowcastState(), now, 0, age = 31, radar = radar(now, 20, RadarQuality.HIGH), rules = RuleSet(radarAlerts = true))
+    assertEquals(NowcastLog.Reason.ALONE, alone.notice?.reason)
+  }
+
   @Test fun `a radar of low quality confirms, moves and counts nothing`() {
     fun light(quality: RadarQuality) = decide(NowcastState(), now, 20, rate = 1.5, radar = radar(now, 20, quality), confirms = true).notice
     assertEquals(NowcastLog.Reason.RADAR, light(RadarQuality.HIGH)?.reason)
