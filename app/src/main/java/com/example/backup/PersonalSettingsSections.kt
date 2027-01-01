@@ -242,10 +242,10 @@ internal class AndroidPreferencesAccess(context: Context, name: String, private 
 }
 
 /** What each key of a preferences file accepts, read from a copy. [read] gives null when the value is not valid. */
-private class Field(val key: String, val read: (Any) -> Any?)
+internal class Field(val key: String, val read: (Any) -> Any?)
 
-private fun flag(key: String) = Field(key) { it as? Boolean }
-private fun number(key: String, valid: (Int) -> Boolean) = Field(key) { value -> (value as? Int)?.takeIf(valid) }
+internal fun flag(key: String) = Field(key) { it as? Boolean }
+internal fun number(key: String, valid: (Int) -> Boolean) = Field(key) { value -> (value as? Int)?.takeIf(valid) }
 
 /** The settings of a copy that are valid, and the keys whose value was not. */
 private class Settings(val values: Map<String, Any>, val invalid: Set<String>)
@@ -380,27 +380,9 @@ class RoutingSection(private val access: PreferencesAccess) : BackupSection {
   }
 }
 
-/**
- * Ajustes › Sugerencias proactivas: the switches, hours, days and threshold. Never what was already suggested, dismissed
- * or notified. Restoring may arm a suggestion; it never activates a scene.
- */
-class SuggestionsSection(private val access: PreferencesAccess) : BackupSection {
-  override val category = BackupCategory.SUGGESTIONS
-  private val day = 24 * 60
-  private val fields = listOf(flag("scenes"), flag("rain"), flag("holidays"), flag("holidays.workday"),
-    number("holidays.minute") { it in 0 until day }, number("rain.alert") { it in 0 until day },
-    number("rain.from") { it in 0..day }, number("rain.until") { it in 0..day },
-    number("rain.threshold") { it in RainSettings.THRESHOLDS }, Field(DAYS, ::days),
-    // 1.107.0: «Lluvia inminente (prueba)». Its key does not travel, and without it the switch stays off.
-    flag("nowcast"), number("nowcast.from") { it in 0 until day }, number("nowcast.until") { it in 0 until day }, flag("nowcast.quiet_in_scene"),
-    flag("nowcast.radar_confirms"), flag("nowcast.radar_alerts"), flag("nowcast.stop_alerts"))
-
-  private fun days(value: Any): Set<String>? {
-    val array = value as? JSONArray ?: return null
-    val days = (0 until array.length()).map { array.opt(it) as? Int }
-    return days.takeIf { it.isNotEmpty() && it.all { day -> day in Calendar.SUNDAY..Calendar.SATURDAY } }?.map { it.toString() }?.toSet()
-  }
-
+/** A category that is only settings: each one checked on its own. [of]: «se restauran 3 ajustes de …». */
+abstract class PreferencesSection internal constructor(final override val category: BackupCategory, private val access: PreferencesAccess,
+  private val fields: List<Field>, private val of: String) : BackupSection {
   override suspend fun export(): JSONObject? {
     val out = JSONObject()
     for (field in fields) {
@@ -419,13 +401,38 @@ class SuggestionsSection(private val access: PreferencesAccess) : BackupSection 
     val incoming = settings(json, fields)
     val values = plan(access, incoming, fields, mode)
     val kept = if (mode == RestoreMode.MERGE) incoming.values.count { (key, value) -> access.read(key).let { it != null && it != value } } else 0
-    val changes = listOfNotNull("Se restauran ${count(values.size, "ajuste", "ajustes")} de sugerencias.".takeIf { values.isNotEmpty() })
-    val attention = listOfNotNull(skipped(incoming.invalid.size)?.let { "Sugerencias proactivas: $it." },
-      "Se conservaron ${count(kept, "ajuste tuyo", "ajustes tuyos")} de sugerencias, distintos de los del respaldo.".takeIf { kept > 0 })
+    val changes = listOfNotNull("Se restauran ${count(values.size, "ajuste", "ajustes")} de $of.".takeIf { values.isNotEmpty() })
+    val attention = listOfNotNull(skipped(incoming.invalid.size)?.let { "${category.label}: $it." },
+      "Se conservaron ${count(kept, "ajuste tuyo", "ajustes tuyos")} de $of, distintos de los del respaldo.".takeIf { kept > 0 })
     return prepared(changes, emptyList(), attention,
       snapshot = { val before = values.mapValues { access.read(it.key) }; Restorable { access.write(before) } },
       commit = { if (values.isNotEmpty()) access.write(values) })
   }
+}
 
-  private companion object { const val DAYS = "rain.days" }
+/**
+ * Ajustes › Sugerencias proactivas: the switches, hours, days and threshold. Never what was already suggested, dismissed
+ * or notified. Restoring may arm a suggestion; it never activates a scene.
+ */
+class SuggestionsSection(access: PreferencesAccess, private val onSettled: () -> Unit = {}) :
+  PreferencesSection(BackupCategory.SUGGESTIONS, access, FIELDS, "sugerencias") {
+  override fun settled() = onSettled()
+
+  private companion object {
+    private const val DAYS = "rain.days"
+    private const val DAY = 24 * 60
+    private val FIELDS = listOf(flag("scenes"), flag("rain"), flag("holidays"), flag("holidays.workday"),
+      number("holidays.minute") { it in 0 until DAY }, number("rain.alert") { it in 0 until DAY },
+      number("rain.from") { it in 0..DAY }, number("rain.until") { it in 0..DAY },
+      number("rain.threshold") { it in RainSettings.THRESHOLDS }, Field(DAYS, ::days),
+      // 1.107.0: «Lluvia inminente (prueba)». Its key travels only in a full copy, and without it the switch stays off.
+      flag("nowcast"), number("nowcast.from") { it in 0 until DAY }, number("nowcast.until") { it in 0 until DAY }, flag("nowcast.quiet_in_scene"),
+      flag("nowcast.radar_confirms"), flag("nowcast.radar_alerts"), flag("nowcast.stop_alerts"))
+
+    private fun days(value: Any): Set<String>? {
+      val array = value as? JSONArray ?: return null
+      val days = (0 until array.length()).map { array.opt(it) as? Int }
+      return days.takeIf { it.isNotEmpty() && it.all { day -> day in Calendar.SUNDAY..Calendar.SATURDAY } }?.map { it.toString() }?.toSet()
+    }
+  }
 }

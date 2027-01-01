@@ -24,6 +24,7 @@ import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -255,6 +256,20 @@ class RainNowcastSchedulerTest {
     shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
     assertEquals("No se puede mostrar: ${NoticeGate.PERMISSION.problem}", RainNowcastScheduler.example(app, NowcastExample.LIGHT))
     RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `the example follows its rain to the end, and does not come back once closed`() = kotlinx.coroutines.test.runTest {
+    val manager = app.getSystemService(NotificationManager::class.java)
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    fun title() = manager.activeNotifications.singleOrNull()?.notification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+    assertNull(RainNowcastScheduler.exampleLife(app))
+    assertEquals("Ejemplo · Ya no llueve", title())
+    val closed = launch { RainNowcastScheduler.exampleLife(app) }
+    testScheduler.runCurrent()
+    assertTrue(title()!!, title()!!.startsWith("Ejemplo · Lluvia probable"))
+    manager.cancelAll()
+    closed.join()
+    assertNull(title())
   }
 
   @Test fun `a notice silenced by a scene waits for its end, not for another scene, and is shown once`() = runBlocking<Unit> {

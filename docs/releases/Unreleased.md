@@ -1,3 +1,19 @@
+# Insto 1.122.0
+
+Versión Android 161.
+
+- **La copia completa lleva las claves que faltaban.** Las de Rainbow Weather y Google Routes viajan cifradas, como las de Groq y Gemini. Al
+  restaurarla, «Lluvia inminente» queda como la tenías. «Copia sin secretos» no las lleva.
+- **Más ajustes en la copia.** La categoría «Inicio, apariencia y otros ajustes» suma qué muestran Inicio y «Mi día», el movimiento, las notificaciones
+  en curso, la pausa del audio, Insto Context, el modo de «Cómo llegar», el reconocimiento de música y la demora del agente. Conviene exportar una
+  copia nueva: las anteriores se leen igual, pero no traen esto.
+- **«Ver ejemplo» muestra el aviso como es ahora.** Una lluvia entera en medio minuto, en la misma notificación: el aviso, llueve, afloja y ya no
+  llueve. Si la cerrás, no vuelve. «Ver otro aviso» pasa por los demás y empieza por los más nuevos.
+- **Centro de salud.** «Lluvia inminente» dice si «Avisar cuando esté por parar» está encendido y, si Android bloquea su categoría, da el botón para
+  activarla. «Métricas y registros» suma «Últimos dictados», con las partes sin transcribir.
+- **Búsqueda y ayuda.** Ajustes encuentra lo nuevo de la lluvia y el Laboratorio. «¿Qué podés hacer?» suma eventos de todo el día, recordatorios mensuales
+  o varias veces por día y «Lluvia inminente».
+
 # Insto 1.121.0
 
 Versión Android 160.

@@ -150,6 +150,7 @@ object RainNowcastScheduler {
   private const val REQUEST_ANSWER = 4_721
   private const val REQUEST_EXAMPLE = 4_731
   private const val EXAMPLE_LIFE = NowcastRules.MINUTE
+  private const val EXAMPLE_STEP = 7_000L
   private const val EXAMPLE_AHEAD = 15 * NowcastRules.MINUTE
   /** The other two sources only set the pace: they never hold the check. */
   private const val SIGNALS_MILLIS = 6_000L
@@ -292,7 +293,7 @@ object RainNowcastScheduler {
     setOn(app, false)
   }
 
-  /** A restored backup may say «on» on a phone without the key, which never travels: it stays off. */
+  /** A restored backup may say «on» on a phone without the key, which only a full copy carries: it stays off. */
   fun restored(context: Context) {
     val app = context.applicationContext
     val settings = RainNowcastSettings(app)
@@ -1205,7 +1206,8 @@ object RainNowcastScheduler {
       location = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION),
       always = granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION), exact = app.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true,
       online = app.internetValidated(), recording = runCatching { recording(app) }.getOrDefault(NowcastRecording()), now = now, zone = zone(),
-      radarAlerts = settings.radarAlerts(), undelivered = log(app).undelivered(now - NowcastStatus.TOLD)))
+      radarAlerts = settings.radarAlerts(), undelivered = log(app).undelivered(now - NowcastStatus.TOLD),
+      stopAlerts = settings.stopAlerts(), stopGate = gate(app, STOP_CHANNEL)))
   }
 
   private fun manager(app: Context): NotificationManager? = app.getSystemService(NotificationManager::class.java)?.apply {
@@ -1275,8 +1277,9 @@ object RainNowcastScheduler {
   /**
    * «Ver ejemplo» (1.115.0): the notice as it would arrive, for a minute, with a sound each time. It asks nothing and
    * leaves the state, the log, the counters and the alarm as they were. Returns why it cannot be seen, or null.
+   * [now]: the moment it is about.
    */
-  fun example(context: Context, example: NowcastExample): String? {
+  fun example(context: Context, example: NowcastExample, now: Long = clock()): String? {
     val app = context.applicationContext
     val manager = app.getSystemService(NotificationManager::class.java) ?: return NowcastText.EXAMPLE_FAILED
     val channel = if (example == NowcastExample.STOPS) STOP_CHANNEL else NOTICE_CHANNEL
@@ -1288,7 +1291,6 @@ object RainNowcastScheduler {
       // A notification with nothing to open is not closed by a tap.
       val close = PendingIntent.getBroadcast(app, REQUEST_EXAMPLE, Intent(app, RainNowcastReceiver::class.java).setAction(ACTION_EXAMPLE),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-      val now = clock()
       val said = example.says(now, zone())
       val slots = example.slots(now, if (example == NowcastExample.BEGINS || said != null) now else now + EXAMPLE_AHEAD)
       val lasts = (RainOutlook.read(slots, now) as? RainOutlook.Ahead.Rain)?.let { RainOutlook.lasts(it) }
@@ -1307,6 +1309,26 @@ object RainNowcastScheduler {
       NowcastText.EXAMPLE_FAILED
     }
   }
+
+  /**
+   * The life of one notice, as a real one goes (1.122.0): [NowcastExample.LIFE], one stage every [EXAMPLE_STEP]. As with a real
+   * one, when it is tapped or dismissed it does not come back. Returns why it cannot be seen, or null.
+   */
+  suspend fun exampleLife(context: Context): String? {
+    val app = context.applicationContext
+    val start = clock()
+    NowcastExample.LIFE.forEachIndexed { index, (example, minutes) ->
+      if (index > 0) {
+        kotlinx.coroutines.delay(EXAMPLE_STEP)
+        if (!exampleShown(app)) return null
+      }
+      example(app, example, start + minutes * NowcastRules.MINUTE)?.let { return it }
+    }
+    return null
+  }
+
+  private fun exampleShown(app: Context) = runCatching { app.getSystemService(NotificationManager::class.java)?.activeNotifications
+    ?.any { it.id == EXAMPLE_NOTIFICATION } }.getOrNull() == true
 
   /** Whether Android took it. */
   private fun notifyQuestion(app: Context, record: NowcastLog.Record, now: Long): Boolean {
@@ -1344,14 +1366,13 @@ enum class NoticeGate(val problem: String?) {
 }
 
 /**
- * What «Ver ejemplo» goes through, one per tap: the usual notice with each intensity, the two of 1.116.0 and, since 1.118.0,
- * «Viene más fuerte», a rain with a pause and a stretch without data, and the radar alone. [rates]: minutes at each mm/h, null
- * for no data. The words and the strip are the ones a forecast like that would have.
+ * The examples. [LIFE]: «Ver ejemplo», one rain from its notice to its end. [OTHERS]: «Ver otro aviso», one per tap, the newest
+ * first. [rates]: minutes at each mm/h, null for no data. The words and the strip are the ones a forecast like that would have.
  */
 enum class NowcastExample(val intensity: HourlyRain.Intensity, private val level: NowcastConfidence, private val rates: List<Pair<Int, Double?>>,
   val title: (Long, ZoneId) -> String = NowcastText::title) {
   LIGHT(HourlyRain.Intensity.LIGHT, NowcastConfidence.LOW, listOf(20 to 1.2)),
-  MODERATE(HourlyRain.Intensity.MODERATE, NowcastConfidence.MEDIUM, listOf(10 to 1.5, 20 to 5.0)),
+  MODERATE(HourlyRain.Intensity.MODERATE, NowcastConfidence.MEDIUM, listOf(10 to 1.5, 30 to 5.0)),
   HEAVY(HourlyRain.Intensity.HEAVY, NowcastConfidence.HIGH, listOf(10 to 4.0, 20 to 18.0, 10 to 2.0)),
   HEAVIER(HourlyRain.Intensity.HEAVY, NowcastConfidence.MEDIUM, listOf(25 to 16.0), NowcastText::heavier),
   WORSE(HourlyRain.Intensity.HEAVY, NowcastConfidence.HIGH, listOf(15 to 30.0, 15 to 6.0), NowcastText::worse),
@@ -1379,6 +1400,12 @@ enum class NowcastExample(val intensity: HourlyRain.Intensity, private val level
     val before = ((startAt - now) / NowcastRules.MINUTE).toInt()
     return List(NowcastRules.REACH_MINUTES) { i ->
       NowcastSlot(now + i * NowcastRules.MINUTE, now + (i + 1) * NowcastRules.MINUTE, if (i - before in rain.indices) rain[i - before] else 0.0, null) }
+  }
+
+  companion object {
+    /** Each stage and its minute since the first: all four are about the same rain, and say the same end. */
+    val LIFE = listOf(MODERATE to 0, RAINING to 15, EASING to 25, DRY to 55)
+    val OTHERS = listOf(STOPS, RADAR, HEAVIER, WORSE, GAPS, BEGINS, LIGHT, HEAVY)
   }
 }
 

@@ -54,6 +54,15 @@ class NowcastStatusTest {
     assertTrue(fixes.getValue(Problem.PERMISSION) is HealthFix.Permissions && fixes.getValue(Problem.LOCATION) is HealthFix.Permissions)
   }
 
+  @Test fun `the category of the rain about to stop counts only with its switch on`() {
+    val blocked = well.copy(stopGate = NoticeGate.CHANNEL)
+    assertEquals(emptyList<Problem>() to "apagado", NowcastStatus.of(blocked).let { it.problems to it.line(Line.STOP) })
+    val on = NowcastStatus.of(blocked.copy(stopAlerts = true))
+    assertEquals(listOf(Problem.STOP_CHANNEL) to "encendido, pero no se puede mostrar", on.problems to on.line(Line.STOP))
+    assertEquals("the notices of rain still work", HealthCode.VERIFIED, on.code)
+    assertEquals("rainbow.stop_channel", (HealthFixes.nowcast(Problem.STOP_CHANNEL) as HealthFix.Android).target)
+  }
+
   @Test fun `the lines say how it is going, without the place`() {
     val asked = NowcastState.Run.Result.ASKED
     val status = NowcastStatus.of(well.copy(state = well.state.copy(attentive = true, runs = listOf(

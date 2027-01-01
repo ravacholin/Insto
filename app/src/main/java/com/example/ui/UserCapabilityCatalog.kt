@@ -143,6 +143,9 @@ object UserCapabilityCatalog {
         accepts = platform(PlatformAction.CALENDAR_QUERY, PlatformAction.CALENDAR_AGENDA)),
       Capability("Agendar", listOf("Agendá reunión mañana a las 17:00 durante una hora"), Requirement.CALENDAR,
         accepts = { it is PhoneCommand.CalendarEvent }),
+      // 1.114.0
+      Capability("Eventos de todo el día", listOf("Agendá feria mañana todo el día", "Agendá rodaje del 10 al 14 de enero"), Requirement.CALENDAR,
+        accepts = { it is PhoneCommand.CalendarEvent }),
       Capability("Resumen del día", listOf("¿Cómo viene el día?", "¿Cómo viene mañana?"), path = Path.BRIEFING),
       // 1.58.0: the list of ArgentinaDatos, kept on the phone.
       Capability("Feriados", listOf("¿Cuándo es el próximo feriado?", "¿Mañana es feriado?", "¿El lunes es feriado?"),
@@ -166,6 +169,8 @@ object UserCapabilityCatalog {
         Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
       Capability("¿Puedo tender la ropa?", listOf("¿Puedo tender la ropa?"), Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
       Capability("Alertas del SMN", listOf("¿Hay alerta?", "¿Hay tormentas?"), Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
+      // 1.107.0
+      Capability("Lluvia inminente", listOf("Abrí los ajustes de lluvia inminente"), Requirement.NETWORK, Path.SETTINGS),
       // 1.46.0: a notice in the morning, turned on in Ajustes; nothing to say.
       Capability("Aviso de lluvia", listOf("Abrí los ajustes del aviso de lluvia", "Abrí los ajustes de sugerencias proactivas"), Requirement.NETWORK,
         Path.SETTINGS),
@@ -179,6 +184,9 @@ object UserCapabilityCatalog {
       // 1.94.0
       Capability("A una hora", listOf("Recordame a las 8 de la noche sacar la basura", "Recordame el lunes a las 9 de la mañana pagar el alquiler",
         "Recordame todos los días a las 9 de la mañana tomar agua"), path = Path.REMINDER),
+      // 1.114.0
+      Capability("Cada mes o varias veces por día", listOf("Recordame el 5 de cada mes a las 10 de la mañana pagar el alquiler",
+        "Recordame todos los días a las 9 y a las 21 tomar la pastilla", "Recordame cada 2 horas de 9 a 21 tomar agua"), path = Path.REMINDER),
       // 1.106.0
       Capability("Antes o después de un evento", listOf("Recordame mandar la tarea 15 minutos antes de la clase con Juliana",
         "Avisame cuando termine la reunión con Juan"), Requirement.CALENDAR, Path.REMINDER),

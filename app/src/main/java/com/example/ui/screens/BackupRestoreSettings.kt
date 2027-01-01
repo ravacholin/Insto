@@ -47,6 +47,7 @@ import com.example.backup.RestoreMode
 import com.example.backup.RestoreOptions
 import com.example.backup.RestorePlan
 import com.example.backup.RestoreReport
+import com.example.backup.ServiceKey
 import com.example.data.LearnedPhraseStore
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsSwitch
@@ -133,7 +134,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("backup_settings")) {
     SettingsDescription("Guardá toda tu configuración en un archivo cifrado con una contraseña y restaurala en este u otro " +
-      "teléfono. Incluye las claves de API, contactos, ajustes, frases aprendidas, rutinas, escenas, lugares, reemplazos de texto, destinos, sugerencias y lo de ${com.example.phone.AgentIdentity.current} (bitácora, " +
+      "teléfono. Incluye las claves de API, contactos, ajustes, frases aprendidas, rutinas, escenas, lugares, reemplazos de texto, destinos, sugerencias, lluvia inminente, qué muestra Inicio y lo de ${com.example.phone.AgentIdentity.current} (bitácora, " +
       "buzón, timbre y autonomía). No incluye audios, mensajes, historial ni lo que es propio de este teléfono (las claves " +
       "y la dirección del timbre se generan de nuevo). Todo ocurre en el teléfono, sin servidores.")
     val available = current.filterValues { it != null }
@@ -302,7 +303,7 @@ private fun ExportDialog(current: Map<BackupCategory, String?>, onDismiss: () ->
           modifier = Modifier.testTag("backup_create_without_secrets")) {
           Text("Copia sin secretos")
         }
-        SettingsDescription("«Copia sin secretos» no lleva las claves de Groq y Gemini, el token de la bitácora ni la clave del buzón: habrá que volver a cargarlos.")
+        SettingsDescription("«Copia sin secretos» no lleva las claves de Groq, Gemini, Rainbow Weather y Google Routes, el token de la bitácora ni la clave del buzón: habrá que volver a cargarlos.")
       }
     },
     dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancelar") } },
@@ -403,6 +404,15 @@ private fun RestoreDialog(
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(options.replaceGeminiKey, { options = options.copy(replaceGeminiKey = it) })
                 Text("Reemplazar la clave de Gemini actual si es distinta", style = MaterialTheme.typography.bodySmall)
+              }
+              // Only those the copy brings: [ServiceKey.label] is what its summary says.
+              ServiceKey.entries.filter { it.label in plan.summaries.getValue(category).description }.forEach { service ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Checkbox(service in options.replaceServiceKeys, { on ->
+                    options = options.copy(replaceServiceKeys = options.replaceServiceKeys.let { if (on) it + service else it - service })
+                  })
+                  Text("Reemplazar la clave de ${service.label} actual si es distinta", style = MaterialTheme.typography.bodySmall)
+                }
               }
             }
             preview[category]?.let { p ->

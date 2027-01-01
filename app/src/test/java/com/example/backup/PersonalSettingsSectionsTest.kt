@@ -154,4 +154,26 @@ class PersonalSettingsSectionsTest {
     assertTrue(BackupCategory.SUGGESTIONS in plan.categories)
     assertNull(phone.suggestions.stored["scenes"])
   }
+
+  @Test fun `the switches of Inicio, the appearance and the rest travel, each one checked`() = runBlocking<Unit> {
+    fun phone(prefs: Prefs) = ConfigurationBackupManager(listOf(GeneralSection(prefs)), "1.122.0", 161,
+      FileRestoreMarker(File(directory, "general.json")), random = SecureRandom(), iterations = BackupCrypto.MIN_ITERATIONS)
+    val old = Prefs(hashMapOf("insto_appearance/motion_profile" to "fluid", "inicio_layout/hidden" to "tab_learn,log", "live_updates/stopwatch" to false,
+      "context/ai" to true, "routes/mode" to "TRANSIT", "dot-tracking/delay_minutes" to com.example.phone.DotTracking.DELAY_CHOICES.last()))
+    val bytes = phone(old).export(setOf(BackupCategory.GENERAL), password)
+    val clean = Prefs()
+    fun restore(json: ByteArray, to: Prefs, mode: RestoreMode) = phone(to).let { manager ->
+      runBlocking { manager.restore((manager.open(json, password) as OpenResult.Ready).plan, mapOf(BackupCategory.GENERAL to mode), RestoreOptions()) } }
+    assertTrue(restore(bytes, clean, RestoreMode.REPLACE).success)
+    assertEquals(old.stored, clean.stored)
+
+    val mine = Prefs(hashMapOf("routes/mode" to "WALKING"))
+    restore(bytes, mine, RestoreMode.MERGE)
+    assertEquals("WALKING" to "fluid", mine.stored["routes/mode"] to mine.stored["insto_appearance/motion_profile"])
+
+    val broken = Prefs()
+    val report = restore(file(JSONObject().put("general", JSONObject().put("v", 1).put("routes/mode", "TELEPORT").put("context/ai", "yes").put("live_updates/enabled", false))), broken, RestoreMode.MERGE)
+    assertEquals(mapOf<String, Any>("live_updates/enabled" to false), broken.stored)
+    assertTrue("${report.attention}", report.attention.single().contains("2 datos no válidos"))
+  }
 }

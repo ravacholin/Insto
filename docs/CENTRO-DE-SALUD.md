@@ -32,6 +32,7 @@ responden sin abrirla.
    exportación del informe técnico sanitizado. Desde la 1.59.0, los contadores «Acciones: …» de
    [ASSURANCE.md](ASSURANCE.md) y «Laboratorio: …». Desde la 1.80.0, «Responder WhatsApp: …» (servicio, función,
    cantidad de conversaciones, última revisión; nunca nombres) y «Dictado en vivo / por fragmentos: …» (p50/p90).
+   Desde la 1.122.0, «Últimos dictados: …» (guardados, partes sin transcribir y perdidas; nunca su texto).
 
 ## Áreas
 
@@ -87,7 +88,8 @@ encendido. «Avisos sin entregar» cuenta los de las últimas 24 horas, con el m
 El plegado «Lluvia inminente» muestra última y próxima consulta, demora real, ejecuciones e interrumpidas, antigüedad y precisión de la ubicación
 (sin coordenadas), Rainbow, radar con su calidad y antigüedad, notificaciones y canal, consultas del día y del mes, último error, ritmo y las reglas
 en sombra. Abrirlo no consulta nada. `HealthFixes.nowcast` da un botón a cada problema: clave, permiso, notificaciones de la app, canal, ubicación,
-ubicación todo el tiempo y alarmas exactas. El informe exportado lleva solo el código de `rainbow.key`: ni claves, ni lugares, ni estas líneas.
+ubicación todo el tiempo y alarmas exactas. Desde la 1.122.0, también la categoría de «Avisar cuando esté por parar», si está encendido: no cambia el
+estado de `rainbow.key`, porque los avisos de lluvia siguen funcionando. El informe exportado lleva solo el código de `rainbow.key`: ni claves, ni lugares, ni estas líneas.
 
 Cuando la persona vuelve de otra pantalla, se comprueban otra vez las filas afectadas.
 

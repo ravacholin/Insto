@@ -574,6 +574,8 @@ internal fun healthSettings(app: Context, id: String): Intent {
     id == "rainbow.app" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
     id == "rainbow.channel" -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
       .putExtra(Settings.EXTRA_CHANNEL_ID, com.example.phone.nowcast.RainNoticeChannel.ID)
+    id == "rainbow.stop_channel" -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+      .putExtra(Settings.EXTRA_CHANNEL_ID, com.example.phone.nowcast.RainStopChannel.ID)
     id == "network" -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
     id == "notifications.fullscreen" && Build.VERSION.SDK_INT >= 34 -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg)
     id.startsWith("ai.") -> Intent(app, com.example.speech.GroqSettingsActivity::class.java)

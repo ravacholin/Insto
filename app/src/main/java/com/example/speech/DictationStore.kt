@@ -294,6 +294,17 @@ class DictationStore internal constructor(
     internal fun of(context: Context, scope: CoroutineScope, io: CoroutineDispatcher): DictationStore =
       synchronized(open) { open.getOrPut(context.noBackupFilesDir.absolutePath) { DictationStore(context.noBackupFilesDir, scope, io) } }
 
+    /** Centro de salud (1.122.0): how many are kept and how many parts still have no text. Numbers only; null when there are none. */
+    fun healthLine(context: Context): String? {
+      val kept = decode(File(context.applicationContext.noBackupFilesDir, FILE).takeIf(File::exists)?.readText() ?: return null).healthy
+      return if (kept.isEmpty()) null else healthLine(kept.size, kept.sumOf { it.waiting.size }, kept.sumOf { it.lost })
+    }
+
+    internal fun healthLine(kept: Int, waiting: Int, lost: Int): String = "Últimos dictados: " + listOfNotNull(
+      if (kept == 1) "1 guardado" else "$kept guardados",
+      if (waiting == 0) null else "${if (waiting == 1) "1 parte" else "$waiting partes"} sin transcribir: abrilos en Notas y tocá «Reintentar»",
+      if (lost == 0) null else if (lost == 1) "1 parte perdida" else "$lost partes perdidas").joinToString(" · ")
+
     /** What JSON says of broken text quotes the text itself, and the error reaches the log: only that it is broken. */
     private fun decode(text: String): DurableRecords<DictationRecord> = quiet {
       DurableRecords.of(JSONArray(text)) { o: JSONObject -> quiet { DictationRecord.decode(o) } }

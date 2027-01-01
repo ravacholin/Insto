@@ -510,7 +510,7 @@ Desde la 1.118.0: `NowcastStep.kt` (el paso «estado + datos de la consulta → 
 `NowcastExport.kt` (el diagnóstico para compartir). La pantalla es `ui/screens/RainNowcastSettings.kt`.
 
 **Fuente.** `GET https://api.rainbow.ai/nowcast/v1/precip-global/{lon}/{lat}`, con la clave en `Ocp-Apim-Subscription-Key`
-(guardada con `GroqKeyStore`, proveedor `rainbow`; no viaja en el respaldo). Una consulta por ciclo, hasta 128 KB, sin
+(guardada con `GroqKeyStore`, proveedor `rainbow`; desde la 1.122.0 viaja cifrada en la copia completa). Una consulta por ciclo, hasta 128 KB, sin
 redirecciones ni reintentos y con 8 segundos en total (7 en la alarma). De `forecast[]` se leen los tiempos, `precipRate` y `precipType`. Un valor
 ausente o inválido es `null`, nunca cero. Un tipo desconocido con lluvia cuenta como precipitación. `summary` no se usa.
 **No verificado:** ninguna respuesta real, por falta de clave; el formato sale de la especificación del pedido.
@@ -707,7 +707,9 @@ confianza y las fuentes. La misma tira y las filas «Más fuerte», «Confianza�
 dato. Un tramo sin datos se dibuja distinto de uno seco y nunca vale cero.
 
 **«Ver ejemplo» (1.115.0).** Con el aviso encendido, muestra la misma notificación por el mismo canal, con «Ejemplo · » en el título, otro id
-y un minuto de vida. Cada toque pasa al ejemplo siguiente: las tres intensidades, «Se larga fuerte», «Viene más fuerte», una lluvia con pausa y sin datos, «Está empezando a llover», el aviso solo por radar y, desde la 1.120.0, lloviendo, aflojando, paró con ventana seca y «Para cerca de las…» (este por su canal). No consulta nada ni toca el estado, el registro, los contadores o la
+y un minuto de vida. Desde la 1.122.0 recorre una sola lluvia (`NowcastExample.LIFE`): el aviso, lloviendo, aflojando y paró, una etapa cada 7 segundos, sin
+sonido después de la primera y con el mismo final en todas. Cerrada o tocada, no vuelve. «Ver otro aviso» pasa por los demás (`OTHERS`), uno por toque:
+«Para cerca de las…» (por su canal), solo por radar, «Se larga fuerte», «Viene más fuerte», con pausa y sin datos, «Está empezando a llover», débil y fuerte. No consulta nada ni toca el estado, el registro, los contadores o la
 alarma. Al tocarla solo se cierra. Si falta el permiso o el canal está bloqueado, la pantalla lo dice.
 
 **Seguimiento (1.120.0)** (`RainFollow`, puro). La misma notificación acompaña la lluvia hasta que termina. Recibe la lectura, la decisión y los datos
