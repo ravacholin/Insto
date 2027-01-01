@@ -150,6 +150,7 @@ fun AnswerCard(
           }
         }
       }
+      answer.radar?.let { RadarPictureCard(it) }
       answer.weatherLocation?.let { location ->
         var expanded by remember(answer) { mutableStateOf(false) }
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

@@ -494,7 +494,7 @@ guardada usada por el pronóstico y por las condiciones de Instinct.
 Falta probarlo en un teléfono real, sobre todo si Cloudflare permite la portada desde una IP
 móvil argentina.
 
-## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0; regla 4, entrega, sombra y medición desde 1.118.0; fuentes independientes y regla 5 desde 1.119.0)
+## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0; regla 4, entrega, sombra y medición desde 1.118.0; fuentes independientes y regla 5 desde 1.119.0; seguimiento, aviso de final y radar en la tarjeta desde 1.120.0)
 
 Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, para medir durante dos o tres semanas si el
 pronóstico minuto a minuto de Rainbow Weather acierta, y compararlo con el radar argentino en cada lluvia. Es independiente del
@@ -611,7 +611,7 @@ del comienzo, la segunda consulta llega después de la hora mostrada y el aviso 
 
 Después de un retiro, y hasta 60 minutos después del comienzo original, el siguiente aviso solo sale con la razón «confirmada». El
 título lleva la hora («Lluvia probable cerca de las 14:35», de a 5 minutos). Con la localidad habitual por falta de ubicación, el
-texto lo dice. La notificación se va sola 15 minutos después de la hora mostrada. Al tocarla abre «¿Cuándo llueve?» del lugar del
+texto lo dice. La notificación se va sola 15 minutos después de la hora mostrada, o más tarde si la lluvia se sigue (ver «Seguimiento»). Al tocarla abre «¿Cuándo llueve?» del lugar del
 aviso, en cualquier modo del clima. El intent lleva solo el id (1.118.0): el lugar sale del estado en disco, así que sirve con el proceso
 nuevo o en otra ciudad. Si ya no estás ahí, la respuesta lo dice; si el lugar ya no está guardado, responde por el actual y lo aclara.
 
@@ -707,8 +707,32 @@ confianza y las fuentes. La misma tira y las filas «Más fuerte», «Confianza�
 dato. Un tramo sin datos se dibuja distinto de uno seco y nunca vale cero.
 
 **«Ver ejemplo» (1.115.0).** Con el aviso encendido, muestra la misma notificación por el mismo canal, con «Ejemplo · » en el título, otro id
-y un minuto de vida. Cada toque pasa al ejemplo siguiente: las tres intensidades, «Se larga fuerte», «Viene más fuerte», una lluvia con pausa y sin datos, «Está empezando a llover» y el aviso solo por radar. No consulta nada ni toca el estado, el registro, los contadores o la
+y un minuto de vida. Cada toque pasa al ejemplo siguiente: las tres intensidades, «Se larga fuerte», «Viene más fuerte», una lluvia con pausa y sin datos, «Está empezando a llover», el aviso solo por radar y, desde la 1.120.0, lloviendo, aflojando, paró con ventana seca y «Para cerca de las…» (este por su canal). No consulta nada ni toca el estado, el registro, los contadores o la
 alarma. Al tocarla solo se cierra. Si falta el permiso o el canal está bloqueado, la pantalla lo dice.
+
+**Seguimiento (1.120.0)** (`RainFollow`, puro). La misma notificación acompaña la lluvia hasta que termina. Recibe la lectura, la decisión y los datos
+que esa consulta ya tenía: no consulta, no cambia el ritmo ni agrega alarmas, y `NowcastRules.decide` no lo conoce.
+
+| Etapa | Cuándo | Qué dice |
+| --- | --- | --- |
+| prevista | hay un aviso vivo y todavía no llueve | lo de siempre |
+| lloviendo | una consulta la marca | «Llueve, hasta cerca de las 16:10», intensidad y tira desde ahora |
+| aflojando | bajó de categoría y no vuelve a subir en el pronóstico | «La lluvia afloja, hasta cerca de las 16:10» |
+| por parar | el final está a 20 minutos o menos | «Por parar, cerca de las 16:10» |
+| paró | una consulta la da seca | «Ya no llueve», con la ventana seca o la pausa |
+
+Todas cambian la notificación sin sonido y solo si sigue en pantalla: cerrada o tocada no vuelve, y sin aviso previo no se crea. Un aviso fuerte
+pendiente o uno que sale en la misma consulta tienen prioridad. Cada etapa la renueva hasta 30 minutos después de la última respuesta; «paró» dura 30
+minutos como máximo o hasta que termina la ventana. Una falla o datos de más de 30 minutos no la renuevan. Hay una sola lluvia seguida
+(`NowcastState.follow`), con el lugar del aviso: a más de 10 km se abandona y sale de la pantalla. Un aviso solo por radar no cambia de etapa hasta que
+Rainbow vea esa lluvia.
+
+**«Avisar cuando esté por parar» (1.120.0)** (`RainStop`, puro; `nowcast.stop_alerts`, apagado). Una vez por lluvia, haya o no aviso previo: «Para cerca de
+las 16:10» y «Seco hasta cerca de las 17:20». Hace falta que haya llovido en dos consultas seguidas, o en una con lluvia moderada o fuerte; que el final esté a 20
+minutos o menos, o recién visto seco; que después haya una ventana seca; y que dos consultas con datos distintos coincidan en el final con 15 minutos o
+menos de diferencia, o que la segunda ya la vea seca. Si en la misma consulta sale otro aviso, espera a la siguiente. Canal `insto_rain_stop`, con el sonido
+común del teléfono, e id 47_004. Al salir saca la notificación del seguimiento. Con una escena (y «No avisar durante una escena») o sin poder
+publicarse se pierde. Si el final se mueve, cambia sin sonido mientras siga en pantalla. Al tocarlo abre «¿Cuándo para?» de su lugar.
 
 **No verificado** en un teléfono: el sonido, la fluidez, el texto con duración y cantidad, el aviso al terminar una escena, la pantalla bloqueada y cómo queda en Android 16 de Motorola.
 
@@ -772,6 +796,13 @@ radares acertó el 78 % y anticipó el 31 % de las llegadas. Si Rainbow no respo
 registra igual su predicción, una por lluvia (1.118.0). «Avisar también solo con el radar (experimental)» está apagado; encendido, el aviso dice
 «según el radar», pide calidad alta y usa el mismo estado, id y control de duplicados. Una falla del radar no afecta la consulta.
 
+**En la tarjeta (1.120.0)** (`RadarPicture`, puro; `RadarPictureView`). Al tocar un aviso, y en «¿Cuándo llueve?» y «¿Cuándo para?» para el lugar propio, un
+recorte de unos 120 km de lado. Sale del último cuadro en `rain-radar-frames`, con la máscara aplicada (`SinarameRadar.picture`): no descarga nada y se
+lee aparte, con la tarjeta ya en pantalla. En grises: cuanto más marcado, más fuerte (desde 15, 28, 40 y 50 dBZ). Lo enmascarado y lo que queda fuera del
+cuadro van rayados, nunca como seco. Dos anillos, a 20 y 40 km. La flecha sale solo si el movimiento se midió con ese mismo cuadro, en ese lugar, y el
+radar es confiable (`trusted`); si además ve llegar lluvia, suma una línea punteada desde donde vendría. Sin máscara aprendida o sin un cuadro de 35 minutos o menos, un
+renglón dice por qué. `InfoAnswer` lleva solo el punto (`RadarAsk`), nunca la imagen.
+
 ### Confianza (1.118.0)
 
 `NowcastConfidence` es pura y no decide avisos: se muestra y se registra, sin porcentajes.
@@ -827,6 +858,11 @@ aparece, «al menos hasta las…»; con huecos en el medio, no se dice. La canti
 | 4 a 48 horas | lo de Open-Meteo, con su probabilidad |
 | más de 48 horas | el primer día con 50 % o más del pronóstico diario, sin hora; si no hay, hasta qué día no es probable |
 
+**Después (1.120.0)** (`RainOutlook.after`). Desde el final de la lluvia hasta el próximo comienzo, leído como lo lee la regla. Con 30 minutos o más es una
+ventana seca («seco hasta ~17:20»); con menos, una pausa («vuelve ~16:30»). Si los datos terminan antes, «al menos hasta las…»; con huecos que
+puedan esconder un comienzo, nada. Tampoco se dice con datos de más de 30 minutos, ni si dentro de la ventana un radar confiable ve llegar lluvia u
+Open-Meteo da 50 % o más en una hora que cae ahí en más de la mitad. En la respuesta hablada va solo si se ve volver la lluvia.
+
 Si Rainbow no ve lluvia y Open-Meteo la da como probable dentro de esas horas, se dicen las dos cosas y no hay un dato grande. La
 fila «Radar» repite la última lectura del aviso si tiene hasta 15 minutos y fue a no más de 2 km; no descarga nada. «Aciertos» sale
 solo para el lugar propio y desde 10 predicciones de Rainbow con respuesta. La fuente y la hora de los datos van al pie.
@@ -868,6 +904,11 @@ avisos, lluvias sin prever, aciertos por nivel de confianza, abandonados e inten
 **Entrega y disponibilidad (1.118.0).** Publicados, abiertos, bloqueados, fallidos, silenciados y abandonados van aparte. Una lluvia prevista cuyo
 aviso no llegó no es un error del pronóstico: «Está lloviendo y no me avisó» la anota con la causa de entrega. También se cuenta qué parte de las
 consultas de los últimos 30 días respondieron Rainbow y el radar.
+
+**Avisos de final (1.120.0).** Lista aparte en el registro (`stops`, hasta 60): final previsto, primera consulta seca y si volvió a llover antes de lo
+prometido, con 10 minutos de margen. Se cumplió si la primera consulta seca llegó hasta 25 minutos después del final previsto y no volvió a llover. Sin
+consultas por más de 45 minutos, o en otro lugar, queda sin resultado. Un renglón de «Aciertos» lo resume y aclara que es según Rainbow. No suma en
+aciertos, omisiones ni reglas en sombra.
 
 **Retirados.** No cuentan como acierto, error ni lluvia prevista: «3 avisos retirados · llovió en 1». Si igual llovió, cuenta entre las
 lluvias que no previó. Si después del retiro se vuelve a avisar una lluvia a menos de 40 minutos, sigue el mismo registro, salvo que ya

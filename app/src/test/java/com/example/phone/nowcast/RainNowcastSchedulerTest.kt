@@ -248,7 +248,7 @@ class RainNowcastSchedulerTest {
 
     val before = Triple(RainNowcastScheduler.state(app), RainNowcastScheduler.log(app), requests)
     val armed = alarms()
-    assertNull(RainNowcastScheduler.example(app, NowcastExample.HEAVIER))
+    for (example in listOf(NowcastExample.STOPS, NowcastExample.DRY, NowcastExample.RAINING, NowcastExample.HEAVIER)) assertNull("$example", RainNowcastScheduler.example(app, example))
     assertEquals(before, Triple(RainNowcastScheduler.state(app), RainNowcastScheduler.log(app), requests))
     assertEquals(armed, alarms())
     assertEquals(setOf(RainNowcastScheduler.NOTICE_NOTIFICATION, RainNowcastScheduler.EXAMPLE_NOTIFICATION), manager.activeNotifications.map { it.id }.toSet())

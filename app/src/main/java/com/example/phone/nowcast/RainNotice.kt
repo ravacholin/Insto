@@ -47,6 +47,15 @@ internal object RainNoticeChannel {
     .appendPath("raw").appendPath(app.resources.getResourceEntryName(R.raw.insto_rain)).build()
 }
 
+/** The channel of «Avisar cuando esté por parar» (1.120.0), with the phone's own sound: the one of rain would say the opposite. */
+internal object RainStopChannel {
+  const val ID = "insto_rain_stop"
+  const val NAME = "Insto · cuándo para la lluvia (prueba)"
+  fun ensure(manager: NotificationManager) = manager.createNotificationChannel(NotificationChannel(ID, NAME, NotificationManager.IMPORTANCE_DEFAULT).apply {
+    description = "Una vez por lluvia, cuando está por parar y después queda media hora seca o más, según Rainbow Weather."
+  })
+}
+
 /** The two layouts of the notice (1.115.0): an animated drawing of the rain expected, and its words. */
 internal object RainNoticeViews {
   fun drawing(intensity: Intensity): Int = when (intensity) {
@@ -55,11 +64,12 @@ internal object RainNoticeViews {
     Intensity.HEAVY -> R.id.notification_rain_heavy
   }
 
-  fun collapsed(app: Context, intensity: Intensity, title: String, detail: String) =
+  /** [intensity]: null when it does not rain: the cloud alone. */
+  fun collapsed(app: Context, intensity: Intensity?, title: String, detail: String) =
     views(app, R.layout.notification_rain, intensity, title, detail)
 
   /** [strip]: how the rain goes; [more]: when it is heaviest and how much it can be counted on; [sources]: who says it (1.118.0). */
-  fun open(app: Context, intensity: Intensity, title: String, detail: String, alert: String?, strip: RainStrip? = null, more: String? = null, sources: String? = null) =
+  fun open(app: Context, intensity: Intensity?, title: String, detail: String, alert: String?, strip: RainStrip? = null, more: String? = null, sources: String? = null) =
     views(app, R.layout.notification_rain_big, intensity, title, detail).apply {
       fun line(id: Int, text: String?) {
         if (text == null) return
@@ -81,8 +91,9 @@ internal object RainNoticeViews {
   private const val STRIP_WIDTH = 720
   private const val STRIP_HEIGHT = 48
 
-  private fun views(app: Context, layout: Int, intensity: Intensity, title: String, detail: String) = RemoteViews(app.packageName, layout).apply {
+  private fun views(app: Context, layout: Int, intensity: Intensity?, title: String, detail: String) = RemoteViews(app.packageName, layout).apply {
     Intensity.entries.forEach { setViewVisibility(drawing(it), if (it == intensity) View.VISIBLE else View.GONE) }
+    setViewVisibility(R.id.notification_rain_none, if (intensity == null) View.VISIBLE else View.GONE)
     setTextViewText(R.id.notification_rain_title, title)
     setTextViewText(R.id.notification_rain_detail, detail)
   }

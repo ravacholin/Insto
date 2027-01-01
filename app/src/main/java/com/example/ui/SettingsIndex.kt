@@ -131,6 +131,7 @@ object SettingsIndex {
     Setting("proactive", "Sugerir escenas", "llegar casa trabajo evento clase"),
     Setting("proactive", "Aviso de lluvia", "paraguas pronostico umbral afuera"),
     Setting("proactive", "Lluvia inminente (prueba)", "lluvia ya empieza a llover minutos rainbow clave aciertos llovio registro nowcast omisiones"),
+    Setting("proactive", "Avisar cuando esté por parar", "lluvia inminente para parar termina seco escampa deja de llover nowcast"),
     Setting("proactive", "Avisar también solo con el radar (experimental)", "lluvia inminente radar sinarame nowcast"),
     Setting("proactive", "Usar el radar para confirmar", "lluvia inminente radar sinarame ezeiza mar del plata eco nowcast"),
     Setting("proactive", "Feriados", "feriado feriados no laborable puente alarma vispera argentinadatos"),

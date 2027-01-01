@@ -60,7 +60,7 @@ class RainOutlookTest {
     assertEquals("a longer rain has its end", "En unos 25 minutos, cerca de las 14:35. Lluvia moderada. Pararía cerca de las 16:10.",
       said(answer(rain(25, 115, mm = 4.0))))
     val card = answer(rain(25, 65))
-    assertEquals(listOf("Desde" to "~14:35", "Hasta" to "~15:20", "Intensidad" to "débil", "Cantidad" to "0,3 mm"),
+    assertEquals(listOf("Desde" to "~14:35", "Hasta" to "~15:20", "Después" to "seco al menos hasta las 18:10", "Intensidad" to "débil", "Cantidad" to "0,3 mm"),
       card.rows.map { it.lead to it.text.replace(InfoAnswer.NBSP, " ") })
     assertEquals("Rainbow Weather, datos de las 14:10", card.source)
   }

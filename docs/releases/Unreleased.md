@@ -1,3 +1,18 @@
+# Insto 1.120.0
+
+Versión Android 159.
+
+- **El aviso acompaña la lluvia hasta que termina.** La misma notificación pasa, sin sonido, por «Llueve, hasta cerca de las…», «La lluvia afloja»,
+  «Por parar» y «Ya no llueve». Si la cerrás o la tocás, no vuelve. Si Insto se queda sin datos, se va sola.
+- **Cuánto tiempo seco queda.** «¿Cuándo llueve?» y «¿Cuándo para?» suman la fila «Después»: hasta qué hora sigue seco o cuándo vuelve la lluvia. Si
+  los datos no alcanzan, no lo dice.
+- **«Avisar cuando esté por parar»,** en Ajustes › Lluvia inminente, apagado de fábrica. Avisa una vez por lluvia, con el sonido común del teléfono,
+  cuando después quedan 30 minutos secos o más. «Aciertos» muestra aparte cuántas veces se cumplió, según Rainbow.
+- **El radar alrededor tuyo.** La tarjeta que se abre al tocar el aviso, «¿Cuándo llueve?» y «¿Cuándo para?» muestran la última imagen ya descargada,
+  en grises. Lo rayado es donde el radar no puede ver. Si no hay imagen, dice por qué.
+- **«Ver ejemplo»** suma cuatro: lloviendo, aflojando, paró y «Para cerca de las…».
+- No hay más consultas ni alarmas que antes, y las reglas que deciden los avisos de lluvia no cambian.
+
 # Insto 1.119.0
 
 Versión Android 158.

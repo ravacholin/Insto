@@ -205,6 +205,10 @@ data class NowcastState(
   val print: ForecastPrint? = null,
   /** The last time the radar had something to say, rain or not. */
   val radarAnsweredAt: Long = 0L,
+  /** The rain the notice on screen goes with (1.120.0). Apart from everything a notice is decided with. */
+  val follow: RainFollow? = null,
+  /** The rain «Avisar cuando esté por parar» is about (1.120.0). */
+  val stop: RainStop? = null,
 ) {
   data class RadarDay(val day: String, val frames: Int, val bytes: Long)
   fun downloaded(day: LocalDate, frames: Int, bytes: Long): NowcastState {
@@ -330,7 +334,7 @@ data class NowcastState(
   fun silenced(now: Long): List<Warned> = listOfNotNull(warned, homeWarned).filter { it.waiting != null && it.live && !it.retracted && now < it.shownAt }
 
   /** Where the notice [id] was given for, while it can be tapped (1.118.0). [home]: for the habitual locality. */
-  fun notified(id: Long): Notified? = listOf(false, true).firstNotNullOfOrNull { home ->
+  fun notified(id: Long): Notified? = follow?.takeIf { it.id == id }?.let { Notified(it.point, it.home) } ?: stop?.takeIf { it.given?.id == id }?.let { Notified(it.point, it.home) } ?: listOf(false, true).firstNotNullOfOrNull { home ->
     val fall = fall(home)
     (listOfNotNull(warned(home), fall.heavy).firstOrNull { it.id == id }?.point ?: fall.begun?.takeIf { it.id == id }?.point)?.let { Notified(it, home) }
   }
@@ -352,7 +356,7 @@ data class NowcastState(
     return copy(warned = warned?.tidy(), homeWarned = homeWarned?.tidy(), fall = fall.tidy(), homeFall = homeFall.tidy(),
       rainPoint = rainPoint.takeIf { now - rainAt < NowcastRules.SAME_RAIN }, homeRainPoint = homeRainPoint.takeIf { now - homeRainAt < NowcastRules.SAME_RAIN },
       radarRain = radarRain?.takeIf { now - it.seenAt < NowcastRules.RADAR_GAP }, uncovered = uncovered.filter { now < it.until }, unserved = unserved.filter { now < it.until }, runs = runs.filter { it.startedAt <= now },
-      recorded = recorded?.takeIf { now - it.id in 0 until NowcastRecording.MEMORY })
+      recorded = recorded?.takeIf { now - it.id in 0 until NowcastRecording.MEMORY }, follow = follow?.takeIf { it.at <= now && now < it.until }, stop = stop?.takeIf { it.lasts(now) })
   }
 
   fun withHeavy(home: Boolean, edit: (Warned) -> Warned) = if (home) copy(homeFall = homeFall.copy(heavy = homeFall.heavy?.let(edit)))
@@ -368,7 +372,8 @@ data class NowcastState(
   /** The notices [ids] are of a place that was left (1.119.0): as in [NowcastRules.arrived], nothing of them stays. */
   fun without(ids: Collection<Long>): NowcastState {
     fun Warned?.kept() = this?.takeIf { it.id !in ids }
-    return copy(warned = warned.kept(), homeWarned = homeWarned.kept(), fall = fall.copy(heavy = fall.heavy.kept()), homeFall = homeFall.copy(heavy = homeFall.heavy.kept()))
+    return copy(warned = warned.kept(), homeWarned = homeWarned.kept(), fall = fall.copy(heavy = fall.heavy.kept()), homeFall = homeFall.copy(heavy = homeFall.heavy.kept()),
+      follow = follow?.takeIf { it.id !in ids })
   }
 
   /** Android took it: it is not posted again. */
@@ -481,7 +486,8 @@ data class NowcastState(
     .put("radarCheckAt", radarCheckAt).put("radarUse", JSONArray(radarUse.map { JSONObject().put("day", it.day).put("frames", it.frames).put("bytes", it.bytes) }))
     .put("radarAnsweredAt", radarAnsweredAt).put("print", print?.json()).put("compared", usage.compared).put("changed", usage.changed).put("unchanged", usage.unchanged)
     .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount)
-    .put("dated", usage.dated).put("repeated", usage.repeated).put("lag", renewal.lag).put("fastest", renewal.fastest).toString()
+    .put("dated", usage.dated).put("repeated", usage.repeated).put("lag", renewal.lag).put("fastest", renewal.fastest)
+    .put("follow", follow?.json()).put("stop", stop?.json()).toString()
 
   private fun List<Uncovered>.json() = JSONArray(map { JSONObject().put("point", it.point.json()).put("until", it.until) })
   private fun WeatherPoint.json() = JSONObject().put("lat", latitude).put("lon", longitude)
@@ -557,7 +563,9 @@ data class NowcastState(
         // Up to 1.118.0 the radar was only asked with Rainbow.
         o.optLong("radarCheckAt", o.optLong("nextCheckAt")),
         o.optJSONArray("radarUse")?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.map { RadarDay(it.getString("day"), it.getInt("frames"), it.getLong("bytes")) } }.orEmpty(),
-        o.optJSONObject("print")?.let(ForecastPrint::of), o.optLong("radarAnsweredAt"))
+        o.optJSONObject("print")?.let(ForecastPrint::of), o.optLong("radarAnsweredAt"),
+        // Up to 1.119.0 nothing was followed.
+        o.optJSONObject("follow")?.let(RainFollow::of), o.optJSONObject("stop")?.let(RainStop::of))
     }
   }
 }
@@ -715,6 +723,10 @@ object NowcastRules {
 
   internal fun wet(slot: NowcastSlot?) = (slot?.rate ?: 0.0) >= WET_MM_H
 
+  /** «Empieza a llover» at minute [i]. [wet]: what counts as a wet minute. */
+  internal fun begins(minutes: List<NowcastSlot?>, i: Int, wet: (NowcastSlot?) -> Boolean = ::wet) =
+    wet(minutes[i]) && minutes.subList(i, minOf(i + SPAN, minutes.size)).count(wet) >= SPAN_WET
+
   private fun heaviest(minutes: List<NowcastSlot?>, from: Int) =
     minutes.subList(from, minutes.size).let { it.take(minOf(RainOutlook.dryFrom(it) ?: it.size, HEAVIEST_MINUTES)) }.maxOf { it?.rate ?: 0.0 }
 
@@ -731,9 +743,7 @@ object NowcastRules {
   /** Null when the forecast has too many gaps to say it stays dry: not an answer. */
   fun read(slots: List<NowcastSlot>, now: Long): Reading? {
     val minutes = minutes(slots, now)
-    val first = minutes.indices.firstOrNull { i ->
-      wet(minutes[i]) && minutes.subList(i, minOf(i + SPAN, minutes.size)).count(::wet) >= SPAN_WET
-    }
+    val first = minutes.indices.firstOrNull { begins(minutes, it) }
     val onset = first?.let { i ->
       Onset(maxOf(now, minutes[i]!!.beginMillis), minutes.subList(i, minOf(i + SPAN, minutes.size)).maxOf { it?.rate ?: 0.0 },
         minutes.subList(i, minOf(i + LONG_SPAN, minutes.size)).count(::wet),

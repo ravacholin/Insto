@@ -298,13 +298,17 @@ class DeviceWeatherQueriesTest {
 
   /** 1.118.0: the rain notice is answered for its place, also from another city; when it is not kept any more, that is said. */
   @Test fun elAvisoSeRespondePorSuLugar() = runBlocking {
-    val weather = queries()
+    val weather = queries(object : WeatherFallback {
+      override suspend fun weather(point: WeatherPoint) = FallbackWeather(clock.now, java.math.BigDecimal(9), null, emptyList(), utcOffsetSeconds = -10_800)
+      override suspend fun daily(point: WeatherPoint) = emptyList<OpenMeteoDay>()
+    })
     val tapped = PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument = WeatherIntentParser.startHere(5))
     val given = WeatherPoint(-32.95, -60.67)
     notified = com.example.phone.nowcast.NowcastState.Notified(given, home = false)
     val far = weather.answer(tapped)
     assertEquals(listOf(given), asked)
     assertEquals("Zona de Rosario, Santa Fe", far.place)
+    assertEquals("the radar is the one of there", given, far.display?.radar?.point)
     assertTrue(far.text, far.text.startsWith(DeviceWeatherQueries.NOTICE_ELSEWHERE))
     point = WeatherPoint(-32.951, -60.671)
     assertFalse(weather.answer(tapped).text.contains("lugar del aviso"))

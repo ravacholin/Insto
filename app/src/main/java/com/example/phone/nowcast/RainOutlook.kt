@@ -33,7 +33,9 @@ object RainOutlook {
   }
 
   /** What was read for one question. [radar] and [record] are the optional rows, already written. */
-  data class Minutes(val slots: List<NowcastSlot>, val fetchedAt: Long, val radar: String? = null, val record: String? = null, val trust: NowcastConfidence.Trust? = null)
+  data class Minutes(val slots: List<NowcastSlot>, val fetchedAt: Long, val radar: String? = null, val record: String? = null, val trust: NowcastConfidence.Trust? = null,
+    /** The data it was made with, when it is known, and what a radar that can be trusted sees coming (1.120.0). */
+    val snapshot: Long? = null, val arrival: Long? = null)
 
   sealed interface End {
     data class At(val at: Long) : End
@@ -86,6 +88,53 @@ object RainOutlook {
     }, spell.maxOf { it?.rate ?: 0.0 },
       if (whole) spell.fold(BigDecimal.ZERO) { sum, slot -> sum + slot!!.rate!!.toBigDecimal() }.divide(BigDecimal(60), 3, RoundingMode.HALF_UP) else null,
       onset.at + spell.indices.maxBy { spell[it]?.rate ?: 0.0 } * MINUTE, RainPhase.of(spell.take(lastWet)))
+  }
+
+  /** The least a dry window lasts; a shorter one is a pause (1.120.0). */
+  const val WINDOW = 30 * MINUTE
+
+  /** What comes after a rain that stops at [from] (1.120.0). Null when it is not known. */
+  sealed interface After {
+    val from: Long
+    /** Dry until the next start; [least]: the data ends there, without one. */
+    data class Dry(override val from: Long, val until: Long, val least: Boolean) : After
+    /** It rains again at [back], too soon to call it dry. */
+    data class Pause(override val from: Long, val back: Long) : After
+  }
+
+  /** What speaks against a dry window, besides Rainbow's own minutes. [arrival]: the rain a trusted radar sees coming. [hourly]: Open-Meteo's chance, by the start of each hour. */
+  data class Doubts(val stale: Boolean = false, val arrival: Long? = null, val hourly: Map<Long, Int> = emptyMap()) {
+    /**
+     * An hour that is mostly outside the window says nothing against it: its chance is the one of the rain that ends, or of
+     * the one that comes.
+     */
+    fun against(dry: After.Dry) = arrival != null && arrival in dry.from until dry.until || hourly.any { (at, percent) ->
+      percent >= HourlyRain.RAIN_PERCENT && minOf(dry.until, at + HOUR) - maxOf(dry.from, at) > HOUR / 2 }
+  }
+
+  /** [after] of [rain], from its end. */
+  fun after(rain: Ahead.Rain, slots: List<NowcastSlot>, now: Long, doubts: Doubts = Doubts()): After? =
+    (rain.end as? End.At)?.let { after(slots, it.at, now, doubts) }
+
+  /**
+   * From [from], when a rain stops or stopped, to the next start, which is read as [NowcastRules.read] does. A gap that could hide
+   * a start says nothing, and neither do old data nor a window something speaks against.
+   */
+  fun after(slots: List<NowcastSlot>, from: Long, now: Long, doubts: Doubts = Doubts()): After? {
+    if (doubts.stale) return null
+    val minutes = NowcastRules.minutes(slots, now)
+    val known = minutes.subList(0, minutes.indexOfLast { it?.rate != null } + 1)
+    val first = ((from - now + MINUTE - 1) / MINUTE).toInt().coerceAtLeast(0)
+    val start = (first until known.size).firstOrNull { NowcastRules.begins(known, it) { slot -> slot?.rate == null || NowcastRules.wet(slot) } }
+    if (start != null && !NowcastRules.begins(known, start)) return null
+    // Wet minutes just where the data ends may be a start: they are not called dry.
+    val end = start ?: (maxOf(first, known.size - NowcastRules.SPAN) until known.size).firstOrNull { NowcastRules.wet(known[it]) } ?: known.size
+    val until = now + end * MINUTE
+    return when {
+      until - from >= WINDOW -> After.Dry(from, until, least = start == null).takeUnless(doubts::against)
+      start != null -> After.Pause(from, until)
+      else -> null
+    }
   }
 
   /** The strip of [rain], with its ends as the cards say them. */
@@ -174,7 +223,8 @@ object RainOutlook {
     now: Long): InfoAnswer {
     val clock = PlaceClock(weather?.utcOffsetSeconds)
     val shown = when (ahead) {
-      is Ahead.Rain -> rain(stop, ahead, now, clock)
+      is Ahead.Rain -> rain(stop, ahead, after(ahead, minutes.slots, now, Doubts(NowcastRules.stale(minutes.snapshot, now), minutes.arrival,
+        weather?.hours.orEmpty().mapNotNull { hour -> hour.probability?.let { hour.atMillis to it } }.toMap())), now, clock)
       is Ahead.Dry -> dry(stop, ahead, weather, days, now, clock)
     }
     val text = if (named) "En $place, ${shown.text.replaceFirstChar(Char::lowercase).replace("rainbow no", "Rainbow no")}" else shown.text
@@ -189,7 +239,21 @@ object RainOutlook {
 
   private class Shown(val text: String, val headline: String?, val rows: List<InfoAnswer.Row>, val openMeteo: Boolean, val wet: Boolean)
 
-  private fun rain(stop: Boolean, rain: Ahead.Rain, now: Long, clock: PlaceClock): Shown {
+  /** The row «Después». */
+  private fun row(after: After, now: Long, clock: PlaceClock) = when (after) {
+    is After.Dry -> if (after.least) "seco al menos hasta ${the(clock.hour(least(after.until, clock)))} ${clock.time(least(after.until, clock))}" else "seco hasta ~${clock.time(clock.rounded(after.until, 10))}"
+    is After.Pause -> "vuelve ~${clock.time(clock.rounded(after.back, 10))}"
+  }
+
+  /** Only when the rain is seen to come back: without it, the row is enough. */
+  private fun spoken(after: After?, now: Long, clock: PlaceClock): String = when {
+    after is After.Pause -> " Volvería ${moment(after.back, now, clock)}."
+    after is After.Dry && !after.least -> " Después, " + (if (after.until - after.from <= HOUR) "unos ${minutes(after.until - after.from)} minutos secos." else "seco hasta ${hour(after.until, clock)}.")
+    else -> ""
+  }
+  private fun hour(at: Long, clock: PlaceClock) = clock.rounded(at, 10).let { "cerca de ${the(clock.hour(it))} ${clock.time(it)}" }
+
+  private fun rain(stop: Boolean, rain: Ahead.Rain, after: After?, now: Long, clock: PlaceClock): Shown {
     val end = rain.end
     val intensity = HourlyRain.intensity(rain.peak.toBigDecimal())
     val least = (end as? End.After)?.let { least(it.at, clock) }?.let { "al menos hasta ${the(clock.hour(it))} ${clock.time(it)}" }
@@ -213,7 +277,8 @@ object RainOutlook {
     }
     val from = if (rain.raining) "ahora" else short(rain.start, now, clock)
     val until = until(end, now, clock)
-    return Shown(text, if (stop) until.takeIf { end != End.Unknown } else from, listOfNotNull(InfoAnswer.Row("Desde", from), InfoAnswer.Row("Hasta", until),
+    return Shown(text + spoken(after, now, clock), if (stop) until.takeIf { end != End.Unknown } else from, listOfNotNull(InfoAnswer.Row("Desde", from), InfoAnswer.Row("Hasta", until),
+      after?.let { InfoAnswer.Row("Después", row(it, now, clock)) },
       InfoAnswer.Row("Intensidad", intensity),
       rain.millimetres?.let { InfoAnswer.Row("Cantidad", if (end is End.After && it >= TRACE) "al menos ${HourlyRain.mm(it)}" else amount(it)) },
       strongest(rain, now, clock)?.let { InfoAnswer.Row("Más fuerte", it) }), openMeteo = false, wet = true)

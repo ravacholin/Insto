@@ -50,6 +50,16 @@
                 android:indeterminateOnly="true"
                 android:indeterminateTint="@color/notification_primary"
                 android:visibility="gone" />
+
+            <!-- 1.120.0: it does not rain any more. -->
+            <ImageView
+                android:id="@+id/notification_rain_none"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/notification_rain_none"
+                android:tint="@color/notification_primary"
+                android:visibility="gone" />
         </FrameLayout>
 
         <LinearLayout
