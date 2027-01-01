@@ -84,7 +84,7 @@ fun AnswerCard(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
           liveRegion = LiveRegionMode.Polite
-          contentDescription = answer.spoken
+          contentDescription = listOfNotNull(answer.spoken, answer.rainStrip?.spoken).joinToString(" ")
           // TalkBack hears the sentence once; the same node opens the app, as a touch on the datum does.
           openAction?.let { action -> onClick(label = action.label) { onAction(action); true } }
           // The rows' own actions, which the single sentence would otherwise hide from TalkBack.
@@ -122,6 +122,7 @@ fun AnswerCard(
               night = answer.weatherAtNight, modifier = Modifier.padding(end = 12.dp))
           }
         }
+        answer.rainStrip?.let { RainStripView(it, Modifier.padding(top = 8.dp)) }
         if (answer.rows.isNotEmpty()) {
           // 1.78.0: a hairline that fades at its ends instead of a full divider.
           if (answer.headline != null || answer.caption != null) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)

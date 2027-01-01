@@ -4,6 +4,18 @@ Desde la 1.59.0. Convierte errores reales de interpretación y ejecución en cas
 regresión. Está en **Centro de salud › Laboratorio**. Código: `app/src/main/java/com/example/lab/`; pantalla:
 `ui/screens/LabSection.kt`.
 
+## Lluvia (1.118.0)
+
+**Centro de salud › Laboratorio › Lluvia** es aparte del Lab de frases: no comparte código, casos ni exportación (`ui/screens/RainLabSection.kt`,
+`phone/nowcast/NowcastShadow.kt`). Reproduce los episodios grabados en el teléfono con la regla actual y las cuatro en sombra, y con otros umbrales.
+No consulta ni notifica, y la misma secuencia da siempre el mismo resultado.
+
+- **Ritmo:** compara 10 y 20 minutos. Solo se pueden quitar consultas a lo grabado, no inventar otras más frecuentes; la pantalla lo dice.
+- **Criterio para proponer una regla:** al menos 30 lluvias con resultado conocido, medidas con las dos reglas sobre los mismos episodios; 10 puntos
+  más de cobertura sin perder más de 3 de precisión, o al revés; y una mediana de anticipación que no empeore más de 2 minutos. Con menos casos
+  dice «faltan N lluvias». Son criterios del dueño, y llegar a ellos no cambia nada solo.
+- **Borrar las grabaciones** elimina todo lo grabado.
+
 ## Captura
 
 - **«Caso»** en «Lo que no entendí» (Frases aprendidas), en «Guardar desde el historial» del Laboratorio y desde

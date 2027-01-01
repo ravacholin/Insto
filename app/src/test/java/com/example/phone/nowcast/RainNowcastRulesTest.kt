@@ -89,12 +89,13 @@ class RainNowcastRulesTest {
     fun decide(minute: Int, mm: Double, around: NowcastRules.Around?, state: NowcastState = NowcastState(), wet: Int = 200, radar: RadarNote? = null) =
       NowcastRules.decide(state, reading(slots { if (it in minute until minute + wet) mm else 0.0 }), here, now, radar, true, around = around)
     fun points(count: Int) = NowcastRules.Around.Points(count)
+    assertEquals(2 to null, decide(20, 1.0, NowcastRules.Around.Failed(2)).notice!!.let { it.answers to it.around })
     assertTrue(decide(20, 1.0, null).let { it.askAround && it.notice == null })
     assertEquals(Reason.AROUND to 3, decide(20, 2.4, points(3)).notice!!.let { it.reason to it.around })
     val apart = decide(20, 2.4, points(2))
     assertNull("it waits for the next check", apart.notice)
     assertFalse(apart.askAround)
-    assertEquals("a failure costs no notice", Reason.STRONG, decide(20, 1.0, NowcastRules.Around.Failed).notice!!.reason)
+    assertEquals("a failure costs no notice", Reason.UNCHECKED, decide(20, 1.0, NowcastRules.Around.Failed(2)).notice!!.reason)
     // Without time for another check, the rule of the late ones.
     assertNull(decide(12, 1.0, points(1), wet = 11).notice)
     val late = decide(12, 1.0, null, wet = 12)
@@ -111,8 +112,8 @@ class RainNowcastRulesTest {
     val onset = reading(rainFrom(20)).onset!!
     fun around(vararg starts: Int?) = NowcastRules.around(onset, starts.map { it?.let { minute -> reading(rainFrom(minute)) } })
     assertEquals(NowcastRules.Around.Points(3), around(5, 35, 36, 100))
-    assertEquals(NowcastRules.Around.Points(1), around(4, 36, 100, null))
-    assertEquals(NowcastRules.Around.Failed, around(20, 20, null, null))
+    assertEquals(NowcastRules.Around.Points(1, 3), around(4, 36, 100, null))
+    assertEquals(NowcastRules.Around.Failed(2), around(20, 20, null, null))
     assertEquals(NowcastRules.Around.Points(4), NowcastRules.around(onset, listOf(20, 20, 20).map { reading(rainFrom(it)) } + reading(slots { 0.0 })))
     for (point in NowcastRules.surroundings(here.point)) assertEquals(2.5, point.distanceTo(here.point), 0.1)
     assertTrue(NowcastUsage(dayCount = 160, monthCount = 8_000).roomAround())
@@ -265,7 +266,7 @@ class RainNowcastRulesTest {
     assertEquals(listOf(now), decisions.mapNotNull { it.notice?.id })
     assertEquals(starts.drop(1).map { now + it * MINUTE }, decisions.mapNotNull { it.moved?.startAt })
     assertTrue(decisions.all { it.retract == null })
-    assertEquals(NowcastState.Warned(now, now + 20 * MINUTE, now + 50 * MINUTE, heaviest = 3.0), state.warned)
+    assertEquals(NowcastState.Warned(now, now + 20 * MINUTE, now + 50 * MINUTE, heaviest = 3.0, point = here.point, episode = now), state.warned)
     // It ends with the rain, or a quarter of an hour after the time it shows.
     assertFalse(check(state, now + 50 * MINUTE, now + 50 * MINUTE).state.warned!!.live)
     assertTrue(check(state, now + 64 * MINUTE, null).state.warned!!.live)
@@ -446,9 +447,9 @@ class RainNowcastRulesTest {
     val fix = WeatherPoint(-34.61, -58.41)
     val old = WeatherPoint(-34.62, -58.42)
     val last = check(NowcastState(), now, null).state.last!!
-    fun place(verified: WeatherPoint? = null, age: Int = 61, check: NowcastState.Check? = last, at: Long = now + 60 * MINUTE) =
+    fun place(verified: WeatherFix? = null, age: Int = 61, check: NowcastState.Check? = last, at: Long = now + 60 * MINUTE) =
       NowcastPlace.phone(verified, WeatherFix(old, at - age * MINUTE, approximate = true), check, at)
-    assertEquals(fix, place(verified = fix)!!.point)
+    assertEquals(fix, place(verified = WeatherFix(fix, now, approximate = false))!!.point)
     assertEquals(old, place(age = 60)!!.point)
     assertEquals(last.point, place()!!.point)
     assertNull("an hour after the check", place(at = now + 61 * MINUTE))
@@ -560,8 +561,7 @@ class RainNowcastRulesTest {
     assertTrue(after(NowcastError.KEY).keyRejected)
     assertEquals(now + 7 * MINUTE, after(NowcastError.QUOTA, 7 * MINUTE).pausedUntil)
     assertEquals(now + 360 * MINUTE, after(NowcastError.QUOTA).pausedUntil)
-    assertEquals(now + 360 * MINUTE, after(NowcastError.NO_COVERAGE).pausedUntil)
-    for (error in listOf(NowcastError.NETWORK, NowcastError.SERVER, NowcastError.MALFORMED)) after(error).let {
+    for (error in listOf(NowcastError.NO_COVERAGE, NowcastError.NETWORK, NowcastError.SERVER, NowcastError.MALFORMED)) after(error).let {
       assertEquals(0L, it.pausedUntil)
       assertFalse(it.keyRejected)
       assertEquals(error, it.error)
@@ -581,8 +581,6 @@ class RainNowcastRulesTest {
     val home = NowcastText.detail(Intensity.LIGHT, null, "Capital Federal")
     assertEquals("Débil · en Capital Federal, tu localidad habitual", home)
     assertEquals(listOf("Rainbow Weather", "Capital Federal · Rainbow Weather"), listOf(null, "Capital Federal").map(NowcastText::source))
-    val alert = SmnAlert("1", "tormentas fuertes", null, now, emptyList())
-    assertEquals(home + "\n" + SmnAlertText.line(alert), NowcastText.expanded(home, alert))
   }
 
   @Test fun `the settings say which radar and how much it learned`() {

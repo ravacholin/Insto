@@ -54,6 +54,8 @@ internal enum class HealthCode(
   PERMISSION(HealthState.PERMISSION_MISSING, "Android indica que falta un permiso.", "Concedé el acceso en Ajustes."),
   CONFIG(HealthState.INCOMPLETE, "Falta habilitar o configurar la función.", "Revisá la configuración de Insto."),
   DISABLED(HealthState.OFF, "La función está apagada en Ajustes. Podés activarla cuando la quieras usar."),
+  /** 1.118.0: it works by the clock, and now it is out of its hours. */
+  PAUSED(HealthState.AVAILABLE, "En pausa por horario. Vuelve sola a la hora elegida."),
   CREDENTIAL_MISSING(HealthState.INCOMPLETE, "Faltan credenciales.", "Revisá la configuración del proveedor."),
   CREDENTIAL_UNREADABLE(HealthState.USER_REQUIRED, "Insto no pudo leer las credenciales guardadas.", "Volvé a ingresarlas en Ajustes."),
   CREDENTIAL_REJECTED(HealthState.INVALID_CREDENTIALS, "El proveedor rechazó las credenciales.", "Revisá la clave y sus accesos."),

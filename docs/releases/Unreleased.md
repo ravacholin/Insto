@@ -1,3 +1,22 @@
+# Insto 1.118.0
+
+Versión Android 157.
+
+- **«Lluvia inminente» sabe dónde es cada lluvia.** Si viajás a más de 10 km, lo anterior ya no frena un aviso nuevo. Donde Rainbow no tiene
+  cobertura deja de consultar ahí, no en todos lados. Al tocar un aviso, la respuesta es la de su lugar aunque te hayas ido.
+- **Un aviso que no salió se recupera.** Si Android lo bloqueó o cerró Insto justo antes, aparece después si todavía sirve, y nunca dos veces.
+- **Consulta cuando hay datos nuevos,** con los mismos topes. Después de quedarse sin red, puede volver a consultar antes.
+- **«Viene más fuerte cerca de las 15:40».** Si ya te había avisado lluvia fuerte y viene una mucho peor, avisa una vez más.
+- **Cómo va a ser la lluvia.** La notificación desplegada, «¿Cuándo llueve?» y «¿Cuándo para?» muestran una tira con las fases, lo más fuerte,
+  la confianza y las fuentes. Un tramo sin datos se ve distinto de uno seco.
+- **El radar es más prudente.** Solo dice que no ve lluvia si conoce suficiente cielo, dice su calidad y prueba un segundo radar si el primero no
+  sirve. Sigue midiendo aunque Rainbow no responda.
+- **«Aciertos», más claro.** Lo que contestaste vos y lo automático van por separado, con falsos avisos, anticipación, entrega y respuestas de cada
+  fuente. Los aciertos se cuentan de nuevo, porque cambió la regla; los anteriores quedan en su renglón.
+- **Reglas nuevas, a prueba.** Cuatro reglas calculan en segundo plano y no avisan nada. Centro de salud › Laboratorio › Lluvia las compara con la
+  actual y dice cuándo juntaron casos suficientes. «Avisar también solo con el radar (experimental)» viene apagado.
+- **Centro de salud.** «Lluvia inminente» dice si funciona de verdad, no solo si hay una clave, con un botón para cada problema.
+
 # Insto 1.117.0
 
 Versión Android 156.

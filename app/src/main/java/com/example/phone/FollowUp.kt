@@ -100,7 +100,7 @@ object FollowUpResolver {
     // «Agregá también café» after a list is read by the notes themselves ([NotesCommandParser] with the list's context).
     if (context.kind == FollowUpContext.Kind.LIST) return null
     context.weather?.takeIf { it.action == PlatformAction.WEATHER_RAIN && it.argument !in notRain && WeatherIntentParser.asksWhenItStops(text) }?.let {
-      return FollowUp.Weather(it.copy(argument = if (WeatherIntentParser.rainHere(it.argument)) WeatherIntentParser.STOP_HERE else "stop"))
+      return FollowUp.Weather(it.copy(argument = if (WeatherIntentParser.rainHere(it.argument)) WeatherIntentParser.stopHere(it.argument!!) else "stop"))
     }
     val leadMatch = lead.find(s) ?: return null
     if (leadMatch.value.isBlank()) return null
@@ -128,7 +128,7 @@ object FollowUpResolver {
     return FollowUp.Weather(when (last.action) {
       PlatformAction.WEATHER_FORECAST -> WeatherIntentParser.forecastCommand(last.argument ?: WeatherIntentParser.TODAY, named)
       PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN ->
-        last.copy(content = named, argument = if (WeatherIntentParser.rainHere(last.argument)) last.argument?.removeSuffix("_here") else last.argument)
+        last.copy(content = named, argument = if (WeatherIntentParser.rainHere(last.argument)) last.argument?.substringBefore(':')?.removeSuffix("_here") else last.argument)
       else -> return null
     })
   }

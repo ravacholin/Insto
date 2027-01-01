@@ -80,8 +80,11 @@ object RadarSites {
   )
 
   /** The nearest radar within reach, or null. */
-  fun nearest(point: WeatherPoint): RadarSite? =
-    all.minByOrNull { it.center.distanceTo(point) }?.takeIf { it.center.distanceTo(point) <= REACH_KM }
+  fun nearest(point: WeatherPoint): RadarSite? = near(point).firstOrNull()
+
+  /** The two nearest within reach (1.118.0): the second one only speaks when the first has nothing to say. */
+  fun near(point: WeatherPoint): List<RadarSite> =
+    all.map { it to it.center.distanceTo(point) }.filter { it.second <= REACH_KM }.sortedBy { it.second }.take(2).map { it.first }
 
   fun name(id: String) = all.firstOrNull { it.id == id }?.name ?: id
 }

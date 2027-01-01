@@ -104,6 +104,8 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
   }
 
   suspend fun refresh(ids: Collection<String>) {
+    // A rain notice that was blocked may go out now (1.118.0).
+    if ("rainbow.key" in ids) withContext(Dispatchers.IO) { runCatching { com.example.phone.nowcast.RainNowcastScheduler.rearm(context.applicationContext) } }
     ids.forEach { engine.check(it, refresh = true) }
   }
 
@@ -281,8 +283,14 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           overview.limits.forEach { Text(label(it.id), style = MaterialTheme.typography.bodyMedium) }
         }
 
+        // 1.118.0: «Lluvia inminente», as it is now. Opening it reads what is saved and asks nothing.
+        Folded("Lluvia inminente", "health_rain") { RainStatusSection(snapshot) { fix -> apply(fix, listOf("rainbow.key")) } }
+
         // 5. Insto Lab (1.59.0): errors as reproducible cases, replayed without effects (docs/LAB.md).
-        Folded("Laboratorio", "health_lab") { LabSection { note = it } }
+        Folded("Laboratorio", "health_lab") {
+          LabSection { note = it }
+          Folded("Lluvia", "health_rain_lab") { RainLabSection { note = it } }
+        }
 
         // 6. Metrics and registers.
         Folded("Métricas y registros", "health_metrics") {
@@ -449,6 +457,21 @@ private fun AreaRows(
       }
     }
   }
+}
+
+@Composable
+private fun RainStatusSection(revision: Any, onFix: (HealthFix) -> Unit) {
+  val context = LocalContext.current.applicationContext
+  var status by remember { mutableStateOf<com.example.phone.nowcast.NowcastStatus?>(null) }
+  LaunchedEffect(revision) { status = withContext(Dispatchers.IO) { com.example.phone.nowcast.RainNowcastScheduler.status(context) } }
+  val shown = status ?: return
+  Text(shown.headline, style = MaterialTheme.typography.titleSmall)
+  shown.problems.forEach { problem ->
+    val fix = HealthFixes.nowcast(problem)
+    Text(problem.text, style = MaterialTheme.typography.bodyMedium)
+    OutlinedButton(onClick = { onFix(fix) }) { Text(fix.label) }
+  }
+  shown.lines.forEach { (line, text) -> Text("${line.label}: $text", style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.secondary) }
 }
 
 @Composable

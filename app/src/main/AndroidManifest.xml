@@ -267,6 +267,8 @@
                 <action android:name="android.app.action.NEXT_ALARM_CLOCK_CHANGED" />
             </intent-filter>
         </receiver>
+        <!-- 1.118.0: «Lluvia inminente»: the network is back after a check that failed without it. -->
+        <service android:name=".phone.nowcast.RainNowcastNetworkJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- 1.107.0: «Lluvia inminente (prueba)»: its own alarm, the answers to «¿Llovió?» and the moments to arm it again. -->
         <receiver android:name=".phone.nowcast.RainNowcastReceiver" android:exported="false">
             <intent-filter>
@@ -275,6 +277,9 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+                <!-- 1.118.0: only to this app, when its notifications or one of its channels are blocked or allowed again. -->
+                <action android:name="android.app.action.APP_BLOCK_STATE_CHANGED" />
+                <action android:name="android.app.action.NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED" />
             </intent-filter>
         </receiver>
         <!-- 1.62.0: «Abrir Reloj» in the holiday notices: takes the notice away and opens the clock, with no UI. -->

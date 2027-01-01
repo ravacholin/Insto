@@ -179,6 +179,7 @@ object LocalCounters {
     PROACTIVE_RAIN_RETRY("proactive.rain_retry", "Aviso de lluvia: reintentos sin datos"),
     // 1.107.0: «Lluvia inminente (prueba)». Counts only, never places.
     NOWCAST_QUERY("nowcast.query", "Lluvia inminente: consultas a Rainbow"),
+    NOWCAST_REPEATED("nowcast.repeated", "Lluvia inminente: consultas con los datos de la anterior"),
     NOWCAST_FAILED("nowcast.failed", "Lluvia inminente: consultas sin dato"),
     NOWCAST_SHOWN("nowcast.shown", "Lluvia inminente: avisos mostrados"),
     NOWCAST_SILENCED("nowcast.silenced", "Lluvia inminente: avisos silenciados por una escena"),

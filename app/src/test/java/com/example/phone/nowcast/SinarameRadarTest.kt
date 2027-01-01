@@ -116,6 +116,33 @@ class SinarameRadarTest {
     assertEquals(emptyList<String>(), asked)
   }
 
+  @Test fun `the second radar speaks when the first one cannot, and never a third`() {
+    // Between Córdoba and Alejandro Roca.
+    val between = WeatherPoint(-32.3, -64.0)
+    val (first, second) = RadarSites.near(between).map { it.id }
+    assertEquals(2, RadarSites.near(between).size)
+    // The first one's images never come, so it never learns.
+    missing = { it.startsWith("$first/") }
+    var note = look(between)
+    repeat(4) { now += 120 * MINUTE; note = look(between, attentive = true) }
+    assertEquals(second to RadarNote.View.DRY, note.radar to note.view)
+    assertEquals(RadarQuality.HIGH, note.quality)
+    assertEquals(setOf(first, second), asked.map { it.substringBefore('/') }.toSet())
+    // It learns at last, and then it is the only one asked.
+    missing = { false }
+    repeat(5) { now += 120 * MINUTE; note = look(between, attentive = true) }
+    assertEquals(first to RadarNote.View.DRY, note.radar to note.view)
+    asked.clear()
+    now += 20 * MINUTE
+    look(between, attentive = true)
+    assertEquals(setOf(first), asked.map { it.substringBefore('/') }.toSet())
+    // At the calm pace neither is asked.
+    asked.clear()
+    now += 60 * MINUTE
+    assertEquals(RadarGap.OLD, look(between).gap)
+    assertEquals(emptyList<String>(), asked)
+  }
+
   @Test fun `a damaged mask is learned again`() {
     learn(southSea, 2)
     File(folder.root, "${SinarameRadar.MASKS_DIR}/RMA6.mask").writeText("roto")

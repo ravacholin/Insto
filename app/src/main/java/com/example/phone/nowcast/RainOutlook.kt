@@ -33,7 +33,7 @@ object RainOutlook {
   }
 
   /** What was read for one question. [radar] and [record] are the optional rows, already written. */
-  data class Minutes(val slots: List<NowcastSlot>, val fetchedAt: Long, val radar: String? = null, val record: String? = null)
+  data class Minutes(val slots: List<NowcastSlot>, val fetchedAt: Long, val radar: String? = null, val record: String? = null, val trust: NowcastConfidence.Trust? = null)
 
   sealed interface End {
     data class At(val at: Long) : End
@@ -44,8 +44,12 @@ object RainOutlook {
   }
 
   sealed interface Ahead {
-    /** [millimetres]: until the end or as far as the data goes; null when minutes are missing. */
-    data class Rain(val raining: Boolean, val start: Long, val end: End, val peak: Double, val millimetres: BigDecimal?) : Ahead
+    /**
+     * [millimetres]: until the end or as far as the data goes; null when minutes are missing. [peakAt]: when [peak] comes, and
+     * [phases]: how it goes until then (1.118.0).
+     */
+    data class Rain(val raining: Boolean, val start: Long, val end: End, val peak: Double, val millimetres: BigDecimal?, val peakAt: Long = start,
+      val phases: List<RainPhase> = emptyList()) : Ahead
     /** No rain until [until]: as far as the data can tell. */
     data class Dry(val until: Long) : Ahead
   }
@@ -80,7 +84,22 @@ object RainOutlook {
       dry != null -> End.At(onset.at + dry * MINUTE)
       else -> End.After(onset.at + lastWet * MINUTE)
     }, spell.maxOf { it?.rate ?: 0.0 },
-      if (whole) spell.fold(BigDecimal.ZERO) { sum, slot -> sum + slot!!.rate!!.toBigDecimal() }.divide(BigDecimal(60), 3, RoundingMode.HALF_UP) else null)
+      if (whole) spell.fold(BigDecimal.ZERO) { sum, slot -> sum + slot!!.rate!!.toBigDecimal() }.divide(BigDecimal(60), 3, RoundingMode.HALF_UP) else null,
+      onset.at + spell.indices.maxBy { spell[it]?.rate ?: 0.0 } * MINUTE, RainPhase.of(spell.take(lastWet)))
+  }
+
+  /** The strip of [rain], with its ends as the cards say them. */
+  fun strip(rain: Ahead.Rain, now: Long, clock: PlaceClock): RainStrip? = rain.phases.takeIf { it.isNotEmpty() }
+    ?.let { RainStrip(it, if (rain.raining) "ahora" else short(rain.start, now, clock), until(rain.end, now, clock)) }
+
+  /** «~15:40», when the heaviest comes later than the start, and it is more than what falls then. Null otherwise. */
+  fun strongest(rain: Ahead.Rain, now: Long, clock: PlaceClock): String? =
+    short(rain.peakAt, now, clock).takeIf { rain.phases.size > 1 && rain.peakAt - maxOf(rain.start, now) >= 5 * MINUTE }
+
+  private fun until(end: End, now: Long, clock: PlaceClock) = when (end) {
+    is End.At -> short(end.at, now, clock)
+    is End.After -> "${clock.time(least(end.at, clock))} o más"
+    End.Unknown -> "sin datos suficientes"
   }
 
   // ---- Words ------------------------------------------------------------------------------------------------------
@@ -159,11 +178,13 @@ object RainOutlook {
       is Ahead.Dry -> dry(stop, ahead, weather, days, now, clock)
     }
     val text = if (named) "En $place, ${shown.text.replaceFirstChar(Char::lowercase).replace("rainbow no", "Rainbow no")}" else shown.text
-    val rows = shown.rows + listOfNotNull(minutes.radar?.let { InfoAnswer.Row("Radar", it) }, minutes.record?.let { InfoAnswer.Row("Aciertos", it) })
+    val trust = minutes.trust.takeIf { ahead is Ahead.Rain }
+    val sources = trust?.let { NowcastText.sources(it) }
+    val rows = shown.rows + listOfNotNull(trust?.let { InfoAnswer.Row("Confianza", it.level.text) }, sources?.let { InfoAnswer.Row("Fuentes", it) }, minutes.radar?.let { InfoAnswer.Row("Radar", it) }, minutes.record?.let { InfoAnswer.Row("Aciertos", it) })
     val source = listOfNotNull("${RainbowNowcast.NAME}, datos de las ${clock.clock(minutes.fetchedAt)}", "Open-Meteo".takeIf { shown.openMeteo },
-      "radar ${SinarameRadar.NAME}".takeIf { minutes.radar != null }).joinToString(" · ")
+      "radar ${SinarameRadar.NAME}".takeIf { minutes.radar != null && sources == null }).joinToString(" · ")
     return InfoAnswer(InfoAnswer.Kind.RAIN, if (stop) "¿Cuándo para?" else "¿Cuándo llueve?", shown.headline, "en $place", rows, source, text,
-      weatherCondition = InfoAnswer.WeatherCondition.RAIN.takeIf { shown.wet })
+      weatherCondition = InfoAnswer.WeatherCondition.RAIN.takeIf { shown.wet }, rainStrip = (ahead as? Ahead.Rain)?.let { strip(it, now, clock) })
   }
 
   private class Shown(val text: String, val headline: String?, val rows: List<InfoAnswer.Row>, val openMeteo: Boolean, val wet: Boolean)
@@ -191,14 +212,11 @@ object RainOutlook {
       }
     }
     val from = if (rain.raining) "ahora" else short(rain.start, now, clock)
-    val until = when (end) {
-      is End.At -> short(end.at, now, clock)
-      is End.After -> "${clock.time(least(end.at, clock))} o más"
-      End.Unknown -> "sin datos suficientes"
-    }
+    val until = until(end, now, clock)
     return Shown(text, if (stop) until.takeIf { end != End.Unknown } else from, listOfNotNull(InfoAnswer.Row("Desde", from), InfoAnswer.Row("Hasta", until),
       InfoAnswer.Row("Intensidad", intensity),
-      rain.millimetres?.let { InfoAnswer.Row("Cantidad", if (end is End.After && it >= TRACE) "al menos ${HourlyRain.mm(it)}" else amount(it)) }), openMeteo = false, wet = true)
+      rain.millimetres?.let { InfoAnswer.Row("Cantidad", if (end is End.After && it >= TRACE) "al menos ${HourlyRain.mm(it)}" else amount(it)) },
+      strongest(rain, now, clock)?.let { InfoAnswer.Row("Más fuerte", it) }), openMeteo = false, wet = true)
   }
 
   private fun dry(stop: Boolean, dry: Ahead.Dry, weather: FallbackWeather?, days: List<OpenMeteoDay>?, now: Long, clock: PlaceClock): Shown {

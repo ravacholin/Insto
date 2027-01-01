@@ -2,6 +2,7 @@ package com.example.ui
 
 import com.example.phone.HealthCode
 import com.example.phone.HealthState
+import com.example.phone.nowcast.NowcastStatus
 
 /**
  * Centro de salud (1.53.0): the one button that fixes a notice. Pure, so a JVM test checks every destination. It
@@ -98,7 +99,23 @@ internal object HealthFixes {
     else -> section(id)?.let { HealthFix.Section(it, "Revisar en Ajustes") }
   }
 
+  /** «Lluvia inminente» (1.118.0): one button for each thing that stops it. */
+  fun nowcast(problem: NowcastStatus.Problem): HealthFix = when (problem) {
+    NowcastStatus.Problem.KEY -> HealthFix.Section("proactive", "Revisar la clave")
+    NowcastStatus.Problem.PERMISSION -> HealthFix.Permissions(listOf(POST_NOTIFICATIONS), "las notificaciones")
+    NowcastStatus.Problem.APP -> HealthFix.Android("rainbow.app", "Activar notificaciones")
+    NowcastStatus.Problem.CHANNEL -> HealthFix.Android("rainbow.channel", "Activar la categoría")
+    NowcastStatus.Problem.LOCATION -> HealthFix.Permissions(listOf(FINE, COARSE), "la ubicación")
+    NowcastStatus.Problem.LOCATION_ALWAYS -> HealthFix.Panel(PanelFix.LocationAlways)
+    NowcastStatus.Problem.EXACT_ALARMS -> HealthFix.Android("system.exact_alarms", "Permitir alarmas exactas")
+  }
+
   private fun permission(id: String, code: HealthCode, sdk: Int): HealthFix? = when {
+    id == "rainbow.key" -> when (code) {
+      HealthCode.PERMISSION -> nowcast(NowcastStatus.Problem.PERMISSION)
+      HealthCode.SYSTEM -> nowcast(NowcastStatus.Problem.CHANNEL)
+      else -> HealthFix.Section("proactive", "Revisar en Ajustes")
+    }
     id == "microphone" || id == "microphone.permission" || id == "microphone.test" || id == "alarm.listening" ->
       HealthFix.Permissions(listOf(MIC), "el micrófono")
     id == "contacts" -> HealthFix.Permissions(listOf(PanelErrors.CONTACTS), "los contactos")

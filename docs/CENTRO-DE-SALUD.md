@@ -74,6 +74,17 @@ lista en «Mostrar sobre otras apps») y no lo necesita, porque la píldora flot
 | Falla pasajera con reparación registrada | «Reparar» |
 | Desactivada por vos o configuración de Insto | La sección de Ajustes donde se activa o se configura |
 
+### Lluvia inminente (1.118.0)
+
+`NowcastStatus` (`phone/nowcast/NowcastStatus.kt`, puro) arma todo desde lo guardado; lo usan esta pantalla y Ajustes. `rainbow.key` ya no se da por
+verificada con la clave: hace falta una respuesta de Rainbow de la última hora, dentro del horario, y poder notificar. Fuera de horario dice «En
+pausa por horario» (`HealthCode.PAUSED`), que no es una falla.
+
+El plegado «Lluvia inminente» muestra última y próxima consulta, demora real, ejecuciones e interrumpidas, antigüedad y precisión de la ubicación
+(sin coordenadas), Rainbow, radar con su calidad y antigüedad, notificaciones y canal, consultas del día y del mes, último error, ritmo y las reglas
+en sombra. Abrirlo no consulta nada. `HealthFixes.nowcast` da un botón a cada problema: clave, permiso, notificaciones de la app, canal, ubicación,
+ubicación todo el tiempo y alarmas exactas. El informe exportado lleva solo el código de `rainbow.key`: ni claves, ni lugares, ni estas líneas.
+
 Cuando la persona vuelve de otra pantalla, se comprueban otra vez las filas afectadas.
 
 ### Arreglar lo que se pueda

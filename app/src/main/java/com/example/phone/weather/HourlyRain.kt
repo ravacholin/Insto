@@ -1,6 +1,7 @@
 package com.example.phone.weather
 
 import com.example.phone.InfoAnswer
+import com.example.phone.WeatherIntentParser
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Calendar
@@ -26,7 +27,7 @@ sealed interface HourlyAsk {
   companion object {
     private val next = Regex("next:([0-9]{1,2})")
 
-    fun of(argument: String?): HourlyAsk? = when (argument) {
+    fun of(argument: String?): HourlyAsk? = when (if (WeatherIntentParser.rainHere(argument)) argument!!.substringBefore(':') else argument) {
       null -> null
       "start", "start_here" -> Start
       "stop", "stop_here" -> Stop
@@ -35,7 +36,7 @@ sealed interface HourlyAsk {
       "hourly" -> Table
       "alerts" -> Alerts
       "storms" -> Storms
-      else -> next.matchEntire(argument)?.groupValues?.get(1)?.toInt()?.takeIf { it in 1..12 }?.let(::Next)
+      else -> next.matchEntire(argument!!)?.groupValues?.get(1)?.toInt()?.takeIf { it in 1..12 }?.let(::Next)
         ?: DayPart.entries.firstNotNullOfOrNull { part ->
           when (argument) {
             part.key -> Part(0, part)

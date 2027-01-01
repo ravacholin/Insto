@@ -50,6 +50,10 @@ class RainNowcastSchedulerTest {
   private val realRadar = RainNowcastScheduler.radarFor
   private val realStation = RainNowcastScheduler.stationFor
   private val realKey = RainNowcastSettings.readKey
+  private val realPublisher = RainNowcastScheduler.publisher
+  private val realStatus = RainNowcastSettings.readStatus
+  private val realCells = RainNowcastScheduler.cellsFor
+  private val realElapsed = RainNowcastScheduler.elapsed
   private var key: String? = null
   private var time = now
   private var requests = 0
@@ -84,6 +88,10 @@ class RainNowcastSchedulerTest {
     RainNowcastScheduler.radarFor = realRadar
     RainNowcastScheduler.stationFor = realStation
     RainNowcastSettings.readKey = realKey
+    RainNowcastScheduler.publisher = realPublisher
+    RainNowcastSettings.readStatus = realStatus
+    RainNowcastScheduler.cellsFor = realCells
+    RainNowcastScheduler.elapsed = realElapsed
     ShadowAlarmManager.setCanScheduleExactAlarms(false)
   }
 
@@ -132,6 +140,9 @@ class RainNowcastSchedulerTest {
     assertEquals(1, manager.activeNotifications.size)
 
     val place = state.last!!.point
+    val open = manager.activeNotifications.single().notification.contentIntent
+    val id = shadowOf(open).savedIntent.getLongExtra(RainNowcastScheduler.EXTRA_ID, 0L)
+    assertEquals("from disk, by its id", NowcastState.Notified(place, home = true), RainNowcastScheduler.notified(app, id))
     suspend fun ask(minute: Int, tapped: Boolean): Int {
       time = now + minute * MINUTE
       RainNowcastScheduler.minutes(app, place, own = true, tapped = tapped)
@@ -179,20 +190,23 @@ class RainNowcastSchedulerTest {
     failure = NowcastReply.Failed(NowcastError.NO_COVERAGE)
     assertEquals(null, ask(rosario, own = false))
     assertEquals(0L, RainNowcastScheduler.state(app).pausedUntil)
+    failure = null
+    assertEquals("nor is it asked again near there", null to 4, ask(rosario, own = false) to requests)
     failure = NowcastReply.Failed(NowcastError.QUOTA, 60 * MINUTE)
-    assertEquals(null, ask(rosario, own = false))
+    val mendoza = WeatherPoint(-32.89, -68.85)
+    assertEquals(null, ask(mendoza, own = false))
     assertEquals(time + 60 * MINUTE, RainNowcastScheduler.state(app).pausedUntil)
     failure = null
-    assertEquals(null, ask(rosario, own = false))
+    assertEquals(null, ask(mendoza, own = false))
     assertEquals("paused", 5, requests)
 
     val state = File(app.noBackupFilesDir, RainNowcastScheduler.STATE_FILE)
     val free = RainNowcastScheduler.state(app).copy(pausedUntil = 0L, pausedBy = null)
     state.writeText(free.copy(usage = free.usage.copy(dayCount = NowcastRules.DAY_MAX)).encode())
-    assertEquals(null, ask(rosario, own = false))
+    assertEquals(null, ask(mendoza, own = false))
     assertEquals("over the own limit, without pausing anything", 0L, RainNowcastScheduler.state(app).pausedUntil)
     state.writeText(free.copy(keyRejected = true).encode())
-    assertEquals(null, ask(rosario, own = false))
+    assertEquals(null, ask(mendoza, own = false))
     assertEquals(5, requests)
     RainNowcastScheduler.setOn(app, false)
   }
@@ -219,7 +233,14 @@ class RainNowcastSchedulerTest {
       assertEquals(View.VISIBLE, view.findViewById<View>(R.id.notification_rain_moderate).visibility)
       assertEquals(View.GONE, view.findViewById<View>(R.id.notification_rain_heavy).visibility)
     }
-    assertTrue(notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString().endsWith(SmnAlertText.line(alert)))
+    val words = notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+    assertTrue(words, words.endsWith(SmnAlertText.line(alert)))
+    // The phases, their end and the confidence, with a description for who does not see them (1.118.0).
+    val open = notice.bigContentView.apply(app, FrameLayout(app))
+    fun text(id: Int) = open.findViewById<android.widget.TextView>(id).takeIf { it.visibility == View.VISIBLE }?.text?.toString()
+    assertEquals(View.VISIBLE, open.findViewById<View>(R.id.notification_rain_phases).visibility)
+    assertTrue(open.findViewById<View>(R.id.notification_rain_strip).contentDescription.toString() in words)
+    assertEquals("Confianza media" to "Fuentes: Rainbow Weather, SMN", text(R.id.notification_rain_more) to text(R.id.notification_rain_sources))
 
     val before = Triple(RainNowcastScheduler.state(app), RainNowcastScheduler.log(app), requests)
     val armed = alarms()
@@ -228,7 +249,7 @@ class RainNowcastSchedulerTest {
     assertEquals(armed, alarms())
     assertEquals(setOf(RainNowcastScheduler.NOTICE_NOTIFICATION, RainNowcastScheduler.EXAMPLE_NOTIFICATION), manager.activeNotifications.map { it.id }.toSet())
     shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-    assertEquals(NowcastText.EXAMPLE_NOT_ALLOWED, RainNowcastScheduler.example(app, NowcastExample.LIGHT))
+    assertEquals("No se puede mostrar: ${NoticeGate.PERMISSION.problem}", RainNowcastScheduler.example(app, NowcastExample.LIGHT))
     RainNowcastScheduler.setOn(app, false)
   }
 
@@ -243,7 +264,7 @@ class RainNowcastSchedulerTest {
     assertTrue(RainNowcastScheduler.setOn(app, true))
     RainNowcastScheduler.tick(app)
     fun record() = RainNowcastScheduler.log(app).records.single()
-    assertEquals(NowcastLog.Notice.SILENCED, record().notice)
+    assertEquals(NowcastLog.Delivery.SILENCED, record().delivery)
     start("rodaje")
     RainNowcastScheduler.sceneOver(app)
     assertEquals("another scene took its place", "rodaje", SceneRunner(app).active()?.name)
@@ -252,7 +273,7 @@ class RainNowcastSchedulerTest {
     // Its time is over: nobody ended it.
     val asked = requests
     SceneRunner(app).reconcile(System.currentTimeMillis() + 120_000)
-    withTimeout(5_000) { while (record().notice != NowcastLog.Notice.SHOWN || manager.activeNotifications.none { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }) delay(5) }
+    withTimeout(5_000) { while (record().delivery != NowcastLog.Delivery.POSTED || manager.activeNotifications.none { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }) delay(5) }
     val notice = manager.activeNotifications.single { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }.notification
     assertEquals(0, notice.flags and Notification.FLAG_ONLY_ALERT_ONCE)
     assertEquals("Moderada · al menos 3 h 40 · al menos 11 mm · en Capital Federal, tu localidad habitual", notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString().replace('\u00a0', ' '))
@@ -260,6 +281,146 @@ class RainNowcastSchedulerTest {
     manager.cancel(RainNowcastScheduler.NOTICE_NOTIFICATION)
     RainNowcastScheduler.sceneOver(app)
     assertEquals("once", 0, manager.activeNotifications.count { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION })
+    RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `a notice that did not get to the screen goes out once, when it can`() = runBlocking<Unit> {
+    val manager = app.getSystemService(NotificationManager::class.java)
+    fun channel(importance: Int) = manager.createNotificationChannel(NotificationChannel(RainNoticeChannel.ID, "x", importance))
+    fun delivery() = RainNowcastScheduler.log(app).records.single().delivery
+    fun shown() = manager.activeNotifications.count { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    channel(NotificationManager.IMPORTANCE_NONE)
+    key = "clave"
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.tick(app)
+    assertEquals(NowcastLog.Delivery.BLOCKED to 0, delivery() to shown())
+    // The channel is open again, and Android says so; this time it refuses the notice.
+    manager.getNotificationChannel(RainNoticeChannel.ID).importance = NotificationManager.IMPORTANCE_HIGH
+    var posted = 0
+    RainNowcastScheduler.publisher = { _, _ -> error("refused") }
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.FAILED to 0, delivery() to shown())
+    RainNowcastScheduler.publisher = { to, notice -> posted++; realPublisher(to, notice) }
+    val undelivered = RainNowcastScheduler.state(app) to RainNowcastScheduler.log(app)
+    time = now + 5 * MINUTE
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.POSTED to 1, delivery() to shown())
+    assertEquals(time, RainNowcastScheduler.log(app).records.single().postedAt)
+
+    // The process died just before saving that it had been posted: it is on screen, so it is not posted again.
+    fun died(records: NowcastLog) {
+      File(app.noBackupFilesDir, RainNowcastScheduler.STATE_FILE).writeText(undelivered.first.encode())
+      File(app.noBackupFilesDir, RainNowcastScheduler.LOG_FILE).writeText(records.encode())
+    }
+    val pending = NowcastLog(undelivered.second.records.map { it.copy(delivery = NowcastLog.Delivery.PENDING) })
+    died(pending)
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.POSTED to 1, delivery() to posted)
+    // It died before posting it; and after its time nobody needs it.
+    manager.cancel(RainNowcastScheduler.NOTICE_NOTIFICATION)
+    died(pending)
+    RainNowcastScheduler.rearm(app)
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.POSTED to 2, delivery() to posted)
+    manager.cancel(RainNowcastScheduler.NOTICE_NOTIFICATION)
+    died(pending)
+    time = now + 20 * MINUTE
+    RainNowcastScheduler.rearm(app)
+    assertEquals(NowcastLog.Delivery.FAILED to 2, delivery() to posted)
+    RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `a run whose time is over is kept, and the network brings the next one forward`() = runBlocking<Unit> {
+    val jobs = app.getSystemService(android.app.job.JobScheduler::class.java)
+    key = "clave"
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.signalsFor = { delay(60_000); RainNowcastScheduler.Signals() }
+    rate = 0.0
+    kotlinx.coroutines.withTimeoutOrNull(1_000) { RainNowcastScheduler.tick(app) }
+    val cut = RainNowcastScheduler.state(app)
+    assertEquals(NowcastState.Run.Result.TIMEOUT to NowcastError.TIMEOUT, cut.runs.single().result to cut.error)
+    assertEquals(listOf(now + 10 * MINUTE), alarms())
+    val job = jobs.allPendingJobs.single()
+    assertEquals(com.example.phone.JobIds.RAIN_NOWCAST_NETWORK to 10 * MINUTE, job.id to job.minLatencyMillis)
+
+    RainNowcastScheduler.signalsFor = { RainNowcastScheduler.Signals() }
+    val asked = requests
+    time = now + 9 * MINUTE
+    RainNowcastScheduler.networkBack(app)
+    assertEquals("never within ten minutes", asked, requests)
+    time = now + 10 * MINUTE
+    RainNowcastScheduler.networkBack(app)
+    assertEquals(asked + 1 to null, requests to RainNowcastScheduler.state(app).error)
+    time = now + 21 * MINUTE
+    RainNowcastScheduler.networkBack(app)
+    assertEquals("the check had its answer", asked + 1, requests)
+    RainNowcastScheduler.setOn(app, false)
+    assertEquals(emptyList<Any>(), jobs.allPendingJobs)
+  }
+
+  @Test fun `with Rainbow down the radar still records`() = runBlocking<Unit> {
+    key = "clave"
+    failure = NowcastReply.Failed(NowcastError.SERVER)
+    RainNowcastScheduler.radarFor = { _, _, _, _ -> RadarNote(time, "RMA2", RadarNote.View.ARRIVAL, startAt = now + 30 * MINUTE, frameAt = time - 12 * MINUTE) }
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    repeat(2) { RainNowcastScheduler.tick(app); time += 10 * MINUTE }
+    val log = RainNowcastScheduler.log(app)
+    assertEquals(listOf(NowcastLog.Kind.RADAR to now + 30 * MINUTE), log.records.map { it.kind to it.startAt })
+    assertEquals(listOf(NowcastLog.SourceDay("2026-12-29", 2, 0, 2, 2)), log.sources)
+    RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `the shadow records what it would do, asks nobody and notifies nothing`() = runBlocking<Unit> {
+    val manager = app.getSystemService(NotificationManager::class.java)
+    fun shown() = manager.activeNotifications.filter { it.id == RainNowcastScheduler.NOTICE_NOTIFICATION }
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    key = "clave"
+    rate = 0.0
+    RainNowcastScheduler.radarFor = { _, _, _, _ -> RadarNote(time, "RMA2", RadarNote.View.ARRIVAL, startAt = now + 20 * MINUTE, frameAt = time - 12 * MINUTE, quality = RadarQuality.HIGH) }
+    RainNowcastScheduler.cellsFor = { _, _, _, _ -> RadarCells.Outlook.Arrival(now + 20 * MINUTE, RadarCells.Trend.STEADY) }
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    RainNowcastScheduler.tick(app)
+    assertEquals("only Rainbow's own request", 1, requests)
+    assertEquals(0, shown().size)
+    val frame = RainNowcastScheduler.recording(app).frames.single()
+    assertEquals(setOf(NowcastRule.CELLS, NowcastRule.RADAR), frame.shadow.keys)
+    assertEquals(null, frame.decided!!.notice)
+    // No time left: it is skipped, and said.
+    var spent = 0L
+    RainNowcastScheduler.elapsed = { spent.also { spent += 14_000 } }
+    RainNowcastScheduler.cellsFor = { _, _, _, _ -> error("no time") }
+    time = now + 10 * MINUTE
+    RainNowcastScheduler.tick(app)
+    assertEquals(listOf(false, true), RainNowcastScheduler.recording(app).frames.map { it.cut })
+    assertTrue(RainNowcastScheduler.clearRecorded(app))
+    assertEquals(NowcastRecording(), RainNowcastScheduler.recording(app))
+    // With the experimental switch the radar's one does go out, as such, even with Rainbow down.
+    failure = NowcastReply.Failed(NowcastError.SERVER)
+    RainNowcastSettings(app).setRadarAlerts(true)
+    RainNowcastScheduler.setOn(app, false)
+    RainNowcastScheduler.clearLog(app)
+    time = now + 11 * MINUTE
+    RainNowcastScheduler.setOn(app, true)
+    RainNowcastScheduler.tick(app)
+    val notice = shown().single().notification
+    assertEquals("Según el radar · en Capital Federal, tu localidad habitual" to "SINARAME", notice.extras.getString("android.text") to notice.extras.getString("android.subText"))
+    assertEquals(NowcastLog.Kind.RADAR to NowcastLog.Delivery.POSTED, RainNowcastScheduler.log(app).records.single().let { it.kind to it.delivery })
+    RainNowcastScheduler.setOn(app, false)
+  }
+
+  @Test fun `a saved key is not enough for the Centro de salud`() = runBlocking<Unit> {
+    fun code() = runBlocking { com.example.phone.AiHealthChecks(app).checks().single { it.id == "rainbow.key" }.probe().code }
+    RainNowcastSettings.readStatus = { com.example.speech.StoredKey.Status.PRESENT }
+    key = "clave"
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    assertEquals("no permission to notify", com.example.phone.HealthCode.PERMISSION, code())
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    assertFalse("nobody has answered yet", code() == com.example.phone.HealthCode.VERIFIED)
+    val before = requests
+    RainNowcastScheduler.tick(app)
+    assertEquals(com.example.phone.HealthCode.VERIFIED, code())
+    assertEquals("looking asks nothing", before + 1, requests)
     RainNowcastScheduler.setOn(app, false)
   }
 }

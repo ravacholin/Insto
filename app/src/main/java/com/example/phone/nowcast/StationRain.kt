@@ -2,8 +2,11 @@ package com.example.phone.nowcast
 
 import com.example.phone.PhoneCommandParser
 
-/** Whether it was raining at the hour of an SMN station's observation, or in the hour before it (1.112.0). */
-data class StationRain(val at: Long, val wet: Boolean) {
+/**
+ * Whether it was raining at the hour of an SMN station's observation, or in the hour before it (1.112.0). [km]: how far the
+ * station is, rounded; null up to 1.117.0. Several kilometres away it is a hint, not the truth of the place.
+ */
+data class StationRain(val at: Long, val wet: Boolean, val km: Int? = null) {
   companion object {
     /** Farther than this, a station says nothing of the rain here. */
     const val REACH_KM = 25.0

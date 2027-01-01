@@ -25,6 +25,7 @@ internal object JobIds {
   const val PENDING_EXPIRY = 7_326
   const val PROACTIVE_NETWORK = 7_327
   const val EVENT_REMINDERS = 7_328
+  const val RAIN_NOWCAST_NETWORK = 7_329
 
   /**
    * Whether [id] is pending for [service]. After an update a job of an older version may still hold the id for another

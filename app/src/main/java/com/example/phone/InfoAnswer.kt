@@ -34,6 +34,8 @@ data class InfoAnswer(
    */
   val draft: String? = null,
   val draftAction: InfoAction.SendDraft? = null,
+  /** How the rain goes, stretch by stretch (1.118.0). */
+  val rainStrip: com.example.phone.nowcast.RainStrip? = null,
 ) {
   enum class Kind { TEMPERATURE, RAIN, FORECAST, AGENDA, TEXT }
 
