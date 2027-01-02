@@ -1,3 +1,11 @@
+# Insto 1.123.1
+
+Versión Android 163.
+
+- **«¿Cuándo llueve?» entra en la píldora.** Una respuesta más alta que el panel ahora se desliza con el dedo, hasta los botones y «Cerrar», y ya no tapa
+  el campo ni el micrófono. En pantallas altas el panel crece para mostrar más. Vale también para el pronóstico, la agenda, las listas y los resultados.
+- **El radar, más compacto en la píldora.** El mapa va a la izquierda y su explicación al lado. En Insto Main sigue como estaba.
+
 # Insto 1.123.0
 
 Versión Android 162.
