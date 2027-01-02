@@ -23,6 +23,8 @@ import org.json.JSONObject
 interface RainNowcastSource {
   val name: String
   suspend fun forecast(point: WeatherPoint): NowcastReply
+  /** The same for whoever waits [budgetMillis] and no more (1.125.0): the source's own limits end before. */
+  suspend fun forecast(point: WeatherPoint, budgetMillis: Long): NowcastReply = forecast(point)
   /** When the source's data was last renewed, in epoch seconds; null when it cannot say. It takes no request of the quota. */
   suspend fun snapshot(): Long? = null
 }
@@ -33,7 +35,12 @@ data class NowcastSlot(val beginMillis: Long, val endMillis: Long, val rate: Dou
 /** A forecast, or why there is none. A failure is never «it will not rain». */
 sealed interface NowcastReply {
   data class Forecast(val slots: List<NowcastSlot>) : NowcastReply
-  data class Failed(val error: NowcastError, val retryAfterMillis: Long? = null) : NowcastReply
+  data class Failed(val error: NowcastError, val retryAfterMillis: Long? = null) : NowcastReply {
+    /** What was behind [error] (1.125.0), only to be told: two failures are the same one without it. */
+    var fault: NowcastFault? = null
+      private set
+    fun because(fault: NowcastFault?): Failed = also { it.fault = fault }
+  }
 }
 
 enum class NowcastError(val text: String) {
@@ -1277,6 +1284,26 @@ object NowcastRules {
     if (state.nextCheckAt == 0L) return now
     val earliest = state.lastRunAt + ALARM_GAP
     return listOfNotNull(checkAt(state, hours, earliest, zone), questionAt?.let { NowcastLog.awake(maxOf(it, earliest), zone) }).min()
+  }
+
+  private fun rainbowWaits(state: NowcastState, now: Long) = state.blockedBy(now) == null && (state.error == NowcastError.NETWORK || state.error == NowcastError.TIMEOUT)
+  /** An error older than the last look was already followed by an answer. */
+  private fun radarWaits(state: NowcastState) = state.radar?.let { (it.error == RadarError.NETWORK || it.error == RadarError.TIMEOUT) && it.errorAt >= it.at } == true
+  /** What the network left for later is due by now, whoever moved it, and has not been made. */
+  fun networkDue(state: NowcastState, hours: NowcastHours, now: Long, zone: ZoneId) = hours.open(now, zone) &&
+    (rainbowWaits(state, now) && state.nextCheckAt <= now || radarWaits(state) && state.radarCheckAt <= now)
+
+  /**
+   * Internet is back (1.125.0): what the last failure of each source for lack of it left for later is due now. Each on its own: the one that
+   * answered stays where it was. Null when nothing was waiting for the network, when it was already due, and out of hours, whose next
+   * check is the one of the opening.
+   */
+  fun networkBack(state: NowcastState, hours: NowcastHours, now: Long, zone: ZoneId): NowcastState? {
+    if (!hours.open(now, zone)) return null
+    val rainbow = rainbowWaits(state, now)
+    val radar = radarWaits(state)
+    return state.copy(nextCheckAt = if (rainbow) minOf(state.nextCheckAt, now) else state.nextCheckAt, radarCheckAt = if (radar) minOf(state.radarCheckAt, now) else state.radarCheckAt)
+      .takeIf { it != state }
   }
 
   /**

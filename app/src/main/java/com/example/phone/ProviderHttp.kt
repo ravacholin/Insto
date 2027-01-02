@@ -288,6 +288,7 @@ internal object ProviderHttp {
   ): BoundedResponse {
     val request = Request.Builder().url(url).method(method, body)
       .tag(Limits::class.java, limits)
+      .tag(Exchange::class.java, currentCoroutineContext()[Exchange])
       .apply { headers.forEach { (name, value) -> header(name, value) } }
       .build()
     return execute(dataClient.with(transport), request, limits) { response ->

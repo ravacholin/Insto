@@ -66,6 +66,8 @@ data class RadarNote(
   val neighbors: Neighbors? = null,
   /** The HTTP status behind [error], when the site gave one. */
   val code: Int? = null,
+  /** What was behind [error] (1.125.0), only to be told. */
+  val fault: NowcastFault? = null,
 ) {
   /** [error] with its status: «El sitio del radar tuvo un error (503).». */
   val problem: String? get() = error?.let { if (code == null) it.text else "${it.text.removeSuffix(".")} ($code)." }
@@ -105,7 +107,7 @@ data class RadarNote(
   fun json(): JSONObject = JSONObject().put("at", at).put("radar", radar).put("view", view.name).put("start", startAt).put("frame", frameAt)
     .put("learned", learned).put("gap", gap?.name).put("error", error?.name).put("errorAt", errorAt)
     .put("quality", quality.name).put("known", known).put("east", east).put("south", south).put("sparse", sparse)
-    .put("neighbors", neighbors?.json()).put("code", code)
+    .put("neighbors", neighbors?.json()).put("code", code).put("fault", fault?.json())
 
   companion object {
     fun of(o: JSONObject) = RadarNote(o.getLong("at"), if (o.has("radar")) o.getString("radar") else null,
@@ -117,7 +119,8 @@ data class RadarNote(
       // Up to 1.118.0 it did not say, and the calm pace hardly asked on any connection.
       o.optBoolean("sparse", o.optString("gap") == RadarGap.OLD.name),
       // Up to 1.120.0 there was no second reading.
-      o.optJSONObject("neighbors")?.let(Neighbors::of), if (o.has("code")) o.getInt("code") else null)
+      o.optJSONObject("neighbors")?.let(Neighbors::of), if (o.has("code")) o.getInt("code") else null,
+      o.optJSONObject("fault")?.let(NowcastFault::of))
   }
 }
 
@@ -143,6 +146,10 @@ class SinarameRadar(
 ) {
   /** [total]: for both radars; [download]: for the images of one; [call]: for each request; [spare]: what the first radar may take before the second is asked too. */
   class Patience(val total: Long, val download: Long, val call: Long, val spare: Long, val question: Boolean = false) {
+    /** The same with [millis] at most in all (1.125.0), always with some left to read what was downloaded. */
+    fun within(millis: Long): Patience = if (millis >= total) this else minOf(download, (millis - (total - download)).coerceAtLeast(1_000)).let { download ->
+      Patience(millis, download, minOf(call, download), minOf(spare, download), question) }
+
     companion object {
       /** Next to Rainbow, which has the same seven seconds. */
       val ALARM = Patience(7_000, 5_500, 3_500, 1_500)
@@ -182,7 +189,7 @@ class SinarameRadar(
           second?.await()?.takeIf { it.view != RadarNote.View.NONE } ?: note
         }
       }
-    } ?: first ?: RadarNote(now, site.id, gap = RadarGap.FAILED, error = RadarError.TIMEOUT, errorAt = now)
+    } ?: first ?: RadarNote(now, site.id, gap = RadarGap.FAILED, error = RadarError.TIMEOUT, errorAt = now, fault = NowcastFault(NowcastCause.REQUEST_TIMEOUT))
   }
 
   private suspend fun look(site: RadarSite, point: WeatherPoint, attentive: Boolean, now: Long, downloaded: () -> Unit): RadarNote =
@@ -212,10 +219,11 @@ class SinarameRadar(
     // Each image on its own: what arrived in time is used even when another one did not.
     suspend fun download(slots: List<Long>) {
       val waiting = slots.toMutableSet()
+      val exchanges = ConcurrentHashMap<Long, ProviderHttp.Exchange>()
       val turns = Semaphore(if (clutter.learned) slots.size.coerceAtLeast(1) else LEARN_AT_ONCE)
       withTimeoutOrNull(patience.download) {
         slots.map { slot -> async {
-          val answer = turns.withPermit { fetch(site.id, slot, if (clutter.learned) retries else null) }
+          val answer = turns.withPermit { fetch(site.id, slot, if (clutter.learned) retries else null) { exchanges[slot] = it } }
           synchronized(fetched) {
             waiting -= slot
             when (answer) {
@@ -226,7 +234,7 @@ class SinarameRadar(
           }
         } }.awaitAll()
       }
-      synchronized(fetched) { repeat(waiting.size) { failed += RadarReport.Failure(RadarError.TIMEOUT) } }
+      synchronized(fetched) { waiting.forEach { slot -> failed += RadarReport.Failure(RadarError.TIMEOUT, fault = exchanges[slot]?.let(NowcastFault::cut) ?: NowcastFault(NowcastCause.REQUEST_TIMEOUT)) } }
     }
     download(slots)
     // It is publishing again: what had been left is asked for now.
@@ -263,7 +271,7 @@ class SinarameRadar(
       masks().listFiles().orEmpty().filter { it.name.endsWith(MASK) }.sortedByDescending { it.lastModified() }.drop(MAX_MASKS).forEach { it.delete() }
     } }
     val clean = RadarNote(now, site.id, frameAt = clutter.lastFrameAt, learned = minOf(clutter.dry, RadarClutter.NEEDED))
-    val note = (failed.lastOrNull() ?: if (unread) RadarReport.Failure(RadarError.UNREADABLE) else null)?.let { clean.copy(error = it.error, errorAt = now, code = it.code) } ?: clean
+    val note = (failed.lastOrNull() ?: if (unread) RadarReport.Failure(RadarError.UNREADABLE, fault = NowcastFault(NowcastCause.INVALID)) else null)?.let { clean.copy(error = it.error, errorAt = now, code = it.code, fault = it.fault) } ?: clean
     if (!kept) return@coroutineScope note.copy(gap = RadarGap.FAILED)
     if (mask == null) return@coroutineScope note.copy(gap = RadarGap.LEARNING)
     val saved = frames().listFiles().orEmpty().filter { it.name.startsWith("${site.id}-") }.mapNotNull { file -> slot(file)?.let { it to file } }.toMap(HashMap())
@@ -338,30 +346,30 @@ class SinarameRadar(
   }
 
   /** With one more try for what may be passing, while the look has any left ([RETRIES]); none while it learns, when there are many to ask for and no hurry. */
-  private suspend fun fetch(radar: String, slot: Long, retries: AtomicInteger?): Answer {
-    val answer = fetch(radar, slot)
+  private suspend fun fetch(radar: String, slot: Long, retries: AtomicInteger?, asking: (ProviderHttp.Exchange) -> Unit): Answer {
+    val answer = fetch(radar, slot, ProviderHttp.Exchange().also(asking))
     if (answer !is Answer.Failed || !answer.passing || retries == null) return answer
     if (retries.incrementAndGet() > RETRIES) return answer.also { retries.decrementAndGet() }
     delay(RETRY_MILLIS)
-    return fetch(radar, slot)
+    return fetch(radar, slot, ProviderHttp.Exchange().also(asking))
   }
 
-  private suspend fun fetch(radar: String, slot: Long): Answer = try {
+  private suspend fun fetch(radar: String, slot: Long, exchange: ProviderHttp.Exchange): Answer = try {
     val limits = patience.call.toInt().let { ProviderHttp.Limits(connectMillis = it, writeMillis = it, readMillis = it, callMillis = patience.call) }
-    val response = ProviderHttp.bounded("GET", RadarSlots.url(radar, slot), mapOf("Accept" to "image/png"), null, limits, MAX_BYTES, transport, retainErrorStatus = true)
+    val response = withContext(exchange) { ProviderHttp.bounded("GET", RadarSlots.url(radar, slot), mapOf("Accept" to "image/png"), null, limits, MAX_BYTES, transport, retainErrorStatus = true) }
     when (val code = response.code) {
-      200 -> if (cut(response.body) || response.headers["content-type"].orEmpty().startsWith("text/")) Answer.Failed(RadarReport.Failure(RadarError.UNREADABLE), passing = true)
+      200 -> if (cut(response.body) || response.headers["content-type"].orEmpty().startsWith("text/")) Answer.Failed(RadarReport.Failure(RadarError.UNREADABLE, fault = NowcastFault(NowcastCause.INVALID)), passing = true)
         else Answer.Frame(response.body, published(response.headers["last-modified"]))
       404 -> Answer.Missing
       else -> ProviderHttp.retryAfterMillis(code, response.headers["retry-after"]).let { wait ->
-        Answer.Failed(RadarReport.Failure(RadarError.SERVER, code, wait ?: DEFAULT_WAIT.takeIf { code == 429 }), passing = code >= 500 && wait == null) }
+        Answer.Failed(RadarReport.Failure(RadarError.SERVER, code, wait ?: DEFAULT_WAIT.takeIf { code == 429 }, NowcastFault(NowcastCause.HTTP, code)), passing = code >= 500 && wait == null) }
     }
   } catch (error: CancellationException) {
     throw error
   } catch (_: ProviderHttp.ResponseTooLarge) {
-    Answer.Failed(RadarReport.Failure(RadarError.UNREADABLE), passing = false)
+    Answer.Failed(RadarReport.Failure(RadarError.UNREADABLE, fault = NowcastFault(NowcastCause.INVALID)), passing = false)
   } catch (error: Exception) {
-    Answer.Failed(RadarReport.Failure(if (error is InterruptedIOException) RadarError.TIMEOUT else RadarError.NETWORK), passing = true)
+    Answer.Failed(RadarReport.Failure(if (error is InterruptedIOException) RadarError.TIMEOUT else RadarError.NETWORK, fault = NowcastFault.of(error, exchange)), passing = true)
   }
 
   private fun key(radar: String, slot: Long = 0L) = "${folder.path}|$radar|$slot"
