@@ -54,6 +54,8 @@ enum class NowcastError(val text: String) {
   NO_PLACE("No hay una ubicación para consultar."),
   /** The whole run, not only the source (1.118.0). */
   TIMEOUT("La consulta no terminó a tiempo."),
+  /** There is no key, or it cannot be read (1.126.0): nobody asked and nobody refused. */
+  NO_KEY("Sin una clave de Rainbow que se pueda usar."),
 }
 
 /**
@@ -222,7 +224,15 @@ data class NowcastState(
   val end: RainEnd? = null,
   /** How each radar has been publishing and answering (1.124.0): the last [RADARS_MAX] asked, the latest at the end. */
   val radars: List<RadarHealth> = emptyList(),
+  /** There is no key of Rainbow (1.126.0), as it was the last time it was looked at ([keyed]): it holds Rainbow and nothing else. */
+  val keyMissing: Boolean = false,
 ) {
+  /** Rainbow is not asked until the key changes: its next moment counts for nothing. */
+  val keyless: Boolean get() = keyMissing || keyRejected
+  fun keyed(present: Boolean) = if (keyMissing == !present) this else copy(keyMissing = !present)
+  /** Another key, or none (1.126.0): what the one before had of its own, its errors and its limits, goes with it. */
+  fun rekeyed(present: Boolean) = copy(keyMissing = !present, keyRejected = false, pausedUntil = 0L, pausedBy = null, error = null, errorAt = 0L, failures = 0)
+
   fun health(radar: String): RadarHealth = radars.firstOrNull { it.radar == radar } ?: RadarHealth(radar)
   /** What a look found, also one made by hand: it moves neither the pace nor what the monitoring knows. */
   fun reported(report: RadarReport, day: LocalDate, metered: Boolean): NowcastState =
@@ -240,7 +250,7 @@ data class NowcastState(
   }
 
   /** Why Rainbow is not asked now; null when it can be. */
-  fun blockedBy(now: Long): NowcastError? = if (keyRejected) NowcastError.KEY else (pausedBy ?: NowcastError.QUOTA).takeIf { pausedUntil > now + 1_000L }
+  fun blockedBy(now: Long): NowcastError? = if (keyMissing) NowcastError.NO_KEY else if (keyRejected) NowcastError.KEY else (pausedBy ?: NowcastError.QUOTA).takeIf { pausedUntil > now + 1_000L }
 
   /** What the check after [before] was answered, compared with the one before and kept for the next (1.119.0). It decides nothing. */
   fun printed(before: NowcastState, slots: List<NowcastSlot>): NowcastState {
@@ -464,7 +474,7 @@ data class NowcastState(
   }
 
   /** What turning it off forgets: everything but the usage of both sources, and the last run, so on and off do not multiply requests. */
-  fun stopped() = NowcastState(lastRunAt = lastRunAt, usage = usage, renewal = renewal, radarUse = radarUse, radars = radars)
+  fun stopped() = NowcastState(lastRunAt = lastRunAt, usage = usage, renewal = renewal, radarUse = radarUse, radars = radars, keyMissing = keyMissing)
 
   fun answered(now: Long) = copy(answeredAt = now, error = null, errorAt = 0L, keyRejected = false, pausedUntil = 0L, pausedBy = null, failures = 0)
 
@@ -514,7 +524,7 @@ data class NowcastState(
     .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount)
     .put("dated", usage.dated).put("repeated", usage.repeated).put("lag", renewal.lag).put("fastest", renewal.fastest)
     .put("follow", follow?.json()).put("stop", stop?.json()).put("data", data).put("end", end?.json())
-    .put("radars", JSONArray(radars.map { it.json() })).toString()
+    .put("radars", JSONArray(radars.map { it.json() })).put("keyMissing", keyMissing).toString()
 
   private fun List<Uncovered>.json() = JSONArray(map { JSONObject().put("point", it.point.json()).put("until", it.until) })
   private fun WeatherPoint.json() = JSONObject().put("lat", latitude).put("lon", longitude)
@@ -596,7 +606,7 @@ data class NowcastState(
         // Up to 1.119.0 nothing was followed.
         o.optJSONObject("follow")?.let(RainFollow::of), o.optJSONObject("stop")?.let(RainStop::of),
         o.time("data"), o.optJSONObject("end")?.let(RainEnd::of),
-        o.optJSONArray("radars")?.let { all -> List(all.length()) { RadarHealth.of(all.getJSONObject(it)) } }.orEmpty())
+        o.optJSONArray("radars")?.let { all -> List(all.length()) { RadarHealth.of(all.getJSONObject(it)) } }.orEmpty(), o.optBoolean("keyMissing"))
     }
   }
 }
@@ -1155,7 +1165,7 @@ object NowcastRules {
   }
   /** Why nobody had asked. */
   enum class Gap(val text: String) {
-    HOURS("fuera de horario"), NETWORK("sin conexión"), SOURCE("Rainbow falló"), KEY("clave rechazada"), QUOTA("sin cupo"), COVERAGE("sin cobertura"),
+    HOURS("fuera de horario"), NETWORK("sin conexión"), SOURCE("Rainbow falló"), KEY("clave rechazada"), NO_KEY("sin clave"), QUOTA("sin cupo"), COVERAGE("sin cobertura"),
     PLACE("sin ubicación"), CUT("la consulta no terminó a tiempo"), ASLEEP("el teléfono no despertó")
   }
 
@@ -1186,6 +1196,7 @@ object NowcastRules {
     if (before.isEmpty() && (cut || now - start + CONFIRM_AGE > CONSULTS_AGE)) return null
     return Cause(Cause.Kind.NO_CHECK, gap = when {
       asked.lastOrNull()?.error != null -> gap(asked.last().error!!)
+      state.keyMissing -> Gap.NO_KEY
       state.keyRejected -> Gap.KEY
       state.pausedUntil > now && state.pausedBy != null -> gap(state.pausedBy)
       listOf(start - CONFIRM_AGE, start - MINUTE).any { !hours.open(it, zone) } -> Gap.HOURS
@@ -1196,6 +1207,7 @@ object NowcastRules {
 
   private fun gap(error: NowcastError) = when (error) {
     NowcastError.KEY -> Gap.KEY
+    NowcastError.NO_KEY -> Gap.NO_KEY
     NowcastError.QUOTA, NowcastError.CAP -> Gap.QUOTA
     NowcastError.NO_COVERAGE -> Gap.COVERAGE
     NowcastError.NETWORK -> Gap.NETWORK
@@ -1248,7 +1260,7 @@ object NowcastRules {
     return state.copy(attentive = soon, nextCheckAt = aligned(now + if (soon) ATTENTIVE else CALM, soon, state.latest, state.renewal.lag, now)).together(soon, now)
   }
   private fun NowcastState.together(soon: Boolean, now: Long) =
-    copy(radarCheckAt = if (keyRejected || pausedUntil > nextCheckAt) radarAt(this, soon, now) else nextCheckAt)
+    copy(radarCheckAt = if (keyless || pausedUntil > nextCheckAt) radarAt(this, soon, now) else nextCheckAt)
 
   /** After a run that only asked the radar (1.119.0): Rainbow's moment stays where it was. */
   fun radarPaced(state: NowcastState, attentive: Boolean, now: Long): NowcastState =
@@ -1267,7 +1279,7 @@ object NowcastRules {
    * check that would come within ten minutes is made now, if the last one was not just before.
    */
   fun due(state: NowcastState, hours: NowcastHours, now: Long, zone: ZoneId, question: Boolean = false): Boolean {
-    if (state.keyRejected || !hours.open(now, zone) || state.pausedUntil > now + 1_000L) return false
+    if (state.keyless || !hours.open(now, zone) || state.pausedUntil > now + 1_000L) return false
     return state.nextCheckAt <= now + 1_000L || question && state.nextCheckAt - now <= ATTENTIVE && now - state.checkedAt >= ATTENTIVE
   }
 
@@ -1275,13 +1287,13 @@ object NowcastRules {
   fun radarDue(state: NowcastState, hours: NowcastHours, now: Long, zone: ZoneId, question: Boolean = false): Boolean = hours.open(now, zone) &&
     (state.radarCheckAt <= now + 1_000L || question && state.radarCheckAt - now <= ATTENTIVE && now - maxOf(state.checkedAt, state.radar?.at ?: 0L) >= ATTENTIVE)
 
-  /** The next check of either source, from [earliest]. A rejected key leaves only the radar's. */
+  /** The next check of either source, from [earliest]. Without a key, or with a rejected one, there is only the radar's. */
   private fun checkAt(state: NowcastState, hours: NowcastHours, earliest: Long, zone: ZoneId): Long =
-    hours.next(maxOf(earliest, listOfNotNull(maxOf(state.nextCheckAt, state.pausedUntil).takeUnless { state.keyRejected }, state.radarCheckAt).min()), zone)
+    hours.next(maxOf(earliest, listOfNotNull(maxOf(state.nextCheckAt, state.pausedUntil).takeUnless { state.keyless }, state.radarCheckAt).min()), zone)
 
   /** When the run that begins at [now] had been due, from what the one before left: for its delay. */
   fun planned(state: NowcastState, hours: NowcastHours, questionAt: Long?, now: Long, zone: ZoneId): Long {
-    if (state.nextCheckAt == 0L) return now
+    if ((if (state.keyless) state.radarCheckAt else state.nextCheckAt) == 0L) return now
     val earliest = state.lastRunAt + ALARM_GAP
     return listOfNotNull(checkAt(state, hours, earliest, zone), questionAt?.let { NowcastLog.awake(maxOf(it, earliest), zone) }).min()
   }

@@ -57,8 +57,8 @@ private data class NowcastView(val key: StoredKey.Status, val on: Boolean, val s
   val recording: NowcastRecording, val status: NowcastStatus, val stopBlocked: Boolean)
 
 /**
- * Ajustes › Sugerencias proactivas › Lluvia inminente (1.107.0): a trial, off by default and impossible to turn on
- * without a key. Turning it on asks, one tap at a time, only for the permissions still missing.
+ * Ajustes › Sugerencias proactivas › Lluvia inminente (1.107.0): a trial, off by default. Since 1.126.0 it can be
+ * on without a key of Rainbow, with the radar alone. Turning it on asks, one tap at a time, only for the permissions still missing.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -124,8 +124,7 @@ internal fun RainNowcastSettingsSection() {
   val shown = view
   val hasKey = shown?.key == StoredKey.Status.PRESENT
   SettingsSwitch("Lluvia inminente (prueba)", shown?.on == true, { on ->
-    if (!hasKey) message = "Primero guardá la clave de Rainbow Weather."
-    else run(show = { done: Boolean? ->
+    run(show = { done: Boolean? ->
       if (done == true && on) {
         asking = missing().filterIsInstance<PanelFix.Permission>()
         asking.firstOrNull()?.let(::ask)
@@ -140,7 +139,7 @@ internal fun RainNowcastSettingsSection() {
     StoredKey.Status.PRESENT -> "Guardada, cifrada en el teléfono. Mientras esté, «¿Cuándo llueve?» y «¿Cuándo para?» también consultan a Rainbow, " +
       "aunque el aviso esté apagado: le envían las coordenadas del lugar, redondeadas a unos 100 metros."
     StoredKey.Status.UNREADABLE -> GroqKeyStore.UNREADABLE_MESSAGE
-    StoredKey.Status.MISSING -> "Sin clave. Sin ella no se puede encender."
+    StoredKey.Status.MISSING -> "Sin clave. Lluvia inminente funciona igual, solo con el radar: registra y responde preguntas, pero no avisa, salvo que enciendas «Avisar también solo con el radar»."
     null -> "…"
   })
   CarbonTextField(key, { key = it.trim().take(200) }, Modifier.fillMaxWidth().testTag("rainbow_key"), singleLine = true,
@@ -163,7 +162,7 @@ internal fun RainNowcastSettingsSection() {
   message?.let { SettingsDescription(it) }
   if (shown == null) return
   val zone = ZoneId.systemDefault()
-  if (hasKey) {
+  if (hasKey || shown.on) {
     SettingsDescription(shown.status.headline)
     val lines = listOf(NowcastStatus.Line.ANSWERED, NowcastStatus.Line.NEXT, NowcastStatus.Line.ERROR)
     SettingsDescription(shown.status.lines.filter { it.first in lines }.joinToString("\n") { (line, text) -> "${line.label}: $text" })

@@ -22,6 +22,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
 
   /** What the person can fix, each with its button (`HealthFixes.nowcast`). */
   enum class Problem(val text: String) {
+    NO_KEY("Sin una clave de Rainbow Weather, solo queda el radar."),
     KEY("Rainbow no tiene una clave que funcione."),
     PERMISSION("Falta el permiso de notificaciones: los avisos no se ven."),
     APP("Las notificaciones de Insto están apagadas en Android."),
@@ -53,7 +54,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
 
     fun of(input: Input): NowcastStatus = with(input) {
       val problems = if (!on) listOfNotNull(Problem.KEY.takeIf { key == StoredKey.Status.UNREADABLE || state.keyRejected && key == StoredKey.Status.PRESENT }) else listOfNotNull(
-        Problem.KEY.takeIf { key != StoredKey.Status.PRESENT || state.keyRejected },
+        if (key == StoredKey.Status.MISSING) Problem.NO_KEY else Problem.KEY.takeIf { key == StoredKey.Status.UNREADABLE || state.keyRejected },
         when (gate) {
           NoticeGate.OPEN -> null
           NoticeGate.PERMISSION -> Problem.PERMISSION
@@ -68,8 +69,9 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
     }
 
     private fun Input.judged(): Pair<HealthCode, String> = when {
-      key == StoredKey.Status.MISSING -> HealthCode.DISABLED to "Sin clave de Rainbow."
-      key == StoredKey.Status.UNREADABLE -> HealthCode.CREDENTIAL_UNREADABLE to "No se pudo leer la clave guardada."
+      key == StoredKey.Status.MISSING && !on -> HealthCode.DISABLED to "Apagado y sin clave de Rainbow."
+      key == StoredKey.Status.MISSING -> keyless()
+      key == StoredKey.Status.UNREADABLE -> HealthCode.CREDENTIAL_UNREADABLE to "No se pudo leer la clave guardada.${alone()}"
       state.keyRejected -> HealthCode.CREDENTIAL_REJECTED to "Rainbow rechazó la clave.${alone()}"
       !on -> if (online) HealthCode.PREFLIGHT to "Aviso apagado. La clave se usa para «¿Cuándo llueve?»." else HealthCode.OFFLINE to "Aviso apagado y sin Internet."
       gate == NoticeGate.PERMISSION -> HealthCode.PERMISSION to "No se pueden mostrar los avisos: ${gate.problem}"
@@ -81,6 +83,16 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
       !online -> HealthCode.OFFLINE to "Sin Internet."
       state.error != null -> code(state.error) to "Sin una respuesta reciente. ${state.error.text}${if (state.error == NowcastError.NO_PLACE) "" else alone()}"
       else -> HealthCode.PREFLIGHT to "Todavía sin una respuesta reciente que lo confirme."
+    }
+
+    /** On and without a key (1.126.0): the radar works alone, which is not being turned off. */
+    private fun Input.keyless(): Pair<HealthCode, String> = when {
+      radarAlerts && gate != NoticeGate.OPEN -> (if (gate == NoticeGate.PERMISSION) HealthCode.PERMISSION else HealthCode.SYSTEM) to "No se pueden mostrar los avisos: ${gate.problem}"
+      !hours.open(now, zone) -> HealthCode.PAUSED to "En pausa por horario, y sin clave de Rainbow."
+      !radarAnswered() && !online -> HealthCode.OFFLINE to "Sin Internet, y sin clave de Rainbow."
+      else -> (if (radarAnswered()) HealthCode.LIMITED else HealthCode.PREFLIGHT) to "Sin clave de Rainbow: funciona solo con el radar. Registra y responde preguntas, " +
+        (if (radarAlerts) "y avisa solo cuando la calidad del radar es alta." else "pero no avisa, salvo que enciendas «Avisar también solo con el radar».") +
+        if (radarAnswered()) "" else " El radar todavía no respondió."
     }
 
     private fun Input.radarAnswered() = state.radarAnsweredAt > 0 && now - state.radarAnsweredAt in 0..RECENT
@@ -99,6 +111,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
 
     private fun code(error: NowcastError) = when (error) {
       NowcastError.KEY -> HealthCode.CREDENTIAL_REJECTED
+      NowcastError.NO_KEY -> HealthCode.LIMITED
       NowcastError.QUOTA -> HealthCode.RATE_LIMIT
       NowcastError.NO_COVERAGE, NowcastError.CAP, NowcastError.NO_PLACE -> HealthCode.LIMITED
       NowcastError.NETWORK -> HealthCode.NETWORK
@@ -117,6 +130,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
       }
       return listOfNotNull(
         Line.RAINBOW to when {
+          key == StoredKey.Status.MISSING -> "sin clave: no se consulta"
           state.keyRejected -> "clave rechazada"
           state.pausedUntil > now -> "en pausa hasta ${NowcastText.moment(state.pausedUntil, now, zone, "")}, por el ${if (state.pausedBy == NowcastError.CAP) "tope de Insto" else "cupo de tu clave"}"
           state.last?.let { state.uncoveredUntil(it.point, now) } != null -> "sin cobertura donde estás"
@@ -127,7 +141,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
         },
       ) + measured(NowcastRun.Kind.RAINBOW, Line.TRIED, Line.FAILED, Line.SHARE) + listOfNotNull(
         Line.ANSWERED to if (state.answeredAt > 0) moment(state.answeredAt) else "todavía ninguna",
-        if (!on) null else Line.NEXT to if (state.keyRejected) "ninguna hasta que cambies la clave" else next(maxOf(state.nextCheckAt, state.pausedUntil)),
+        if (!on) null else Line.NEXT to if (key == StoredKey.Status.MISSING) "ninguna hasta que guardes una clave" else if (state.keyRejected) "ninguna hasta que cambies la clave" else next(maxOf(state.nextCheckAt, state.pausedUntil)),
         state.error?.let { Line.ERROR to "${moment(state.errorAt)}: ${it.text}" },
         if (!on) null else Line.RADAR to radar(),
       ) + (if (on) measured(NowcastRun.Kind.RADAR, Line.RADAR_TRIED, Line.RADAR_FAILED, Line.RADAR_SHARE) else emptyList()) + listOfNotNull(
