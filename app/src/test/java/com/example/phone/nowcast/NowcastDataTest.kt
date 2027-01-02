@@ -32,8 +32,23 @@ class NowcastDataTest {
     val data = now / 1_000 - 300
     assertNotNull("steady", run(input(0, 24, data), input(10, 24, data + 600)).notice)
     assertNull("the same data, moved", run(input(0, 24, data), input(5, 22, data)).notice)
-    assertNotNull("without dates, at the usual pace", run(input(0, 24, null), input(10, 24, null)).notice)
+    assertNull("without dates, at the usual pace", run(input(0, 24, null), input(10, 24, null)).notice)
+    assertNull("with only one of them", run(input(0, 24, data), input(10, 24, null)).notice)
+    assertNull("dated ahead of the clock, which is no date", run(input(0, 24, data), input(10, 24, now / 1_000 + 3_600)).notice)
     assertNull("without dates, two minutes later and word for word", run(input(0, 24, null), input(2, 24, null)).notice)
-    assertNotNull("without dates, two minutes later and something else", run(input(0, 24, null), input(2, 23, null)).notice)
+    assertNull("without dates, two minutes later and something else", run(input(0, 24, null), input(2, 23, null)).notice)
+  }
+
+  @Test fun `a date still to come is no date, but the clocks may differ a little`() {
+    val at = now / 1_000
+    assertEquals(listOf(at - 300, at + 120, null, null, null), listOf(at - 300, at + 120, at + 121, 0L, null).map { NowcastData.known(it, now) })
+    val state = NowcastStep.run(NowcastState(), input(0, 24, at + 3_600), radarConfirms = false).state
+    assertNull("it does not set the pace either", state.latest)
+    assertEquals(NowcastState.Renewal(), state.renewal)
+  }
+
+  @Test fun `without dates what is strong is still announced and a notice taken back`() {
+    assertEquals(NowcastLog.Reason.STRONG, run(input(0, 24, null, rate = 3.0)).notice?.reason)
+    assertNotNull(run(input(0, 24, null, rate = 3.0), input(10, 300, null), input(20, 300, null)).retract)
   }
 }

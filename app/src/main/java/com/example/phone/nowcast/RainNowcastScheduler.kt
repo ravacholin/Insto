@@ -484,7 +484,7 @@ object RainNowcastScheduler {
     }
     rearm(app)
     return when (reply) {
-      is NowcastReply.Forecast -> "Rainbow respondió: ${reply.slots.size} tramos de pronóstico."
+      is NowcastReply.Forecast -> if (NowcastRules.read(reply.slots, clock()) == null) "Rainbow respondió, pero sin un pronóstico que se pueda usar." else "Rainbow respondió: ${reply.slots.size} tramos de pronóstico."
       is NowcastReply.Failed -> reply.error.text
     }
   }
@@ -534,7 +534,7 @@ object RainNowcastScheduler {
       val at = clock()
       val read = (reply as? NowcastReply.Forecast)?.let { RainOutlook.Minutes(it.slots, at, snapshot = answer.snapshot) }
       if (reply is NowcastReply.Failed) trace.heard(NowcastRun.Kind.RAINBOW, NowcastRun.Outcome.FAILED, reply.fault, why = reply.error.name)
-      keep(app, trace.finish(if (read != null) NowcastRun.End.ASKED else NowcastRun.End.FAILED))
+      keep(app, trace.finish(if (read != null && NowcastRules.read(read.slots, at) != null) NowcastRun.End.ASKED else NowcastRun.End.FAILED))
       synchronized(lock) {
         if (keyTurn.get() != asked) return null
         runCatching {
@@ -1194,7 +1194,7 @@ object RainNowcastScheduler {
         runCatchingCancellable { withTimeoutOrNull(budget) { withContext(exchange) { source.forecast(point, budget) } } ?: NowcastReply.Failed(NowcastError.NETWORK).because(NowcastFault.cut(exchange)) }.getOrNull() } } }.awaitAll()
     }
     val lost = replies.filterIsInstance<NowcastReply.Failed>()
-    trace.heard(NowcastRun.Kind.AROUND, if (replies.any { it is NowcastReply.Forecast }) NowcastRun.Outcome.CURRENT else NowcastRun.Outcome.FAILED, lost.firstOrNull()?.fault?.explained(app), why = "${replies.count { it is NowcastReply.Forecast }}/${points.size}")
+    trace.heard(NowcastRun.Kind.AROUND, if (replies.any { it is NowcastReply.Forecast }) NowcastRun.Outcome.UNDATED else NowcastRun.Outcome.FAILED, lost.firstOrNull()?.fault?.explained(app), why = "${replies.count { it is NowcastReply.Forecast }}/${points.size}")
     return NowcastRules.around(onset, replies.map { reply -> (reply as? NowcastReply.Forecast)?.let { NowcastRules.read(it.slots, now) } })
   }
 
@@ -1308,20 +1308,32 @@ object RainNowcastScheduler {
     val exchange = ProviderHttp.Exchange()
     trace.asks(NowcastRun.Kind.RAINBOW, exchange)
     suspend fun forecast() = withContext(exchange) { source.forecast(place.point, budget) }
+    // Until its date is known, an answer is only that (1.126.0).
     fun heard(reply: NowcastReply) = when (reply) {
-      is NowcastReply.Forecast -> reply.also { trace.heard(NowcastRun.Kind.RAINBOW, NowcastRun.Outcome.CURRENT) }
+      is NowcastReply.Forecast -> reply.also { trace.heard(NowcastRun.Kind.RAINBOW, NowcastRun.Outcome.UNDATED) }
       is NowcastReply.Failed -> reply.because(reply.fault?.explained(app)).also { trace.heard(NowcastRun.Kind.RAINBOW, NowcastRun.Outcome.FAILED, it.fault, why = it.error.name) }
     }
-    if (!snapshot) return Asked(heard(forecast()))
+    fun judged(reply: NowcastReply, data: Long?) {
+      if (reply !is NowcastReply.Forecast) return
+      val at = clock()
+      trace.judged(NowcastRun.Kind.RAINBOW, when {
+        NowcastRules.read(reply.slots, at) == null -> NowcastRun.Outcome.UNUSABLE
+        data == null -> NowcastRun.Outcome.UNDATED
+        NowcastRules.stale(data, at) -> NowcastRun.Outcome.OLD
+        else -> NowcastRun.Outcome.CURRENT
+      }, data?.let { it * 1_000 }, repeated = data != null && data == state(app).latest)
+    }
+    if (!snapshot) return Asked(heard(forecast()).also { judged(it, null) })
     return coroutineScope {
       val renewed = async {
         trace.asks(NowcastRun.Kind.SNAPSHOT)
-        runCatchingCancellable { withTimeoutOrNull(RainbowNowcast.SNAPSHOT_MILLIS) { source.snapshot() } }.getOrNull()
-          .also { trace.heard(NowcastRun.Kind.SNAPSHOT, if (it == null) NowcastRun.Outcome.EMPTY else NowcastRun.Outcome.CURRENT, dataAt = it?.let { at -> at * 1_000 }) }
+        val said = runCatchingCancellable { withTimeoutOrNull(RainbowNowcast.SNAPSHOT_MILLIS) { source.snapshot() } }.getOrNull()
+        NowcastData.known(said, clock()).also { trace.heard(NowcastRun.Kind.SNAPSHOT, if (said == null) NowcastRun.Outcome.EMPTY else if (it == null) NowcastRun.Outcome.UNUSABLE else NowcastRun.Outcome.CURRENT,
+          fault = if (said != null && it == null) NowcastFault(NowcastCause.INVALID) else null, dataAt = it?.let { at -> at * 1_000 }) }
       }
       val reply = heard(withTimeoutOrNull(budget) { forecast() } ?: NowcastReply.Failed(NowcastError.NETWORK).because(NowcastFault.cut(exchange)))
       val data = renewed.await()
-      if (data != null) trace.dated(NowcastRun.Kind.RAINBOW, data * 1_000, NowcastRules.stale(data, clock()))
+      judged(reply, data)
       Asked(reply, data)
     }
   }

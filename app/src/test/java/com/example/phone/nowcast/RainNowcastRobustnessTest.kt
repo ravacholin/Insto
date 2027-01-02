@@ -61,6 +61,7 @@ class RainNowcastRobustnessTest {
     RainNowcastScheduler.deviceFor = { asleep.copy(idle = false) }
     RainNowcastScheduler.sourceFor = { object : RainNowcastSource {
       override val name = "prueba"
+      override suspend fun snapshot() = time / 1_000 - 300
       override suspend fun forecast(point: WeatherPoint): NowcastReply { requests++; return reply() }
     } }
     ShadowAlarmManager.setCanScheduleExactAlarms(true)

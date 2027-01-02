@@ -188,6 +188,8 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
         tried to "${moment(health.attemptAt)}: " + when (health.attempt?.outcome) {
           NowcastRun.Outcome.CURRENT -> "respondió, con datos vigentes"
           NowcastRun.Outcome.OLD -> "respondió, sin datos vigentes"
+          NowcastRun.Outcome.UNDATED -> "respondió, sin decir de cuándo son los datos"
+          NowcastRun.Outcome.UNUSABLE -> "respondió, pero sin un pronóstico que se pueda usar"
           else -> "no respondió"
         } + (health.dataAt?.let { ". Último dato, de hace ${age(now - it)}" } ?: ""),
         if (health.failedAt == 0L) null else failed to "${moment(health.failedAt)}: ${health.failure?.text ?: "sin detalle"}" + if (health.inRow > 1) " · ${health.inRow} seguidos" else "",

@@ -47,7 +47,7 @@ enum class NowcastConfidence(val text: String) {
       val onset = reading.onset?.takeIf { !reading.raining } ?: return null
       val previous = last?.takeIf { it.home == null || it.home == place.home }
       // Without the date of both, it is not known that they are two: it is not said to be steady.
-      val otherData = previous?.snapshot != null && input.snapshot != null && !NowcastData.repeated(previous.at, previous.snapshot, input.at, input.snapshot)
+      val otherData = NowcastData.distinct(previous?.snapshot, NowcastData.known(input.snapshot, input.at))
       val radar = input.radar?.takeIf { it.trusted }
       return Evidence(
         steady = otherData && NowcastRules.confirmed(previous, onset, place, input.at),

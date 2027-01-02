@@ -420,8 +420,8 @@ data class NowcastState(
   }
 
   /** The data a check was answered with: how new it is and whether it is the one of the check before. */
-  fun dated(snapshot: Long?, before: Long?, now: Long) = if (snapshot == null) copy(data = null)
-    else copy(usage = usage.answered(repeated = snapshot == before), renewal = renewal.seen(snapshot, before, now), data = snapshot)
+  fun dated(snapshot: Long?, before: Long?, now: Long) = NowcastData.known(snapshot, now).let { known -> if (known == null) copy(data = null)
+    else copy(usage = usage.answered(repeated = known == before), renewal = renewal.seen(known, NowcastData.known(before, now), now), data = known) }
 
   fun began(run: Run) = copy(runs = (runs + run).takeLast(NowcastRules.RUNS_MAX))
 
@@ -447,7 +447,7 @@ data class NowcastState(
 
   /** After the clock moved back, nothing kept may hold the work until that future arrives. Also forgets what is over ([tidy]). */
   fun normalized(now: Long) = copy(
-    last = last?.takeIf { it.at <= now }, rainAt = rainAt.takeIf { it <= now } ?: 0L, warned = warned?.takeIf { it.id <= now },
+    last = last?.takeIf { it.at <= now }, data = NowcastData.known(data, now), rainAt = rainAt.takeIf { it <= now } ?: 0L, warned = warned?.takeIf { it.id <= now },
     homeRainAt = homeRainAt.takeIf { it <= now } ?: 0L, homeWarned = homeWarned?.takeIf { it.id <= now }, lastRunAt = lastRunAt.takeIf { it <= now } ?: 0L,
     nextCheckAt = nextCheckAt.coerceAtMost(now + NowcastRules.CALM), radarCheckAt = radarCheckAt.coerceAtMost(now + if (radar?.gap == RadarGap.OUT_OF_REACH) NowcastRules.RADAR_FAR else NowcastRules.CALM), radarRain = radarRain?.takeIf { it.seenAt <= now },
     radar = radar?.takeIf { it.at <= now }, checkedAt = checkedAt.takeIf { it <= now } ?: 0L,
@@ -809,7 +809,7 @@ object NowcastRules {
   fun here(given: NowcastState.Warned, place: NowcastPlace?): Boolean? =
     if (place == null || place.home && !given.home) null else given.point == null || given.point.distanceTo(place.point) <= SAME_PLACE_KM
 
-  /** The same rain said again by a check of a few minutes ago, made about here. */
+  /** The same rain said again, whatever the data, by a check of a few minutes ago, made about here. */
   fun confirmed(previous: NowcastState.Check?, onset: Onset, place: NowcastPlace, now: Long, rules: RuleSet = RuleSet()): Boolean =
     previous?.onsetAt != null && !previous.stale && now - previous.at in 0..rules.confirmAge && abs(previous.onsetAt - onset.at) <= rules.confirmDrift &&
       previous.point.distanceTo(place.point) <= CONFIRM_KM
@@ -911,16 +911,17 @@ object NowcastRules {
   /** What the rule says of a rain: the [reason] to notify it now, or [why] not. */
   private class Verdict(val reason: NowcastLog.Reason?, val why: Why? = null)
 
-  /** [quiet]: soon after a notice taken back. */
+  /** [quiet]: soon after a notice taken back. [dated]: this check and the one before are of two different known data. */
   private fun verdict(previous: NowcastState.Check?, onset: Onset, place: NowcastPlace, now: Long, quiet: Boolean, radarStart: Long?,
-    around: Around?, rules: RuleSet, judge: ((Onset) -> Boolean)?): Verdict {
+    around: Around?, rules: RuleSet, judge: ((Onset) -> Boolean)?, dated: Boolean): Verdict {
     val late = onset.at - now < ATTENTIVE + rules.leadMin
     val middle = onset.peak >= rules.middle
     return when {
       onset.at - now < rules.leadMin -> Verdict(null, Why.TOO_NEAR)
       onset.at - now > rules.leadMax -> Verdict(null, Why.TOO_FAR)
       judge != null && !quiet -> if (judge(onset)) Verdict(NowcastLog.Reason.CONFIRMED) else Verdict(null, Why.UNCONFIRMED)
-      confirmed(previous, onset, place, now, rules) -> Verdict(NowcastLog.Reason.CONFIRMED)
+      // Two checks of unknown date may be the same data said twice (1.126.0).
+      dated && confirmed(previous, onset, place, now, rules) -> Verdict(NowcastLog.Reason.CONFIRMED)
       quiet -> Verdict(null, Why.CALM)
       onset.peak >= rules.strong -> Verdict(NowcastLog.Reason.STRONG)
       radarStart != null && (middle || !late) && abs(radarStart - onset.at) <= rules.radarDrift -> Verdict(NowcastLog.Reason.RADAR)
@@ -974,6 +975,7 @@ object NowcastRules {
   fun decide(stored: NowcastState, reading: Reading, place: NowcastPlace, now: Long, radar: RadarNote? = null,
     radarConfirms: Boolean = false, snapshot: Long? = null, around: Around? = null,
     answered: Set<Long> = emptySet(), rules: RuleSet = RuleSet(), judge: ((Onset) -> Boolean)? = null, same: Boolean? = null): Decision {
+    if (snapshot != null && NowcastData.known(snapshot, now) == null) return decide(stored, reading, place, now, radar, radarConfirms, null, around, answered, rules, judge, same)
     if (stale(snapshot, now)) return unanswered(stored, radar, place, now, rules, answered).let { it.copy(state = it.state.consulted(
       NowcastState.Consult(now, place.home, why = Why.STALE, episode = it.state.episode(place.home)?.id))) }
     val arrived = arrived(stored, place, now)
@@ -1034,7 +1036,7 @@ object NowcastRules {
       other != null && other.alive(now) && abs(onset.at - other.shownAt) < rules.sameRain)
     val quiet = warned != null && warned.retracted && now < warned.firstAt + rules.retractedQuiet
     val radarSeen = radarSeen(before, now)
-    val verdict = onset?.takeIf { !known }?.let { verdict(previous.takeUnless { repeated }, it, place, now, quiet, arrival.takeIf { radarConfirms }, around, rules, judge) }
+    val verdict = onset?.takeIf { !known }?.let { verdict(previous.takeUnless { repeated }, it, place, now, quiet, arrival.takeIf { radarConfirms }, around, rules, judge, NowcastData.distinct(previous?.snapshot, snapshot)) }
     val askAround = onset != null && !known && verdict?.reason == null && around == null && !quiet && onset.peak >= rules.middle && onset.at - now in rules.leadMin..rules.leadMax
     val rainbow = verdict?.reason
       ?.let {
@@ -1237,7 +1239,7 @@ object NowcastRules {
    * seconds; without it, or when it is older than an hour, nothing moves.
    */
   fun aligned(planned: Long, attentive: Boolean, snapshot: Long?, lag: Long, now: Long): Long {
-    val renewed = snapshot?.let { it * 1_000 }?.takeIf { now - it in 0..60 * MINUTE } ?: return planned
+    val renewed = snapshot?.let { it * 1_000 }?.takeIf { now - it in -NowcastData.CLOCK_DRIFT..60 * MINUTE } ?: return planned
     // How long before [planned] the last renewal could be read.
     val since = Math.floorMod(planned - (renewed + lag + RENEWAL_MARGIN), RENEWAL)
     if (!attentive) return planned - minOf(since, CALM_EARLIER)
