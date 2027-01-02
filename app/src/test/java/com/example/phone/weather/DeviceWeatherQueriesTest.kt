@@ -47,6 +47,10 @@ class DeviceWeatherQueriesTest {
   /** Where the radar was looked for. */
   private val sought = mutableListOf<WeatherPoint>()
 
+  private var forecast: com.example.phone.nowcast.RainOutlook.Minutes? = null
+  /** What the radar adds, each time it is looked at. */
+  private var sights: suspend (WeatherPoint, com.example.phone.nowcast.RainOutlook.Minutes?, Boolean) -> com.example.phone.nowcast.RainSighted? = { _, _, _ -> null }
+
   private fun queries(fallback: WeatherFallback? = null): DeviceWeatherQueries {
     val fake = FakeTransport { url, _ ->
       urls += url
@@ -79,7 +83,7 @@ class DeviceWeatherQueriesTest {
       fix
     }
     return DeviceWeatherQueries(app, SmnWeatherService(fake, clock::read, fallback = fallback), clock::read, policy, resolver,
-      minutes = { point, _, _, _ -> asked += point; null }, radar = { sought += it }, noticeOf = { id -> notified.takeIf { id == 5L } }) { connected }
+      minutes = { point, _, _, _ -> asked += point; forecast }, radar = { sought += it }, sighted = { at, minutes, _, wait -> sights(at, minutes, wait) }, noticeOf = { id -> notified.takeIf { id == 5L } }) { connected }
   }
 
   @Test fun habitualYLocalidadExplicitaNoConsultanAndroid() = runBlocking {
@@ -296,6 +300,43 @@ class DeviceWeatherQueriesTest {
     assertEquals(WeatherSource.SMN, WeatherSourceLog.last(app)?.source)
     assertEquals(0, lastCalls + currentCalls)
     assertNull("Not an SMN locality", weather.saveHome("ciudad inventada, ningún lado"))
+  }
+
+  /** 1.126.0: the first answer does not wait for the radar, the second asks nobody again, and the radar leaves when it is old. */
+  @Test fun elRadarCompletaLaMismaTarjeta() = runBlocking {
+    var hours = 0
+    val weather = queries(object : WeatherFallback {
+      override suspend fun weather(point: WeatherPoint) = FallbackWeather(clock.now, java.math.BigDecimal(9), null, emptyList(), utcOffsetSeconds = -10_800).also { hours++ }
+      override suspend fun daily(point: WeatherPoint) = emptyList<OpenMeteoDay>()
+    })
+    val start = clock.now
+    val near = com.example.phone.nowcast.RainOutlook.Minutes(List(240) { com.example.phone.nowcast.NowcastSlot(start + it * 60_000L, start + (it + 1) * 60_000L, 0.0, null) }, start, snapshot = start / 1_000)
+    forecast = near
+    val radar = kotlinx.coroutines.CompletableDeferred<Unit>()
+    sights = { _, minutes, wait ->
+      if (wait) {
+        radar.await()
+        com.example.phone.nowcast.RainSighted(clock.now, minutes!!.copy(radar = "ve lluvia", arrival = start + 25 * 60_000L),
+          com.example.phone.nowcast.RainSight("ve lluvia", start + 25 * 60_000L, null, endsAt = clock.now))
+      } else com.example.phone.nowcast.RainSighted(clock.now, minutes, null)
+    }
+    val shown = kotlinx.coroutines.channels.Channel<SmnWeatherReply>(8)
+    val job = launch(Dispatchers.Default) { weather.cards(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument = "start")).collect(shown::send); shown.close() }
+    val first = shown.receive()
+    assertFalse(first.text, "radar" in first.text)
+    radar.complete(Unit)
+    val second = shown.receive()
+    assertTrue(second.text, "El radar, en cambio, ve llegar lluvia" in second.text)
+    assertTrue("the same picture", first.display!!.radar != null && first.display?.radar === second.display?.radar)
+    val third = shown.receive()
+    assertEquals("what it said leaves with its image", first.text, third.text)
+    assertNull("nothing else", shown.receiveCatching().getOrNull())
+    job.join()
+    assertEquals("nobody is asked again", 1 to 1, asked.size to hours)
+
+    // With nothing new there is one card.
+    sights = { _, minutes, _ -> com.example.phone.nowcast.RainSighted(clock.now, minutes, null) }
+    assertEquals(1, weather.cards(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument = "start")).toList().size)
   }
 
   /** 1.118.0: the rain notice is answered for its place, also from another city; when it is not kept any more, that is said. */

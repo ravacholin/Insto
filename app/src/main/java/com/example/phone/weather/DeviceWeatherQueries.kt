@@ -16,6 +16,7 @@ import com.example.phone.nowcast.NowcastState
 import com.example.phone.nowcast.RadarAsk
 import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.phone.nowcast.RainOutlook
+import com.example.phone.nowcast.RainSighted
 import com.example.phone.nowcast.StationRain
 import com.example.runCatchingCancellable
 import java.text.DateFormat
@@ -26,7 +27,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -56,6 +59,9 @@ internal class DeviceWeatherQueries(
     { point, own, tapped, refresh -> RainNowcastScheduler.minutes(context, point, own, tapped, refresh) },
   /** 1.124.0: begins to look for the radar around a point, at the same time as the rest; the card waits for it, and the answer does not. */
   private val radar: (WeatherPoint) -> Unit = { RainNowcastScheduler.seek(context, it) },
+  /** 1.126.0: an answer already given, with the radar as it is now or, with [wait], once it was looked for. */
+  private val sighted: suspend (WeatherPoint, RainOutlook.Minutes?, Map<Long, Int>, wait: Boolean) -> RainSighted? =
+    { point, minutes, hourly, wait -> RainNowcastScheduler.sighted(context, point, minutes, hourly, wait) },
   /** 1.118.0: where a rain notice was given for, while it is kept. */
   private val noticeOf: (Long) -> NowcastState.Notified? = { RainNowcastScheduler.notified(context, it) },
   private val online: () -> Boolean = { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null },
@@ -122,7 +128,7 @@ internal class DeviceWeatherQueries(
   override fun cards(command: PhoneCommand.Platform, refresh: Boolean): Flow<SmnWeatherReply> = flow {
     val control = command.action == PlatformAction.WEATHER_LOCATION
     if (!control && !WeatherCard.covers(command)) {
-      emit(answer(command, refresh))
+      rainCards(command, refresh)
       return@flow
     }
     // A change of mode or «actualizar ubicación» answers with the temperature of the place it leaves in use.
@@ -173,7 +179,34 @@ internal class DeviceWeatherQueries(
     }
   }
 
-  private suspend fun answer(command: PhoneCommand.Platform, refresh: Boolean): SmnWeatherReply = withContext(Dispatchers.IO) {
+  /** What an answer about the start or the end of the rain needs to be completed: where, with what, and how its card is dressed. */
+  private class Sighting(val point: WeatherPoint, val moment: SmnWeatherService.RainMoment, val dress: (SmnWeatherReply) -> SmnWeatherReply)
+
+  /**
+   * «¿Cuándo llueve?» and «¿Cuándo para?» (1.126.0): first what there is, without waiting for the radar; then the same card with what the radar
+   * says, if it changes anything; and once more without it when its image is too old. Nobody else is asked again. Without any other source, the
+   * radar is waited for, because there is nothing to show before it. The rest of the questions have one answer.
+   */
+  private suspend fun FlowCollector<SmnWeatherReply>.rainCards(command: PhoneCommand.Platform, refresh: Boolean) {
+    var sighting: Sighting? = null
+    val first = answer(command, refresh) { sighting = it }
+    val rain = sighting ?: return emit(first)
+    if (first.answered) emit(first)
+    var said = RainSighted(0L, rain.moment.near, null)
+    suspend fun again(wait: Boolean): RainSighted? = runCatchingCancellable { sighted(rain.point, rain.moment.near, rain.moment.hourly, wait) }.getOrNull()
+      ?.takeIf { next -> (next.minutes != said.minutes || rain.moment.near == null && next.sight != said.sight).also { said = next } }
+    var seen = again(wait = true)
+    var shown = first.answered
+    while (true) {
+      if (seen != null) rain.moment.reply(seen.at, seen.minutes, seen.sight).takeIf { it.answered || shown }?.let { emit(rain.dress(it)); shown = true }
+      if (!shown) return emit(first)
+      val ends = said.sight?.endsAt ?: return
+      delay((ends - clock()).coerceAtLeast(SIGHT_LEAST_MILLIS))
+      seen = again(wait = false)
+    }
+  }
+
+  private suspend fun answer(command: PhoneCommand.Platform, refresh: Boolean, sighting: (Sighting) -> Unit = {}): SmnWeatherReply = withContext(Dispatchers.IO) {
     val control = command.action == PlatformAction.WEATHER_LOCATION
     val operation = command.argument.takeIf { control }
     var switched = false
@@ -242,10 +275,13 @@ internal class DeviceWeatherQueries(
         val around = (target.exact ?: target.point).takeIf { query.content == null && (ask == HourlyAsk.Start || ask == HourlyAsk.Stop) }
         val askedAt = clock()
         around?.let(radar)
-        val reply = smn.hourlyRain(place(target, abroad), ask, refresh, named = query.content != null) {
+        // The same one in every version of the card: its picture is not begun again.
+        val picture = around?.let { RadarAsk(it, askedAt) }
+        fun drawn(reply: SmnWeatherReply) = reply.copy(display = reply.display?.copy(radar = picture))
+        drawn(smn.hourlyRain(place(target, abroad), ask, refresh, named = query.content != null,
+          keep = { moment -> around?.let { sighting(Sighting(it, moment) { reply -> decorate(drawn(reply), state, target) }) } }) {
           (target.exact ?: target.point)?.let { minutes(it, query.content == null, here, refresh) }
-        }
-        reply.copy(display = reply.display?.copy(radar = around?.let { RadarAsk(it, askedAt) }))
+        })
       }
       // A command kept from another day (the history, «otra vez»).
       asked != null && asked !in today..lastDay ->
@@ -801,6 +837,9 @@ internal class DeviceWeatherQueries(
 
     /** The first card waits this much for the rest of the day, so what is already in memory comes in a single card. */
     private const val CARD_GRACE_MILLIS = 300L
+
+    /** The least between two looks at a radar already on a card. */
+    private const val SIGHT_LEAST_MILLIS = 1_000L
 
     /** Cities abroad kept with their coordinates. */
     private const val MAX_CITIES = 12

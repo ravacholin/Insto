@@ -6,6 +6,7 @@ import com.example.phone.PercentRange
 import com.example.phone.WeatherConditions
 import com.example.phone.WeatherReadings
 import com.example.phone.nowcast.RainOutlook
+import com.example.phone.nowcast.RainSight
 import com.example.runCatchingCancellable
 import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
@@ -289,9 +290,11 @@ class SmnWeatherService(
    * nothing to say. [named]: a place said by name.
    */
   suspend fun hourlyRain(place: WeatherPlace, ask: HourlyAsk, refresh: Boolean = false, named: Boolean = false,
+    /** What the start and the end were answered with (1.126.0), to answer again without asking anyone. */
+    keep: (RainMoment) -> Unit = {},
     minutes: (suspend () -> RainOutlook.Minutes?)? = null): SmnWeatherReply {
     val point = place.point ?: return failure(SmnWeatherText.noCoordinates(place.label), null)
-    if (ask == HourlyAsk.Start || ask == HourlyAsk.Stop) return rainMoment(place, point, ask == HourlyAsk.Stop, refresh, named, minutes)
+    if (ask == HourlyAsk.Start || ask == HourlyAsk.Stop) return rainMoment(place, point, ask == HourlyAsk.Stop, refresh, named, keep, minutes)
     val result = backupResult(point, refresh)
     val weather = result.getOrElse { return failure(SmnWeatherText.openMeteoFailure, kindOf(it)) }
     val answer = HourlyRain.answer(ask, weather, place.label, clock())
@@ -299,7 +302,7 @@ class SmnWeatherService(
       source = WeatherSource.OPEN_METEO, hours = weather.hours, time = WeatherTime.QUERIED)
   }
 
-  private suspend fun rainMoment(place: WeatherPlace, point: WeatherPoint, stop: Boolean, refresh: Boolean, named: Boolean,
+  private suspend fun rainMoment(place: WeatherPlace, point: WeatherPoint, stop: Boolean, refresh: Boolean, named: Boolean, keep: (RainMoment) -> Unit,
     minutes: (suspend () -> RainOutlook.Minutes?)?): SmnWeatherReply = coroutineScope {
     val started = System.nanoTime()
     val hours = async { backupResult(point, refresh) }
@@ -312,19 +315,34 @@ class SmnWeatherService(
     }
     hours.cancel()
     val weather = result.getOrNull()
-    // Abroad, only Open-Meteo says what time it is there.
-    if (weather == null && (ahead == null || place.abroad))
-      return@coroutineScope failure(SmnWeatherText.openMeteoFailure, result.exceptionOrNull()?.let(::kindOf))
     val now = clock()
     val days = if (weather == null || !RainOutlook.needsDays(ahead, weather, now)) null
       else withTimeoutOrNull(EXTRAS_MILLIS) { runCatchingCancellable { daily(point, refresh) }.getOrNull() }
-    val answer = if (ahead != null) RainOutlook.answer(stop, near!!, ahead, weather, days, place.label, named, now)
-      else RainOutlook.answer(stop, weather!!, days, place.label, now)
-    SmnWeatherReply(answer.spoken, answered = true, display = answer,
-      // Rainbow says from when its data is; when it does not, and for Open-Meteo, there is only when it was asked.
-      observedAtMillis = if (ahead != null) near!!.snapshot?.times(1_000) ?: near.fetchedAt else weather!!.fetchedAtMillis,
-      source = WeatherSource.OPEN_METEO.takeIf { weather != null }, hours = weather?.hours.orEmpty(),
-      time = if (ahead != null && near!!.snapshot != null) WeatherTime.ISSUED else WeatherTime.QUERIED)
+    RainMoment(place, stop, named, near, weather, days, result.exceptionOrNull()?.let(::kindOf)).also(keep).reply(now)
+  }
+
+  /** What «¿Cuándo llueve?» and «¿Cuándo para?» are answered with. [near]: Rainbow's minutes; null when it did not answer. */
+  inner class RainMoment(private val place: WeatherPlace, private val stop: Boolean, private val named: Boolean, val near: RainOutlook.Minutes?,
+    private val weather: FallbackWeather?, private val days: List<OpenMeteoDay>?, private val error: SmnErrorKind?) {
+    /** Open-Meteo's chance of rain, by the start of each hour. */
+    val hourly: Map<Long, Int> get() = weather?.hours.orEmpty().mapNotNull { hour -> hour.probability?.let { hour.atMillis to it } }.toMap()
+
+    /** The answer at [now]. [minutes]: [near], as the radar leaves it; [sight]: that radar, for when there is no [near]. */
+    fun reply(now: Long, minutes: RainOutlook.Minutes? = near, sight: RainSight? = null): SmnWeatherReply {
+      val ahead = minutes?.let { RainOutlook.read(it.slots, now) }
+      // Abroad, only Open-Meteo says what time it is there.
+      if (weather == null && (ahead == null || place.abroad)) {
+        val alone = sight?.takeUnless { place.abroad }?.let { RainOutlook.byRadar(stop, it, place.label, now) } ?: return failure(SmnWeatherText.openMeteoFailure, error)
+        return SmnWeatherReply(alone.spoken, answered = true, display = alone)
+      }
+      val answer = if (ahead != null) RainOutlook.answer(stop, minutes, ahead, weather, days, place.label, named, now)
+        else RainOutlook.answer(stop, weather!!, days, place.label, now, sight)
+      return SmnWeatherReply(answer.spoken, answered = true, display = answer,
+        // Rainbow says from when its data is; when it does not, and for Open-Meteo, there is only when it was asked.
+        observedAtMillis = if (ahead != null) minutes.snapshot?.times(1_000) ?: minutes.fetchedAt else weather!!.fetchedAtMillis,
+        source = WeatherSource.OPEN_METEO.takeIf { weather != null }, hours = weather?.hours.orEmpty(),
+        time = if (ahead != null && minutes.snapshot != null) WeatherTime.ISSUED else WeatherTime.QUERIED)
+    }
   }
 
   private suspend fun daily(point: WeatherPoint, refresh: Boolean): List<OpenMeteoDay>? =

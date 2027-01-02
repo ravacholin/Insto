@@ -236,6 +236,22 @@ object RainNowcastScheduler {
 
   // ---- The radar of a question (1.124.0) ---------------------------------------------------------------------------------
 
+  /**
+   * An answer already on screen, seen again with the radar (1.126.0). With [wait], once its search ends. It asks nothing of Rainbow nor of
+   * Open-Meteo, whose chances are [hourly], and touches neither the monitoring, its notices nor its log. Null with the feature off.
+   */
+  internal suspend fun sighted(context: Context, point: WeatherPoint, minutes: RainOutlook.Minutes?, hourly: Map<Long, Int>, wait: Boolean): RainSighted? = withContext(Dispatchers.IO) {
+    val app = context.applicationContext
+    if (!RainNowcastSettings(app).on()) return@withContext null
+    if (wait) (ongoing(point) ?: seek(app, point))?.await()
+    val place = NowcastPlace.of(point, home = false)
+    val now = clock()
+    val note = latest(app, place.point)
+    val sight = RainSight.of(note, now, zone())
+    RainSighted(now, minutes?.let { NowcastText.doubted(it, note, now).copy(radar = sight?.text, trust = NowcastQuestion.trust(it, state(app), place, now, note, hourly)) }, sight)
+  }
+  private fun ongoing(point: WeatherPoint) = synchronized(searches) { searches.lastOrNull { it.generation == generation.get() && it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM && clock() - it.at in 0..SOUGHT_KEPT }?.note }
+
   /** One search of the radar for a question: whoever asks about the same place meanwhile, or soon after, shares it. */
   private class Search(val point: WeatherPoint, val at: Long, val generation: Long, val note: Deferred<RadarNote?>)
   private val searches = ArrayList<Search>()
@@ -1832,18 +1848,18 @@ object NowcastText {
     return (if (note.frameAt > 0) "en la imagen de ${moment(note.frameAt, now, zone).removePrefix("a ")} " else "${moment(note.at, now, zone)} ") + if (note.view == RadarNote.View.DRY) "no veía lluvia en camino hasta ${least(note.validUntil, zone)}"
       else "veía llegar lluvia ${moment(note.startAt, now, zone, "cerca de")}"
   }
-  private const val SEEN_AGE = 15 * NowcastRules.MINUTE
+  internal const val SEEN_AGE = 15 * NowcastRules.MINUTE
 
   /** What the radar said a while ago, when it said something and its image is still recent. */
-  private fun looked(said: RadarNote?, now: Long): RadarNote? = said?.takeIf { note ->
+  internal fun looked(said: RadarNote?, now: Long): RadarNote? = said?.takeIf { note ->
     note.view != RadarNote.View.NONE && (note.view == RadarNote.View.ARRIVAL || note.dryAt(now)) && now - note.at in 0..SEEN_AGE && (note.frameAt == 0L || now - note.frameAt in 0..RadarReading.FRAME_AGE) }
   /** What the radar last said, if it was about [point]. */
   internal fun about(state: NowcastState, point: WeatherPoint): RadarNote? = state.radar?.takeIf { note ->
     state.last?.let { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM } == true }
 
   /** [minutes] with what the last check says against a dry window: the rain a trusted radar saw coming. */
-  internal fun doubted(minutes: RainOutlook.Minutes, said: RadarNote?, now: Long) = minutes.copy(
-    arrival = looked(said, now)?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt)
+  internal fun doubted(minutes: RainOutlook.Minutes, said: RadarNote?, now: Long) = looked(said, now)?.takeIf { it.trusted }.let { note -> minutes.copy(
+    arrival = note?.takeIf { it.view == RadarNote.View.ARRIVAL }?.startAt, dryUntil = note?.takeIf { it.view == RadarNote.View.DRY }?.validUntil) }
 
   /** The radar in use, its last image and whether it is still learning. */
   fun radar(note: RadarNote?, now: Long, zone: ZoneId): String {

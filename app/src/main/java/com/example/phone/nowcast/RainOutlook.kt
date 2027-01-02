@@ -25,17 +25,49 @@ object RainOutlook {
   private val TRACE = BigDecimal("0.1")
 
   /** Open-Meteo alone, as before 1.111.0, and the next days when nothing is probable in its hours. */
-  fun answer(stop: Boolean, weather: FallbackWeather, days: List<OpenMeteoDay>?, place: String, now: Long): InfoAnswer {
-    val answer = HourlyRain.answer(if (stop) HourlyAsk.Stop else HourlyAsk.Start, weather, place, now)
-    if (days.isNullOrEmpty() || !needsDays(null, weather, now)) return answer
-    val later = later(weather, days, now)
-    return answer.copy(spoken = "${answer.spoken} ${later.text}", rows = answer.rows + InfoAnswer.Row("Después", later.row))
+  fun answer(stop: Boolean, weather: FallbackWeather, days: List<OpenMeteoDay>?, place: String, now: Long, sight: RainSight? = null): InfoAnswer {
+    val answer = HourlyRain.answer(if (stop) HourlyAsk.Stop else HourlyAsk.Start, weather, place, now).let { answer ->
+      if (days.isNullOrEmpty() || !needsDays(null, weather, now)) answer
+      else later(weather, days, now).let { later -> answer.copy(spoken = "${answer.spoken} ${later.text}", rows = answer.rows + InfoAnswer.Row("Después", later.row)) }
+    }
+    val radar = sight?.let { byRadar(stop, it, place, now, PlaceClock(weather.utcOffsetSeconds)) } ?: return answer
+    // The rain it sees coming is sooner and surer than an hourly chance; that it sees none is only added, because after its reach it knows nothing.
+    return if (sight.arrival != null) radar.copy(spoken = "${radar.spoken} ${answer.spoken}", rows = radar.rows + answer.rows, source = listOfNotNull(radar.source, answer.source).joinToString(" · "))
+      else answer.copy(spoken = "${radar.spoken} ${answer.spoken}", rows = radar.rows + answer.rows, source = listOfNotNull(answer.source, radar.source).joinToString(" · "))
+  }
+
+  /** The radar alone (1.126.0): a start, or until when it sees none. Never how much nor for how long. Null when it cannot be trusted with either. */
+  fun byRadar(stop: Boolean, sight: RainSight, place: String, now: Long, clock: PlaceClock = PlaceClock(null)): InfoAnswer? {
+    val label = if (stop) "¿Cuándo para?" else "¿Cuándo llueve?"
+    val rows = listOf(InfoAnswer.Row("Radar", sight.text))
+    val source = "radar ${SinarameRadar.NAME}"
+    return if (sight.arrival != null) InfoAnswer(InfoAnswer.Kind.RAIN, label, short(sight.arrival, now, clock), "en $place, según el radar", rows, source,
+      "Según el radar, la lluvia llegaría ${moment(sight.arrival, now, clock)}. El radar no dice con qué intensidad ni cuánto dura.", weatherCondition = InfoAnswer.WeatherCondition.RAIN)
+    else if (sight.dryUntil != null) InfoAnswer(InfoAnswer.Kind.RAIN, label, null, "en $place, según el radar", rows, source,
+      "El radar no ve lluvia en camino hasta ${exact(sight.dryUntil, clock)}. Más allá no alcanza a ver.")
+    else null
+  }
+  /** Never later than [at]. */
+  private fun exact(at: Long, clock: PlaceClock) = clock.midnight(at).let { it + Math.floorDiv(at - it, 5 * MINUTE) * 5 * MINUTE }.let { "${the(clock.hour(it))} ${clock.time(it)}" }
+
+  /** What a radar that can be trusted says against Rainbow, within what it can see (1.126.0). Null when it says nothing, or the same. */
+  private fun against(ahead: Ahead, minutes: Minutes, now: Long, clock: PlaceClock): String? {
+    val arrival = minutes.arrival?.takeIf { it > now }
+    return when {
+      ahead is Ahead.Dry && arrival != null && arrival < ahead.until -> "El radar, en cambio, ve llegar lluvia ${moment(arrival, now, clock)}."
+      ahead !is Ahead.Rain || ahead.raining -> null
+      minutes.dryUntil != null && ahead.start <= minutes.dryUntil -> "El radar, en cambio, no ve lluvia hasta ${exact(minutes.dryUntil, clock)}."
+      arrival != null && ahead.start - arrival > NowcastRules.RADAR_DRIFT -> "El radar, en cambio, la ve llegar antes: ${moment(arrival, now, clock)}."
+      else -> null
+    }
   }
 
   /** What was read for one question. [radar] and [record] are the optional rows, already written. */
   data class Minutes(val slots: List<NowcastSlot>, val fetchedAt: Long, val radar: String? = null, val record: String? = null, val trust: NowcastConfidence.Trust? = null,
     /** The data it was made with, when it is known, and what a radar that can be trusted sees coming (1.120.0). */
-    val snapshot: Long? = null, val arrival: Long? = null)
+    val snapshot: Long? = null, val arrival: Long? = null,
+    /** Until when that radar sees no rain (1.126.0); null when it does not say so. */
+    val dryUntil: Long? = null)
 
   sealed interface End {
     data class At(val at: Long) : End
@@ -233,12 +265,13 @@ object RainOutlook {
     val old = minutes.snapshot?.takeIf { NowcastRules.stale(it, now) }?.let { "de las ${clock.time(it * 1_000)}" }
     fun lower(text: String) = text.replaceFirstChar(Char::lowercase).replace("rainbow no", "Rainbow no")
     val text = if (old != null) "Con datos $old, que ya no son actuales: ${lower(shown.text)}" else if (named) "En $place, ${lower(shown.text)}" else shown.text
+    val against = against(ahead, minutes, now, clock)
     val trust = minutes.trust.takeIf { ahead is Ahead.Rain && old == null }
     val sources = trust?.let { NowcastText.sources(it) }
-    val rows = listOfNotNull(old?.let { InfoAnswer.Row("Datos", "$it: ya no son actuales") }) + shown.rows + listOfNotNull(trust?.let { InfoAnswer.Row("Confianza", it.level.text) }, sources?.let { InfoAnswer.Row("Fuentes", it) }, minutes.radar?.let { InfoAnswer.Row("Radar", it) }, minutes.record?.let { InfoAnswer.Row("Aciertos", it) })
+    val rows = listOfNotNull(old?.let { InfoAnswer.Row("Datos", "$it: ya no son actuales") }, against?.let { InfoAnswer.Row("Las fuentes", "Rainbow y el radar no coinciden") }) + shown.rows + listOfNotNull(trust?.let { InfoAnswer.Row("Confianza", it.level.text) }, sources?.let { InfoAnswer.Row("Fuentes", it) }, minutes.radar?.let { InfoAnswer.Row("Radar", it) }, minutes.record?.let { InfoAnswer.Row("Aciertos", it) })
     val source = listOfNotNull(RainbowNowcast.NAME + (minutes.snapshot?.let { ", datos de las ${clock.clock(it * 1_000)}" } ?: ", consultado a las ${clock.clock(minutes.fetchedAt)}"), "Open-Meteo".takeIf { shown.openMeteo }?.let { name -> name + weather?.let { HourlyRain.asked(it, ", ") }.orEmpty() },
       "radar ${SinarameRadar.NAME}".takeIf { minutes.radar != null && sources == null }).joinToString(" · ")
-    return InfoAnswer(InfoAnswer.Kind.RAIN, if (stop) "¿Cuándo para?" else "¿Cuándo llueve?", shown.headline.takeIf { old == null }, "en $place", rows, source, text,
+    return InfoAnswer(InfoAnswer.Kind.RAIN, if (stop) "¿Cuándo para?" else "¿Cuándo llueve?", shown.headline.takeIf { old == null && (against == null || ahead is Ahead.Rain) }, "en $place", rows, source, listOfNotNull(text, against).joinToString(" "),
       weatherCondition = InfoAnswer.WeatherCondition.RAIN.takeIf { shown.wet }, rainStrip = (ahead as? Ahead.Rain)?.let { strip(it, now, clock) })
   }
 
