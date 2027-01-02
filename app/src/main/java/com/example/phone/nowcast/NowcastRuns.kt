@@ -48,11 +48,17 @@ data class NowcastRun(
   /** [CUT]: its time was over. [BUSY]: another one was already running, and nothing was done. */
   enum class End { ASKED, RADAR, NOT_DUE, FAILED, CUT, BUSY }
   enum class Kind { RAINBOW, SNAPSHOT, RADAR, AROUND, SIGNALS, STATION }
-  /** [OLD]: it answered, without anything current to look at. [EMPTY]: it said nothing and did not say why. [SKIPPED]: nobody asked it, on purpose. */
-  enum class Outcome(val answered: Boolean = false) { CURRENT(true), OLD(true), EMPTY, FAILED, SKIPPED }
+  /**
+   * [CURRENT]: it answered with data known to be current, and no other counts as such (1.126.0). [OLD]: with data too old. [UNDATED]: nobody knows from when.
+   * [UNUSABLE]: something came, and it says nothing of the weather. [EMPTY]: it said nothing and did not say why. [CANCELLED]: Insto stopped asking, which is
+   * no failure of the source. [SKIPPED]: nobody asked it, on purpose.
+   */
+  enum class Outcome(val answered: Boolean = false, val tried: Boolean = true) { CURRENT(true), OLD(true), UNDATED(true), UNUSABLE, EMPTY, FAILED, CANCELLED(tried = false), SKIPPED(tried = false) }
 
   /** [took] and [outcome]: null while it is still being asked. [dataAt]: the time of its data. [why]: the name of the gap, of the limit or of the error. */
-  data class Source(val kind: Kind, val from: Long, val took: Long? = null, val outcome: Outcome? = null, val fault: NowcastFault? = null, val dataAt: Long? = null, val why: String? = null) {
+  data class Source(val kind: Kind, val from: Long, val took: Long? = null, val outcome: Outcome? = null, val fault: NowcastFault? = null, val dataAt: Long? = null, val why: String? = null,
+    /** The same data as the check before: apart from [outcome], because it may still be current. */
+    val repeated: Boolean = false) {
     val until: Long? get() = took?.let { from + it }
   }
 
@@ -75,7 +81,7 @@ data class NowcastRun(
 
   fun json(): JSONObject = JSONObject().put("at", startedAt).put("trigger", trigger.name).put("planned", plannedAt).put("due", dueAt).put("armed", armed?.name).put("exact", exact)
     .put("received", receivedAt).put("waited", waited).put("boot", bootAge).put("process", processAge).put("place", place?.name).put("placeTook", placeTook)
-    .put("sources", JSONArray(sources.map { JSONObject().put("kind", it.kind.name).put("from", it.from).put("took", it.took).put("outcome", it.outcome?.name).put("fault", it.fault?.json()).put("data", it.dataAt).put("why", it.why) }))
+    .put("sources", JSONArray(sources.map { JSONObject().put("kind", it.kind.name).put("from", it.from).put("took", it.took).put("outcome", it.outcome?.name).put("fault", it.fault?.json()).put("data", it.dataAt).put("why", it.why).put("repeated", it.repeated.takeIf { said -> said }) }))
     .put("saved", saved).put("ended", ended).put("end", end?.name).put("fault", fault?.json()).put("windowed", windowed)
     .put("device", device?.let { JSONObject().put("idle", it.idle).put("light", it.lightIdle).put("screen", it.screen).put("saver", it.saver).put("network", it.network?.name).put("validated", it.validated)
       .put("exempt", it.exempt).put("restricted", it.restricted).put("bucket", it.bucket).put("exact", it.exactAllowed) })
@@ -88,7 +94,7 @@ data class NowcastRun(
       return NowcastRun(o.getLong("at"), o.one<Trigger>("trigger") ?: return null, o.time("planned"), o.time("due"), o.one<Arm>("armed"), o.flag("exact"), o.time("received"), o.time("waited"),
         o.time("boot"), o.time("process"), o.one<Place>("place"), o.time("placeTook"),
         o.optJSONArray("sources")?.let { all -> List(all.length()) { all.getJSONObject(it) } }.orEmpty().mapNotNull { one ->
-          one.one<Kind>("kind")?.let { Source(it, one.getLong("from"), one.time("took"), one.one<Outcome>("outcome"), one.fault(), one.time("data"), if (one.has("why")) one.getString("why") else null) } },
+          one.one<Kind>("kind")?.let { Source(it, one.getLong("from"), one.time("took"), one.one<Outcome>("outcome"), one.fault(), one.time("data"), if (one.has("why")) one.getString("why") else null, one.optBoolean("repeated")) } },
         o.time("saved"), o.time("ended"), o.one<End>("end"), o.fault(),
         o.optJSONObject("device")?.let { Device(it.flag("idle"), it.flag("light"), it.flag("screen"), it.flag("saver"), it.one<Network>("network"), it.flag("validated"), it.flag("exempt"), it.flag("restricted"),
           if (it.has("bucket")) it.getInt("bucket") else null, it.flag("exact")) }, o.optBoolean("windowed"))
@@ -109,18 +115,21 @@ data class NowcastRun(
 }
 
 /**
- * What an alarm allowed while the phone sleeps has to work with: about ten seconds from when Android delivers it, with the
- * network and the processor; after that Android may take both away. [openedAt]: when it was delivered, on the clock of [elapsed].
+ * What one run has to work with, from when its alarm was delivered ([openedAt], on the clock of [elapsed], which never goes back): what it
+ * waited in the queue is already spent (1.126.0). While the phone sleeps it is about ten seconds, with the network and the processor; after
+ * that Android may take both away. Awake, [millis] is what the whole run is given.
  */
-internal class NowcastWindow(private val openedAt: Long, private val elapsed: () -> Long) {
+internal class NowcastWindow(private val openedAt: Long, private val millis: Long = MILLIS, private val elapsed: () -> Long) {
   /** What is left for the sources, apart from what saving takes. */
-  fun left(): Long = (MILLIS - SAVES - (elapsed() - openedAt)).coerceAtLeast(0)
-  /** What [wanted] becomes here: never more, and never less than [least], which is worth trying outside too. */
-  fun room(wanted: Long, least: Long): Long = left().coerceIn(minOf(least, wanted), wanted)
+  fun left(): Long = (millis - SAVES - (elapsed() - openedAt)).coerceAtLeast(0)
+  /** What [wanted] becomes here: never more than what is left. 0 when that is less than [least], with which it is not worth trying. */
+  fun room(wanted: Long, least: Long): Long = minOf(left(), wanted).takeIf { it >= minOf(least, wanted) } ?: 0L
 
   companion object {
     const val MILLIS = 10_000L
     const val SAVES = 1_000L
+    /** Why a source was not asked, or was left before it answered: the run had no more time. It is not its failure. */
+    const val NO_TIME = "NO_TIME"
   }
 }
 
@@ -144,9 +153,13 @@ internal class NowcastTrace(first: NowcastRun, private val elapsed: () -> Long) 
     if (at < 0) run else run.copy(sources = run.sources.mapIndexed { i, source -> if (i != at) source else source.copy(took = since() - source.from, outcome = outcome, fault = fault, dataAt = dataAt, why = why) })
   }
   @Synchronized fun skipped(kind: NowcastRun.Kind, why: String) = write { it.copy(sources = it.sources.filterNot { one -> one.kind == kind && one.took == null } + NowcastRun.Source(kind, since(), 0L, NowcastRun.Outcome.SKIPPED, NowcastFault(NowcastCause.SKIPPED), why = why)) }
-  /** Rainbow's answer turned out to be of old data. */
-  @Synchronized fun dated(kind: NowcastRun.Kind, dataAt: Long?, expired: Boolean) = write { run ->
-    run.copy(sources = run.sources.map { if (it.kind != kind || it.outcome?.answered != true) it else it.copy(dataAt = dataAt, outcome = if (expired) NowcastRun.Outcome.OLD else it.outcome, fault = if (expired) NowcastFault(NowcastCause.EXPIRED) else it.fault) })
+  /** What an answer that came turned out to be worth (1.126.0): that it arrived says nothing of its data. */
+  @Synchronized fun judged(kind: NowcastRun.Kind, outcome: NowcastRun.Outcome, dataAt: Long?, repeated: Boolean = false) = write { run ->
+    run.copy(sources = run.sources.map { if (it.kind != kind || it.outcome?.answered != true) it else it.copy(dataAt = dataAt, outcome = outcome, repeated = repeated, fault = when (outcome) {
+      NowcastRun.Outcome.OLD -> NowcastFault(NowcastCause.EXPIRED)
+      NowcastRun.Outcome.UNUSABLE -> NowcastFault(NowcastCause.INVALID)
+      else -> it.fault
+    }) })
   }
   @Synchronized fun placed(place: NowcastRun.Place) = write { it.copy(place = place, placeTook = since()) }
   @Synchronized fun saved() = write { if (it.saved == null) it.copy(saved = since()) else it }
@@ -158,7 +171,7 @@ internal class NowcastTrace(first: NowcastRun, private val elapsed: () -> Long) 
   @Synchronized fun finish(end: NowcastRun.End, cut: NowcastCause? = null): NowcastRun {
     write { run -> run.copy(ended = since(), end = end, fault = run.fault ?: cut?.let { NowcastFault(it) }, sources = run.sources.map { source ->
       if (source.took != null) source
-      else source.copy(took = since() - source.from, outcome = NowcastRun.Outcome.FAILED, fault = NowcastFault(cut ?: NowcastCause.CANCELLED, phase = exchanges[source.kind]?.let(NowcastFault::phase))) }) }
+      else source.copy(took = since() - source.from, outcome = NowcastRun.Outcome.CANCELLED, fault = NowcastFault(cut ?: NowcastCause.CANCELLED, phase = exchanges[source.kind]?.let(NowcastFault::phase))) }) }
     return run
   }
 }
@@ -210,14 +223,14 @@ class NowcastRunStore(folder: File) {
   }
 }
 
-/** What the runs say of each source (1.125.0). What was skipped on purpose is no attempt, and what was asked by hand goes apart. */
+/** What the runs say of each source (1.125.0). What was skipped or stopped on purpose is no attempt, and what was asked by hand goes apart. */
 internal object NowcastMeasure {
-  /** [answered]: it said something; [current]: with data still good to look at. */
+  /** [answered]: it said something of the weather; [current]: with data known to be current. */
   data class Share(val asked: Int, val answered: Int, val current: Int)
   data class Health(val attempt: NowcastRun.Source?, val attemptAt: Long, val answeredAt: Long, val dataAt: Long?, val failure: NowcastFault?, val failedAt: Long, val inRow: Int, val day: Share, val week: Share)
 
   private fun tries(runs: List<NowcastRun>, kind: NowcastRun.Kind, monitor: Boolean) = runs.filter { it.trigger.monitor == monitor }
-    .flatMap { run -> run.sources.filter { it.kind == kind && it.outcome != null && it.outcome != NowcastRun.Outcome.SKIPPED }.map { run.startedAt + it.from to it } }
+    .flatMap { run -> run.sources.filter { it.kind == kind && it.outcome?.tried == true }.map { run.startedAt + it.from to it } }
 
   fun of(runs: List<NowcastRun>, kind: NowcastRun.Kind, now: Long, monitor: Boolean = true): Health? {
     val tries = tries(runs, kind, monitor).ifEmpty { return null }

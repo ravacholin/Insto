@@ -47,7 +47,7 @@ enum class NowcastConfidence(val text: String) {
       val onset = reading.onset?.takeIf { !reading.raining } ?: return null
       val previous = last?.takeIf { it.home == null || it.home == place.home }
       // Without the date of both, it is not known that they are two: it is not said to be steady.
-      val otherData = previous?.snapshot != null && input.snapshot != null && !NowcastData.repeated(previous.at, previous.snapshot, input.at, input.snapshot)
+      val otherData = NowcastData.distinct(previous?.snapshot, NowcastData.known(input.snapshot, input.at))
       val radar = input.radar?.takeIf { it.trusted }
       return Evidence(
         steady = otherData && NowcastRules.confirmed(previous, onset, place, input.at),
@@ -55,8 +55,8 @@ enum class NowcastConfidence(val text: String) {
         warning = input.warning == true,
         hourly = (input.hourly.entries.firstOrNull { onset.at - it.key in 0 until 60 * MINUTE }?.value ?: 0) >= HourlyRain.RAIN_PERCENT,
         around = (input.around as? NowcastRules.Around.Points)?.let { it.count >= NowcastRules.AROUND_AGREE } == true,
-        // The radar looks no farther than its own reach: a rain after it says nothing against.
-        radarDry = radar?.view == RadarNote.View.DRY && onset.at - input.at <= RadarReading.START_MAX,
+        // The older its image, the less far it sees: of a rain after that it says nothing, neither for nor against (1.126.0).
+        radarDry = radar?.dryAt(onset.at) == true,
         shifted = NowcastRules.shifted(previous, onset, place, input.at, input.snapshot),
         apart = (input.around as? NowcastRules.Around.Points)?.let { it.count < NowcastRules.AROUND_AGREE } == true,
         unreadable = reading.known < KNOWN_MINUTES || NowcastRules.stale(input.snapshot, input.at))

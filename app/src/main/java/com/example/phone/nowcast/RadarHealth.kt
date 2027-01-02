@@ -12,6 +12,8 @@ enum class RadarSkip(val text: String) {
   OUTAGE("el radar lleva varias consultas sin imágenes"),
   BUDGET("se llegó al límite diario de datos móviles"),
   SERVER("el sitio pidió esperar"),
+  /** It was not asked for, or was left on its way (1.126.0). */
+  NO_TIME("se terminó el tiempo de la consulta"),
 }
 
 /** What one look asked of one radar and how it went (1.124.0). Nothing in it says for where. */

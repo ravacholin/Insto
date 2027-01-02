@@ -27,4 +27,24 @@ object NowcastQuestion {
       state.print?.takeIf { it.at == last.at }?.same(forecast.slots) == true
     return last.trust.takeIf { same }
   }
+
+  /**
+   * The same once the radar of the question has spoken (1.126.0): [seen] is weighed as a check would, with Open-Meteo's chances in [hourly]. When
+   * it says what the last check already knew, or nothing that can be trusted, that one stays.
+   */
+  fun trust(forecast: RainOutlook.Minutes, state: NowcastState, place: NowcastPlace, now: Long, seen: RadarNote?, hourly: Map<Long, Int>): NowcastConfidence.Trust? {
+    val kept = trust(forecast, state, place, now)
+    val note = NowcastText.looked(seen, now)?.takeIf { it.trusted } ?: return kept
+    if (NowcastRules.stale(forecast.snapshot, now)) return kept
+    val reading = NowcastRules.read(forecast.slots, now) ?: return kept
+    val last = state.last?.takeIf { now - it.at in 0..NowcastRules.CONFIRM_AGE && it.point.distanceTo(place.point) <= NowcastRules.CONFIRM_KM }
+    fun evidence(radar: RadarNote?) = NowcastConfidence.evidence(NowcastInput(now, place, reading, snapshot = forecast.snapshot, radar = radar,
+      warning = kept?.also?.contains(NowcastConfidence.Source.SMN), hourly = hourly), last)
+    val fresh = evidence(note) ?: return kept
+    if (kept != null && evidence(NowcastText.about(state, place.point))?.let { it.radar to it.radarDry } == fresh.radar to fresh.radarDry) return kept
+    // Of the same data as the check, only the highest level tells that it had been steady.
+    val level = NowcastConfidence.of(fresh.copy(steady = fresh.steady || kept?.level == NowcastConfidence.HIGH))
+    return NowcastConfidence.Trust(level, listOfNotNull(NowcastConfidence.Source.RADAR, NowcastConfidence.Source.SMN.takeIf { kept?.also?.contains(it) == true },
+      NowcastConfidence.Source.OPEN_METEO.takeIf { hourly.isNotEmpty() }))
+  }
 }

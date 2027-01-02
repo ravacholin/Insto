@@ -110,7 +110,7 @@ object RadarCells {
     val latest = frames.last()
     val (x, y) = site.pixel(point)
     val perMinute = MAX_KM_H / 60 / site.kmPerPixel(point.latitude)
-    val until = (now + RadarReading.START_MAX - latest.at) / MINUTE.toDouble()
+    val until = (RadarReading.horizon(now, latest.at) - latest.at) / MINUTE.toDouble()
     // Only what could get here in time.
     val near = cores(latest.levels).filter { core -> core.pixels.minOf { hypot((it % SIZE - x).toDouble(), (it / SIZE - y).toDouble()) } <= perMinute * until }
     if (near.isEmpty()) return if (RadarReading.known(latest.levels, x, y) >= RadarReading.KNOWN_WINDOW) Outlook.Dry else Outlook.Unknown

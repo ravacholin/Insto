@@ -30,7 +30,7 @@ class RainNowcastStormsTest {
   private fun check(state: NowcastState, minute: Int, snapshot: Long? = null, place: NowcastPlace = here, late: Int = 0, answered: Set<Long> = emptySet(),
     rate: (Int) -> Double?): NowcastRules.Decision {
     val at = now + minute * MINUTE
-    return NowcastRules.decide(state, NowcastRules.read(slots(at, late, rate), at)!!, place, at, snapshot = snapshot?.let { now / 1_000 + it * 600 }, answered = answered)
+    return NowcastRules.decide(state, NowcastRules.read(slots(at, late, rate), at)!!, place, at, snapshot = snapshot?.let { now / 1_000 + (it - 1) * 300 } ?: (at / 1_000 - 601), answered = answered)
   }
   private fun dry(minute: Int = 0, state: NowcastState = NowcastState()) = check(state, minute) { 0.0 }.state
 
@@ -206,7 +206,7 @@ class RainNowcastStormsTest {
     assertEquals(false, rain(35, NowcastState.decode(light.state.encode()), 10.0, 4).moved?.loud)
     assertEquals("from light to moderate, in silence", false, rain(25, given.state.copy(warned = given.state.warned!!.copy(heaviest = 1.0)), 5.0, 2).moved?.loud)
     // It begins, and heavy, before another check could say so.
-    val begins = rain(45, given.state, 10.0, 2)
+    val begins = rain(45, given.state, 10.0, 5)
     assertEquals(NowcastRules.Moved(given.notice!!.id, now + 45 * MINUTE, 10.0, loud = true), begins.moved)
     assertNull(begins.late ?: begins.heavier)
   }

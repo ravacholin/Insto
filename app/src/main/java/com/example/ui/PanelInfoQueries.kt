@@ -168,9 +168,9 @@ internal class PanelInfoQueries(
           val card = shown
           if (card == null) shown = showWeather(command, generation, reply)
           else if (generation == floatingGeneration && floatingState.value.answer === card && reply.display != null) {
-            val completed = weatherAnswer(command, reply)
+            val completed = weatherAnswer(command, reply).copy(completes = card.card)
             shown = completed
-            floatingState.value = floatingState.value.copy(answer = completed)
+            floatingState.value = floatingState.value.let { it.copy(answer = completed, status = if (it.status == card.spoken) completed.spoken else it.status) }
           }
         }
       } catch (error: kotlinx.coroutines.CancellationException) {

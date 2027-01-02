@@ -20,7 +20,7 @@ enum class NowcastRule(val text: String, val detail: String) {
 
   companion object {
     /** Goes up when one of the shadow changes: what was measured before is of another rule. */
-    const val VERSION = 4
+    const val VERSION = 5
     val SHADOW = listOf(FUSION, LOCAL, CELLS, RADAR, NEIGHBORS)
     /** These only know what the radar saw: an episode where it was hardly asked says nothing of them ([NowcastEpisode.radarIdle]). */
     val OF_RADAR = setOf(CELLS, RADAR, NEIGHBORS)
@@ -50,9 +50,12 @@ object NowcastShadow {
         val start = if (rule == NowcastRule.CELLS) (cells as? RadarCells.Outlook.Arrival)?.startAt
           else radar?.takeIf { it.view == RadarNote.View.ARRIVAL && it.quality == RadarQuality.HIGH }?.startAt
         val dry = if (rule == NowcastRule.CELLS) cells == RadarCells.Outlook.Dry else radar?.view == RadarNote.View.DRY && radar.trusted
+        // Up to where the images reach (1.126.0): a rain this rule announced for later is neither denied nor taken back.
+        val until = (if (rule == NowcastRule.CELLS) input.radar?.let { RadarReading.horizon(input.at, it.frameAt) } else radar?.validUntil) ?: RadarReading.horizon(input.at, 0L)
+        val beyond = state.warned(place.home)?.let { it.alive(input.at) && it.shownAt > until } == true
         val onset = start?.let { NowcastRules.Onset(it, rules.strong, NowcastRules.LONG_SPAN_WET) }
         // That it is raining already is Rainbow's to say: the radar looks ahead.
-        val reading = input.usable?.takeIf { it.raining } ?: if (onset != null || dry) NowcastRules.Reading(false, onset) else null
+        val reading = input.usable?.takeIf { it.raining } ?: if (onset != null || dry && !beyond) NowcastRules.Reading(false, onset) else null
         if (reading == null) return Result(NowcastRules.arrived(state, place, input.at).state, null)
         NowcastStep.run(state, NowcastInput(input.at, place, reading, snapshot = if (reading.raining) input.snapshot else radar?.frameAt?.let { it / 1_000 }), radarConfirms = false, rules = rules)
       }

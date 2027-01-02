@@ -38,7 +38,14 @@ data class InfoAnswer(
   val rainStrip: com.example.phone.nowcast.RainStrip? = null,
   /** Where the card shows the radar (1.120.0). The image is read by the card itself. */
   val radar: com.example.phone.nowcast.RadarAsk? = null,
+  /** The [card] this one completes (1.126.0), when it is not the first of its request. */
+  val completes: String? = null,
 ) {
+  /** Which card it is, however many times it is completed: it is animated and read aloud once. */
+  val card: String get() = completes ?: spoken
+  /** Whether this only completes [other], which was already shown. */
+  fun completes(other: InfoAnswer?): Boolean = other != null && completes != null && completes == other.card
+
   enum class Kind { TEMPERATURE, RAIN, FORECAST, AGENDA, TEXT }
 
   enum class WeatherCondition { CLEAR, PARTLY_CLOUDY, CLOUDY, RAIN, THUNDERSTORM, WIND, FOG, SNOW }

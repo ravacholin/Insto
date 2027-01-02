@@ -244,6 +244,26 @@ class SinarameRadarTest {
     assertEquals(3 to listOf(RadarError.TIMEOUT), reports.last().arrived.size to reports.last().failed.map { it.error })
   }
 
+  @Test fun `what Insto had no time for is nobody's failure, and what arrived is used`() {
+    learn(southSea, 36)
+    now += 60 * MINUTE
+    fun file(slot: Long) = "RMA6/${RadarSlots.url("RMA6", slot).substringAfterLast('/')}"
+    val newest = Math.floorDiv(now - RadarSlots.LAG, RadarSlots.STEP) * RadarSlots.STEP
+    // Less time than one request is given: the one that hangs was cut from here.
+    patience = SinarameRadar.Patience.ALARM.within(2_500)
+    assertTrue(patience.short && patience.call < patience.download)
+    before = { if (it == file(newest)) runCatching { Thread.sleep(3_000) } }
+    val note = look(southSea)
+    assertEquals(RadarNote.View.DRY to null, note.view to note.error)
+    assertEquals(Triple(3, 0, mapOf(RadarSkip.NO_TIME to 1)), reports.last().let { Triple(it.arrived.size, it.failed.size, it.skipped) })
+    // With nothing at all: it does not count for how the radar is doing.
+    now += 120 * MINUTE
+    before = { runCatching { Thread.sleep(3_000) } }
+    val none = look(southSea)
+    assertEquals(listOf(RadarGap.CUT, null, null), listOf(none.gap, none.error, none.available()))
+    assertEquals(0, RadarHealth("RMA6").plus(reports.last(), java.time.LocalDate.of(2026, 12, 29), false).let { it.barren + it.days.single().timeouts })
+  }
+
   @Test fun `two that look at once share the images, and a question does not insist on one that was not there`() {
     learn(southSea, 36)
     now += 60 * MINUTE

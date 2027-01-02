@@ -1706,7 +1706,7 @@ private fun StatusSpace(
         is StatusContent.Error -> "error:${it.message}"
         is StatusContent.Info -> "info:${it.line}"
         is StatusContent.Result -> "result:${it.card.id}:${it.card.isUndo}"
-        is StatusContent.Answer -> "answer:${it.answer.spoken}"
+        is StatusContent.Answer -> "answer:${it.answer.card}"
         // By list, not by card (1.42.0): a toggle or an undo updates the same card in place, so the strike can be seen
         // drawing; a new card id each change used to slide the whole card in again.
         is StatusContent.Notes -> "notes:${it.card.listKey ?: "-"}"

@@ -29,7 +29,7 @@ class RainNowcastRulesTest {
     List(240) { NowcastSlot(from + it * MINUTE, from + (it + 1) * MINUTE, rate(it), null) }
   private fun rainFrom(minute: Int, mm: Double = 0.5) = slots { if (it >= minute) mm else 0.0 }
   private fun reading(slots: List<NowcastSlot>, at: Long = now) = NowcastRules.read(slots, at)!!
-  private fun check(state: NowcastState, at: Long, startsAt: Long?, mm: Double = 0.5, place: NowcastPlace = here, snapshot: Long? = null) = NowcastRules.decide(state,
+  private fun check(state: NowcastState, at: Long, startsAt: Long?, mm: Double = 0.5, place: NowcastPlace = here, snapshot: Long? = (at - now) / 1_000) = NowcastRules.decide(state,
     reading(slots(at) { if (startsAt != null && at + it * MINUTE >= startsAt) mm else 0.0 }, at), place, at, snapshot = snapshot?.let { now / 1_000 + it })
 
   @Test fun `it starts raining with five wet minutes out of eight`() {
@@ -71,7 +71,7 @@ class RainNowcastRulesTest {
   @Test fun `a loose wet minute is not rain`() {
     val dry = check(NowcastState(), now - 20 * MINUTE, null).state
     for (minute in 0..2) {
-      val loose = NowcastRules.decide(dry, reading(slots { if (it == minute || it >= 50) 0.3 else 0.0 }), here, now)
+      val loose = NowcastRules.decide(dry, reading(slots { if (it == minute || it >= 50) 0.3 else 0.0 }), here, now, snapshot = now / 1_000)
       assertFalse(loose.missed)
       assertEquals(0L, loose.state.rainAt)
       assertEquals(Reason.CONFIRMED, check(loose.state, now + 25 * MINUTE, now + 50 * MINUTE).notice!!.reason)
@@ -87,7 +87,7 @@ class RainNowcastRulesTest {
 
   @Test fun `from one to two and a half millimetres the points around decide`() {
     fun decide(minute: Int, mm: Double, around: NowcastRules.Around?, state: NowcastState = NowcastState(), wet: Int = 200, radar: RadarNote? = null) =
-      NowcastRules.decide(state, reading(slots { if (it in minute until minute + wet) mm else 0.0 }), here, now, radar, true, around = around)
+      NowcastRules.decide(state, reading(slots { if (it in minute until minute + wet) mm else 0.0 }), here, now, radar, true, snapshot = now / 1_000, around = around)
     fun points(count: Int) = NowcastRules.Around.Points(count)
     assertEquals(2 to null, decide(20, 1.0, NowcastRules.Around.Failed(2)).notice!!.let { it.answers to it.around })
     assertTrue(decide(20, 1.0, null).let { it.askAround && it.notice == null })
@@ -327,7 +327,8 @@ class RainNowcastRulesTest {
     val repeated = check(first, now + 10 * MINUTE, now + 25 * MINUTE, snapshot = 1)
     assertNull(repeated.notice)
     assertEquals("the next data does", Reason.CONFIRMED, check(repeated.state, now + 15 * MINUTE, now + 25 * MINUTE, snapshot = 2).notice!!.reason)
-    for (other in listOf(null, 2L)) assertEquals(Reason.CONFIRMED, check(first, now + 10 * MINUTE, now + 25 * MINUTE, snapshot = other).notice!!.reason)
+    assertEquals(Reason.CONFIRMED, check(first, now + 10 * MINUTE, now + 25 * MINUTE, snapshot = 2).notice!!.reason)
+    assertNull("of unknown date it may be the same data", check(first, now + 10 * MINUTE, now + 25 * MINUTE, snapshot = null).notice)
 
     val warned = check(NowcastState(), now, now + 25 * MINUTE, mm = 3.0, snapshot = 1).state
     assertNull("not even a doubt", check(warned, now + 5 * MINUTE, null, snapshot = 1).state.warned!!.doubt)
@@ -352,7 +353,7 @@ class RainNowcastRulesTest {
     assertEquals("measured by its first start", now + 25 * MINUTE to now + 45 * MINUTE, only.startAt to only.expectedAt)
     assertFalse(only.takenBack)
     // With its outcome known, or forty minutes away, it is another.
-    val answered = NowcastRules.decide(back.state, reading(slots(now + 35 * MINUTE) { if (it >= 10) 3.0 else 0.0 }, now + 35 * MINUTE), here, now + 35 * MINUTE,
+    val answered = NowcastRules.decide(back.state, reading(slots(now + 35 * MINUTE) { if (it >= 10) 3.0 else 0.0 }, now + 35 * MINUTE), here, now + 35 * MINUTE, snapshot = now / 1_000 + 35 * 60,
       answered = setOf(now))
     assertEquals(now + 35 * MINUTE, answered.notice!!.id)
     val far = check(check(gone.state, now + 40 * MINUTE, now + 65 * MINUTE).state, now + 50 * MINUTE, now + 65 * MINUTE).notice!!

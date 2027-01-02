@@ -128,7 +128,7 @@ fun AnswerCard(
           if (answer.headline != null || answer.caption != null) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)
             .height(1.dp).carbonRule())
           val rowsScroll = rememberScrollState()
-          val rowsCascade = com.example.ui.theme.rememberCascade("answer:${answer.label}:${answer.spoken}")
+          val rowsCascade = com.example.ui.theme.rememberCascade("answer:${answer.label}:${answer.card}")
           Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             // The edges fade while there is more of the list above or below (1.42.0).

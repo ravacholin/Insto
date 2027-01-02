@@ -31,9 +31,10 @@ internal class AnswerReader(
   }
 
   private fun observe(s: FloatingAssistantState) {
-    // The briefing completed with its late weather is the same card: read once.
+    // The briefing completed with its late weather is the same card, and so is a rain completed with the radar (1.126.0): read once.
     val previous = lastAnswer
-    val answer = s.answer?.takeIf { it !== previous && !(previous != null && briefing(previous) && it.label == previous.label) }
+    val answer = s.answer?.takeIf { it !== previous && !(previous != null && briefing(previous) && it.label == previous.label) &&
+      !it.completes(previous) }
     lastAnswer = s.answer
     s.answer?.takeIf {
       it !== previous && it.draft == null && it.draftAction == null && s.sourceContext == null &&

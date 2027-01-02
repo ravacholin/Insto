@@ -81,8 +81,10 @@ class RainNowcastSettings(context: Context) {
   internal fun clearKey() = keys.clear()
 
   internal fun switched(): Boolean = prefs.getBoolean(ON, false)
-  /** On only with a key. Reads the key from disk: off the main thread. */
-  fun on(): Boolean = switched() && key() != null
+  /** Only the switch (1.126.0): the key says whether Rainbow can be asked, and without it the radar works alone. */
+  fun on(): Boolean = switched()
+  /** Reads the key from disk: off the main thread. */
+  internal fun keyed(): Boolean = key() != null
   internal fun setOn(on: Boolean) = prefs.edit { putBoolean(ON, on) }
 
   fun hours(): NowcastHours = NowcastHours().let { default ->
@@ -169,9 +171,11 @@ object RainNowcastScheduler {
    */
   internal const val ASK_MILLIS = 7_000L
   internal const val AROUND_MILLIS = 3_000L
-  /** In the little time of an alarm while the phone sleeps ([NowcastWindow]): the least worth giving to a source and to the points around, and what the secondary sources are waited for once the main ones answered. */
-  private const val SOURCE_LEAST = 3_000L
-  private const val AROUND_LEAST = 800L
+  /** In what is left of a run ([NowcastWindow]): the least worth giving to a source, which without it is not asked. */
+  private const val LEAST_MILLIS = 800L
+  /** With less than this a source that did not answer was cut by Insto (1.126.0); with it, it is the one that took too long. */
+  private const val FAIR_MILLIS = 3_500L
+  /** What the radar and the secondary sources are waited for once Rainbow answered: what it said is saved first, and they are added when they arrive. */
   private const val SIGNALS_GRACE = 1_000L
   /** When the alarm that fired had really been due, and who set it. */
   private const val EXTRA_DUE = "com.example.nowcast.DUE"
@@ -194,7 +198,7 @@ object RainNowcastScheduler {
   internal var signalsFor: suspend (NowcastPlace) -> Signals = ::signals
   /** The radar around a place. The last argument runs what it writes, or not when the feature was turned off meanwhile. */
   internal var radarFor: suspend (Context, NowcastPlace, attentive: Boolean, save: (() -> Unit) -> Boolean) -> RadarNote? = { app, place, attentive, save ->
-    sinarame(app, SinarameRadar.Patience.ALARM.let { usual -> window?.let { usual.within(it.room(usual.total, SOURCE_LEAST)) } ?: usual }, save).look(place.point, attentive, clock())
+    sinarame(app, SinarameRadar.Patience.ALARM.let { usual -> window?.let { usual.within(it.left()) } ?: usual }, save).look(place.point, attentive, clock())
   }
 
   /** The same for a question (1.124.0), which has more time and asks for all there is. */
@@ -232,6 +236,22 @@ object RainNowcastScheduler {
 
   // ---- The radar of a question (1.124.0) ---------------------------------------------------------------------------------
 
+  /**
+   * An answer already on screen, seen again with the radar (1.126.0). With [wait], once its search ends. It asks nothing of Rainbow nor of
+   * Open-Meteo, whose chances are [hourly], and touches neither the monitoring, its notices nor its log. Null with the feature off.
+   */
+  internal suspend fun sighted(context: Context, point: WeatherPoint, minutes: RainOutlook.Minutes?, hourly: Map<Long, Int>, wait: Boolean): RainSighted? = withContext(Dispatchers.IO) {
+    val app = context.applicationContext
+    if (!RainNowcastSettings(app).on()) return@withContext null
+    if (wait) (ongoing(point) ?: seek(app, point))?.await()
+    val place = NowcastPlace.of(point, home = false)
+    val now = clock()
+    val note = latest(app, place.point)
+    val sight = RainSight.of(note, now, zone())
+    RainSighted(now, minutes?.let { NowcastText.doubted(it, note, now).copy(radar = sight?.text, trust = NowcastQuestion.trust(it, state(app), place, now, note, hourly)) }, sight)
+  }
+  private fun ongoing(point: WeatherPoint) = synchronized(searches) { searches.lastOrNull { it.generation == generation.get() && it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM && clock() - it.at in 0..SOUGHT_KEPT }?.note }
+
   /** One search of the radar for a question: whoever asks about the same place meanwhile, or soon after, shares it. */
   private class Search(val point: WeatherPoint, val at: Long, val generation: Long, val note: Deferred<RadarNote?>)
   private val searches = ArrayList<Search>()
@@ -249,13 +269,13 @@ object RainNowcastScheduler {
     if (!RainNowcastSettings(app).on()) return null
     val now = clock()
     return synchronized(searches) {
-      val asked = generation.get()
-      searches.removeAll { now - it.at !in 0..SOUGHT_KEPT || it.generation != asked }
+      val asked = turn()
+      searches.removeAll { now - it.at !in 0..SOUGHT_KEPT || it.generation != asked.general }
       searches.firstOrNull { it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM && (!it.note.isCompleted || now - it.at <= SOUGHT_SHARED) }?.note
         ?: searching.async {
           runCatchingCancellable { soughtFor(app, point) { write -> synchronized(lock) { wanted(app, asked).also { if (it) write() } } } }
             .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()
-        }.also { searches += Search(point, now, asked, it) }
+        }.also { searches += Search(point, now, asked.general, it) }
     }
   }
 
@@ -287,12 +307,17 @@ object RainNowcastScheduler {
 
   private val lock = Any()
   private val running = AtomicBoolean(false)
-  /** Changes when the feature is turned on or off or its key changes: an answer asked before that is dropped. */
+  /** Changes when the feature is turned on or off: whatever was asked before that is dropped. */
   private val generation = AtomicLong()
-  /** When this run began, on the clock that never jumps. */
-  @Volatile private var beganAt = 0L
+  /** Changes with Rainbow's key (1.126.0): only what Rainbow was asked before that is dropped. */
+  private val keyTurn = AtomicLong()
+  /** When something was asked, on both counts. */
+  private class Turn(val general: Long, val key: Long)
+  private fun turn() = Turn(generation.get(), keyTurn.get())
   /** What Android gives the run under way, when the phone sleeps. Null: there is no such limit. */
+  /** What is left for the sources of this run, and for all of it: the same, unless the phone sleeps. */
   @Volatile private var window: NowcastWindow? = null
+  @Volatile private var whole: NowcastWindow? = null
   /** Internet came back while a run was under way: whether it changes anything is only known at its end. */
   private val backMeanwhile = AtomicBoolean(false)
 
@@ -364,11 +389,10 @@ object RainNowcastScheduler {
 
   // ---- What the settings do (off the main thread) --------------------------------------------------------------------
 
-  /** Turns it on or off. False when it cannot be on: there is no key. Off cancels the alarm and what is on screen. */
+  /** Turns it on or off, with a key of Rainbow or without one (1.126.0). Off cancels the alarm and what is on screen. */
   fun setOn(context: Context, on: Boolean): Boolean {
     val app = context.applicationContext
     val settings = RainNowcastSettings(app)
-    if (on && settings.key() == null) return false
     synchronized(lock) {
       generation.incrementAndGet()
       settings.setOn(on)
@@ -392,31 +416,32 @@ object RainNowcastScheduler {
     }
   }
 
-  /** Another key may work where the last one was rejected or had no requests left. */
+  /** Another key may work where the last one was rejected or had no requests left. The radar goes on as it was. */
   fun saveKey(context: Context, value: String) {
     val app = context.applicationContext
     synchronized(lock) {
       RainNowcastSettings(app).saveKey(value)
-      generation.incrementAndGet()
+      keyTurn.incrementAndGet()
       forget()
-      update(app) { it.copy(keyRejected = false, pausedUntil = 0L, pausedBy = null, error = null, errorAt = 0L) }
+      update(app) { it.rekeyed(present = true) }
     }
     rearm(app)
   }
 
+  /** Only Rainbow stops (1.126.0): the switch, the images, the notices and the log stay, and the radar goes on. */
   fun clearKey(context: Context) {
     val app = context.applicationContext
-    RainNowcastSettings(app).clearKey()
-    synchronized(lock) { forget() }
-    setOn(app, false)
+    synchronized(lock) {
+      RainNowcastSettings(app).clearKey()
+      keyTurn.incrementAndGet()
+      forget()
+      update(app) { it.rekeyed(present = false) }
+    }
+    rearm(app)
   }
 
-  /** A restored backup may say «on» on a phone without the key, which only a full copy carries: it stays off. */
-  fun restored(context: Context) {
-    val app = context.applicationContext
-    val settings = RainNowcastSettings(app)
-    if (settings.switched() && settings.key() == null) setOn(app, false) else rearm(app)
-  }
+  /** A restored backup leaves the switch as the copy had it, also on a phone without the key (1.126.0). */
+  fun restored(context: Context) = rearm(context)
 
   /** «Está lloviendo y no me avisó». Returns what to answer: why it was missed, or that the same rain was just noted. */
   fun omission(context: Context): String {
@@ -460,7 +485,7 @@ object RainNowcastScheduler {
     val before = state(app)
     if (before.pausedBy == NowcastError.QUOTA && before.pausedUntil > now)
       return "${NowcastError.QUOTA.text} Se puede volver a consultar ${NowcastText.moment(before.pausedUntil, now, zone())}."
-    val asked = generation.get()
+    val asked = keyTurn.get()
     val place = place(app)
     place?.let { before.uncoveredUntil(it.point, now, byHand = true) }?.let {
       return "${NowcastError.NO_COVERAGE.text} Se puede volver a consultar ${NowcastText.moment(it, now, zone())}, o antes desde otro lugar." }
@@ -468,7 +493,7 @@ object RainNowcastScheduler {
     val reply = ask(app, place, trace)?.reply ?: return "No se pudo guardar la cuenta de consultas. No se consultó."
     keep(app, trace.finish(if (reply is NowcastReply.Forecast) NowcastRun.End.ASKED else NowcastRun.End.FAILED))
     synchronized(lock) {
-      if (generation.get() == asked) update(app) { state ->
+      if (keyTurn.get() == asked) update(app) { state ->
         when (reply) {
           is NowcastReply.Forecast -> state.answeredByHand(clock())
           is NowcastReply.Failed -> state.failedByHand(reply, clock(), place?.point)
@@ -477,7 +502,7 @@ object RainNowcastScheduler {
     }
     rearm(app)
     return when (reply) {
-      is NowcastReply.Forecast -> "Rainbow respondió: ${reply.slots.size} tramos de pronóstico."
+      is NowcastReply.Forecast -> if (NowcastRules.read(reply.slots, clock()) == null) "Rainbow respondió, pero sin un pronóstico que se pueda usar." else "Rainbow respondió: ${reply.slots.size} tramos de pronóstico."
       is NowcastReply.Failed -> reply.error.text
     }
   }
@@ -518,7 +543,7 @@ object RainNowcastScheduler {
       val now = clock()
       val state = state(app)
       if (state.keyRejected || state.uncoveredUntil(place.point, now, byHand = true) != null || state.pausedUntil > now || state.usage.at(today(now)).blockedUntil(zone()) != null) return null
-      val asked = generation.get()
+      val asked = keyTurn.get()
       var uncounted = false
       val trace = byHand()
       val answer = withTimeoutOrNull(QUESTION_MILLIS) { ask(app, place, trace, snapshot = true, budget = QUESTION_MILLIS).also { uncounted = it == null } }
@@ -527,9 +552,9 @@ object RainNowcastScheduler {
       val at = clock()
       val read = (reply as? NowcastReply.Forecast)?.let { RainOutlook.Minutes(it.slots, at, snapshot = answer.snapshot) }
       if (reply is NowcastReply.Failed) trace.heard(NowcastRun.Kind.RAINBOW, NowcastRun.Outcome.FAILED, reply.fault, why = reply.error.name)
-      keep(app, trace.finish(if (read != null) NowcastRun.End.ASKED else NowcastRun.End.FAILED))
+      keep(app, trace.finish(if (read != null && NowcastRules.read(read.slots, at) != null) NowcastRun.End.ASKED else NowcastRun.End.FAILED))
       synchronized(lock) {
-        if (generation.get() != asked) return null
+        if (keyTurn.get() != asked) return null
         runCatching {
           update(app) { if (reply is NowcastReply.Failed) it.failedByHand(reply, at, place.point) else it.answeredByHand(at) }
         }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
@@ -555,6 +580,9 @@ object RainNowcastScheduler {
     fun run(now: Long, elapsed: Long) = NowcastRun(now, trigger, plannedAt, dueAt, armed, exact, receivedAt, receivedElapsed?.let { (elapsed - it).coerceAtLeast(0) }, bootAge = elapsed,
       processAge = runCatching { (elapsed - android.os.Process.getStartElapsedRealtime()).coerceAtLeast(0) }.getOrNull())
 
+    /** What the whole run may take, without what it waited since it was received (1.126.0), and never less than what saving needs. */
+    fun room(): Long = (RainNowcastReceiver.WORK_MILLIS - (receivedElapsed?.let { elapsed() - it } ?: 0L)).coerceIn(NowcastWindow.SAVES, RainNowcastReceiver.WORK_MILLIS)
+
     companion object {
       /** From the intent of the alarm, which an older version may have set without any of this. Call it as soon as it arrives. */
       fun of(intent: Intent): Start {
@@ -572,7 +600,7 @@ object RainNowcastScheduler {
     val app = context.applicationContext
     val trace = NowcastTrace(start.run(clock(), elapsed()), elapsed)
     if (!running.compareAndSet(false, true)) return keep(app, trace.finish(NowcastRun.End.BUSY))
-    beganAt = elapsed()
+    val beganAt = elapsed()
     window = null
     var began: Long? = null
     var cause: NowcastCause? = null
@@ -584,16 +612,19 @@ object RainNowcastScheduler {
       val now = clock()
       val device = deviceFor(app)
       // Asleep and with the battery optimized, everything that matters has to fit in what the alarm is given.
-      window = start.receivedElapsed?.takeIf { device.asleep }?.let { NowcastWindow(it, elapsed) }
-      trace.at(now, device, windowed = window != null)
-      val asked = generation.get()
+      val all = NowcastWindow(start.receivedElapsed ?: beganAt, RainNowcastReceiver.WORK_MILLIS, elapsed).also { whole = it }
+      val asleep = start.receivedElapsed?.takeIf { device.asleep }?.let { NowcastWindow(it, elapsed = elapsed) }
+      window = asleep ?: all
+      trace.at(now, device, windowed = asleep != null)
+      val asked = turn()
+      val keyed = RainNowcastSettings(app).keyed()
       val hours = RainNowcastSettings(app).hours()
       val questionAt = runCatching { nextQuestion(app) }.getOrNull()
       val question = runCatching { questionAt != null && log(app).due(now, zone()).isNotEmpty() }.getOrDefault(false)
       var place: NowcastPlace? = null
       // The next alarm is armed before asking anything: a process that dies in between does not end the chain.
       update(app) { stored ->
-        val state = stored.normalized(now)
+        val state = stored.normalized(now).keyed(keyed)
         rainbow = NowcastRules.due(state, hours, now, zone(), question)
         due = rainbow || NowcastRules.radarDue(state, hours, now, zone(), question)
         val ran = state.began(NowcastState.Run(start.dueAt ?: NowcastRules.planned(state, hours, questionAt, now, zone()), now)).copy(lastRunAt = now)
@@ -621,7 +652,7 @@ object RainNowcastScheduler {
       // Also when its time was over (1.118.0): nothing here waits.
       began?.let { started ->
         runCatching {
-          val after = update(app) { it.ended(started, clock(), due, cut, rainbow) }
+          val after = update(app) { it.ended(started, clock(), due, cut, rainbow && !it.keyMissing) }
           if (after.error == NowcastError.TIMEOUT && cut && rainbow) awaitNetwork(app, after)
         }.onFailure { trace.failed(NowcastFault.inside(it)); SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
         arm(app, NowcastRun.Arm.RUN)
@@ -638,6 +669,7 @@ object RainNowcastScheduler {
         else -> NowcastRun.End.FAILED
       }, cause))
       window = null
+      whole = null
       running.set(false)
       if (backMeanwhile.getAndSet(false)) runCatching { online(app) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
     }
@@ -741,20 +773,36 @@ object RainNowcastScheduler {
    * unless the radar is what confirms it, and what they say is added after (1.112.0). Without [rainbow],
    * which is blocked, only the others are asked and no request is spent (1.119.0). Returns where the check was made.
    */
-  private suspend fun consult(app: Context, asked: Long, rainbow: Boolean, trace: NowcastTrace): NowcastPlace? = coroutineScope {
-    val place = place(app)
+  private suspend fun consult(app: Context, asked: Turn, rainbow: Boolean, trace: NowcastTrace): NowcastPlace? = coroutineScope {
+    val window = window!!
+    val whole = whole!!
+    val place = place(app, window.left())
     trace.placed(if (place == null) NowcastRun.Place.NONE else if (place.home) NowcastRun.Place.HOME else NowcastRun.Place.PHONE)
-    val window = window
-    // While the phone sleeps, the secondary sources are asked at the same time, because later there would be no network, and nobody waits for them.
-    val signals = async { place?.let { signals(it, trace) } ?: Signals() }
-    val radar = async { place?.let { radar(app, it, asked, trace) } }
-    val station = async { place?.takeIf { runCatching { log(app).watching(clock()) }.getOrDefault(false) }?.let { at ->
+    // Too late for any of them: said now, because nothing else may get to run.
+    val enough = window.left() >= LEAST_MILLIS
+    val looks = SinarameRadar.Patience.ALARM.fits(window.left())
+    if (!enough) trace.skipped(NowcastRun.Kind.SIGNALS, NowcastWindow.NO_TIME)
+    if (!looks) trace.skipped(NowcastRun.Kind.RADAR, NowcastWindow.NO_TIME)
+    // The secondary sources are asked at the same time, because later there may be no network, and nobody waits for them.
+    val signals = async { place?.takeIf { enough }?.let { signals(it, trace) } ?: Signals() }
+    val radar = async { place?.takeIf { looks }?.let { radar(app, it, asked, trace) } }
+    val station = async { place?.takeIf { enough && runCatching { log(app).watching(clock()) }.getOrDefault(false) }?.let { at ->
       trace.asks(NowcastRun.Kind.STATION)
       station(app, at.point).also { trace.heard(NowcastRun.Kind.STATION, if (it == null) NowcastRun.Outcome.EMPTY else NowcastRun.Outcome.CURRENT) } } }
-    /** What is known of the secondary sources when the main ones have answered: all of it, unless the phone sleeps. */
-    suspend fun soon(): Signals? = if (window == null || signals.isCompleted) signals.await() else withTimeoutOrNull(window.left().coerceAtMost(SIGNALS_GRACE)) { signals.await() }
+    /** A moment more for what is about to arrive. Then there is what [now] gives. */
+    suspend fun soon() { withTimeoutOrNull(window.left().coerceAtMost(SIGNALS_GRACE)) { radar.join(); signals.join() } }
+    suspend fun <T> Deferred<T>.now(): T? = if (isCompleted && !isCancelled) await() else null
+    /** What it brought before the run's time was over. After that it is left, and it is nobody's failure (1.126.0). */
+    suspend fun <T> Deferred<T>.last(kind: NowcastRun.Kind): T? {
+      if (!isCompleted) withTimeoutOrNull(whole.left()) { join() }
+      if (!isCompleted) { cancel(); trace.heard(kind, NowcastRun.Outcome.CANCELLED, NowcastFault(NowcastCause.CANCELLED), why = NowcastWindow.NO_TIME) }
+      return now()
+    }
+    suspend fun seen() = radar.last(NowcastRun.Kind.RADAR)
+    suspend fun signalled() = signals.last(NowcastRun.Kind.SIGNALS) ?: Signals()
+    suspend fun rained() = station.last(NowcastRun.Kind.STATION)
     fun saved() { trace.saved(); keep(app, trace.now) }
-    val answer = if (rainbow) ask(app, place, trace, snapshot = true, budget = window?.room(ASK_MILLIS, SOURCE_LEAST) ?: ASK_MILLIS)
+    val answer = if (rainbow) ask(app, place, trace, snapshot = true, budget = window.room(ASK_MILLIS, LEAST_MILLIS))
       else Asked(NowcastReply.Failed(state(app).blockedBy(clock()) ?: NowcastError.QUOTA), sent = false).also { trace.skipped(NowcastRun.Kind.RAINBOW, (it.reply as NowcastReply.Failed).error.name) }
     if (answer == null) {
       coroutineContext.cancelChildren()
@@ -772,13 +820,14 @@ object RainNowcastScheduler {
     if (reading == null || place == null || NowcastRules.stale(answer.snapshot, now)) {
       val failure = (answer.reply as? NowcastReply.Failed ?: NowcastReply.Failed(NowcastError.MALFORMED)).takeIf { reading == null || place == null }
       val last = state(app).last
-      val note = radar.await()
-      val known = soon()
+      val note = seen()
+      soon()
+      val known = signals.now()
       val input = NowcastInput(now, place, reading.takeIf { failure == null }, failure, answer.snapshot.takeIf { failure == null }, null, note, known?.percent, known?.warning,
-        known?.hourly.orEmpty(), asked = rainbow, slots = slots.takeIf { failure == null }.orEmpty())
-      unanswered(app, asked, input)?.also { saved() }?.let { shadow(app, asked, input, slots.takeIf { failure == null }.orEmpty(), it, last, station.await()) }
-      available(radar.await())
-      station.await()?.let { rain -> observe(app, asked, rain, place?.home == true) }
+        known?.hourly.orEmpty(), asked = rainbow && failure?.error != NowcastError.NO_KEY && failure?.error != NowcastError.NO_TIME, slots = slots.takeIf { failure == null }.orEmpty())
+      unanswered(app, asked, input)?.also { saved() }?.let { shadow(app, asked, input, slots.takeIf { failure == null }.orEmpty(), it, last, rained()) }
+      available(seen())
+      rained()?.let { rain -> observe(app, asked, rain, place?.home == true) }
       return@coroutineScope place
     }
     val reply = Reply(place, slots, reading, now, answer.snapshot, RainNowcastSettings(app).radarConfirms(), RuleSet(radarAlerts = RainNowcastSettings(app).radarAlerts())) { log(app).answered() }
@@ -786,25 +835,30 @@ object RainNowcastScheduler {
     var around: NowcastRules.Around? = null
     var decision = reply.decide(state(app), null, null)
     if (!decision.given && (reply.radarConfirms || reply.rules.radarAlerts)) {
-      heard = radar.await()
+      heard = seen()
       decision = reply.decide(state(app), heard, null)
     }
     if (decision.askAround && reading.onset != null) {
-      around = around(app, asked, place, reading.onset, now, trace, window?.left()?.coerceAtMost(AROUND_MILLIS) ?: AROUND_MILLIS)
+      around = around(app, asked, place, reading.onset, now, trace, window.room(AROUND_MILLIS, LEAST_MILLIS))
       decision = reply.decide(state(app), heard, around)
     }
     val done = if (!decision.given) {
-      val note = radar.await()
-      val known = soon()
-      commit(app, asked, reply, note, around, known)?.also { done -> saved(); if (known == null) settle(app, asked, reply, done, note, around, signals.await()) }
-    } else commit(app, asked, reply, heard, around, null)?.also { saved(); settle(app, asked, reply, it, radar.await(), around, signals.await()) }
-    available(radar.await())
-    station.await()?.let { observe(app, asked, it, place.home) }
-    if (done != null) shadow(app, asked, reply.input(radar.await(), around, signals.await()), slots, done.decision, done.before.last, station.await())
+      // What Rainbow said is not held by a slow radar (1.126.0). Decided once: what comes later is only added.
+      soon()
+      val note = radar.now()
+      val told = radar.isCompleted
+      val known = signals.now()
+      commit(app, asked, reply, note, around, known)?.also { done -> saved(); if (!told || known == null) settle(app, asked, reply, done, seen(), around, signalled(), late = !told) }
+    } else commit(app, asked, reply, heard, around, null)?.also { saved(); settle(app, asked, reply, it, seen(), around, signalled()) }
+    // The key changed on the way (1.126.0): what Rainbow said is dropped, and what the radar said is not.
+    if (done == null) unanswered(app, asked, reply.input(seen(), null, signalled()))?.also { saved() }
+    available(seen())
+    rained()?.let { observe(app, asked, it, place.home) }
+    if (done != null) shadow(app, asked, reply.input(seen(), around, signalled()), slots, done.decision, done.before.last, rained())
     place
   }
 
-  private fun observe(app: Context, asked: Long, rain: StationRain, home: Boolean) = synchronized(lock) {
+  private fun observe(app: Context, asked: Turn, rain: StationRain, home: Boolean) = synchronized(lock) {
     if (wanted(app, asked)) updateLog(app) { it.observed(rain, home, clock()) }
     Unit
   }
@@ -814,8 +868,10 @@ object RainNowcastScheduler {
     runCatchingCancellable { withTimeoutOrNull(SIGNALS_MILLIS) { stationFor(app, point) } }.getOrNull()
 
   /** Without an answer of Rainbow, or with one too old to look at: only what the radar says counts. Null when it is not wanted any more. */
-  private fun unanswered(app: Context, asked: Long, input: NowcastInput): NowcastRules.Decision? = synchronized(lock) {
+  private fun unanswered(app: Context, asked: Turn, said: NowcastInput): NowcastRules.Decision? = synchronized(lock) {
     if (!wanted(app, asked)) return@synchronized null
+    // Of a key that is not there any more nothing is kept, neither its answer nor its error.
+    val input = if (current(asked)) said else said.copy(reading = null, failure = NowcastReply.Failed(NowcastError.NO_KEY), snapshot = null, slots = emptyList(), asked = false)
     if (input.asked && !input.expired) count(app, LocalCounters.Key.NOWCAST_FAILED)
     if (input.expired && input.snapshot == state(app).latest) count(app, LocalCounters.Key.NOWCAST_REPEATED)
     val now = input.at
@@ -863,9 +919,9 @@ object RainNowcastScheduler {
    * The rules of the shadow (1.118.0), once the notice, if any, is out: what they would have done is recorded with what
    * the sources said. They ask nobody and notify nothing. Without time left they are skipped, and that is recorded too.
    */
-  private suspend fun shadow(app: Context, asked: Long, input: NowcastInput, slots: List<NowcastSlot>, decision: NowcastRules.Decision, last: NowcastState.Check?, station: StationRain?) {
+  private suspend fun shadow(app: Context, asked: Turn, input: NowcastInput, slots: List<NowcastSlot>, decision: NowcastRules.Decision, last: NowcastState.Check?, station: StationRain?) {
     runCatchingCancellable {
-      val room = RainNowcastReceiver.WORK_MILLIS - SHADOW_SAVES - (elapsed() - beganAt)
+      val room = (whole?.left() ?: 0L) + NowcastWindow.SAVES - SHADOW_SAVES
       val radar = input.radar?.radar
       val place = input.place
       var cut = room < SHADOW_LEAST
@@ -942,8 +998,8 @@ object RainNowcastScheduler {
   }
 
   /** Decides on what is on disk now and does it. Null when the feature was turned off, or its key changed, while the answers were on their way. */
-  private fun commit(app: Context, asked: Long, reply: Reply, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?): Done? = synchronized(lock) {
-    if (!wanted(app, asked)) return@synchronized null
+  private fun commit(app: Context, asked: Turn, reply: Reply, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals?): Done? = synchronized(lock) {
+    if (!wanted(app, asked) || !current(asked)) return@synchronized null
     val now = reply.now
     val before = state(app)
     val step = reply.run(before, radar, around, signals)
@@ -1142,11 +1198,17 @@ object RainNowcastScheduler {
     }
   }
 
-  /** What arrived after a notice was given: the pace, what the radar said of that rain and the SMN's warning, without a sound. */
-  private fun settle(app: Context, asked: Long, reply: Reply, done: Done, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals) = synchronized(lock) {
+  /** What arrived after the check was saved ([late]: the radar too, with no notice given): the pace, what the radar said of that rain and the SMN's warning, without a sound. */
+  private fun settle(app: Context, asked: Turn, reply: Reply, done: Done, radar: RadarNote?, around: NowcastRules.Around?, signals: Signals, late: Boolean = false) = synchronized(lock) {
     if (!wanted(app, asked)) return@synchronized
     val now = reply.now
-    val radarRain = reply.decide(done.before, radar, around).state.radarRain
+    val again = reply.decide(done.before, radar, around)
+    val radarRain = again.state.radarRain
+    // Nothing of the radar was written with the check, because it had not arrived: what it predicts alone is measured all the same.
+    if (late) again.radarOnly?.let { rain ->
+      updateLog(app) { it.plus(radarRecord(rain, reply.place, radar?.said(), NowcastLog.Watch(now), state(app).episode(reply.place.home)?.id, now)) }
+      count(app, LocalCounters.Key.NOWCAST_RADAR_ONLY)
+    }
     val trust = reply.trust(done.before, radar, around, signals)
     update(app) { NowcastRules.paced(it.copy(radarRain = radarRain).heard(radar).trusted(trust), NowcastStep.attentive(reply.input(radar, around, signals), done.before.last), now) }
     done.decision.notice?.let { notice -> radar?.said()?.let { said -> updateLog(app) { it.seconded(notice.id, said) } }
@@ -1157,13 +1219,13 @@ object RainNowcastScheduler {
   }
 
   /** The four points around, at the same time and counted before they leave. Whatever goes wrong, the notice goes out as without them. */
-  private suspend fun around(app: Context, asked: Long, place: NowcastPlace, onset: NowcastRules.Onset, now: Long, trace: NowcastTrace, budget: Long): NowcastRules.Around {
+  private suspend fun around(app: Context, asked: Turn, place: NowcastPlace, onset: NowcastRules.Onset, now: Long, trace: NowcastTrace, budget: Long): NowcastRules.Around {
     // The notice would go out of the time Android gives: it goes out as when they do not answer, and nothing is spent.
-    if (budget < AROUND_LEAST) return NowcastRules.Around.Failed().also { trace.skipped(NowcastRun.Kind.AROUND, "WINDOW") }
+    if (budget < LEAST_MILLIS) return NowcastRules.Around.Failed().also { trace.skipped(NowcastRun.Kind.AROUND, NowcastWindow.NO_TIME) }
     val points = NowcastRules.surroundings(place.point)
     val counted = runCatching {
       synchronized(lock) {
-        if (!wanted(app, asked)) return@synchronized false
+        if (!wanted(app, asked) || !current(asked)) return@synchronized false
         var room = false
         update(app) { state ->
           val usage = state.usage.at(today(now))
@@ -1182,7 +1244,7 @@ object RainNowcastScheduler {
         runCatchingCancellable { withTimeoutOrNull(budget) { withContext(exchange) { source.forecast(point, budget) } } ?: NowcastReply.Failed(NowcastError.NETWORK).because(NowcastFault.cut(exchange)) }.getOrNull() } } }.awaitAll()
     }
     val lost = replies.filterIsInstance<NowcastReply.Failed>()
-    trace.heard(NowcastRun.Kind.AROUND, if (replies.any { it is NowcastReply.Forecast }) NowcastRun.Outcome.CURRENT else NowcastRun.Outcome.FAILED, lost.firstOrNull()?.fault?.explained(app), why = "${replies.count { it is NowcastReply.Forecast }}/${points.size}")
+    trace.heard(NowcastRun.Kind.AROUND, if (replies.any { it is NowcastReply.Forecast }) NowcastRun.Outcome.UNDATED else if (budget < AROUND_MILLIS && lost.any { it.fault?.cause == NowcastCause.REQUEST_TIMEOUT }) NowcastRun.Outcome.CANCELLED else NowcastRun.Outcome.FAILED, lost.firstOrNull()?.fault?.explained(app), why = "${replies.count { it is NowcastReply.Forecast }}/${points.size}")
     return NowcastRules.around(onset, replies.map { reply -> (reply as? NowcastReply.Forecast)?.let { NowcastRules.read(it.slots, now) } })
   }
 
@@ -1233,10 +1295,12 @@ object RainNowcastScheduler {
     if (decision.radarOnly != null) count(app, LocalCounters.Key.NOWCAST_RADAR_ONLY)
   }
 
-  private fun wanted(app: Context, asked: Long) = generation.get() == asked && RainNowcastSettings(app).on()
+  private fun wanted(app: Context, asked: Turn) = generation.get() == asked.general && RainNowcastSettings(app).on()
+  /** What Rainbow said still counts: its key is the one it was asked with. */
+  private fun current(asked: Turn) = keyTurn.get() == asked.key
 
   /** Whatever goes wrong with the radar, the check goes on without it. */
-  private suspend fun radar(app: Context, place: NowcastPlace, asked: Long, trace: NowcastTrace): RadarNote? {
+  private suspend fun radar(app: Context, place: NowcastPlace, asked: Turn, trace: NowcastTrace): RadarNote? {
     val quiet = clock()
     trace.asks(NowcastRun.Kind.RADAR)
     return runCatchingCancellable {
@@ -1247,6 +1311,7 @@ object RainNowcastScheduler {
       when {
         note == null -> trace.heard(NowcastRun.Kind.RADAR, NowcastRun.Outcome.EMPTY)
         note.radar == null -> trace.skipped(NowcastRun.Kind.RADAR, RadarGap.OUT_OF_REACH.name)
+        note.gap == RadarGap.CUT -> trace.heard(NowcastRun.Kind.RADAR, NowcastRun.Outcome.CANCELLED, NowcastFault(NowcastCause.CANCELLED), note.frameAt.takeIf { it > 0 }, NowcastWindow.NO_TIME)
         // The site asked to wait, and it was not asked.
         note.error == null && note.available() == false && state(app).health(note.radar).quietUntil > quiet -> trace.skipped(NowcastRun.Kind.RADAR, RadarSkip.SERVER.name)
         else -> trace.heard(NowcastRun.Kind.RADAR, if (note.available() == true) NowcastRun.Outcome.CURRENT else if (note.error != null) NowcastRun.Outcome.FAILED else NowcastRun.Outcome.OLD,
@@ -1261,7 +1326,7 @@ object RainNowcastScheduler {
     return signalsFor(place).also { trace.heard(NowcastRun.Kind.SIGNALS, if (it.percent == null && it.alerts == null) NowcastRun.Outcome.EMPTY else NowcastRun.Outcome.CURRENT) }
   }
 
-  /** [sent]: a request left for it. */
+  /** [sent]: a request left for it, and it had time to answer. */
   private class Asked(val reply: NowcastReply, val snapshot: Long? = null, val sent: Boolean = true)
 
   /**
@@ -1271,7 +1336,10 @@ object RainNowcastScheduler {
    */
   private suspend fun ask(app: Context, place: NowcastPlace?, trace: NowcastTrace, snapshot: Boolean = false, budget: Long = ASK_MILLIS): Asked? {
     fun unsent(error: NowcastError, wait: Long? = null) = Asked(NowcastReply.Failed(error, wait), sent = false).also { trace.skipped(NowcastRun.Kind.RAINBOW, error.name) }
+    if (!RainNowcastSettings(app).keyed()) return unsent(NowcastError.NO_KEY)
     if (place == null) return unsent(NowcastError.NO_PLACE)
+    // Before it is counted: a request that cannot be answered in time is not spent.
+    if (budget < LEAST_MILLIS) return unsent(NowcastError.NO_TIME)
     val now = clock()
     // The radar and the rest go on without it.
     if (state(app).uncoveredUntil(place.point, now) != null) return unsent(NowcastError.NO_COVERAGE)
@@ -1293,20 +1361,38 @@ object RainNowcastScheduler {
     val exchange = ProviderHttp.Exchange()
     trace.asks(NowcastRun.Kind.RAINBOW, exchange)
     suspend fun forecast() = withContext(exchange) { source.forecast(place.point, budget) }
+    // Until its date is known, an answer is only that (1.126.0).
     fun heard(reply: NowcastReply) = when (reply) {
-      is NowcastReply.Forecast -> reply.also { trace.heard(NowcastRun.Kind.RAINBOW, NowcastRun.Outcome.CURRENT) }
+      is NowcastReply.Forecast -> reply.also { trace.heard(NowcastRun.Kind.RAINBOW, NowcastRun.Outcome.UNDATED) }
       is NowcastReply.Failed -> reply.because(reply.fault?.explained(app)).also { trace.heard(NowcastRun.Kind.RAINBOW, NowcastRun.Outcome.FAILED, it.fault, why = it.error.name) }
     }
-    if (!snapshot) return Asked(heard(forecast()))
+    fun judged(reply: NowcastReply, data: Long?) {
+      if (reply !is NowcastReply.Forecast) return
+      val at = clock()
+      trace.judged(NowcastRun.Kind.RAINBOW, when {
+        NowcastRules.read(reply.slots, at) == null -> NowcastRun.Outcome.UNUSABLE
+        data == null -> NowcastRun.Outcome.UNDATED
+        NowcastRules.stale(data, at) -> NowcastRun.Outcome.OLD
+        else -> NowcastRun.Outcome.CURRENT
+      }, data?.let { it * 1_000 }, repeated = data != null && data == state(app).latest)
+    }
+    if (!snapshot) return Asked(heard(forecast()).also { judged(it, null) })
     return coroutineScope {
       val renewed = async {
         trace.asks(NowcastRun.Kind.SNAPSHOT)
-        runCatchingCancellable { withTimeoutOrNull(RainbowNowcast.SNAPSHOT_MILLIS) { source.snapshot() } }.getOrNull()
-          .also { trace.heard(NowcastRun.Kind.SNAPSHOT, if (it == null) NowcastRun.Outcome.EMPTY else NowcastRun.Outcome.CURRENT, dataAt = it?.let { at -> at * 1_000 }) }
+        val said = runCatchingCancellable { withTimeoutOrNull(minOf(RainbowNowcast.SNAPSHOT_MILLIS, budget)) { source.snapshot() } }.getOrNull()
+        NowcastData.known(said, clock()).also { trace.heard(NowcastRun.Kind.SNAPSHOT, if (said == null) NowcastRun.Outcome.EMPTY else if (it == null) NowcastRun.Outcome.UNUSABLE else NowcastRun.Outcome.CURRENT,
+          fault = if (said != null && it == null) NowcastFault(NowcastCause.INVALID) else null, dataAt = it?.let { at -> at * 1_000 }) }
       }
-      val reply = heard(withTimeoutOrNull(budget) { forecast() } ?: NowcastReply.Failed(NowcastError.NETWORK).because(NowcastFault.cut(exchange)))
+      val said = withTimeoutOrNull(budget) { forecast() } ?: NowcastReply.Failed(NowcastError.NETWORK).because(NowcastFault.cut(exchange))
+      // It was Insto that could not wait (1.126.0): nothing is held against the source or the network.
+      if (budget < FAIR_MILLIS && said is NowcastReply.Failed && said.fault?.cause == NowcastCause.REQUEST_TIMEOUT) {
+        trace.heard(NowcastRun.Kind.RAINBOW, NowcastRun.Outcome.CANCELLED, NowcastFault(NowcastCause.CANCELLED), why = NowcastWindow.NO_TIME)
+        return@coroutineScope Asked(NowcastReply.Failed(NowcastError.NO_TIME), renewed.await(), sent = false)
+      }
+      val reply = heard(said)
       val data = renewed.await()
-      if (data != null) trace.dated(NowcastRun.Kind.RAINBOW, data * 1_000, NowcastRules.stale(data, clock()))
+      judged(reply, data)
       Asked(reply, data)
     }
   }
@@ -1316,9 +1402,9 @@ object RainNowcastScheduler {
    * limits of [WeatherLocationPolicy], and then what [NowcastPlace.phone] still accepts. Never the anchored point of the
    * weather cards. Otherwise the habitual locality, also when the location permission was taken away.
    */
-  private suspend fun place(app: Context): NowcastPlace? {
+  private suspend fun place(app: Context, room: Long = Long.MAX_VALUE): NowcastPlace? {
     val android = AndroidWeatherLocation(app)
-    val fix = WeatherFixResolver(WeatherLocationPolicy(), clock, SystemClock::elapsedRealtime, android::permitted, { fixFor(app) }, android::current)
+    val fix = WeatherFixResolver(WeatherLocationPolicy().let { it.copy(fixTimeoutMillis = minOf(it.fixTimeoutMillis, room)) }, clock, SystemClock::elapsedRealtime, android::permitted, { fixFor(app) }, android::current)
       .resolve()
     NowcastPlace.phone(fix.fix.takeIf { fix.verified }, fix.fix, state(app).last.takeIf { android.permitted() }, clock())?.let { return it }
     return DeviceWeatherQueries.of(app).homePlace()?.let { (name, point) -> NowcastPlace.of(point, home = true, name) }
@@ -1407,7 +1493,7 @@ object RainNowcastScheduler {
     synchronized(lock) {
       if (!RainNowcastSettings(app).on()) { disarm(app); return }
       val now = clock()
-      update(app) { it.normalized(now) }
+      update(app) { it.normalized(now).keyed(RainNowcastSettings(app).keyed()) }
       arm(app, by)
       runCatching { recover(app) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
     }
@@ -1759,21 +1845,21 @@ object NowcastText {
   fun seen(said: RadarNote?, now: Long, zone: ZoneId): String? {
     val note = looked(said, now) ?: return null
     // With the time of its image, not that of the check (1.124.0).
-    return (if (note.frameAt > 0) "en la imagen de ${moment(note.frameAt, now, zone).removePrefix("a ")} " else "${moment(note.at, now, zone)} ") + if (note.view == RadarNote.View.DRY) "no veía lluvia en camino"
+    return (if (note.frameAt > 0) "en la imagen de ${moment(note.frameAt, now, zone).removePrefix("a ")} " else "${moment(note.at, now, zone)} ") + if (note.view == RadarNote.View.DRY) "no veía lluvia en camino hasta ${least(note.validUntil, zone)}"
       else "veía llegar lluvia ${moment(note.startAt, now, zone, "cerca de")}"
   }
-  private const val SEEN_AGE = 15 * NowcastRules.MINUTE
+  internal const val SEEN_AGE = 15 * NowcastRules.MINUTE
 
   /** What the radar said a while ago, when it said something and its image is still recent. */
-  private fun looked(said: RadarNote?, now: Long): RadarNote? = said?.takeIf { note ->
-    note.view != RadarNote.View.NONE && now - note.at in 0..SEEN_AGE && (note.frameAt == 0L || now - note.frameAt in 0..RadarReading.FRAME_AGE) }
+  internal fun looked(said: RadarNote?, now: Long): RadarNote? = said?.takeIf { note ->
+    note.view != RadarNote.View.NONE && (note.view == RadarNote.View.ARRIVAL || note.dryAt(now)) && now - note.at in 0..SEEN_AGE && (note.frameAt == 0L || now - note.frameAt in 0..RadarReading.FRAME_AGE) }
   /** What the radar last said, if it was about [point]. */
   internal fun about(state: NowcastState, point: WeatherPoint): RadarNote? = state.radar?.takeIf { note ->
     state.last?.let { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM } == true }
 
   /** [minutes] with what the last check says against a dry window: the rain a trusted radar saw coming. */
-  internal fun doubted(minutes: RainOutlook.Minutes, said: RadarNote?, now: Long) = minutes.copy(
-    arrival = looked(said, now)?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt)
+  internal fun doubted(minutes: RainOutlook.Minutes, said: RadarNote?, now: Long) = looked(said, now)?.takeIf { it.trusted }.let { note -> minutes.copy(
+    arrival = note?.takeIf { it.view == RadarNote.View.ARRIVAL }?.startAt, dryUntil = note?.takeIf { it.view == RadarNote.View.DRY }?.validUntil) }
 
   /** The radar in use, its last image and whether it is still learning. */
   fun radar(note: RadarNote?, now: Long, zone: ZoneId): String {
@@ -1827,7 +1913,7 @@ class RainNowcastReceiver : BroadcastReceiver() {
       try {
         runCatching {
           when (intent.action) {
-            RainNowcastScheduler.ACTION_TICK -> WorkerThreadAwait.await { withTimeoutOrNull(WORK_MILLIS) { RainNowcastScheduler.tick(app, start!!) } }
+            RainNowcastScheduler.ACTION_TICK -> WorkerThreadAwait.await { withTimeoutOrNull(start!!.room()) { RainNowcastScheduler.tick(app, start) } }
             RainNowcastScheduler.ACTION_ANSWER -> NowcastLog.Answer.entries.firstOrNull { it.name == intent.getStringExtra(RainNowcastScheduler.EXTRA_ANSWER) }
               ?.let { RainNowcastScheduler.answer(app, intent.getLongExtra(RainNowcastScheduler.EXTRA_ID, 0L), it) }
             RainNowcastScheduler.ACTION_DISMISSED -> RainNowcastScheduler.dismissed(app, intent.getLongExtra(RainNowcastScheduler.EXTRA_ID, 0L))

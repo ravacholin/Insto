@@ -101,6 +101,7 @@ internal object HealthFixes {
 
   /** «Lluvia inminente» (1.118.0): one button for each thing that stops it. */
   fun nowcast(problem: NowcastStatus.Problem): HealthFix = when (problem) {
+    NowcastStatus.Problem.NO_KEY -> HealthFix.Section("proactive", "Agregar la clave")
     NowcastStatus.Problem.KEY -> HealthFix.Section("proactive", "Revisar la clave")
     NowcastStatus.Problem.PERMISSION -> HealthFix.Permissions(listOf(POST_NOTIFICATIONS), "las notificaciones")
     NowcastStatus.Problem.APP -> HealthFix.Android("rainbow.app", "Activar notificaciones")

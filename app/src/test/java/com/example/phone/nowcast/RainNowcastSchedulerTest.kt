@@ -105,8 +105,38 @@ class RainNowcastSchedulerTest {
   private fun alarms(): List<Long> = shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms
     .filter { shadowOf(it.operation).savedIntent.action == RainNowcastScheduler.ACTION_TICK }.map { it.triggerAtTime }
 
+  @Test fun `a key taken away in the middle of a run stops Rainbow and not the radar`() = runBlocking<Unit> {
+    key = "clave"
+    assertTrue(RainNowcastScheduler.setOn(app, true))
+    val note = RadarNote(now, "RMA2", RadarNote.View.DRY, frameAt = now - 10 * MINUTE)
+    var wrote = false
+    RainNowcastScheduler.radarFor = { _, _, _, save -> save { wrote = true }; note.copy(at = time) }
+    val source = RainNowcastScheduler.sourceFor
+    RainNowcastScheduler.sourceFor = { context -> source(context).let { real -> object : RainNowcastSource by real {
+      override suspend fun forecast(point: WeatherPoint, budgetMillis: Long): NowcastReply = real.forecast(point).also { key = null; RainNowcastScheduler.clearKey(app) }
+    } } }
+    RainNowcastScheduler.tick(app)
+    val after = RainNowcastScheduler.state(app)
+    assertTrue(wrote)
+    assertEquals(note, after.radar)
+    assertEquals("nothing of the old key is left", Triple(null, null, 0), Triple(after.last, after.error, after.failures))
+    assertEquals(emptyList<NowcastLog.Record>(), RainNowcastScheduler.log(app).records)
+
+    time = after.radarCheckAt
+    RainNowcastScheduler.tick(app)
+    assertEquals("neither asked nor counted", 1 to 1, requests to RainNowcastScheduler.state(app).usage.dayCount)
+    assertEquals(time, RainNowcastScheduler.state(app).radarAnsweredAt)
+    val next = RainNowcastScheduler.state(app).radarCheckAt
+    assertTrue(next > time)
+    assertEquals("only the radar's turn", listOf(next), alarms())
+    RainNowcastScheduler.restored(app)
+    assertTrue("a copy without the key keeps the switch", RainNowcastSettings(app).on())
+  }
+
   @Test fun `one alarm is armed again after each run and turning it off cancels it`() = runBlocking<Unit> {
-    assertFalse("without a key it stays off", RainNowcastScheduler.setOn(app, true))
+    assertTrue("without a key it is on, with the radar alone", RainNowcastScheduler.setOn(app, true))
+    assertEquals(1, alarms().size)
+    RainNowcastScheduler.setOn(app, false)
     assertEquals(emptyList<Long>(), alarms())
     key = "clave"
     assertTrue(RainNowcastScheduler.setOn(app, true))
@@ -429,6 +459,7 @@ class RainNowcastSchedulerTest {
     assertEquals(listOf(false, true), RainNowcastScheduler.recording(app).frames.map { it.cut })
     assertTrue(RainNowcastScheduler.clearRecorded(app))
     assertEquals(NowcastRecording(), RainNowcastScheduler.recording(app))
+    RainNowcastScheduler.elapsed = realElapsed
     // With the experimental switch the radar's one does go out, as such, even with Rainbow down.
     failure = NowcastReply.Failed(NowcastError.SERVER)
     RainNowcastSettings(app).setRadarAlerts(true)
