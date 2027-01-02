@@ -1,6 +1,6 @@
 [versions]
 agp = "9.1.1"
-kotlin = "2.2.10"
+kotlin = "2.5.0"
 coreKtx = "1.18.0"
 # 1.42.0: the launch splash hands over to the Home without a cut (MainActivity only).
 coreSplashscreen = "1.2.0"
