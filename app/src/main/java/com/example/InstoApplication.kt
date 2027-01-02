@@ -81,7 +81,7 @@ open class InstoApplication:Application() {
   // switches are preferences on disk: read off the main thread too (1.58.0).
   BackgroundScope.scope.launch { runCatching { com.example.phone.ProactiveScheduler.signal(this@InstoApplication) } }
   // 1.107.0: «Lluvia inminente (prueba)», its own alarm; arms or cancels it, asks nothing.
-  BackgroundScope.scope.launch { runCatching { com.example.phone.nowcast.RainNowcastScheduler.rearm(this@InstoApplication) } }
+  BackgroundScope.scope.launch { runCatching { com.example.phone.nowcast.RainNowcastScheduler.rearm(this@InstoApplication, com.example.phone.nowcast.NowcastRun.Arm.START) } }
   // 1.94.0: the reminders at a time. A force stop drops their alarm: what is due is told and the next one armed now.
   com.example.phone.TimeReminders.refreshSoon(this)
   preferencesCache // Starts loading now, before any screen, tile or widget asks for it.

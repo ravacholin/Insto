@@ -86,14 +86,18 @@ con una respuesta de la última hora, el encabezado dice las dos cosas y aclara 
 encendido. «Avisos sin entregar» cuenta los de las últimas 24 horas, con el motivo; «Descargas del radar», los cuadros y bytes de hoy y de ayer.
 
 Del radar en uso (1.124.0): última imagen publicada y cuánto tardó en aparecer, última descarga, demora habitual, disponibilidad de los últimos días, fallas de hoy por tipo
-(todavía no publicada, nunca publicada, sin conexión, sin respuesta a tiempo, error HTTP con su código, ilegible) y descargas omitidas con el motivo. La demora de
-Android sigue en su propio renglón. Con más detalle y sin nombres van en el diagnóstico exportable de **Laboratorio › Lluvia** (`docs/LAB.md`).
+(todavía no publicada, nunca publicada, sin conexión, sin respuesta a tiempo, error HTTP con su código, ilegible) y descargas omitidas con el motivo. La demora desde la
+hora prevista sigue en su propio renglón.
+
+De cada fuente, según lo medido en 7 días (1.125.0, `NowcastMeasure`): último intento y antigüedad del dato, último fallo con su causa y los seguidos, y cuántas veces respondió en 24 horas
+y 7 días. «Respondió» y «con datos vigentes» se cuentan aparte. Lo omitido a propósito (horario, cupo, clave, sin cobertura) no es un intento. Lo que se pregunta a mano queda en
+su renglón y no cambia los fallos del monitoreo. «Disparo, espera y trabajo» separa lo que tardó Android en entregar la alarma, la cola interna y la ejecución. Con más detalle y sin nombres van en el diagnóstico exportable de **Laboratorio › Lluvia** (`docs/LAB.md`).
 
 El plegado «Lluvia inminente» muestra última y próxima consulta, demora real, ejecuciones e interrumpidas, antigüedad y precisión de la ubicación
 (sin coordenadas), Rainbow, radar con su calidad y antigüedad, notificaciones y canal, consultas del día y del mes, último error, ritmo y las reglas
 en sombra. Abrirlo no consulta nada. `HealthFixes.nowcast` da un botón a cada problema: clave, permiso, notificaciones de la app, canal, ubicación,
 ubicación todo el tiempo y alarmas exactas. Desde la 1.122.0, también la categoría de «Avisar cuando esté por parar», si está encendido: no cambia el
-estado de `rainbow.key`, porque los avisos de lluvia siguen funcionando. El informe exportado lleva solo el código de `rainbow.key`: ni claves, ni lugares, ni estas líneas.
+estado de `rainbow.key`, porque los avisos de lluvia siguen funcionando. El informe exportado lleva el código de `rainbow.key` y, desde la 1.125.0, `rain_nowcast`: un resumen en edades y cantidades, sin claves, lugares ni nombres de radares.
 
 Cuando la persona vuelve de otra pantalla, se comprueban otra vez las filas afectadas.
 

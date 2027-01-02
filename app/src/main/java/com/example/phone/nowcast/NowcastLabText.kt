@@ -39,10 +39,11 @@ object NowcastLabText {
       NowcastRule.OF_RADAR.map { "«${it.text}»" }.let { "${it.dropLast(1).joinToString(", ")} ni ${it.last()}." } }
 
   /** What the file to share has, before it leaves the phone. */
-  fun export(episodes: Int, checks: Int, bytes: Int): String =
-    "Lleva: ${count(episodes, "episodio", "episodios")} con ${count(checks, "consulta", "consultas")}, lo que dijeron Rainbow, el radar, Open-Meteo, el SMN y la estación en cada una, " +
+  fun export(episodes: Int, checks: Int, runs: Int, bytes: Int): String =
+    "Lleva: ${count(runs, "ejecución", "ejecuciones")} de los últimos 7 días, con sus tiempos, el resultado y el error de cada fuente, el tipo de red y cómo estaba el teléfono (reposo y batería); " +
+      "${count(episodes, "episodio", "episodios")} con ${count(checks, "consulta", "consultas")}, lo que dijeron Rainbow, el radar, Open-Meteo, el SMN y la estación en cada una, " +
       "tus respuestas a «¿Llovió?», los avisos dados, lo que habría hecho cada regla y las versiones de Insto y de las reglas.\n\n" +
-      "No lleva: claves, coordenadas, nombres de lugares ni fechas. Cada radar es una letra y los horarios son segundos desde el comienzo de cada episodio. " +
+      "No lleva: claves, coordenadas, nombres de lugares ni fechas. Cada radar es una letra y los horarios son segundos desde el comienzo de cada episodio o hacia atrás desde ahora. " +
       "Sí dice a cuántos kilómetros te moviste dentro de un episodio, sin decir hacia dónde, y a cuántos estaba la estación.\n\n" +
       "Tamaño: ${((bytes + 512) / 1_024).coerceAtLeast(1)} KB. Así empieza:"
 
@@ -56,6 +57,7 @@ object NowcastLabText {
 
   fun stored(recorded: RainNowcastScheduler.Recorded): String {
     val episodes = recorded.episodes.size
+    if (recorded.damaged > 0 && episodes == 0) return "No se ${if (recorded.damaged == 1) "pudo leer 1 archivo" else "pudieron leer ${recorded.damaged} archivos"} de lo grabado. El diagnóstico se puede exportar igual."
     if (episodes == 0 && recorded.recording.frames.isEmpty()) return "Todavía no hay nada grabado. Se graba solo mientras «Lluvia inminente» está encendida."
     val hours = recorded.recording.dryMillis / 3_600_000
     return "${count(episodes, "episodio guardado", "episodios guardados")} de ${NowcastRecording.EPISODES} · ${(recorded.bytes / 1024).coerceAtLeast(1)} KB · " +

@@ -44,7 +44,7 @@ internal fun HealthDiagnostic.publicationKey(): String? {
 
 /** The export has no user-controlled labels, provider payloads, stack traces, order text or target IDs. */
 internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, performance: Map<String, Any> = emptyMap(), spotify: JSONObject? = null,
-  context: HealthReportContext = HealthReportContext()): String {
+  context: HealthReportContext = HealthReportContext(), rain: JSONObject? = null): String {
   val records = diagnostics.values.filter { it.id in allowed && !it.id.startsWith("omniremote.device.") }
     .sortedBy { it.id }
   val history = reportedIncidents.filter { it.id in allowed && !it.id.startsWith("omniremote.device.") }
@@ -97,6 +97,8 @@ internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, per
     .put("recent_correlated_ai_incidents", incidentGroups(history.filter { it.id.startsWith("ai.") && it.executionRef != null }).size)
     .put("performance", JSONObject(performance).takeIf { performance.isNotEmpty() })
     .put("spotify", spotify)
+    // 1.125.0: «Lluvia inminente», in ages and counts; without places, keys or the name of a radar.
+    .put("rain_nowcast", rain)
     .put("ai", HealthReport.ai(this, context, now))
     .put("correlated_incidents", JSONArray(episodes.map { HealthReport.episode(it, now) }))
     .put("incidents", JSONArray(history.map { row ->

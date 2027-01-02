@@ -286,7 +286,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   /** The technical report («Exportar informe técnico»). */
   fun technicalReport(): String = engine.snapshots.value.sanitizedReport(System.currentTimeMillis(), engine.checks.keys,
     performance(), SpotifyDiagnostics(app).report(),
-    HealthReportContext(engine.release, engine.checks.values.toList(), HealthJourneys.recent(), com.example.ai.AiCallLedger.recent()))
+    rain = runCatching { com.example.phone.nowcast.RainNowcastScheduler.summary(app) }.getOrNull(), context = HealthReportContext(engine.release, engine.checks.values.toList(), HealthJourneys.recent(), com.example.ai.AiCallLedger.recent()))
 
   fun localRef(session: Long): String = sha256("$process:$session").take(20)
 
@@ -420,6 +420,10 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
         capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
       private fun tell(move: NetworkMoves.Move?) {
         if (move != null) runCatching { ProactiveScheduler.networkChanged(app, move) }
+        // 1.125.0: «Lluvia inminente» brings its alarm forward after a check that failed without Internet.
+        if (move?.backOnline == true) com.example.BackgroundScope.submit(com.example.WorkPriority.CRITICAL, "rain-nowcast-online") {
+          runCatching { com.example.phone.nowcast.RainNowcastScheduler.online(app) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+        }
       }
       override fun onAvailable(network: Network) = change.seen(network.networkHandle)
       override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {

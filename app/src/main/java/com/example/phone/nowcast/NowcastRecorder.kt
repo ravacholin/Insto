@@ -20,6 +20,8 @@ class NowcastRecorder(folder: File) {
   fun episode(id: Long): NowcastEpisode? = file(id).takeIf { it.isFile }?.let { runCatching { NowcastEpisode.decode(read(it)) }.getOrNull() }
   fun ids(): List<Long> = dir.list().orEmpty().filter { it.endsWith(EPISODE) }.mapNotNull { it.removeSuffix(EPISODE).toLongOrNull() }.sorted()
   fun episodes(): List<NowcastEpisode> = ids().mapNotNull(::episode)
+  /** How many of the files cannot be read (1.125.0). */
+  fun damaged(): Int = ids().count { episode(it) == null } + if (recent.isFile && runCatching { NowcastRecording.decode(read(recent)) }.isFailure) 1 else 0
   fun bytes(): Long = dir.listFiles().orEmpty().sumOf { it.length() }
 
   /** Saves [recording] and the episode that ended, settles the ones nobody will say anything else about, and lets the oldest go. */
