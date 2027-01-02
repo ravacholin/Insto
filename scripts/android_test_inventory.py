@@ -4,7 +4,11 @@ import re
 from pathlib import Path
 
 SUITES = ("all", "jvm", "robolectric", "blocking", "advisory")
-LIVE = "com.example.phone.GeminiCorpusTest.liveProviderEvaluationIsExplicitAndDoesNotExecuteCommands"
+# Tests against real providers, each with the variable that asks for it.
+LIVE = {
+    "com.example.phone.GeminiCorpusTest.liveProviderEvaluationIsExplicitAndDoesNotExecuteCommands": "INSTO_GEMINI_LIVE",
+    "com.example.phone.nowcast.RadarRealImagesTest.theRealSiteOnlyWhenItIsAskedFor": "INSTO_RADAR_LIVE",
+}
 CLASS = re.compile(r"^class (\w+Test)\b", re.M)
 TEST = re.compile(r"^\s*@Test\b(?:\([^)]*\))?\s*(?:@Config\(([^)]*)\)\s*)?fun (`[^`]+`|\w+)\(", re.M)
 SDK = re.compile(r"\bsdk\s*=\s*\[([\d, ]+)\]")
@@ -53,7 +57,7 @@ def inventory(root=Path("app/src/test")):
         for name, android, method in cases(path):
             classes.add(name)
             case = f"{name}.{method}"
-            if case == LIVE and os.getenv("INSTO_GEMINI_LIVE") != "1":
+            if case in LIVE and os.getenv(LIVE[case]) != "1":
                 continue
             if case in suites["all"]:
                 raise ValueError(f"Duplicate test: {case}")

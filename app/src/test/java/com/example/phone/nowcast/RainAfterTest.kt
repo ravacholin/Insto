@@ -87,9 +87,9 @@ class RainAfterTest {
 
   @Test fun `the last check says what the radar was like, and not how old other data is`() {
     val here = NowcastPlace.of(WeatherPoint(-34.604, -58.382), home = false)
-    fun doubted(quality: RadarQuality, age: Int) = NowcastText.doubted(RainOutlook.Minutes(back(40), now), NowcastState(
+    fun doubted(quality: RadarQuality, age: Int) = NowcastText.doubted(RainOutlook.Minutes(back(40), now), NowcastText.about(NowcastState(
       last = NowcastState.Check(now - 5 * MINUTE, here.point, null, snapshot = (now - age * MINUTE) / 1_000),
-      radar = RadarNote(now - 5 * MINUTE, "RMA1", RadarNote.View.ARRIVAL, startAt = now + 30 * MINUTE, quality = quality)), here, now)
+      radar = RadarNote(now - 5 * MINUTE, "RMA1", RadarNote.View.ARRIVAL, startAt = now + 30 * MINUTE, quality = quality)), here.point), now)
     assertEquals(now + 30 * MINUTE, doubted(RadarQuality.MEDIUM, 10).arrival)
     assertNull(doubted(RadarQuality.LOW, 10).arrival)
     assertNull(doubted(RadarQuality.LOW, 10).snapshot)

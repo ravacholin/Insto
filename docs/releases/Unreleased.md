@@ -1,3 +1,16 @@
+# Insto 1.124.0
+
+Versión Android 164.
+
+- Al preguntar por la lluvia, o con «Actualizar», Insto busca imágenes nuevas del radar en el momento, a cualquier hora. La tarjeta sale enseguida y se completa sola.
+- Con datos móviles el radar se descarga igual que con Wi-Fi: se terminó el límite de una imagen cada seis horas. Desde los 5 MB de datos móviles en un día baja menos, salvo con lluvia cerca.
+- Una imagen lenta o una falla pasajera ya no deja al radar sin las demás, y el segundo radar no espera de más.
+- Cuando no hay imagen, la tarjeta dice la causa: todavía no publicada, sin conexión, sitio lento, error del sitio o imagen ilegible. Una imagen de más de 35 minutos no se muestra nunca.
+- El Centro de salud muestra cómo viene publicando el radar, sus fallas y lo que Insto decidió no descargar. El diagnóstico de lluvia exportado también.
+- Open-Meteo y Rainbow ya no presentan la hora de la consulta como la hora de los datos.
+
+Falta verificarlo en un teléfono.
+
 # Insto 1.123.1
 
 Versión Android 163.

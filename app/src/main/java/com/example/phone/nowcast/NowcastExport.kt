@@ -13,17 +13,29 @@ import org.json.JSONObject
  * each episode instead of dates.
  */
 object NowcastExport {
-  /** 2 (1.123.0): who says when a rain began goes apart from who says that it rained, and the minutes between two notices. */
-  const val FORMAT = 2
+  /** 3 (1.124.0): how each radar has been publishing and answering, and how late Android ran the checks. 2 (1.123.0): who says when a rain began goes apart from who says that it rained, and the minutes between two notices. */
+  const val FORMAT = 3
 
-  fun json(recording: NowcastRecording, episodes: List<NowcastEpisode>, app: String): JSONObject {
+  fun json(recording: NowcastRecording, episodes: List<NowcastEpisode>, app: String, state: NowcastState = NowcastState(), now: Long = 0L): JSONObject {
     val letters = LinkedHashMap<String, String>()
     fun letter(radar: String) = letters.getOrPut(radar) { ('A' + letters.size % 26).toString() }
     return JSONObject().put("format", FORMAT).put("app", app).put("rule", NowcastRules.VERSION).put("shadowRule", NowcastRule.VERSION)
       .put("dryHours", recording.dryMillis / (60 * MINUTE))
+      .put("radars", JSONArray(state.radars.map { health(it, now, ::letter) }))
+      // In seconds, the oldest first: how late each run was, which is Android's doing.
+      .put("androidDelays", JSONArray(state.runs.filter { it.plannedAt > 0 }.map { (it.startedAt - it.plannedAt).coerceAtLeast(0) / 1_000 }))
       .put("measured", JSONObject().also { all -> recording.versus.forEach { (rule, versus) ->
         all.put(rule.name, JSONObject().put("current", versus.current.json()).put("own", versus.own.json()).put("sooner", JSONArray(versus.sooner))) } })
       .put("episodes", JSONArray(NowcastReplay.apart(episodes).filter { it.frames.isNotEmpty() }.map { episode(it, ::letter) }))
+  }
+
+  /** With ages in seconds and the days counted from the last one, never dates. */
+  private fun health(radar: RadarHealth, now: Long, letter: (String) -> String): JSONObject {
+    fun age(at: Long) = ((now - at) / 1_000).takeIf { at > 0 }
+    return JSONObject().put("radar", letter(radar.radar)).put("imageAge", age(radar.publishedAt)).put("imageLag", ((radar.appearedAt - radar.publishedAt) / 1_000).takeIf { radar.appearedAt > 0 })
+      .put("takenAge", age(radar.takenAt)).put("lags", JSONArray(radar.lags)).put("availability", radar.availability()).put("barren", radar.barren)
+      .put("error", radar.lastError?.name).put("code", radar.lastCode).put("errorAge", age(radar.lastErrorAt))
+      .put("days", JSONArray(radar.days.reversed().map { day -> with(RadarHealth) { day.json() } }))
   }
 
   private fun episode(episode: NowcastEpisode, letter: (String) -> String): JSONObject {

@@ -7,7 +7,9 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Where the card of a rain shows the radar (1.120.0). Only the place: what is seen there is read apart, and never kept with the answer. */
-data class RadarAsk(val point: WeatherPoint) {
+data class RadarAsk(val point: WeatherPoint,
+  /** When the question was made (1.124.0): «Actualizar» is another one, and the card looks for the radar again. */
+  val askedAt: Long = 0L) {
   override fun toString() = "RadarAsk"
 }
 
@@ -24,6 +26,8 @@ class RadarPicture(val radar: String, val frameAt: Long, val now: Long, val side
   }
   /** It sees rain coming to the place. Null: it cannot tell. */
   val arriving: Boolean? = note?.takeIf { it.trusted && it.view != RadarNote.View.NONE }?.let { it.view == RadarNote.View.ARRIVAL }
+  /** The same image, looked at later; null once it is too old to be shown (1.124.0). */
+  fun at(later: Long): RadarPicture? = if (later - frameAt !in 0..RadarReading.FRAME_AGE) null else RadarPicture(radar, frameAt, later, side, kmPerPixel, tones, note)
   val placeHidden: Boolean get() = tones[tones.size / 2] == HIDDEN
   val anyHidden: Boolean get() = tones.any { it == HIDDEN }
 
@@ -94,6 +98,17 @@ class RadarPicture(val radar: String, val frameAt: Long, val now: Long, val side
     const val OFF = "Sin imagen del radar: «Lluvia inminente» está apagada."
     const val OUT_OF_REACH = "Sin imagen del radar: ninguno llega hasta este lugar."
     const val FAILED = "Sin imagen del radar: no se pudo leer."
+    const val SEARCHING = "Buscando una imagen reciente del radar…"
+    /** Why there is no recent image (1.124.0), when the last look at that same radar, [note], knows it. */
+    fun why(radar: String, note: RadarNote?, now: Long): String {
+      val name = RadarSites.name(radar)
+      val said = note?.takeIf { it.radar == radar && now - it.at in 0..NowcastRules.CALM } ?: return old(radar)
+      return when {
+        said.error != null -> "Sin imagen reciente del radar de $name. ${said.problem}"
+        said.gap == RadarGap.UNPUBLISHED -> "El radar de $name no publicó ninguna imagen de los últimos ${RadarReading.FRAME_AGE / MINUTE} minutos."
+        else -> old(radar)
+      }
+    }
     fun learning(radar: String) = "Sin imagen: el radar de ${RadarSites.name(radar)} todavía está aprendiendo qué ecos son edificios."
     fun old(radar: String) = "Sin una imagen del radar de ${RadarSites.name(radar)} de los últimos ${RadarReading.FRAME_AGE / MINUTE} minutos."
   }

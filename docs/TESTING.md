@@ -15,7 +15,8 @@ destinos explícitos y contexto. `AssistantRoutingTest` verifica el ingreso comp
 si se cierra el panel antes de empezar un pedido guardado.
 `python3 -I scripts/android_test_inventory.py` calcula los totales vigentes a partir de las fuentes.
 La evaluación externa de `GeminiCorpusTest` se ejecuta solo con `INSTO_GEMINI_LIVE=1` y las credenciales locales
-de ambos proveedores. La instrumentación vive en `app/src/androidTest` y queda fuera de estos totales.
+de ambos proveedores. La del sitio real de SINARAME, con `INSTO_RADAR_LIVE=1 scripts/test.sh RadarRealImagesTest`: baja
+unos 8 cuadros de Ezeiza y Mar del Plata, sin claves. La instrumentación vive en `app/src/androidTest` y queda fuera de estos totales.
 
 ## Qué correr
 

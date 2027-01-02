@@ -36,6 +36,8 @@ No consulta ni notifica, y la misma secuencia da siempre el mismo resultado.
   coordenadas, nombres de lugares ni fechas: cada radar es una letra y los horarios son segundos desde el comienzo de cada episodio. Lleva las versiones
   de Insto y de las reglas. Se comparte como archivo porque puede superar lo que Android deja pasar como texto.
 - **Borrar las grabaciones** elimina todo lo grabado y el último archivo exportado.
+- **Formato 3 del diagnóstico exportado** (1.124.0): suma `radars` (por radar, con letra: antigüedad del último cuadro, demoras de publicación, disponibilidad, fallas, códigos HTTP,
+  bytes y omisiones, en días contados desde el último) y `androidDelays` (segundos de demora de cada ejecución). Los episodios no cambian.
 
 ## Captura
 

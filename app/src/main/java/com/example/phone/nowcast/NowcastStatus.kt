@@ -13,6 +13,8 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
   enum class Line(val label: String) {
     RAINBOW("Rainbow"), ANSWERED("Rainbow, última respuesta"), NEXT("Rainbow, próxima consulta"), ERROR("Rainbow, último error"),
     RADAR("Radar"), RADAR_ANSWERED("Radar, última respuesta"), RADAR_NEXT("Radar, próxima consulta"), DOWNLOADS("Descargas del radar"),
+    PUBLISHED("Radar, última imagen publicada"), TAKEN("Radar, última descarga"), LAG("Radar, demora en publicar"), AVAILABLE("Radar, disponibilidad"),
+    FAULTS("Radar, fallas de hoy"), SKIPS("Radar, descargas omitidas hoy"),
     UNDELIVERED("Avisos sin entregar"), MANUAL("Última consulta a mano"), MODE("Ritmo"), DELAY("Demora de Android"), RUNS("Ejecuciones"),
     PLACE("Ubicación"), NOTICES("Notificaciones"), STOP("Aviso de que está por parar"), USAGE("Consultas"), DATA("Datos de Rainbow"), SHADOW("Reglas en sombra")
   }
@@ -69,7 +71,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
       !on -> if (online) HealthCode.PREFLIGHT to "Aviso apagado. La clave se usa para «¿Cuándo llueve?»." else HealthCode.OFFLINE to "Aviso apagado y sin Internet."
       gate == NoticeGate.PERMISSION -> HealthCode.PERMISSION to "No se pueden mostrar los avisos: ${gate.problem}"
       gate != NoticeGate.OPEN -> HealthCode.SYSTEM to "No se pueden mostrar los avisos: ${gate.problem}"
-      !hours.open(now, zone) -> HealthCode.PAUSED to "En pausa por horario."
+      !hours.open(now, zone) -> HealthCode.PAUSED to "En pausa por horario: lo que preguntes se consulta igual."
       state.pausedUntil > now -> (if (state.pausedBy == NowcastError.CAP) HealthCode.LIMITED else HealthCode.RATE_LIMIT) to "Rainbow está en pausa por el límite de consultas.${alone()}"
       answered() && expired() -> HealthCode.LIMITED to "Rainbow responde, pero con datos de hace más de 30 minutos: no sirven para avisar.${alone()}"
       answered() -> HealthCode.VERIFIED to "Funciona: Rainbow respondió hace poco y los avisos se pueden mostrar."
@@ -127,6 +129,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
         if (!on) null else Line.RADAR_ANSWERED to if (state.radarAnsweredAt > 0) moment(state.radarAnsweredAt) else "todavía ninguna",
         if (!on) null else Line.RADAR_NEXT to next(state.radarCheckAt),
         downloads()?.let { Line.DOWNLOADS to it },
+      ) + (if (on) health() else emptyList()) + listOfNotNull(
         undelivered()?.let { Line.UNDELIVERED to it },
         if (state.manualAt > 0) Line.MANUAL to "${moment(state.manualAt)}. No cuenta para saber si el monitoreo funciona" else null,
         if (!on) null else Line.MODE to if (state.attentive) "atento, cada 10 minutos" else "tranquilo, cada 20 minutos",
@@ -185,11 +188,30 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
         ?.let { "${it.frames} ${if (it.frames == 1) "cuadro" else "cuadros"}, ${size(it.bytes)}" }
       return listOfNotNull(day(today)?.let { "hoy $it" }, day(today.minusDays(1))?.let { "ayer $it" }).takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
+    /** How the radar in use has been publishing and answering (1.124.0). */
+    private fun Input.health(): List<Pair<Line, String>> {
+      val known = state.radars.firstOrNull { it.radar == state.radar?.radar } ?: state.radars.lastOrNull() ?: return emptyList()
+      val today = known.on(Instant.ofEpochMilli(now).atZone(zone).toLocalDate())
+      fun some(n: Int, one: String, many: String) = if (n == 0) null else "$n ${if (n == 1) one else many}"
+      return listOfNotNull(
+        Line.PUBLISHED to if (known.publishedAt == 0L) "ninguna conocida" else "la ${NowcastText.moment(known.publishedAt, now, zone, "de")}, de hace ${age(now - known.publishedAt)}" +
+          if (known.appearedAt > 0) "; apareció ${minutes((known.appearedAt - known.publishedAt).coerceAtLeast(0) / NowcastRules.MINUTE)} después" else "",
+        Line.TAKEN to if (known.takenAt > 0) NowcastText.moment(known.takenAt, now, zone) else "todavía ninguna",
+        known.usualLag?.let { Line.LAG to "${minutes(it / NowcastRules.MINUTE)} habitualmente" },
+        known.availability()?.let { Line.AVAILABLE to "publicó el $it % de las imágenes que se esperaban en los últimos días" },
+        Line.FAULTS to (listOfNotNull(some(today.late, "pedido de una imagen todavía no publicada", "pedidos de imágenes todavía no publicadas"), some(today.never, "imagen nunca publicada", "imágenes nunca publicadas"),
+          some(today.offline, "sin conexión", "sin conexión"), some(today.timeouts, "sin respuesta a tiempo", "sin respuesta a tiempo")) +
+          today.codes.map { (code, n) -> "$n con error ${if (code == 0) "del sitio" else "HTTP $code"}" } +
+          listOfNotNull(some(today.invalid, "imagen vacía, dañada o ilegible", "imágenes vacías, dañadas o ilegibles"), some(today.retries, "reintento", "reintentos"))).joinToString(" · ").ifEmpty { "ninguna" },
+        today.skipped.takeIf { it.isNotEmpty() }?.let { all -> Line.SKIPS to all.entries.sortedBy { it.key }.joinToString(" · ") { (why, n) -> "$n: ${why.text}" } })
+    }
+    private fun age(millis: Long) = (millis.coerceAtLeast(0) / NowcastRules.MINUTE).let { if (it < 120) minutes(it) else "${it / 60} h" }
+
     /** «850 kB», «3,2 MB». */
     private fun size(bytes: Long) = if (bytes < 1_000_000) "${(bytes + 500) / 1_000} kB" else ((bytes + 50_000) / 100_000).let { "${it / 10},${it % 10} MB" }
 
     private fun Input.radar(): String = NowcastText.radar(state.radar, now, zone).removeSuffix(".") +
-      (if (state.radar?.sparse == true) " · con conexión medida y ritmo tranquilo, un cuadro cada ${RadarSlots.CALM_EVERY / (60 * NowcastRules.MINUTE)} horas" else "") +
+      (if (state.radar?.gap == RadarGap.UNPUBLISHED) " · el radar no publicó imágenes recientes" else "") +
       (state.radar?.takeIf { it.radar != null && it.frameAt > 0 }?.let { " · calidad ${it.quality.text}, de hace ${minutes((now - it.frameAt).coerceAtLeast(0) / NowcastRules.MINUTE)}" } ?: "")
   }
 }

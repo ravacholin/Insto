@@ -92,25 +92,27 @@ object RadarSites {
 /** The images are published every ten minutes, named by their time in Argentina. Nobody lists them. */
 object RadarSlots {
   const val STEP = 10 * NowcastRules.MINUTE
-  /** An image appears some 11 minutes after its time: a younger one is not asked for. */
-  const val YOUNGEST = 10 * NowcastRules.MINUTE
+  /**
+   * An image appears some 11 min 16 s after its time (measured on twelve radars, 1.124.0), and now and then ten or twenty minutes
+   * later: a younger one is not asked for. Once a radar's own pace is known, [RadarHealth.lag] takes its place.
+   */
+  const val LAG = 11 * NowcastRules.MINUTE
+  const val LAG_LEAST = 8 * NowcastRules.MINUTE
+  const val LAG_MOST = 20 * NowcastRules.MINUTE
   const val OLDEST = 50 * NowcastRules.MINUTE
   /** 1.111.0: while the mask is being learned, how far back the images are asked for and how many in one check. */
   const val LEARN_OLDEST = 4 * 60 * NowcastRules.MINUTE
   const val LEARN_MOST = 12
   /** Older than this an image that is not there will not appear. */
   const val LATE = 60 * NowcastRules.MINUTE
-  /** On a metered connection at the calm pace, once the mask is learned: until 1.118.0, on any. */
-  const val CALM_EVERY = 6 * 60 * NowcastRules.MINUTE
   private const val HOST = "https://radares.hidricosargentina.gob.ar/cache"
   private val stamp = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.ofHours(-3))
 
   fun url(radar: String, slot: Long) = "$HOST/$radar/${stamp.format(Instant.ofEpochMilli(slot))}.png"
 
-  /** The images not read yet, newest first: of the last 50 minutes, or of the last four hours while the mask is learned. [sparse]: one every [CALM_EVERY] is enough. */
-  fun wanted(read: Collection<Long>, learned: Boolean, sparse: Boolean, now: Long): List<Long> {
-    if (sparse && learned && read.any { now - it < CALM_EVERY }) return emptyList()
-    val newest = Math.floorDiv(now - YOUNGEST, STEP) * STEP
+  /** The images not read yet that may be there, newest first: of the last 50 minutes, or of the last four hours while the mask is learned. */
+  fun wanted(read: Collection<Long>, learned: Boolean, now: Long, lag: Long = LAG): List<Long> {
+    val newest = Math.floorDiv(now - lag, STEP) * STEP
     return generateSequence(newest) { it - STEP }.takeWhile { now - it <= if (learned) OLDEST else LEARN_OLDEST }.filter { it !in read }
       .take(if (learned) Int.MAX_VALUE else LEARN_MOST).toList()
   }

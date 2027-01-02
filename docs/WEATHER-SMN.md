@@ -486,6 +486,10 @@ JVM, sin internet (`python3 scripts/test-phone-core.py`):
   parser diario de Open-Meteo.
 - `phone/AssistantRoutingTest`: alias del pronóstico en la validación de duplicados.
 
+- `phone/nowcast/RadarRealImagesTest` (1.124.0): cuadros reales de Ezeiza y Mar del Plata del 2/1/2027 por todo el recorrido, uno cortado y uno vencido. Con
+  `INSTO_RADAR_LIVE=1`, también contra el sitio.
+- `phone/nowcast/RadarHealthTest` y `SinarameRadarTest`: demoras de publicación, fallas por tipo, reintentos, cuadro lento, consultas a la vez y datos móviles.
+
 Robolectric (`FloatingWeatherTest` y `DeviceWeatherQueriesTest`, nivel informativo de CI):
 consulta y respuesta en la superficie, fallo que conserva el pedido, respuesta tardía
 descartada por generación, pedido fuera de alcance sin consulta y la localidad habitual
@@ -494,7 +498,7 @@ guardada usada por el pronóstico y por las condiciones de Instinct.
 Falta probarlo en un teléfono real, sobre todo si Cloudflare permite la portada desde una IP
 móvil argentina.
 
-## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0; regla 4, entrega, sombra y medición desde 1.118.0; fuentes independientes y regla 5 desde 1.119.0; seguimiento, aviso de final y radar en la tarjeta desde 1.120.0; segunda lectura del radar, en sombra, desde 1.121.0)
+## Lluvia inminente (prueba, 1.107.0; radar desde 1.109.0; pregunta desde 1.111.0; regla 2 desde 1.112.0; sonido y dibujo desde 1.115.0; tormentas y regla 3 desde 1.116.0; regla 4, entrega, sombra y medición desde 1.118.0; fuentes independientes y regla 5 desde 1.119.0; seguimiento, aviso de final y radar en la tarjeta desde 1.120.0; segunda lectura del radar, en sombra, desde 1.121.0; radar a pedido y salud por radar desde 1.124.0)
 
 Un aviso unos 15 minutos antes de que empiece a llover donde está el teléfono, para medir durante dos o tres semanas si el
 pronóstico minuto a minuto de Rainbow Weather acierta, y compararlo con el radar argentino en cada lluvia. Es independiente del
@@ -768,12 +772,11 @@ si no alcanza, sigue en el próximo ciclo. **No verificado** en un teléfono.
 
 **Fuente.** `GET https://radares.hidricosargentina.gob.ar/cache/{radar}/{yyyyMMddHHmmss}.png`, con la hora argentina y un cuadro
 cada 10 minutos. Es un visor público sin API documentada: puede cambiar. No lista los cuadros; un 404 es un cuadro que no existe,
-todavía o nunca. Aparecen unos 11 minutos después de su hora, a veces 21, con huecos; por eso no se piden los de menos de 10
-minutos. Son PNG de 512 × 512 en Web Mercator, unos 0,94 km por píxel. Hasta 128 KB por imagen, sin redirecciones ni reintentos, al
-mismo tiempo que Rainbow y con 6 segundos en total. La dirección lleva el radar y la hora, nunca la ubicación. La tabla de radares y
+todavía o nunca. Aparecen unos 11 minutos después de su hora, a veces 21, con huecos («Publicación real», abajo). Son PNG de 512 × 512 en Web Mercator, unos 0,94 km por píxel. Hasta 128 KB por imagen, sin redirecciones, al
+mismo tiempo que Rainbow y con 7 segundos en total (6 hasta la 1.123.0). La dirección lleva el radar y la hora, nunca la ubicación. La tabla de radares y
 la leyenda son de [smn-ar-ha](https://github.com/pabloantonelli/smn-ar-ha) (licencia MIT, copiada en `RadarSites.kt`).
 
-**Qué radar.** El más cercano a la posición que se usa para Rainbow, a 180 km o menos de su centro. Si no tiene cuadros útiles o todavía aprende, prueba el segundo (1.118.0): nunca más de dos por consulta, dentro de los mismos 6 segundos. Cada radar tiene sus cuadros y
+**Qué radar.** El más cercano a la posición que se usa para Rainbow, a 180 km o menos de su centro. Si no tiene cuadros útiles o todavía aprende, prueba el segundo (1.118.0): nunca más de dos por consulta, dentro del mismo límite. Cada radar tiene sus cuadros y
 su máscara: al cambiar no se mezclan ni se pierden.
 
 **Ecos fijos.** Edificios y sierras se ven siempre: sobre el centro de Buenos Aires hay 45 a 55 dBZ con cielo despejado. Cada radar
@@ -796,10 +799,61 @@ de 60 minutos no se vuelve a pedir. Los cuadros leídos se recuerdan 5 horas, m�
 mismo. De 4 horas salen unos 23 cuadros y los 36 necesarios se completan con los nuevos, uno cada 10 minutos: sin huecos y al
 ritmo tranquilo, 2 horas y 40 minutos. Una máscara de 1.109.0 sigue sirviendo: da por leído todo lo anterior a lo que recordaba.
 
-**Descargas con la máscara aprendida.** Los que falten de los últimos 50 minutos también en ritmo tranquilo (1.119.0): unos 2 por consulta, con la misma alarma. Hasta la 1.118.0 era
-uno cada 6 horas, y el radar casi nunca tenía dato; queda así solo con una conexión medida, salvo en ritmo atento. Entre las 7 y las 23 son hasta 96
-cuadros por día: 12 MB como techo teórico, con 128 KB cada uno. El Centro de salud muestra los cuadros y bytes de hoy y de ayer. Los cuadros quedan 70 minutos en `rain-radar-frames`, para no
-pedirlos dos veces, y se borran al apagar la función. `LocalCounters` cuenta los descargados.
+**Publicación real (medida el 2/1/2027, 02:53 a 03:20 UTC).** El sitio sube un lote cada 10 minutos, en el minuto x1:16: el cuadro aparece 11 min 16 s
+después de su hora, en los 18 radares medidos. `Last-Modified` dice cuándo se publicó. Un cuadro que falta suele aparecer en un lote siguiente, a los
+21 o 31 minutos, o nunca.
+
+| Radar | Cuadros publicados en las últimas 9 horas (de 54) | Notas |
+| --- | --- | --- |
+| RMA1, RMA9, RMA13, RMA14 | 53 | solo faltaba el más nuevo |
+| RMA4, RMA5, RMA7, RMA8, RMA10 a RMA12, RMA15 a RMA17, RMA19, RMA20 | 49 a 52 | huecos sueltos |
+| RMA2 (Ezeiza) y RMA6 (Mar del Plata) | 55 y 54 en 48 horas | nada de más de 9 horas: el sitio perdió o no guardó lo anterior |
+| RMA3 y RMA18 | 25 y 14 | fallas largas |
+
+Los cuadros de RMA2 pesan unos 27 KB y los de RMA6 unos 20 KB; cada pedido tarda 0,75 a 1,2 segundos. Es una sola madrugada seca: no dice cómo publica con tormenta.
+
+**Cuándo se pide (1.124.0).** Un cuadro se pide recién cuando se espera que esté: a los 11 minutos o a lo que ese radar viene tardando
+(`RadarHealth.lag`, entre 8 y 20). Antes se pedía a los 10, y el más nuevo daba 404 casi siempre. Con Rainbow frenado, la alarma del radar cae un
+minuto después de cada lote; con Rainbow andando la alarma es la misma de siempre.
+
+**Descargas con la máscara aprendida.** Los que falten de los últimos 50 minutos (1.119.0), **igual con Wi-Fi y con datos móviles** (1.124.0): unos 2 por
+consulta tranquila y 1 por consulta atenta. La frecuencia se adapta con el ritmo que ya existía: 10 minutos con lluvia cerca, 20 sin ella. Desde 1.119.0
+hasta la 1.123.0 una conexión medida y tranquila recibía un cuadro cada seis horas, y el radar no podía tener dato. Entre las 7 y las 23 son hasta 96 cuadros
+por día y por radar: 2,7 MB con el peso de Ezeiza. Se baja menos en estos casos, y cada uno queda contado con su motivo (`RadarSkip`):
+
+- ya están todos los recientes: no se pide nada;
+- tres consultas seguidas sin nada: solo los 2 más nuevos, y el resto apenas aparece uno;
+- 5 MB de datos móviles en el día: solo los 2 más nuevos en ritmo tranquilo; con lluvia cerca o al preguntar, todos;
+- el sitio pidió esperar (`Retry-After`, o 10 minutos tras un 429): nada hasta entonces.
+
+Dos que consultan el mismo radar a la vez comparten la descarga. Los cuadros quedan 70 minutos en `rain-radar-frames` y se borran al apagar la función.
+
+**Fallas (1.124.0).** «Todavía no publicada» (404) no es una falla y no se reintenta. Sin conexión, sin respuesta a tiempo, error del sitio (con su código
+HTTP) y cuadro ilegible o cortado se distinguen en el registro, en el Centro de salud y en la tarjeta. Hay hasta 2 reintentos por consulta, a los 400 ms,
+solo ante lo pasajero (red, tiempo, 5xx sin `Retry-After`, PNG cortado). Cada cuadro tiene su límite (3,5 segundos; 5 al preguntar): uno lento no frena a los otros, y lo que llegó
+se usa. Si el primer radar tarda más de 1,5 segundos, el segundo arranca sin esperarlo. Un PNG cortado no se lee ni se marca como leído. Si la red vuelve
+y Rainbow está frenado, el trabajo de red recupera el radar.
+
+**Al preguntar (1.124.0).** «¿Cuándo llueve?», «¿Cuándo para?» y «Actualizar» buscan los cuadros que falten del radar (`RainNowcastScheduler.seek`), con hasta 12 segundos y
+sin demorar la respuesta: la tarjeta sale con «Buscando una imagen reciente del radar…» y se completa sola. Vale **a cualquier hora**: el horario solo dice cuándo consulta
+y avisa por su cuenta. No cambia el ritmo, los avisos, el registro ni la última consulta automática, y solo suma a la salud del radar. Quien vuelve a preguntar
+dentro de los 20 segundos comparte la búsqueda, y un cuadro que no estaba no se vuelve a pedir por 45. «Actualizar» también pide Rainbow de nuevo, pero solo si ya
+puede haber datos más nuevos que los que tiene, para cuidar el cupo. Con la función apagada no busca nada. Mientras aprende, sigue sin mostrar imágenes.
+
+**De noche.** Se evaluó seguir bajando fuera del horario y se descartó: serían unas 24 alarmas y 48 cuadros (1,3 MB) por noche para nadie. Una pregunta a las 4
+baja hasta 5 cuadros de los últimos 50 minutos (unos 140 KB, 1 a 2 segundos) y con eso ya tiene la secuencia para medir el movimiento. El aprendizaje
+se recupera a la mañana, porque el sitio guarda más de 4 horas.
+
+**Frescura.** El límite sigue en 35 minutos. Un cuadro más viejo no se muestra, tampoco si vence con la tarjeta abierta, y nada más viejo lo reemplaza. Lo que dijo el radar en la última
+consulta deja de usarse cuando vence su cuadro (hasta la 1.123.0 podía usarse 15 minutos más). Los anteriores sirven solo para medir el movimiento del último.
+
+**Salud por radar** (`RadarHealth`, en el estado; los 3 últimos radares, 7 días): último cuadro publicado y cuándo apareció, última descarga, demoras, disponibilidad,
+pedidos antes de tiempo, cuadros que nunca salieron, fallas por tipo y código, reintentos, bytes (y los de datos móviles) y lo que se salteó, con el motivo.
+No decide ningún aviso: solo cuándo pedir y cuánto.
+
+**Otras fuentes de radar (revisadas el 2/1/2027).** RainViewer es gratis para uso personal, pero sus mapas de cobertura dan **sin cobertura** en Buenos Aires, Mar del
+Plata, Resistencia y Paraná. El radar del SMN responde 403 (`www.smn.gob.ar`, `estaticos.smn.gob.ar`) o 401 (`ws1.smn.gob.ar`) y no hay un permiso para usarlo. No hay una
+alternativa equivalente: la redundancia sigue siendo el segundo radar SINARAME cercano.
 
 **Movimiento y llegada** (`RadarReading`, con todas las constantes). Compara el último cuadro con el de 20 o 30 minutos antes en una
 ventana de 256 × 256 alrededor del punto y busca el desplazamiento de mayor correlación, hasta 130 km/h. Después mira, de 5 en 5
@@ -833,8 +887,8 @@ registra igual su predicción, una por lluvia (1.118.0). «Avisar también solo 
 «según el radar», pide calidad alta y usa el mismo estado, id y control de duplicados. Una falla del radar no afecta la consulta.
 
 **En la tarjeta (1.120.0)** (`RadarPicture`, puro; `RadarPictureView`). Al tocar un aviso, y en «¿Cuándo llueve?» y «¿Cuándo para?» para el lugar propio, un
-recorte de unos 120 km de lado. Sale del último cuadro en `rain-radar-frames`, con la máscara aplicada (`SinarameRadar.picture`): no descarga nada y se
-lee aparte, con la tarjeta ya en pantalla. En grises: cuanto más marcado, más fuerte (desde 15, 28, 40 y 50 dBZ). Lo enmascarado y lo que queda fuera del
+recorte de unos 120 km de lado. Sale del último cuadro en `rain-radar-frames`, con la máscara aplicada (`SinarameRadar.picture`), y se
+lee aparte, con la tarjeta ya en pantalla. Desde la 1.124.0 busca los nuevos y se actualiza sola. En grises: cuanto más marcado, más fuerte (desde 15, 28, 40 y 50 dBZ). Lo enmascarado y lo que queda fuera del
 cuadro van rayados, nunca como seco. Dos anillos, a 20 y 40 km. La flecha sale solo si el movimiento se midió con ese mismo cuadro, en ese lugar, y el
 radar es confiable (`trusted`); si además ve llegar lluvia, suma una línea punteada desde donde vendría. Sin máscara aprendida, sin un cuadro de 35 minutos o menos o con uno vacío (1.121.0), un
 renglón dice por qué. `InfoAnswer` lleva solo el punto (`RadarAsk`), nunca la imagen.
@@ -910,6 +964,21 @@ fila «Radar» repite la última lectura del aviso si tiene hasta 15 minutos y f
 solo para el lugar propio y desde 10 predicciones de Rainbow con respuesta. La fuente y la hora de los datos van al pie; si no se sabe, la de la consulta.
 
 «¿Falta mucho para que pare?» se entiende como lluvia solo hasta 2 minutos después de una respuesta de lluvia (`FollowUpResolver`).
+
+### De cuándo es cada dato (1.124.0)
+
+`SmnWeatherReply.time` dice qué es la hora de una respuesta. La hora de la consulta nunca se presenta como la del dato.
+
+| Fuente | Lo que dice |
+| --- | --- |
+| Estación del SMN | «Medición de hace…» |
+| Pronóstico del SMN | «Pronóstico de hace…», con la hora en que lo actualizó |
+| Rainbow, con snapshot | «Pronóstico de hace…», con la hora del snapshot |
+| Rainbow sin snapshot y Open-Meteo | «Consultado hace…; la fuente no informa la hora de su pronóstico» |
+| Temperatura de Open-Meteo | «Estimación del modelo de hace…»: no es una medición |
+| Radar | la hora del cuadro |
+
+Hasta la 1.123.0 Open-Meteo decía «datos de las 14:10» con la hora en que se lo había consultado.
 
 ### Medición
 

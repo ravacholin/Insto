@@ -43,17 +43,25 @@ import com.example.phone.nowcast.RainNowcastScheduler
 import com.example.runCatchingCancellable
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 
-/** The radar around the place of an answer (1.120.0), read after the card is on screen: until then, and when there is nothing to say, it takes no room. */
+/**
+ * The radar around the place of an answer (1.120.0), read after the card is on screen: until then, and when there is nothing to say, it
+ * takes no room. It changes by itself when a newer image arrives (1.124.0), and one that is too old by then is taken away.
+ */
 @Composable
 internal fun RadarPictureCard(ask: RadarAsk, modifier: Modifier = Modifier, compact: Boolean = false) {
   val context = LocalContext.current.applicationContext
   val ink = MaterialTheme.colorScheme.onSurface
   val shown by produceState<Pair<RadarPicture.Look, ImageBitmap?>?>(null, ask, ink) {
-    value = withContext(Dispatchers.Default) {
-      runCatchingCancellable { RainNowcastScheduler.picture(context, ask.point)?.let { it to (it as? RadarPicture.Look.Seen)?.picture?.let { seen -> image(seen, ink) } } }.getOrNull()
-    }
+    runCatchingCancellable {
+      // The same image a minute later is not drawn again.
+      var drawn: Pair<ByteArray, ImageBitmap>? = null
+      RainNowcastScheduler.pictures(context, ask.point).map { look -> look?.let { it to (it as? RadarPicture.Look.Seen)?.picture?.let { seen ->
+        (drawn?.takeIf { last -> last.first === seen.tones } ?: (seen.tones to image(seen, ink)).also { one -> drawn = one }).second } } }
+        .flowOn(Dispatchers.Default).collect { value = it }
+    }.onFailure { value = null }
   }
   shown?.let { (look, image) -> RadarPictureView(look, image, modifier, compact) }
 }

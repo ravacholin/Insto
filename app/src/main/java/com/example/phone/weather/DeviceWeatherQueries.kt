@@ -52,8 +52,10 @@ internal class DeviceWeatherQueries(
   private val policy: WeatherLocationPolicy = WeatherLocationPolicy(),
   fixResolver: WeatherFixResolver? = null,
   /** 1.111.0: Rainbow's next hours at a point, for «¿Cuándo llueve?»; whether it is the person's own place, and whether the rain notice was tapped (1.112.0). */
-  private val minutes: suspend (WeatherPoint, own: Boolean, tapped: Boolean) -> RainOutlook.Minutes? =
-    { point, own, tapped -> RainNowcastScheduler.minutes(context, point, own, tapped) },
+  private val minutes: suspend (WeatherPoint, own: Boolean, tapped: Boolean, refresh: Boolean) -> RainOutlook.Minutes? =
+    { point, own, tapped, refresh -> RainNowcastScheduler.minutes(context, point, own, tapped, refresh) },
+  /** 1.124.0: begins to look for the radar around a point, at the same time as the rest; the card waits for it, and the answer does not. */
+  private val radar: (WeatherPoint) -> Unit = { RainNowcastScheduler.seek(context, it) },
   /** 1.118.0: where a rain notice was given for, while it is kept. */
   private val noticeOf: (Long) -> NowcastState.Notified? = { RainNowcastScheduler.notified(context, it) },
   private val online: () -> Boolean = { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null },
@@ -235,12 +237,15 @@ internal class DeviceWeatherQueries(
     val result = when {
       !online -> unavailable("Sin conexión para consultar el clima.", SmnErrorKind.NETWORK)
       ask == HourlyAsk.Alerts || ask == HourlyAsk.Storms -> smn.alertReply(place(target, abroad), ask == HourlyAsk.Storms, refresh)
-      ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh, named = query.content != null) {
-        (target.exact ?: target.point)?.let { minutes(it, query.content == null, here) }
-      }.let { reply ->
+      ask != null -> {
         // The radar, only around the person's own place or the one of the notice.
         val around = (target.exact ?: target.point).takeIf { query.content == null && (ask == HourlyAsk.Start || ask == HourlyAsk.Stop) }
-        reply.copy(display = reply.display?.copy(radar = around?.let(::RadarAsk)))
+        val askedAt = clock()
+        around?.let(radar)
+        val reply = smn.hourlyRain(place(target, abroad), ask, refresh, named = query.content != null) {
+          (target.exact ?: target.point)?.let { minutes(it, query.content == null, here, refresh) }
+        }
+        reply.copy(display = reply.display?.copy(radar = around?.let { RadarAsk(it, askedAt) }))
       }
       // A command kept from another day (the history, «otra vez»).
       asked != null && asked !in today..lastDay ->
@@ -646,7 +651,8 @@ internal class DeviceWeatherQueries(
     val shown = replies.firstOrNull { it.forecast != null }
       ?: return@coroutineScope unavailable(SmnWeatherText.forecastFailure(ForecastDay.WEEKEND), replies.firstNotNullOfOrNull { it.error })
     val answer = SmnWeatherText.weekendAnswer(target.label, days)
-    SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = days.mapNotNull { it.second?.issuedAtMillis }.min(),
+    val oldest = days.mapNotNull { it.second }.minBy { it.issuedAtMillis }
+    SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = oldest.issuedAtMillis, time = oldest.time,
       source = shown.source, error = replies.firstNotNullOfOrNull { it.error }, weekend = days)
   }
 
@@ -720,8 +726,7 @@ internal class DeviceWeatherQueries(
       (fix?.let { " · hace ${age(it.time, now)}" } ?: "")
     val mode = state.mode.label
     val observation = reply.observedAtMillis?.let {
-      val label = if (reply.station != null) "Medición" else "Dato del tiempo"
-      "$label de hace ${age(it, now)}"
+      (reply.time ?: WeatherTime.MEASURED.takeIf { reply.station != null })?.said(age(it, now)) ?: "Dato del tiempo de hace ${age(it, now)}"
     }
     val expires = state.expiresAt?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) }
     val text = listOfNotNull(target.note, reply.text).joinToString(" ")

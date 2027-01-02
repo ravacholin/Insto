@@ -44,14 +44,13 @@ class RadarReadingTest {
   @Test fun `an image is named by its time in Argentina`() {
     assertEquals("https://radares.hidricosargentina.gob.ar/cache/RMA2/20261229081000.png", RadarSlots.url("RMA2", at))
     val now = at + 13 * MINUTE
-    fun wanted(read: List<Long>, learned: Boolean, attentive: Boolean) = RadarSlots.wanted(read, learned, sparse = !attentive, now).map { (at - it) / MINUTE }
-    assertEquals(listOf(0L, 10L, 20L, 30L), wanted(emptyList(), learned = true, attentive = true))
-    assertEquals("only what is missing", listOf(10L, 30L), wanted(listOf(at, at - 20 * MINUTE), learned = true, attentive = true))
-    assertEquals("calm and learned: every six hours", emptyList<Long>(), wanted(listOf(at - 340 * MINUTE), learned = true, attentive = false))
-    assertEquals(0L, wanted(listOf(at - 350 * MINUTE), learned = true, attentive = false).first())
-    // Learning: twelve of the last four hours at any pace, and none already read.
-    assertEquals(List(12) { it * 10L }, wanted(emptyList(), learned = false, attentive = false))
-    assertEquals(List(11) { 120L + it * 10 }, wanted(List(12) { at - it * 10 * MINUTE }, learned = false, attentive = true))
+    fun wanted(read: List<Long>, learned: Boolean, lag: Long = RadarSlots.LAG) = RadarSlots.wanted(read, learned, now, lag).map { (at - it) / MINUTE }
+    assertEquals(listOf(0L, 10L, 20L, 30L), wanted(emptyList(), learned = true))
+    assertEquals("only what is missing", listOf(10L, 30L), wanted(listOf(at, at - 20 * MINUTE), learned = true))
+    assertEquals("a slower radar has not published it yet", listOf(10L, 20L, 30L), wanted(emptyList(), learned = true, lag = 14 * MINUTE))
+    // Learning: twelve of the last four hours, and none already read.
+    assertEquals(List(12) { it * 10L }, wanted(emptyList(), learned = false))
+    assertEquals(List(11) { 120L + it * 10 }, wanted(List(12) { at - it * 10 * MINUTE }, learned = false))
   }
 
   @Test fun `colors are levels and what is between two is mixed`() {

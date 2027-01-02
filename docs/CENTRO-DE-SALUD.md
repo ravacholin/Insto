@@ -85,6 +85,10 @@ Rainbow y el radar tienen cada uno su estado: última respuesta automática, pr�
 con una respuesta de la última hora, el encabezado dice las dos cosas y aclara que el radar solo avisa con «Avisar también solo con el radar»
 encendido. «Avisos sin entregar» cuenta los de las últimas 24 horas, con el motivo; «Descargas del radar», los cuadros y bytes de hoy y de ayer.
 
+Del radar en uso (1.124.0): última imagen publicada y cuánto tardó en aparecer, última descarga, demora habitual, disponibilidad de los últimos días, fallas de hoy por tipo
+(todavía no publicada, nunca publicada, sin conexión, sin respuesta a tiempo, error HTTP con su código, ilegible) y descargas omitidas con el motivo. La demora de
+Android sigue en su propio renglón. Con más detalle y sin nombres van en el diagnóstico exportable de **Laboratorio › Lluvia** (`docs/LAB.md`).
+
 El plegado «Lluvia inminente» muestra última y próxima consulta, demora real, ejecuciones e interrumpidas, antigüedad y precisión de la ubicación
 (sin coordenadas), Rainbow, radar con su calidad y antigüedad, notificaciones y canal, consultas del día y del mes, último error, ritmo y las reglas
 en sombra. Abrirlo no consulta nada. `HealthFixes.nowcast` da un botón a cada problema: clave, permiso, notificaciones de la app, canal, ubicación,

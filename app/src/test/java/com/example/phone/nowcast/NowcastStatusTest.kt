@@ -37,8 +37,21 @@ class NowcastStatusTest {
 
   @Test fun `out of hours is a pause and no fault`() {
     val night = NowcastStatus.of(well.copy(now = now + 9 * 60 * MINUTE))
-    assertEquals(HealthCode.PAUSED to "En pausa por horario.", night.code to night.headline)
+    assertEquals(HealthCode.PAUSED to "En pausa por horario: lo que preguntes se consulta igual.", night.code to night.headline)
     assertFalse(night.code.state.isProblem)
+  }
+
+  @Test fun `the radar in use says what it published and what went wrong, each by its name`() {
+    val day = now.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+    val slot = now - 20 * MINUTE
+    val report = RadarReport("RMA6", now - 5 * MINUTE, listOf(RadarReport.Image(slot, 20_000, slot + 11 * MINUTE, usable = true)), listOf(slot + 10 * MINUTE),
+      listOf(RadarReport.Failure(RadarError.TIMEOUT), RadarReport.Failure(RadarError.SERVER, 503)), skipped = mapOf(RadarSkip.BUDGET to 2))
+    val state = well.state.copy(radar = RadarNote(now - 5 * MINUTE, "RMA6", RadarNote.View.DRY, frameAt = slot)).reported(RadarReport("RMA2", now), day, false).reported(report, day, metered = true)
+    val shown = NowcastStatus.of(well.copy(state = state))
+    assertEquals("la de las 14:40, de hace 20 min; apareció 11 min después", shown.line(Line.PUBLISHED))
+    assertEquals("1 pedido de una imagen todavía no publicada · 1 sin respuesta a tiempo · 1 con error HTTP 503", shown.line(Line.FAULTS))
+    assertEquals("2: ${RadarSkip.BUDGET.text}", shown.line(Line.SKIPS))
+    assertEquals("nothing is made up before the first look", null, NowcastStatus.of(well).line(Line.PUBLISHED))
   }
 
   @Test fun `each problem has its button`() {
