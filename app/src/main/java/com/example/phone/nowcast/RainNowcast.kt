@@ -56,6 +56,8 @@ enum class NowcastError(val text: String) {
   TIMEOUT("La consulta no terminó a tiempo."),
   /** There is no key, or it cannot be read (1.126.0): nobody asked and nobody refused. */
   NO_KEY("Sin una clave de Rainbow que se pueda usar."),
+  /** The run had no time left for it (1.126.0), which says nothing of the source. */
+  NO_TIME("No alcanzó el tiempo para consultar a Rainbow."),
 }
 
 /**
@@ -1216,7 +1218,7 @@ object NowcastRules {
     NowcastError.NETWORK -> Gap.NETWORK
     NowcastError.SERVER, NowcastError.MALFORMED -> Gap.SOURCE
     NowcastError.NO_PLACE -> Gap.PLACE
-    NowcastError.TIMEOUT -> Gap.CUT
+    NowcastError.TIMEOUT, NowcastError.NO_TIME -> Gap.CUT
   }
 
   /**

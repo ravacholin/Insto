@@ -120,7 +120,7 @@ class RainNowcastRobustnessTest {
     withTimeoutOrNull(3_000) { fires() }
     val run = last()
     assertEquals(listOf(true, true, NowcastRun.End.CUT), listOf(run.windowed, run.savedInside, run.end))
-    assertEquals(listOf(Outcome.CURRENT, Outcome.CURRENT, Outcome.FAILED), listOf(Kind.RAINBOW, Kind.RADAR, Kind.SIGNALS).map { run.source(it)?.outcome })
+    assertEquals(listOf(Outcome.CURRENT, Outcome.CURRENT, Outcome.CANCELLED), listOf(Kind.RAINBOW, Kind.RADAR, Kind.SIGNALS).map { run.source(it)?.outcome })
     assertEquals(time to null, RainNowcastScheduler.state(app).let { it.answeredAt to it.error })
     assertEquals(time, RainNowcastScheduler.state(app).radarAnsweredAt)
     // Late and with something to say: the pace hears of it after.
@@ -128,6 +128,34 @@ class RainNowcastRobustnessTest {
     fires()
     assertTrue(RainNowcastScheduler.state(app).attentive)
     assertEquals(NowcastRun.End.ASKED, last().end)
+  }
+
+  @Test fun `what has no time is not asked, and a slow radar holds nothing`() = runBlocking<Unit> {
+    val alarm = alarm()
+    time = alarm.triggerAtMs
+    // It waited in the queue for as long as there was.
+    val intent = shadowOf(alarm.operation).savedIntent as Intent
+    val start = RainNowcastScheduler.elapsed.let { real -> RainNowcastScheduler.elapsed = { real() - 14_500 }; RainNowcastScheduler.Start.of(intent).also { RainNowcastScheduler.elapsed = real } }
+    RainNowcastScheduler.tick(app, start)
+    assertEquals(0 to 0, requests to RainNowcastScheduler.state(app).usage.dayCount)
+    assertEquals(List(3) { Outcome.SKIPPED to NowcastWindow.NO_TIME }, listOf(Kind.RAINBOW, Kind.RADAR, Kind.SIGNALS).map { kind -> last().source(kind)!!.let { it.outcome to it.why } })
+    assertEquals("nobody failed", 0 to null, RainNowcastScheduler.state(app).let { it.failures to it.error })
+    assertTrue(app.getSystemService(android.app.job.JobScheduler::class.java).allPendingJobs.isEmpty())
+    assertTrue(alarm().triggerAtMs > time)
+
+    // Rainbow's answer is on disk before the radar says anything, and then the radar is added to the same check.
+    var saved: Long? = null
+    RainNowcastScheduler.radarFor = { _, _, _, _ ->
+      delay(1_600)
+      saved = RainNowcastScheduler.state(app).answeredAt
+      RadarNote(time, "RMA2", RadarNote.View.ARRIVAL, time + 15 * MINUTE, time, quality = RadarQuality.HIGH)
+    }
+    fires()
+    assertEquals(time, saved)
+    val state = RainNowcastScheduler.state(app)
+    assertEquals(RadarNote.View.ARRIVAL to true, state.radar?.view to state.attentive)
+    assertEquals("one check", 1, state.consults.count { it.at == time })
+    assertEquals(NowcastLog.Kind.RADAR, RainNowcastScheduler.log(app).records.single().kind)
   }
 
   @Test fun `each source fails on its own`() = runBlocking<Unit> {

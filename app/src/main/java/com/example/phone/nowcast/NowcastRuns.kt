@@ -115,18 +115,21 @@ data class NowcastRun(
 }
 
 /**
- * What an alarm allowed while the phone sleeps has to work with: about ten seconds from when Android delivers it, with the
- * network and the processor; after that Android may take both away. [openedAt]: when it was delivered, on the clock of [elapsed].
+ * What one run has to work with, from when its alarm was delivered ([openedAt], on the clock of [elapsed], which never goes back): what it
+ * waited in the queue is already spent (1.126.0). While the phone sleeps it is about ten seconds, with the network and the processor; after
+ * that Android may take both away. Awake, [millis] is what the whole run is given.
  */
-internal class NowcastWindow(private val openedAt: Long, private val elapsed: () -> Long) {
+internal class NowcastWindow(private val openedAt: Long, private val millis: Long = MILLIS, private val elapsed: () -> Long) {
   /** What is left for the sources, apart from what saving takes. */
-  fun left(): Long = (MILLIS - SAVES - (elapsed() - openedAt)).coerceAtLeast(0)
-  /** What [wanted] becomes here: never more, and never less than [least], which is worth trying outside too. */
-  fun room(wanted: Long, least: Long): Long = left().coerceIn(minOf(least, wanted), wanted)
+  fun left(): Long = (millis - SAVES - (elapsed() - openedAt)).coerceAtLeast(0)
+  /** What [wanted] becomes here: never more than what is left. 0 when that is less than [least], with which it is not worth trying. */
+  fun room(wanted: Long, least: Long): Long = minOf(left(), wanted).takeIf { it >= minOf(least, wanted) } ?: 0L
 
   companion object {
     const val MILLIS = 10_000L
     const val SAVES = 1_000L
+    /** Why a source was not asked, or was left before it answered: the run had no more time. It is not its failure. */
+    const val NO_TIME = "NO_TIME"
   }
 }
 
@@ -168,7 +171,7 @@ internal class NowcastTrace(first: NowcastRun, private val elapsed: () -> Long) 
   @Synchronized fun finish(end: NowcastRun.End, cut: NowcastCause? = null): NowcastRun {
     write { run -> run.copy(ended = since(), end = end, fault = run.fault ?: cut?.let { NowcastFault(it) }, sources = run.sources.map { source ->
       if (source.took != null) source
-      else source.copy(took = since() - source.from, outcome = NowcastRun.Outcome.FAILED, fault = NowcastFault(cut ?: NowcastCause.CANCELLED, phase = exchanges[source.kind]?.let(NowcastFault::phase))) }) }
+      else source.copy(took = since() - source.from, outcome = NowcastRun.Outcome.CANCELLED, fault = NowcastFault(cut ?: NowcastCause.CANCELLED, phase = exchanges[source.kind]?.let(NowcastFault::phase))) }) }
     return run
   }
 }

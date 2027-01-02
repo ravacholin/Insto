@@ -117,7 +117,7 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
       NowcastError.NETWORK -> HealthCode.NETWORK
       NowcastError.SERVER -> HealthCode.PROVIDER_DOWN
       NowcastError.MALFORMED -> HealthCode.RESPONSE
-      NowcastError.TIMEOUT -> HealthCode.TIMEOUT
+      NowcastError.TIMEOUT, NowcastError.NO_TIME -> HealthCode.TIMEOUT
     }
 
     private fun Input.lines(): List<Pair<Line, String>> {

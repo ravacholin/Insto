@@ -140,7 +140,12 @@ class NowcastRunsTest {
     assertTrue(patience.total == 5_500L && patience.download < patience.total && patience.call <= patience.download)
     assertTrue("never more than usual", SinarameRadar.Patience.ALARM.within(9_000) === SinarameRadar.Patience.ALARM)
     clock = 20_000
-    assertEquals(0L to 3_000L, window.left() to window.room(7_000, 3_000))
+    assertEquals("nothing is made up once it is over", 0L to 0L, window.left() to window.room(7_000, 3_000))
+    clock = 8_500
+    assertEquals("too little to try", 0L, window.room(7_000, 800))
+    assertFalse(SinarameRadar.Patience.ALARM.fits(window.left()))
+    // Awake there is more, and what it waited in the queue is spent too.
+    assertEquals(5_500L, NowcastWindow(0, RainNowcastReceiver.WORK_MILLIS) { clock }.room(7_000, 800))
   }
 
   @Test fun `the network brings back each source on its own, once`() {

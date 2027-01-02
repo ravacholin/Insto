@@ -459,6 +459,7 @@ class RainNowcastSchedulerTest {
     assertEquals(listOf(false, true), RainNowcastScheduler.recording(app).frames.map { it.cut })
     assertTrue(RainNowcastScheduler.clearRecorded(app))
     assertEquals(NowcastRecording(), RainNowcastScheduler.recording(app))
+    RainNowcastScheduler.elapsed = realElapsed
     // With the experimental switch the radar's one does go out, as such, even with Rainbow down.
     failure = NowcastReply.Failed(NowcastError.SERVER)
     RainNowcastSettings(app).setRadarAlerts(true)
