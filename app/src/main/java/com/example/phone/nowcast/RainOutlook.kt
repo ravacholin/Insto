@@ -236,7 +236,7 @@ object RainOutlook {
     val trust = minutes.trust.takeIf { ahead is Ahead.Rain && old == null }
     val sources = trust?.let { NowcastText.sources(it) }
     val rows = listOfNotNull(old?.let { InfoAnswer.Row("Datos", "$it: ya no son actuales") }) + shown.rows + listOfNotNull(trust?.let { InfoAnswer.Row("Confianza", it.level.text) }, sources?.let { InfoAnswer.Row("Fuentes", it) }, minutes.radar?.let { InfoAnswer.Row("Radar", it) }, minutes.record?.let { InfoAnswer.Row("Aciertos", it) })
-    val source = listOfNotNull(RainbowNowcast.NAME + (minutes.snapshot?.let { ", datos de las ${clock.clock(it * 1_000)}" } ?: ", consultado a las ${clock.clock(minutes.fetchedAt)}"), "Open-Meteo".takeIf { shown.openMeteo },
+    val source = listOfNotNull(RainbowNowcast.NAME + (minutes.snapshot?.let { ", datos de las ${clock.clock(it * 1_000)}" } ?: ", consultado a las ${clock.clock(minutes.fetchedAt)}"), "Open-Meteo".takeIf { shown.openMeteo }?.let { name -> name + weather?.let { HourlyRain.asked(it, ", ") }.orEmpty() },
       "radar ${SinarameRadar.NAME}".takeIf { minutes.radar != null && sources == null }).joinToString(" · ")
     return InfoAnswer(InfoAnswer.Kind.RAIN, if (stop) "¿Cuándo para?" else "¿Cuándo llueve?", shown.headline.takeIf { old == null }, "en $place", rows, source, text,
       weatherCondition = InfoAnswer.WeatherCondition.RAIN.takeIf { shown.wet }, rainStrip = (ahead as? Ahead.Rain)?.let { strip(it, now, clock) })

@@ -203,7 +203,9 @@ data class DayForecast(
   val issuedAtMillis: Long,
   /** 1.50.0: Open-Meteo as the main source (abroad), not as the SMN's backup. */
   val primary: Boolean = false,
-)
+) {
+  val time: WeatherTime get() = if (source == WeatherSource.OPEN_METEO) WeatherTime.QUERIED else WeatherTime.ISSUED
+}
 
 data class DaySlot(
   val period: SmnPeriod,

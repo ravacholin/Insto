@@ -57,6 +57,8 @@ data class OpenMeteoDay(
   val description: String?,
   /** The place's offset from UTC (`timezone=auto`), to know which local date is «today» there. */
   val utcOffsetSeconds: Int? = null,
+  /** When it was downloaded (the service sets it). Open-Meteo does not say when it made the forecast. */
+  val fetchedAtMillis: Long = 0,
 )
 
 /**

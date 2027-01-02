@@ -224,7 +224,10 @@ object HourlyRain {
   }
 
   private const val SOURCE = "Open-Meteo · pronóstico por hora (modelo, no medición)"
-  private fun sourceLine(weather: FallbackWeather) = "$SOURCE · datos de las ${PlaceClock(weather.utcOffsetSeconds).clock(weather.fetchedAtMillis.takeIf { it > 0 } ?: weather.observedAtMillis)}"
+  private fun sourceLine(weather: FallbackWeather) = SOURCE + asked(weather)
+  /** « · consultado a las 14:10»: Open-Meteo does not say when its model ran, and the time it was asked is not that (1.124.0). */
+  internal fun asked(weather: FallbackWeather, before: String = " · ") =
+    if (weather.fetchedAtMillis <= 0) "" else "${before}consultado a las ${PlaceClock(weather.utcOffsetSeconds).clock(weather.fetchedAtMillis)}"
 
   /**
    * One line for other cards: «Lluvia probable desde ~16 h · 4 mm». [now] is where the look starts ([today] false: the

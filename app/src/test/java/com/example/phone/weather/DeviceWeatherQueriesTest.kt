@@ -44,6 +44,8 @@ class DeviceWeatherQueriesTest {
 
   private var notified: com.example.phone.nowcast.NowcastState.Notified? = null
   private val asked = mutableListOf<WeatherPoint>()
+  /** Where the radar was looked for. */
+  private val sought = mutableListOf<WeatherPoint>()
 
   private fun queries(fallback: WeatherFallback? = null): DeviceWeatherQueries {
     val fake = FakeTransport { url, _ ->
@@ -77,7 +79,7 @@ class DeviceWeatherQueriesTest {
       fix
     }
     return DeviceWeatherQueries(app, SmnWeatherService(fake, clock::read, fallback = fallback), clock::read, policy, resolver,
-      minutes = { point, _, _ -> asked += point; null }, noticeOf = { id -> notified.takeIf { id == 5L } }) { connected }
+      minutes = { point, _, _, _ -> asked += point; null }, radar = { sought += it }, noticeOf = { id -> notified.takeIf { id == 5L } }) { connected }
   }
 
   @Test fun habitualYLocalidadExplicitaNoConsultanAndroid() = runBlocking {
@@ -309,6 +311,11 @@ class DeviceWeatherQueriesTest {
     assertEquals(listOf(given), asked)
     assertEquals("Zona de Rosario, Santa Fe", far.place)
     assertEquals("the radar is the one of there", given, far.display?.radar?.point)
+    assertEquals("and is looked for with the rest", listOf(given), sought)
+    clock.now += 60_000
+    assertFalse("asking again looks for it again", weather.refresh(tapped).display?.radar == far.display?.radar)
+    assertTrue(far.display?.weatherLocation?.observationAge, far.display?.weatherLocation?.observationAge.orEmpty().startsWith("Consultado hace 0 min; la fuente no informa"))
+    assertTrue(far.display?.source, "datos de las" !in far.display?.source.orEmpty() && "consultado a las" in far.display?.source.orEmpty())
     assertTrue(far.text, far.text.startsWith(DeviceWeatherQueries.NOTICE_ELSEWHERE))
     point = WeatherPoint(-32.951, -60.671)
     assertFalse(weather.answer(tapped).text.contains("lugar del aviso"))

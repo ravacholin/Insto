@@ -196,7 +196,8 @@ internal fun RainNowcastSettingsSection() {
       ClockField(hours.from, "Desde", "nowcast_from", Modifier.weight(1f)) { save(hours.copy(from = it)) }
       ClockField(hours.until, "Hasta", "nowcast_until", Modifier.weight(1f)) { save(hours.copy(until = it)) }
     }
-    SettingsDescription("Fuera de este horario no consulta. Con la misma hora en los dos, consulta todo el día.")
+    SettingsDescription("Fuera de este horario no avisa ni consulta por su cuenta. Lo que preguntes busca datos nuevos a cualquier hora, también del radar. " +
+      "Con la misma hora en los dos, consulta todo el día.")
     SettingsSwitch("No avisar durante una escena", quiet, { on -> quiet = on; settings.setQuietInScene(on) },
       "La lluvia fuerte se avisa igual; si la escena activa No molestar, sin sonido. Los demás avisos esperan: si la escena termina antes de que llueva, " +
         "se muestran en ese momento. La predicción se registra igual y después se pregunta si llovió.")
