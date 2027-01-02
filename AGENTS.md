@@ -3,6 +3,24 @@
 Fuente única de la política de desarrollo. `CLAUDE.md` la importa; `docs/TESTING.md` y `docs/ANDROID-CI.md` dan el
 detalle.
 
+## Resguardo del trabajo en entornos Cloud
+
+1. Trabajá en una rama de la tarea y registrá el commit base. Revisá los cambios previos y mantenelos fuera del
+   resguardo de tu tarea. Guardá un commit local cuando haya un primer cambio útil y después de cada tramo
+   coherente, antes de iniciar pruebas largas y antes de terminar el turno. Revisá qué queda en el índice,
+   incluidos los archivos nuevos pertinentes. Excluí cambios ajenos, secretos y artefactos de compilación.
+2. Si el usuario autorizó publicar, subí esos commits a la rama de trabajo en cuanto estén preparados y
+   verificá que el remoto tenga el SHA esperado. El push de respaldo puede preceder al PR y a la validación
+   completa. La integración a `main` sigue el proceso de revisión y CI de este repositorio.
+3. Si todavía falta autorización para el push o el push falla, entregá como adjunto duradero un parche completo
+   que se pueda recuperar desde el chat, con los archivos nuevos y los binarios pertinentes. Verificá el
+   adjunto antes de dar el trabajo por resguardado. Una ruta dentro del ejecutor o un commit local dependen de
+   que el entorno siga accesible. Si tampoco podés guardar un adjunto recuperable, avisá antes de seguir
+   acumulando cambios o iniciar una validación larga.
+4. Al cerrar o ceder el turno, indicá el commit base, la rama, el SHA respaldado o el enlace al parche y qué
+   pruebas corrieron sobre esa revisión. Al retomar, recuperá ese estado y comprobá el diff antes de repetir
+   trabajo. Si el entorno falla, preservá el checkout original mientras buscás una copia recuperable.
+
 ## Pruebas: lo justo en local, la validación completa en CI
 
 El workflow **Android tests** exige tres resultados completos para fusionar un PR. `checks` verifica los scripts,
