@@ -68,24 +68,31 @@ data class RadarNote(
   val code: Int? = null,
   /** What was behind [error] (1.125.0), only to be told. */
   val fault: NowcastFault? = null,
+  /** Until when the way of the rain could be seen (1.126.0). 0: it did not say, as up to 1.125.0. Use [validUntil]. */
+  val until: Long = 0L,
 ) {
+  /** Until when what it says holds: after that it knows nothing, which is not that it will be dry. Never beyond [RadarReading.horizon]. */
+  val validUntil: Long get() = RadarReading.horizon(at, frameAt).let { if (until > 0) minOf(until, it) else it }
+  /** It sees no rain for [moment], and it can see that far. */
+  fun dryAt(moment: Long): Boolean = view == View.DRY && moment <= validUntil
+
   /** [error] with its status: «El sitio del radar tuvo un error (503).». */
   val problem: String? get() = error?.let { if (code == null) it.text else "${it.text.removeSuffix(".")} ($code)." }
 
   enum class View { ARRIVAL, DRY, NONE }
 
   /** What the same images say when the square around the place is widened, because fixed echoes hide too much of it. */
-  data class Neighbors(val view: View, val startAt: Long = 0L, val quality: RadarQuality = RadarQuality.NONE, val known: Int = 0) {
-    fun json(): JSONObject = JSONObject().put("view", view.name).put("start", startAt).put("quality", quality.name).put("known", known)
+  data class Neighbors(val view: View, val startAt: Long = 0L, val quality: RadarQuality = RadarQuality.NONE, val known: Int = 0, val until: Long = 0L) {
+    fun json(): JSONObject = JSONObject().put("view", view.name).put("start", startAt).put("quality", quality.name).put("known", known).put("until", until)
 
     companion object {
       fun of(o: JSONObject) = Neighbors(View.entries.firstOrNull { it.name == o.optString("view") } ?: View.NONE, o.optLong("start"),
-        RadarQuality.entries.firstOrNull { it.name == o.optString("quality") } ?: RadarQuality.NONE, o.optInt("known"))
+        RadarQuality.entries.firstOrNull { it.name == o.optString("quality") } ?: RadarQuality.NONE, o.optInt("known"), o.optLong("until"))
     }
   }
 
   /** As if [neighbors] were what it said, when there is such a reading; as it is when there is not. */
-  fun widened(): RadarNote = neighbors?.let { copy(view = it.view, startAt = it.startAt, quality = it.quality, known = it.known, neighbors = null) } ?: this
+  fun widened(): RadarNote = neighbors?.let { copy(view = it.view, startAt = it.startAt, quality = it.quality, known = it.known, until = it.until, neighbors = null) } ?: this
 
   /**
    * Whether it could be read, for the count of each source; null when it had nothing to answer: out of reach, still
@@ -107,7 +114,7 @@ data class RadarNote(
   fun json(): JSONObject = JSONObject().put("at", at).put("radar", radar).put("view", view.name).put("start", startAt).put("frame", frameAt)
     .put("learned", learned).put("gap", gap?.name).put("error", error?.name).put("errorAt", errorAt)
     .put("quality", quality.name).put("known", known).put("east", east).put("south", south).put("sparse", sparse)
-    .put("neighbors", neighbors?.json()).put("code", code).put("fault", fault?.json())
+    .put("neighbors", neighbors?.json()).put("code", code).put("fault", fault?.json()).put("until", until)
 
   companion object {
     fun of(o: JSONObject) = RadarNote(o.getLong("at"), if (o.has("radar")) o.getString("radar") else null,
@@ -120,7 +127,7 @@ data class RadarNote(
       o.optBoolean("sparse", o.optString("gap") == RadarGap.OLD.name),
       // Up to 1.120.0 there was no second reading.
       o.optJSONObject("neighbors")?.let(Neighbors::of), if (o.has("code")) o.getInt("code") else null,
-      o.optJSONObject("fault")?.let(NowcastFault::of))
+      o.optJSONObject("fault")?.let(NowcastFault::of), o.optLong("until"))
   }
 }
 
@@ -303,9 +310,9 @@ class SinarameRadar(
     fun quality(view: RadarNote.View, look: RadarReading.Look) = RadarQuality.of(view, now - latest, look.known, look.correlation, inRow)
     val neighbors = seen.neighbors?.let { wide ->
       val view = when (wide.outlook) { is RadarOutlook.Arrival -> RadarNote.View.ARRIVAL; RadarOutlook.Dry -> RadarNote.View.DRY; RadarOutlook.Unknown -> RadarNote.View.NONE }
-      RadarNote.Neighbors(view, (wide.outlook as? RadarOutlook.Arrival)?.startAt ?: 0L, quality(view, wide), (wide.known * 100).toInt())
+      RadarNote.Neighbors(view, (wide.outlook as? RadarOutlook.Arrival)?.startAt ?: 0L, quality(view, wide), (wide.known * 100).toInt(), wide.until)
     }
-    said.copy(frameAt = latest, east = seen.motion?.x, south = seen.motion?.y, known = (seen.known * 100).toInt(), quality = quality(said.view, seen), neighbors = neighbors)
+    said.copy(frameAt = latest, east = seen.motion?.x, south = seen.motion?.y, known = (seen.known * 100).toInt(), quality = quality(said.view, seen), neighbors = neighbors, until = seen.until)
   }
 
   /** The cores in the images already here, for the shadow: it downloads nothing. */

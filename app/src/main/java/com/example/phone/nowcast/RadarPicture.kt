@@ -25,7 +25,7 @@ class RadarPicture(val radar: String, val frameAt: Long, val now: Long, val side
     hypot(east, south).takeIf { it >= STILL }?.let { (east / it).toFloat() to (south / it).toFloat() }
   }
   /** It sees rain coming to the place. Null: it cannot tell. */
-  val arriving: Boolean? = note?.takeIf { it.trusted && it.view != RadarNote.View.NONE }?.let { it.view == RadarNote.View.ARRIVAL }
+  val arriving: Boolean? = note?.takeIf { it.trusted && it.view != RadarNote.View.NONE && (it.view == RadarNote.View.ARRIVAL || it.dryAt(now)) }?.let { it.view == RadarNote.View.ARRIVAL }
   /** The same image, looked at later; null once it is too old to be shown (1.124.0). */
   fun at(later: Long): RadarPicture? = if (later - frameAt !in 0..RadarReading.FRAME_AGE) null else RadarPicture(radar, frameAt, later, side, kmPerPixel, tones, note)
   val placeHidden: Boolean get() = tones[tones.size / 2] == HIDDEN
@@ -42,7 +42,7 @@ class RadarPicture(val radar: String, val frameAt: Long, val now: Long, val side
   }
   /** All of it, for TalkBack. */
   fun spoken(zone: ZoneId): String = listOfNotNull("Radar de ${RadarSites.name(radar)}, imagen ${taken(zone)}, hace ${age()} ${if (age() == 1) "minuto" else "minutos"}.",
-    when (arriving) { true -> "Ve lluvia llegando."; false -> "No ve lluvia llegando."; null -> "No alcanza para decir si llega lluvia." },
+    when (arriving) { true -> "Ve lluvia llegando."; false -> "No ve lluvia llegando hasta ${NowcastText.least(note!!.validUntil, zone)}."; null -> "No alcanza para decir si llega lluvia." },
     "Tu lugar está en una zona que el radar no puede ver.".takeIf { placeHidden }).joinToString(" ")
   private fun taken(zone: ZoneId) = NowcastText.moment(frameAt, now, zone, before = "de")
   private fun age() = ((now - frameAt) / MINUTE).toInt()

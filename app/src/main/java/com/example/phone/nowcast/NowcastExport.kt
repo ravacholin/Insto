@@ -13,8 +13,8 @@ import org.json.JSONObject
  * each episode instead of dates.
  */
 object NowcastExport {
-  /** 4 (1.125.0): each run with its times, its sources and how the phone was; `androidDelays` is now `delays`, because the phone is not always who delays. 3 (1.124.0): how each radar has been publishing and answering, and how late the checks ran. 2 (1.123.0): who says when a rain began goes apart from who says that it rained, and the minutes between two notices. */
-  const val FORMAT = 4
+  /** 5 (1.126.0): whether each answer was current, undated or of no use, and until when the radar could see. 4 (1.125.0): each run with its times, its sources and how the phone was; `androidDelays` is now `delays`, because the phone is not always who delays. 3 (1.124.0): how each radar has been publishing and answering, and how late the checks ran. 2 (1.123.0): who says when a rain began goes apart from who says that it rained, and the minutes between two notices. */
+  const val FORMAT = 5
 
   fun json(recording: NowcastRecording, episodes: List<NowcastEpisode>, app: String, state: NowcastState = NowcastState(), now: Long = 0L,
     runs: List<NowcastRun> = emptyList(), status: JSONObject? = null, damaged: Int = 0, unread: List<String> = emptyList()): JSONObject {
@@ -38,7 +38,7 @@ object NowcastExport {
     .put("late", run.late).put("rearmed", run.rearmed).put("firing", run.firing).put("waited", run.waited).put("bootAge", run.bootAge).put("processAge", run.processAge)
     .put("place", run.place?.name).put("placeTook", run.placeTook).put("windowed", run.windowed)
     .put("sources", JSONArray(run.sources.map { source -> JSONObject().put("source", source.kind.name).put("from", source.from).put("took", source.took).put("outcome", source.outcome?.name)
-      .put("fault", source.fault?.json()).put("why", source.why).put("dataAge", source.dataAt?.let { (run.startedAt + source.from - it) / 1_000 }).put("insideWindow", run.inside(source)) }))
+      .put("fault", source.fault?.json()).put("why", source.why).put("dataAge", source.dataAt?.let { (run.startedAt + source.from - it) / 1_000 }).put("repeated", source.repeated).put("insideWindow", run.inside(source)) }))
     .put("saved", run.saved).put("savedInside", run.savedInside).put("ended", run.ended).put("end", run.end?.name ?: "INTERRUPTED".takeIf { now - run.startedAt > RainNowcastReceiver.WORK_MILLIS })
     .put("fault", run.fault?.json()).put("device", run.device?.let(NowcastMeasure::device))
 
@@ -73,6 +73,7 @@ object NowcastExport {
     .put("radar", frame.radar?.let { note -> JSONObject().put("radar", note.radar?.let(letter)).put("view", note.view.name).put("start", rel(note.startAt).takeIf { note.startAt > 0 })
       .put("image", rel(note.frameAt).takeIf { note.frameAt > 0 }).put("gap", note.gap?.name).put("error", note.error?.name).put("quality", note.quality.name)
       .put("learned", note.learned).put("east", note.east).put("south", note.south).put("sparse", note.sparse)
+      .put("until", rel(note.validUntil).takeIf { note.view != RadarNote.View.NONE })
       .put("neighbors", note.neighbors?.let { wide -> JSONObject().put("view", wide.view.name).put("start", rel(wide.startAt).takeIf { wide.startAt > 0 }).put("quality", wide.quality.name).put("known", wide.known) }) })
     .put("cells", when (val cells = frame.cells) { null -> null; is RadarCells.Outlook.Arrival -> JSONObject().put("start", rel(cells.startAt)).put("trend", cells.trend.name)
       RadarCells.Outlook.Dry -> JSONObject().put("dry", true); RadarCells.Outlook.Unknown -> JSONObject() })

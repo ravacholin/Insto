@@ -1013,7 +1013,7 @@ object NowcastRules {
     // A notice of the radar alone, whose rain Rainbow does not see.
     val alone = live?.takeIf { it.byRadar && !moved }
     val aloneAt = alone?.let { given -> arrival?.takeIf { abs(it - given.shownAt) <= rules.moved } }
-    val gone = if (alone != null) aloneAt == null && radar.sees(RadarNote.View.DRY) && now < alone.shownAt
+    val gone = if (alone != null) aloneAt == null && radar.denies(alone.shownAt) && now < alone.shownAt
       else live != null && now < live.shownAt && (onset == null || onset.at > live.shownAt + rules.moved)
     // It became heavy, or its rain begins heavy when it had said less. Once: what already sounded as heavy does not sound again.
     val heavyNow = heavyAt != null && heavyAt - now < rules.leadMin
@@ -1116,7 +1116,8 @@ object NowcastRules {
     return if (notices.any { abs(now - it.shownAt) < SAME_RAIN }) null else NowcastState.RadarRain(now, arrival, now, place.point)
   }
 
-  private fun RadarNote?.sees(view: RadarNote.View) = this != null && trusted && this.view == view
+  /** A radar that can be trusted sees as far as [at], and no rain. */
+  private fun RadarNote?.denies(at: Long) = this != null && trusted && dryAt(at)
 
   /**
    * «Avisar también solo con el radar (experimental)» (1.118.0): a rain about to come that only a radar of high quality
@@ -1145,7 +1146,7 @@ object NowcastRules {
     val alone = before.warned(place.home)?.takeIf { it.byRadar && it.alive(now) }
     val aloneAt = alone?.let { given -> arrival?.takeIf { abs(it - given.shownAt) <= rules.moved } }
     val warned = if (alone == null) before.warned(place.home) else
-      followed(alone, true, aloneAt, null, aloneAt == null && radar.sees(RadarNote.View.DRY) && now < alone.shownAt, now, radar?.frameAt?.let { it / 1_000 }, false, rules)
+      followed(alone, true, aloneAt, null, aloneAt == null && radar.denies(alone.shownAt) && now < alone.shownAt, now, radar?.frameAt?.let { it / 1_000 }, false, rules)
     val notice = radarNotice(before, warned, radar, place, now, rules, answered)
     val only = radarAlone(before, seenAt, place, now).takeIf { notice == null }
     val seen = only ?: if (seenAt == null) before.radarRain else radarSeen(before, now)?.copy(seenAt = now) ?: NowcastState.RadarRain(null, seenAt, now, place.point)

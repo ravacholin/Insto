@@ -129,15 +129,15 @@ class RainOutlookTest {
       last = NowcastState.Check(now - minutesAgo * MINUTE, WeatherPoint(lat, -58.382), null),
       radar = RadarNote(now - minutesAgo * MINUTE, "RMA1", view, startAt = now + 25 * MINUTE)), here.point), now, zone)
     assertEquals("a las 14:00 veía llegar lluvia cerca de las 14:35", seen(RadarNote.View.ARRIVAL))
-    assertEquals("a las 14:00 no veía lluvia en camino", seen(RadarNote.View.DRY))
+    assertEquals("a las 14:00 no veía lluvia en camino hasta las 14:35", seen(RadarNote.View.DRY))
     assertNull(seen(RadarNote.View.NONE))
     assertNull(seen(RadarNote.View.DRY, minutesAgo = 16))
     assertNull(seen(RadarNote.View.DRY, lat = -34.63))
     fun said(imageAge: Int) = NowcastText.seen(RadarNote(now - 10 * MINUTE, "RMA1", RadarNote.View.DRY, frameAt = now - imageAge * MINUTE), now, zone)
-    assertEquals("the time is that of the image", "en la imagen de las 13:45 no veía lluvia en camino", said(25))
+    assertEquals("the time is that of the image", "en la imagen de las 13:45 no veía lluvia en camino hasta las 14:35", said(25))
     assertNull("an image that became too old says nothing, though the check is recent", said(36))
     val card = answer(dry, minutes = RainOutlook.Minutes(dry, now, seen(RadarNote.View.DRY), "acertó 14 de 18 (78 %)", snapshot = now / 1_000))
-    assertEquals("a las 14:00 no veía lluvia en camino", row(card, "Radar"))
+    assertEquals("a las 14:00 no veía lluvia en camino hasta las 14:35", row(card, "Radar"))
     assertEquals("acertó 14 de 18 (78 %)", row(card, "Aciertos"))
     assertTrue(card.source!!, card.source!!.endsWith("radar SINARAME"))
   }

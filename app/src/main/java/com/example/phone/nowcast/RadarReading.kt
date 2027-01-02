@@ -193,7 +193,8 @@ object RadarReading {
   private const val WIDEST = 7
   private const val KNOWN_PIXELS = 10
   private const val STEP = 5
-  private const val REACH = 50
+  /** How far after its own time an image is followed. */
+  const val REACH = 50
   /**
    * Without this much of the window known, and of the way to the place, no rain seen is not «no rain» (1.118.0). The way is
    * where the rain would come from, or everything within [NEAR] pixels when there is no movement to follow.
@@ -204,6 +205,9 @@ object RadarReading {
   const val START_MIN = 3 * MINUTE
   const val START_MAX = 35 * MINUTE
   const val FRAME_AGE = 35 * MINUTE
+
+  /** Until when an image of [frameAt] can say something at [at] (1.126.0), at most: the older it is, the less of what is to come. Without its time (0), as far as it is looked at. */
+  fun horizon(at: Long, frameAt: Long): Long = if (frameAt <= 0) at + START_MAX else minOf(frameAt + REACH * MINUTE, at + START_MAX)
 
   /** A radar gone wrong paints extreme values over most of its image. */
   fun broken(levels: ByteArray): Boolean {
@@ -331,9 +335,9 @@ object RadarReading {
 
   /**
    * [known]: the least of the part of the window and of the way that can be seen. [correlation]: null when there was nothing to follow.
-   * [neighbors]: the same with the square of [rainAt] widened, only when it had to be (1.121.0).
+   * [until]: see [RadarNote.until]. [neighbors]: the same with the square of [rainAt] widened, only when it had to be (1.121.0).
    */
-  data class Look(val outlook: RadarOutlook, val known: Double = 0.0, val correlation: Double? = null, val motion: Motion? = null, val neighbors: Look? = null)
+  data class Look(val outlook: RadarOutlook, val known: Double = 0.0, val correlation: Double? = null, val motion: Motion? = null, val neighbors: Look? = null, val until: Long = 0L)
 
   /** [before] and [after] are already [clean]; their times are those of the images. */
   fun look(before: ByteArray, beforeAt: Long, after: ByteArray, afterAt: Long, site: RadarSite, point: WeatherPoint, now: Long): Look {
@@ -341,13 +345,13 @@ object RadarReading {
     val latest = Window(after, x, y)
     val near = minOf(latest.known, latest.knownNear)
     if (latest.pixels < WEIGHT_PIXELS)
-      return Look(if (latest.known >= KNOWN_WINDOW && latest.knownNear >= KNOWN_WAY) RadarOutlook.Dry else RadarOutlook.Unknown, near)
+      return Look(if (latest.known >= KNOWN_WINDOW && latest.knownNear >= KNOWN_WAY) RadarOutlook.Dry else RadarOutlook.Unknown, near, until = horizon(now, afterAt))
     val previous = Window(before, x, y)
     if (previous.pixels < WEIGHT_PIXELS) return Look(RadarOutlook.Unknown, near)
     val motion = motion(previous, latest, (afterAt - beforeAt) / MINUTE.toDouble(), site.kmPerPixel(point.latitude)) ?: return Look(RadarOutlook.Unknown, near)
     fun read(widest: Int): Look {
       val outlook = arrival(after, afterAt, motion, x, y, now, widest).let { if (it == RadarOutlook.Dry && latest.known < KNOWN_WINDOW) RadarOutlook.Unknown else it }
-      return Look(outlook, minOf(latest.known, way(after, afterAt, motion, x, y, now, widest)), motion.correlation, motion)
+      return Look(outlook, minOf(latest.known, way(after, afterAt, motion, x, y, now, widest)), motion.correlation, motion, until = seenUntil(after, afterAt, motion, x, y, now, widest))
     }
     val hidden = steps(afterAt, now).any { rainAhead(after, motion, x, y, it, AROUND) == null }
     return read(AROUND).copy(neighbors = if (hidden) read(WIDEST) else null)
@@ -360,6 +364,12 @@ object RadarReading {
   private fun steps(at: Long, now: Long) = (0..REACH step STEP).filter { at + it * MINUTE - now in START_MIN..START_MAX }
   private fun rainAhead(levels: ByteArray, motion: Motion, x: Int, y: Int, ahead: Int, widest: Int) =
     rainAt(levels, (x - motion.x * ahead).roundToInt(), (y - motion.y * ahead).roundToInt(), widest)
+  /** [horizon], or the last moment whose rain can be seen when from there on all of its way is hidden or outside the image (1.126.0). */
+  private fun seenUntil(levels: ByteArray, at: Long, motion: Motion, x: Int, y: Int, now: Long, widest: Int): Long {
+    val steps = steps(at, now)
+    val last = steps.lastOrNull { rainAhead(levels, motion, x, y, it, widest) != null } ?: return now
+    return if (last == steps.last()) horizon(now, at) else at + last * MINUTE
+  }
   /** The part of the way of the rain to the place that can be seen. */
   private fun way(levels: ByteArray, at: Long, motion: Motion, x: Int, y: Int, now: Long, widest: Int): Double =
     steps(at, now).let { steps -> if (steps.isEmpty()) 0.0 else steps.count { rainAhead(levels, motion, x, y, it, widest) != null } / steps.size.toDouble() }

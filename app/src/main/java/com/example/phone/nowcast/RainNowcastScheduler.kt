@@ -1786,14 +1786,14 @@ object NowcastText {
   fun seen(said: RadarNote?, now: Long, zone: ZoneId): String? {
     val note = looked(said, now) ?: return null
     // With the time of its image, not that of the check (1.124.0).
-    return (if (note.frameAt > 0) "en la imagen de ${moment(note.frameAt, now, zone).removePrefix("a ")} " else "${moment(note.at, now, zone)} ") + if (note.view == RadarNote.View.DRY) "no veía lluvia en camino"
+    return (if (note.frameAt > 0) "en la imagen de ${moment(note.frameAt, now, zone).removePrefix("a ")} " else "${moment(note.at, now, zone)} ") + if (note.view == RadarNote.View.DRY) "no veía lluvia en camino hasta ${least(note.validUntil, zone)}"
       else "veía llegar lluvia ${moment(note.startAt, now, zone, "cerca de")}"
   }
   private const val SEEN_AGE = 15 * NowcastRules.MINUTE
 
   /** What the radar said a while ago, when it said something and its image is still recent. */
   private fun looked(said: RadarNote?, now: Long): RadarNote? = said?.takeIf { note ->
-    note.view != RadarNote.View.NONE && now - note.at in 0..SEEN_AGE && (note.frameAt == 0L || now - note.frameAt in 0..RadarReading.FRAME_AGE) }
+    note.view != RadarNote.View.NONE && (note.view == RadarNote.View.ARRIVAL || note.dryAt(now)) && now - note.at in 0..SEEN_AGE && (note.frameAt == 0L || now - note.frameAt in 0..RadarReading.FRAME_AGE) }
   /** What the radar last said, if it was about [point]. */
   internal fun about(state: NowcastState, point: WeatherPoint): RadarNote? = state.radar?.takeIf { note ->
     state.last?.let { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM } == true }
