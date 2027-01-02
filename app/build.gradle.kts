@@ -42,8 +42,8 @@ android {
     applicationId = "com.aistudio.pingassist.qvrtkm"
     minSdk = 33
     targetSdk = 36
-    versionCode = 162
-    versionName = "1.123.0"
+    versionCode = 163
+    versionName = "1.124.0"
     // Fixed: a debug build is not recompiled for every commit. The distributable ones carry theirs (androidComponents below).
     buildConfigField("String", "COMMIT", "\"debug\"")
 
@@ -139,6 +139,9 @@ android {
         // Real providers require a separate, explicit evaluation. Never count a skipped network call as a test.
         if (providers.environmentVariable("INSTO_GEMINI_LIVE").orNull != "1") {
           it.filter.excludeTestsMatching("com.example.phone.GeminiCorpusTest.liveProviderEvaluationIsExplicitAndDoesNotExecuteCommands")
+        }
+        if (providers.environmentVariable("INSTO_RADAR_LIVE").orNull != "1") {
+          it.filter.excludeTestsMatching("com.example.phone.nowcast.RadarRealImagesTest.theRealSiteOnlyWhenItIsAskedFor")
         }
         // scripts/test.sh changed: a changed file without a test of its own is not an error.
         if (providers.gradleProperty("instoLenientFilter").isPresent) it.filter.isFailOnNoMatchingTests = false

@@ -8,12 +8,16 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.phone.nowcast.NowcastRules.MINUTE
 import com.example.phone.weather.WeatherFix
 import com.example.phone.weather.WeatherPoint
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -34,6 +38,7 @@ class RainNowcastReliabilityTest {
   private val realSource = RainNowcastScheduler.sourceFor
   private val realSignals = RainNowcastScheduler.signalsFor
   private val realRadar = RainNowcastScheduler.radarFor
+  private val realSought = RainNowcastScheduler.soughtFor
   private val realStation = RainNowcastScheduler.stationFor
   private val realKey = RainNowcastSettings.readKey
   private var time = now
@@ -72,6 +77,7 @@ class RainNowcastReliabilityTest {
     RainNowcastScheduler.sourceFor = realSource
     RainNowcastScheduler.signalsFor = realSignals
     RainNowcastScheduler.radarFor = realRadar
+    RainNowcastScheduler.soughtFor = realSought
     RainNowcastScheduler.stationFor = realStation
     RainNowcastSettings.readKey = realKey
     ShadowAlarmManager.setCanScheduleExactAlarms(false)
@@ -215,5 +221,54 @@ class RainNowcastReliabilityTest {
     }
     // Every ten minutes while the notice was in force, and every twenty after it.
     assertEquals(listOf("KEY", "QUOTA", "null").map { "$it: 8 looks, 0 requests, 10 min" }, said)
+  }
+
+  @Test fun `a question at night finds the radar without touching the monitoring, and the network brings back the radar alone`() = runBlocking<Unit> {
+    val images = java.io.File(javaClass.getResource("/radar")!!.toURI()).listFiles()!!.filter { it.name.startsWith("RMA2") }.associateBy { it.name.substringAfter('-').substringBefore('.').toLong() }
+    val latest = images.keys.max()
+    var offline = false
+    val asked = java.util.concurrent.atomic.AtomicInteger()
+    RainNowcastScheduler.soughtFor = { app, point, save -> SinarameRadar(app.noBackupFilesDir, save, transport = { chain ->
+      asked.incrementAndGet()
+      if (offline) throw java.io.IOException("sin red")
+      val found = images.entries.firstOrNull { RadarSlots.url("RMA2", it.key) == chain.request().url.toString() }?.value?.readBytes()
+      okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(if (found == null) 404 else 200).message("x").body(okhttp3.ResponseBody.create(null, found ?: ByteArray(0))).build()
+    }, patience = SinarameRadar.Patience.QUESTION).look(point, attentive = true, time) }
+    time = latest + 12 * MINUTE
+    assertNull("turned off, it looks for nothing", RainNowcastScheduler.seek(app, here))
+    RainNowcastScheduler.setHours(app, Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).let { NowcastHours((it.hour + 2) % 24 * 60, (it.hour + 3) % 24 * 60) })
+    RainNowcastScheduler.setOn(app, true)
+    java.io.File(app.noBackupFilesDir, SinarameRadar.MASKS_DIR).apply { mkdirs() }.resolve("RMA2.mask").writeBytes(RadarClutter(dry = RadarClutter.NEEDED).encode())
+    val before = RainNowcastScheduler.state(app)
+    val shown = RainNowcastScheduler.pictures(app, here).take(2).toList()
+    assertEquals(RadarPicture.SEARCHING, (shown.first() as RadarPicture.Look.Nothing).why)
+    assertEquals(latest, (shown.last() as RadarPicture.Look.Seen).picture.frameAt)
+    assertEquals("neither a check, nor a notice, nor Rainbow", before, RainNowcastScheduler.state(app).copy(radars = before.radars, radarUse = before.radarUse))
+    assertEquals(0 to 0, requests to manager.activeNotifications.size)
+    val first = asked.get()
+    RainNowcastScheduler.seek(app, here)!!.await()
+    assertEquals("whoever asks again at once shares it", first, asked.get())
+    // «Actualizar» half an hour later, without a connection: what is here is too old, and why there is no other is said.
+    offline = true
+    time = latest + 40 * MINUTE
+    assertEquals("Sin imagen reciente del radar de Ezeiza. ${RadarError.NETWORK.text}", (RainNowcastScheduler.pictures(app, here).take(2).toList().last() as RadarPicture.Look.Nothing).why)
+
+    // Rainbow's key is rejected and the radar has no connection: the network brings the radar back, and asks nothing of Rainbow.
+    RainNowcastScheduler.setHours(app, NowcastHours(0, 0))
+    failure = NowcastReply.Failed(NowcastError.KEY)
+    RainNowcastScheduler.tick(app)
+    val spent = requests
+    var looks = 0
+    RainNowcastScheduler.radarFor = { _, _, _, _ -> looks++; RadarNote(time, "RMA2", gap = RadarGap.OLD, error = RadarError.NETWORK, errorAt = time) }
+    time += 20 * MINUTE
+    RainNowcastScheduler.tick(app)
+    assertEquals(1, looks)
+    assertTrue(app.getSystemService(android.app.job.JobScheduler::class.java).allPendingJobs.any { it.id == com.example.phone.JobIds.RAIN_NOWCAST_NETWORK })
+    time += 5 * MINUTE
+    RainNowcastScheduler.networkBack(app)
+    assertEquals("never so soon after the last run", 1, looks)
+    time += 5 * MINUTE
+    RainNowcastScheduler.networkBack(app)
+    assertEquals(2 to spent, looks to requests)
   }
 }

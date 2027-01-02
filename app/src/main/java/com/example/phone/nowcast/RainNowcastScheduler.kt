@@ -52,11 +52,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -163,6 +169,9 @@ object RainNowcastScheduler {
   /** A question waits this long for the source, and its answer serves the next one for this long. */
   private const val QUESTION_MILLIS = 6_000L
   private const val QUESTION_KEPT = 5 * NowcastRules.MINUTE
+  /** A search of the radar just made serves whoever asks again; for longer, only what it said. */
+  private const val SOUGHT_SHARED = 20_000L
+  private const val SOUGHT_KEPT = 15 * NowcastRules.MINUTE
   /** The forecast of a notice serves whoever taps it for this long. */
   private const val NOTICE_KEPT = 10 * NowcastRules.MINUTE
   /** With fewer answers a percentage says nothing. */
@@ -175,11 +184,20 @@ object RainNowcastScheduler {
   internal var signalsFor: suspend (NowcastPlace) -> Signals = ::signals
   /** The radar around a place. The last argument runs what it writes, or not when the feature was turned off meanwhile. */
   internal var radarFor: suspend (Context, NowcastPlace, attentive: Boolean, save: (() -> Unit) -> Boolean) -> RadarNote? = { app, place, attentive, save ->
-    SinarameRadar(app.noBackupFilesDir, save, metered = { meteredFor(app) }, downloaded = { frames, bytes ->
-      count(app, LocalCounters.Key.NOWCAST_RADAR, frames)
-      runCatching { update(app) { it.downloaded(today(clock()), frames, bytes) } }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
-    }).look(place.point, attentive, clock())
+    sinarame(app, SinarameRadar.Patience.ALARM, save).look(place.point, attentive, clock())
   }
+
+  /** The same for a question (1.124.0), which has more time and asks for all there is. */
+  internal var soughtFor: suspend (Context, WeatherPoint, save: (() -> Unit) -> Boolean) -> RadarNote? = { app, point, save ->
+    sinarame(app, SinarameRadar.Patience.QUESTION, save).look(point, attentive = true, clock())
+  }
+
+  private fun sinarame(app: Context, patience: SinarameRadar.Patience, save: (() -> Unit) -> Boolean) = SinarameRadar(app.noBackupFilesDir, save,
+    report = { report ->
+      if (report.arrived.isNotEmpty()) count(app, LocalCounters.Key.NOWCAST_RADAR, report.arrived.size)
+      runCatching { update(app) { it.reported(report, today(clock()), meteredFor(app)) } }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
+    },
+    known = { radar -> state(app).health(radar) }, spent = { meteredFor(app) && state(app).metered(today(clock())) >= RadarHealth.METERED_DAY }, patience = patience)
 
   internal var meteredFor: (Context) -> Boolean = { app -> app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true }
 
@@ -193,7 +211,57 @@ object RainNowcastScheduler {
     val app = context.applicationContext
     val settings = RainNowcastSettings(app)
     if (!settings.on()) return@withContext RadarPicture.Look.Nothing(RadarPicture.OFF).takeIf { settings.keyStatus() == StoredKey.Status.PRESENT }
-    SinarameRadar(app.noBackupFilesDir, { false }).picture(point, NowcastText.about(state(app), point), clock())
+    SinarameRadar(app.noBackupFilesDir, { false }).picture(point, latest(app, point), clock())
+  }
+
+  /** The last thing a radar said around [point], in a check or for a question. */
+  private fun latest(app: Context, point: WeatherPoint): RadarNote? =
+    listOfNotNull(NowcastText.about(state(app), point), sought(point)).maxByOrNull { it.at }
+
+  // ---- The radar of a question (1.124.0) ---------------------------------------------------------------------------------
+
+  /** One search of the radar for a question: whoever asks about the same place meanwhile, or soon after, shares it. */
+  private class Search(val point: WeatherPoint, val at: Long, val generation: Long, val note: Deferred<RadarNote?>)
+  private val searches = ArrayList<Search>()
+  private val searching = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private fun sought(point: WeatherPoint): RadarNote? = synchronized(searches) { searches.filter { it.generation == generation.get() && it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM && it.note.isCompleted } }
+    .mapNotNull { @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) runCatching { it.note.getCompleted() }.getOrNull() }.maxByOrNull { it.at }
+
+  /**
+   * Looks for the newest images of the radar around [point] because the person asked, whatever the hours of the notices: those only
+   * say when it asks by itself. It waits for nothing and holds nobody; what it finds stays with the images of the checks, and
+   * touches neither their pace nor the notices. Null with the feature off.
+   */
+  fun seek(context: Context, point: WeatherPoint): Deferred<RadarNote?>? {
+    val app = context.applicationContext
+    if (!RainNowcastSettings(app).on()) return null
+    val now = clock()
+    return synchronized(searches) {
+      val asked = generation.get()
+      searches.removeAll { now - it.at !in 0..SOUGHT_KEPT || it.generation != asked }
+      searches.firstOrNull { it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM && (!it.note.isCompleted || now - it.at <= SOUGHT_SHARED) }?.note
+        ?: searching.async {
+          runCatchingCancellable { soughtFor(app, point) { write -> synchronized(lock) { wanted(app, asked).also { if (it) write() } } } }
+            .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()
+        }.also { searches += Search(point, now, asked, it) }
+    }
+  }
+
+  /**
+   * What the card shows of the radar while it is looked for: the recent image already here, or that it is being looked for, and then what
+   * there is at the end. While the card stays on screen its age goes on, and it leaves when it is too old.
+   */
+  fun pictures(context: Context, point: WeatherPoint): Flow<RadarPicture.Look?> = flow {
+    val app = context.applicationContext
+    val search = withContext(Dispatchers.IO) { seek(app, point) } ?: return@flow emit(picture(app, point))
+    if (!search.isCompleted) emit(picture(app, point) as? RadarPicture.Look.Seen ?: RadarPicture.Look.Nothing(RadarPicture.SEARCHING))
+    search.await()
+    var look = picture(app, point).also { emit(it) }
+    while (look is RadarPicture.Look.Seen) {
+      delay(NowcastRules.MINUTE)
+      look = (look as RadarPicture.Look.Seen).picture.let { seen -> seen.at(clock())?.let { RadarPicture.Look.Seen(it) } ?: RadarPicture.Look.Nothing(RadarPicture.old(seen.radar)) }
+      emit(look)
+    }
   }
 
   /** Hands the notice to Android. */
@@ -386,13 +454,14 @@ object RainNowcastScheduler {
    * key, it was rejected, requests are paused or over the own limit, or nothing arrived in [QUESTION_MILLIS]. The
    * request counts like any other and, as in [probe], only what it says of the key stays; the last check, the notices, the
    * log and the pace are not touched. [own]: the person's place, where the score of the notice says something. [tapped]: from the
-   * notice, which must be answered with its own forecast. Null too when the data is too old, just asked or kept ([NowcastQuestion]).
+   * notice, which must be answered with its own forecast. [refresh]: «Actualizar» (1.124.0), which leaves the one it kept as soon as there
+   * may be another ([NowcastQuestion.renewed]). Null too when the data is too old, just asked or kept ([NowcastQuestion]).
    */
-  suspend fun minutes(context: Context, point: WeatherPoint, own: Boolean, tapped: Boolean = false): RainOutlook.Minutes? {
+  suspend fun minutes(context: Context, point: WeatherPoint, own: Boolean, tapped: Boolean = false, refresh: Boolean = false): RainOutlook.Minutes? {
     val app = context.applicationContext
     if (RainNowcastSettings(app).key() == null) return null
     val place = NowcastPlace.of(point, home = false)
-    val kept = clock().let { kept(place.point, tapped, it) }
+    val kept = clock().let { now -> kept(place.point, tapped && !refresh, now)?.takeUnless { refresh && NowcastQuestion.renewed(it.first, state(app).renewal.lag, now) } }
     val forecast = kept?.first ?: run {
       val now = clock()
       val state = state(app)
@@ -417,9 +486,10 @@ object RainNowcastScheduler {
     // As it is when it answers: a check may have ended while it was asked.
     val now = clock()
     val state = state(app)
+    val seen = latest(app, place.point)
     if (!NowcastQuestion.answers(forecast, tapped = kept?.second == true, now)) return null
     val score = if (own) log(app).rainbow() else null
-    return NowcastText.doubted(forecast, state, place, now).copy(trust = NowcastQuestion.trust(forecast, state, place, now), radar = NowcastText.seen(state, place, now, zone()), record = score?.takeIf { it.answered >= SCORE_MIN }?.hits())
+    return NowcastText.doubted(forecast, seen, now).copy(trust = NowcastQuestion.trust(forecast, state, place, now), radar = NowcastText.seen(seen, now, zone()), record = score?.takeIf { it.answered >= SCORE_MIN }?.hits())
   }
 
   // ---- The work of an alarm --------------------------------------------------------------------------------------------
@@ -495,8 +565,9 @@ object RainNowcastScheduler {
     val now = clock()
     var due = false
     update(app) { state ->
-      due = (state.error == NowcastError.NETWORK || state.error == NowcastError.TIMEOUT) && now - state.lastRunAt >= NowcastRules.ALARM_GAP
-      if (due) state.copy(nextCheckAt = minOf(state.nextCheckAt, now)) else state
+      val blocked = state.blockedBy(now) != null
+      due = (if (blocked) state.radar?.error == RadarError.NETWORK else state.error == NowcastError.NETWORK || state.error == NowcastError.TIMEOUT) && now - state.lastRunAt >= NowcastRules.ALARM_GAP
+      if (!due) state else if (blocked) state.copy(radarCheckAt = minOf(state.radarCheckAt, now)) else state.copy(nextCheckAt = minOf(state.nextCheckAt, now))
     }
     if (due) tick(app)
   }
@@ -651,7 +722,8 @@ object RainNowcastScheduler {
     decision.kept?.let { usual(it.id, it.startAt, it.heaviest, null, words.place) }?.let { post ->
       if (shown(app, post.id)?.let { it != words(post, null) } == true) publish(app, post, null, now, silent = true) }
     decision.notice?.takeIf { !waits }?.let { deliver(app, usual(it.id, it.startAt, it.heaviest, null, words.place), null, now, LocalCounters.Key.NOWCAST_SHOWN) }
-    if (input.failure?.error == NowcastError.NETWORK) awaitNetwork(app, after)
+    // With Rainbow blocked, the radar is the one that misses the network (1.124.0).
+    if (input.failure?.error == NowcastError.NETWORK || !input.asked && input.radar?.error == RadarError.NETWORK) awaitNetwork(app, after)
     decision
   }
 
@@ -1481,23 +1553,24 @@ object NowcastText {
   }
 
   /** What the radar said in the last check, for a question asked about there and soon after; null otherwise. */
-  fun seen(state: NowcastState, place: NowcastPlace, now: Long, zone: ZoneId): String? {
-    val note = looked(state, place, now) ?: return null
-    return "${moment(note.at, now, zone)} " + if (note.view == RadarNote.View.DRY) "no veía lluvia en camino"
+  fun seen(said: RadarNote?, now: Long, zone: ZoneId): String? {
+    val note = looked(said, now) ?: return null
+    // With the time of its image, not that of the check (1.124.0).
+    return (if (note.frameAt > 0) "en la imagen de ${moment(note.frameAt, now, zone).removePrefix("a ")} " else "${moment(note.at, now, zone)} ") + if (note.view == RadarNote.View.DRY) "no veía lluvia en camino"
       else "veía llegar lluvia ${moment(note.startAt, now, zone, "cerca de")}"
   }
   private const val SEEN_AGE = 15 * NowcastRules.MINUTE
 
-  /** What the radar said about [place] a while ago, when it said something. */
-  private fun looked(state: NowcastState, place: NowcastPlace, now: Long): RadarNote? =
-    about(state, place.point)?.takeIf { note -> note.view != RadarNote.View.NONE && now - note.at in 0..SEEN_AGE }
+  /** What the radar said a while ago, when it said something and its image is still recent. */
+  private fun looked(said: RadarNote?, now: Long): RadarNote? = said?.takeIf { note ->
+    note.view != RadarNote.View.NONE && now - note.at in 0..SEEN_AGE && (note.frameAt == 0L || now - note.frameAt in 0..RadarReading.FRAME_AGE) }
   /** What the radar last said, if it was about [point]. */
   internal fun about(state: NowcastState, point: WeatherPoint): RadarNote? = state.radar?.takeIf { note ->
     state.last?.let { abs(it.at - note.at) <= NowcastRules.MINUTE && it.point.distanceTo(point) <= NowcastRules.CONFIRM_KM } == true }
 
   /** [minutes] with what the last check says against a dry window: the rain a trusted radar saw coming. */
-  internal fun doubted(minutes: RainOutlook.Minutes, state: NowcastState, place: NowcastPlace, now: Long) = minutes.copy(
-    arrival = looked(state, place, now)?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt)
+  internal fun doubted(minutes: RainOutlook.Minutes, said: RadarNote?, now: Long) = minutes.copy(
+    arrival = looked(said, now)?.takeIf { it.trusted && it.view == RadarNote.View.ARRIVAL }?.startAt)
 
   /** The radar in use, its last image and whether it is still learning. */
   fun radar(note: RadarNote?, now: Long, zone: ZoneId): String {
@@ -1506,7 +1579,7 @@ object NowcastText {
     return listOfNotNull("En uso: ${RadarSites.name(note.radar)}",
       if (note.frameAt > 0) "último cuadro, ${moment(note.frameAt, now, zone)}" else "todavía sin cuadros",
       if (note.learned < RadarClutter.NEEDED) "aprendiendo (${note.learned} de ${RadarClutter.NEEDED})" else null).joinToString(" · ") + "." +
-      (note.error?.let { " Último error, ${moment(note.errorAt, now, zone)}: ${it.text}" } ?: "")
+      (note.problem?.let { " Último error, ${moment(note.errorAt, now, zone)}: $it" } ?: "")
   }
 
   /** «a las 16:20», with the date when it is not today. */
@@ -1565,7 +1638,7 @@ class RainNowcastReceiver : BroadcastReceiver() {
   }
 
   internal companion object {
-    /** 3 s for the position, 7 s for the source (the radar and the rest, at the same time, 6 s) and 3 s for the points around, with room to save; the broadcast ends before 20 s in any case. */
+    /** 3 s for the position, 7 s for the source (the radar, at the same time, as many, and the rest 6 s) and 3 s for the points around, with room to save; the broadcast ends before 20 s in any case. */
     const val WORK_MILLIS = 15_000L
     const val BROADCAST_MILLIS = 18_000L
   }

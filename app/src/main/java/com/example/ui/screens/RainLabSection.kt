@@ -83,7 +83,8 @@ internal fun RainLabSection(onMessage: (String) -> Unit) {
   LaunchedEffect(exporting) {
     val source = recorded?.takeIf { exporting > 0 } ?: return@LaunchedEffect
     exported = withContext(Dispatchers.Default) { runCatchingCancellable {
-      NowcastExport.json(source.recording, source.episodes, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})").toString() }.getOrNull() }
+      NowcastExport.json(source.recording, source.episodes, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+        withContext(Dispatchers.IO) { RainNowcastScheduler.state(context) }, System.currentTimeMillis()).toString() }.getOrNull() }
     if (exported == null) onMessage("No se pudo armar el diagnóstico.")
   }
   LaunchedEffect(sharing) {

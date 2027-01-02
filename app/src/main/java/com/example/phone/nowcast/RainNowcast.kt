@@ -77,7 +77,7 @@ data class NowcastPlace(val point: WeatherPoint, val home: Boolean, val name: St
   }
 }
 
-/** The hours in which the source is asked, in minutes of the local day. The same hour twice is the whole day. */
+/** The hours in which it asks by itself and warns; a question is answered with new data at any time (1.124.0). In minutes of the local day. The same hour twice is the whole day. */
 data class NowcastHours(val from: Int = 7 * 60, val until: Int = 23 * 60) {
   fun open(now: Long, zone: ZoneId): Boolean {
     val time = Instant.ofEpochMilli(now).atZone(zone).toLocalTime()
@@ -213,7 +213,17 @@ data class NowcastState(
   val data: Long? = null,
   /** Whether the last rain is over, for [follow] and [stop] (1.123.0). */
   val end: RainEnd? = null,
+  /** How each radar has been publishing and answering (1.124.0): the last [RADARS_MAX] asked, the latest at the end. */
+  val radars: List<RadarHealth> = emptyList(),
 ) {
+  fun health(radar: String): RadarHealth = radars.firstOrNull { it.radar == radar } ?: RadarHealth(radar)
+  /** What a look found, also one made by hand: it moves neither the pace nor what the monitoring knows. */
+  fun reported(report: RadarReport, day: LocalDate, metered: Boolean): NowcastState =
+    (if (report.arrived.isEmpty()) this else downloaded(day, report.arrived.size, report.bytes))
+      .copy(radars = (radars.filter { it.radar != report.radar } + health(report.radar).plus(report, day, metered)).takeLast(RADARS_MAX))
+  /** The mobile data the radars took on [day]. */
+  fun metered(day: LocalDate): Long = radars.sumOf { it.on(day).metered }
+
   val latest: Long? get() = data ?: last?.snapshot
 
   data class RadarDay(val day: String, val frames: Int, val bytes: Long)
@@ -425,7 +435,7 @@ data class NowcastState(
     nextCheckAt = nextCheckAt.coerceAtMost(now + NowcastRules.CALM), radarCheckAt = radarCheckAt.coerceAtMost(now + if (radar?.gap == RadarGap.OUT_OF_REACH) NowcastRules.RADAR_FAR else NowcastRules.CALM), radarRain = radarRain?.takeIf { it.seenAt <= now },
     radar = radar?.takeIf { it.at <= now }, checkedAt = checkedAt.takeIf { it <= now } ?: 0L,
     fall = fall.normalized(rainAt, now), homeFall = homeFall.normalized(homeRainAt, now), consults = consults.filter { it.at <= now },
-    uncovered = uncovered.filter { it.until <= now + NowcastRules.LONG_PAUSE }, unserved = unserved.filter { it.until <= now + NowcastRules.LONG_PAUSE }).tidy(now)
+    uncovered = uncovered.filter { it.until <= now + NowcastRules.LONG_PAUSE }, unserved = unserved.filter { it.until <= now + NowcastRules.LONG_PAUSE }, radars = radars.map { it.normalized(now) }).tidy(now)
 
   private fun Fall.normalized(rainAt: Long, now: Long) =
     Fall(peak.takeIf { rainAt <= now }, heavy?.takeIf { it.id <= now }, begun?.takeIf { it.at <= now + NowcastRules.LEAD_MIN }, told, worse)
@@ -447,7 +457,7 @@ data class NowcastState(
   }
 
   /** What turning it off forgets: everything but the usage of both sources, and the last run, so on and off do not multiply requests. */
-  fun stopped() = NowcastState(lastRunAt = lastRunAt, usage = usage, renewal = renewal, radarUse = radarUse)
+  fun stopped() = NowcastState(lastRunAt = lastRunAt, usage = usage, renewal = renewal, radarUse = radarUse, radars = radars)
 
   fun answered(now: Long) = copy(answeredAt = now, error = null, errorAt = 0L, keyRejected = false, pausedUntil = 0L, pausedBy = null, failures = 0)
 
@@ -496,7 +506,8 @@ data class NowcastState(
     .put("radarAnsweredAt", radarAnsweredAt).put("print", print?.json()).put("compared", usage.compared).put("changed", usage.changed).put("unchanged", usage.unchanged)
     .put("day", usage.day).put("dayCount", usage.dayCount).put("month", usage.month).put("monthCount", usage.monthCount)
     .put("dated", usage.dated).put("repeated", usage.repeated).put("lag", renewal.lag).put("fastest", renewal.fastest)
-    .put("follow", follow?.json()).put("stop", stop?.json()).put("data", data).put("end", end?.json()).toString()
+    .put("follow", follow?.json()).put("stop", stop?.json()).put("data", data).put("end", end?.json())
+    .put("radars", JSONArray(radars.map { it.json() })).toString()
 
   private fun List<Uncovered>.json() = JSONArray(map { JSONObject().put("point", it.point.json()).put("until", it.until) })
   private fun WeatherPoint.json() = JSONObject().put("lat", latitude).put("lon", longitude)
@@ -511,6 +522,8 @@ data class NowcastState(
     .put("peak", peak).put("why", why?.name).put("episode", episode)
 
   companion object {
+    /** As many as masks are kept. */
+    private const val RADARS_MAX = SinarameRadar.MAX_MASKS
     private val OF_THE_KEY = setOf(NowcastError.KEY, NowcastError.QUOTA, NowcastError.CAP)
     private fun JSONObject.uncovered(key: String) = optJSONArray(key)?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) } }.orEmpty()
       .map { Uncovered(point(it.getJSONObject("point")), it.getLong("until")) }
@@ -575,7 +588,8 @@ data class NowcastState(
         o.optJSONObject("print")?.let(ForecastPrint::of), o.optLong("radarAnsweredAt"),
         // Up to 1.119.0 nothing was followed.
         o.optJSONObject("follow")?.let(RainFollow::of), o.optJSONObject("stop")?.let(RainStop::of),
-        o.time("data"), o.optJSONObject("end")?.let(RainEnd::of))
+        o.time("data"), o.optJSONObject("end")?.let(RainEnd::of),
+        o.optJSONArray("radars")?.let { all -> List(all.length()) { RadarHealth.of(all.getJSONObject(it)) } }.orEmpty())
     }
   }
 }
@@ -1214,8 +1228,12 @@ object NowcastRules {
   /** With a notice in force it is always the attentive pace: it may have to move or be taken back. */
   private fun soon(state: NowcastState, attentive: Boolean, now: Long) =
     attentive || listOfNotNull(state.warned, state.homeWarned, state.fall.heavy, state.homeFall.heavy).any { it.alive(now) }
-  private fun radarAt(state: NowcastState, soon: Boolean, now: Long) =
-    now + if (soon) ATTENTIVE else if (state.radar?.gap == RadarGap.OUT_OF_REACH) RADAR_FAR else CALM
+  /** On its own, the radar is asked just after it publishes (1.124.0), as Rainbow is after it renews. */
+  private fun radarAt(state: NowcastState, soon: Boolean, now: Long): Long {
+    val radar = state.radar ?: return now + if (soon) ATTENTIVE else CALM
+    if (radar.gap == RadarGap.OUT_OF_REACH && !soon) return now + RADAR_FAR
+    return aligned(now + if (soon) ATTENTIVE else CALM, soon, radar.frameAt / 1_000, radar.radar?.let { state.health(it).lag } ?: RadarSlots.LAG, now)
+  }
 
   /** The next moment of both sources: the same one, unless Rainbow is blocked. */
   fun paced(state: NowcastState, attentive: Boolean, now: Long): NowcastState {

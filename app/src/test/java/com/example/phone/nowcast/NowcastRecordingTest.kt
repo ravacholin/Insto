@@ -144,7 +144,7 @@ class NowcastRecordingTest {
       val picture = RadarPicture.of(site, place.point, note.frameAt, ByteArray(RadarSite.SIZE * RadarSite.SIZE), note, at)
       return listOf(step, blind).flatMap { listOf(it.decision.notice, it.decision.radarOnly, it.decision.askAround, it.state.copy(radar = null)) } +
         listOf(NowcastConfidence.trust(input, null), NowcastRules.attentive(input.reading, null, null, null, at, note), note.said(), note.available(),
-          NowcastText.doubted(minutes, step.state, place, at), NowcastText.seen(step.state, place, at, zone), NowcastText.radar(note, at, zone), picture.heading, picture.arriving, picture.spoken(zone))
+          NowcastText.about(step.state, place.point).let { NowcastText.doubted(minutes, it, at) to NowcastText.seen(it, at, zone) }, NowcastText.radar(note, at, zone), picture.heading, picture.arriving, picture.spoken(zone))
     }
     for (rainFrom in listOf(null, 60)) assertEquals(told(hidden, rainFrom), told(wide, rainFrom))
   }
