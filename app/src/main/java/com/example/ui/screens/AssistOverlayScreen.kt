@@ -538,7 +538,9 @@ fun AssistOverlayScreen(
           else if (stretch > 0f) Modifier.fillMaxSize()
           // 1.74.0: the size follows from the bottom, so the input row and the microphone stay where they are while
           // the top edge moves; and on the panel's exit the content leaves before the slab, which carries it out.
-          else Modifier.heightIn(max = 640.dp).then(if (reducedMotion) Modifier
+          // 1.123.1: an answer may take more of a tall screen, so less of it is left to scroll.
+          else Modifier.heightIn(max = if (shownAnswer(state) == null) 640.dp
+            else with(LocalDensity.current) { (screenHeight * 0.72f).toDp() }.coerceAtLeast(640.dp)).then(if (reducedMotion) Modifier
           else Modifier.animateContentSize(tween(PillMotion.RESIZE, easing = InstoMotion.Emphasized),
             alignment = Alignment.BottomCenter))
             .graphicsLayer {
@@ -650,6 +652,9 @@ fun AssistOverlayScreen(
             },
           )
         }) else null
+        // 1.123.1: in the pill everything between the header and the composer shares the room those two leave, so a tall
+        // card scrolls in its own place ([StatusSpace]) instead of pushing the field and the microphone out.
+        val middle: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
         Column(
           Modifier.then(if (full) Modifier.heightIn(max = fullMax) else Modifier.weight(1f, fill = stretch > 0f)).block(1)
             .scrollFade(contentScroll).wordFlightViewport(wordFlight)
@@ -890,6 +895,9 @@ fun AssistOverlayScreen(
           !showsResult(state) && shownAnswer(state) == null && shownNotes(state) == null && !state.followUp &&
           (state.mode == FloatingMode.IDLE || state.mode == FloatingMode.TYPING)
         if (!compactNotices && !quietStatus) statusSpace()
+        }
+        if (full) middle()
+        else Column(Modifier.weight(1f, fill = stretch > 0f), verticalArrangement = Arrangement.spacedBy(12.dp)) { middle() }
 
         // 1.77.0, Insto Carbon in Inicio: the composer is the pill docked to the bottom edge: a graphite plate with the
         // pill's upper corners, the field cut into it and the kinetic microphone. In the pill this column changes
@@ -1660,6 +1668,10 @@ private fun StatusSpace(
       state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING, phase,
       activity?.takeIf { phase != null })
 
+  // 1.123.1: what does not fit is reached by scrolling; each new content starts from its top.
+  val scroll = rememberScrollState()
+  val tall = content is StatusContent.Answer || content is StatusContent.Notes
+  LaunchedEffect((content as? StatusContent.Answer)?.answer?.spoken, content::class) { scroll.scrollTo(0) }
   AnimatedContent(
     targetState = content,
     // Any touch on the card stops the reading aloud; the touch still reaches the card's buttons.
@@ -1668,7 +1680,7 @@ private fun StatusSpace(
         awaitFirstDown(requireUnconsumed = false)
         onTouchCard()
       }
-    },
+    }.then(if (tall) Modifier.scrollFade(scroll) else Modifier).verticalScroll(scroll).testTag("overlay_status_scroll"),
     // Like a departures board: the new line comes up from below, the old one leaves upwards.
     // 1.49.0: a result card that leaves with the panel open dissolves in a dither instead ([StatusDissolve]); it stays
     // until its own dissolve ends (finite: [StatusDissolve.OUT_MILLIS]) and what comes in waits until it is halfway.

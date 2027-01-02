@@ -3,15 +3,19 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -47,7 +51,7 @@ import kotlinx.coroutines.flow.map
  * takes no room. It changes by itself when a newer image arrives (1.124.0), and one that is too old by then is taken away.
  */
 @Composable
-internal fun RadarPictureCard(ask: RadarAsk, modifier: Modifier = Modifier) {
+internal fun RadarPictureCard(ask: RadarAsk, modifier: Modifier = Modifier, compact: Boolean = false) {
   val context = LocalContext.current.applicationContext
   val ink = MaterialTheme.colorScheme.onSurface
   val shown by produceState<Pair<RadarPicture.Look, ImageBitmap?>?>(null, ask, ink) {
@@ -59,7 +63,7 @@ internal fun RadarPictureCard(ask: RadarAsk, modifier: Modifier = Modifier) {
         .flowOn(Dispatchers.Default).collect { value = it }
     }.onFailure { value = null }
   }
-  shown?.let { (look, image) -> RadarPictureView(look, image, modifier) }
+  shown?.let { (look, image) -> RadarPictureView(look, image, modifier, compact) }
 }
 
 private const val SCALE = 4
@@ -69,8 +73,9 @@ internal fun image(picture: RadarPicture, ink: Color): ImageBitmap = (picture.si
   Bitmap.createBitmap(picture.pixels(ink.toArgb(), SCALE), wide, wide, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
+/** [compact] (the pill, 1.123.1): a smaller map with its words beside it, where the width allows both. */
 @Composable
-internal fun RadarPictureView(look: RadarPicture.Look, image: ImageBitmap?, modifier: Modifier = Modifier) {
+internal fun RadarPictureView(look: RadarPicture.Look, image: ImageBitmap?, modifier: Modifier = Modifier, compact: Boolean = false) {
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   if (look is RadarPicture.Look.Nothing) return Text(look.why, modifier.testTag("rain_radar_none"), style = type.bodySmall, color = colors.onSurfaceVariant)
@@ -78,15 +83,30 @@ internal fun RadarPictureView(look: RadarPicture.Look, image: ImageBitmap?, modi
   val zone = ZoneId.systemDefault()
   val measurer = rememberTextMeasurer()
   val label = type.labelSmall.copy(color = colors.onSurface, background = colors.surface.copy(alpha = 0.72f))
-  Column(modifier.fillMaxWidth().testTag("rain_radar").clearAndSetSemantics { contentDescription = picture.spoken(zone) }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Canvas(Modifier.widthIn(max = 260.dp).fillMaxWidth().aspectRatio(1f)) {
-      if (image != null) drawImage(image, dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.Low)
+  val map: @Composable (Modifier) -> Unit = { size ->
+    Canvas(size.aspectRatio(1f)) {
+      if (image != null) drawImage(image, dstSize = IntSize(this.size.width.toInt(), this.size.height.toInt()), filterQuality = FilterQuality.Low)
       marks(picture, colors.onSurface, colors.surface, measurer, label)
     }
+  }
+  val words: @Composable () -> Unit = {
     Text(picture.caption(zone), style = type.bodySmall, color = colors.onSurface)
     picture.legend()?.let { Text(it, style = type.bodySmall, color = colors.onSurfaceVariant) }
   }
+  BoxWithConstraints(modifier.fillMaxWidth().testTag("rain_radar").clearAndSetSemantics { contentDescription = picture.spoken(zone) }) {
+    if (compact && maxWidth >= BESIDE) Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+      map(Modifier.width(COMPACT_MAP))
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { words() }
+    } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      map(Modifier.widthIn(max = 260.dp).fillMaxWidth())
+      words()
+    }
+  }
 }
+
+private val COMPACT_MAP = 176.dp
+/** Narrower than this the words would have no room beside the map. */
+private val BESIDE = 296.dp
 
 /** The frame, the rings with their distance, the north, the place and, when it is known, where the rain goes and comes from. */
 private fun DrawScope.marks(picture: RadarPicture, ink: Color, ground: Color, measurer: TextMeasurer, label: TextStyle) {

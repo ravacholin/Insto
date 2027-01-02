@@ -279,4 +279,26 @@ class FloatingOverlayTest {
     composeRule.onNodeWithTag("overlay_answer", useUnmergedTree = true).assertDoesNotExist()
   }
 
+  @Test fun `a tall answer scrolls in the pill and never hides the microphone`() {
+    val answer = com.example.phone.InfoAnswer.text("¿Cuándo llueve?", (1..40).joinToString("\n") { "Línea $it de la respuesta." })
+    composeRule.setContent {
+      PingAssistTheme {
+        Box(Modifier.size(width = 360.dp, height = 640.dp)) {
+          AssistOverlayScreen(FloatingAssistantState(status = answer.spoken, answer = answer), true, true,
+            {}, {}, {}, {}, {}, onExpand = {})
+        }
+      }
+    }
+    composeRule.mainClock.advanceTimeBy(1_000)
+    composeRule.onNodeWithTag("overlay_microphone").assertIsDisplayed()
+    composeRule.onNodeWithTag("overlay_text_input").assertIsDisplayed()
+    composeRule.onNodeWithTag("overlay_answer_close").assertIsNotDisplayed()
+    val card = composeRule.onNodeWithTag("overlay_status_scroll", useUnmergedTree = true)
+    repeat(20) {
+      if (!composeRule.onNodeWithTag("overlay_answer_close").isDisplayed()) card.performTouchInput { swipeUp(durationMillis = 300) }
+      composeRule.mainClock.advanceTimeBy(500)
+    }
+    composeRule.onNodeWithTag("overlay_answer_close").assertIsDisplayed()
+    composeRule.onNodeWithTag("overlay_microphone").assertIsDisplayed()
+  }
 }

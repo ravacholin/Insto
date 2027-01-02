@@ -132,7 +132,8 @@ fun AnswerCard(
           Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             // The edges fade while there is more of the list above or below (1.42.0).
-            modifier = Modifier.heightIn(max = 260.dp).scrollFade(rowsScroll).verticalScroll(rowsScroll),
+            // 1.123.1: in the pill the whole card scrolls, not a list inside it.
+            modifier = if (bare) Modifier else Modifier.heightIn(max = 260.dp).scrollFade(rowsScroll).verticalScroll(rowsScroll),
           ) {
             // The rows come up one after another (1.42.0), once per answer; the big datum is the first step (0).
             answer.rows.forEachIndexed { index, row ->
@@ -150,7 +151,7 @@ fun AnswerCard(
           }
         }
       }
-      answer.radar?.let { RadarPictureCard(it) }
+      answer.radar?.let { RadarPictureCard(it, compact = bare) }
       answer.weatherLocation?.let { location ->
         var expanded by remember(answer) { mutableStateOf(false) }
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

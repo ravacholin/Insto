@@ -1,6 +1,6 @@
 # Insto 1.124.0
 
-Versión Android 163.
+Versión Android 164.
 
 - Al preguntar por la lluvia, o con «Actualizar», Insto busca imágenes nuevas del radar en el momento, a cualquier hora. La tarjeta sale enseguida y se completa sola.
 - Con datos móviles el radar se descarga igual que con Wi-Fi: se terminó el límite de una imagen cada seis horas. Desde los 5 MB de datos móviles en un día baja menos, salvo con lluvia cerca.
@@ -10,6 +10,14 @@ Versión Android 163.
 - Open-Meteo y Rainbow ya no presentan la hora de la consulta como la hora de los datos.
 
 Falta verificarlo en un teléfono.
+
+# Insto 1.123.1
+
+Versión Android 163.
+
+- **«¿Cuándo llueve?» entra en la píldora.** Una respuesta más alta que el panel ahora se desliza con el dedo, hasta los botones y «Cerrar», y ya no tapa
+  el campo ni el micrófono. En pantallas altas el panel crece para mostrar más. Vale también para el pronóstico, la agenda, las listas y los resultados.
+- **El radar, más compacto en la píldora.** El mapa va a la izquierda y su explicación al lado. En Insto Main sigue como estaba.
 
 # Insto 1.123.0
 
