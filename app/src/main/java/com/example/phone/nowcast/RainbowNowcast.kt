@@ -4,37 +4,48 @@ import com.example.phone.ProviderHttp
 import com.example.phone.weather.WeatherPoint
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * Rainbow Weather's nowcast (1.107.0): one bounded GET, no redirects, no retries, eight seconds in all. The key goes in
- * a header, never in the URL, and neither reaches a log. The request carries the coordinates, longitude first.
+ * Rainbow Weather's nowcast (1.107.0): one bounded GET, no redirects, no retries, and limits taken from the time its caller
+ * has (1.125.0): a read that waits for nothing ends before the caller leaves, which is what makes OkHttp try the connection and
+ * drop it when it is dead. The key goes in a header, never in the URL, and neither reaches a log. The request carries the
+ * coordinates, longitude first.
  */
 class RainbowNowcast(private val key: () -> String?, private val transport: Interceptor? = null) : RainNowcastSource {
   override val name = NAME
 
-  override suspend fun forecast(point: WeatherPoint): NowcastReply {
+  override suspend fun forecast(point: WeatherPoint): NowcastReply = forecast(point, BUDGET_MILLIS)
+
+  override suspend fun forecast(point: WeatherPoint, budgetMillis: Long): NowcastReply {
     val secret = key() ?: return NowcastReply.Failed(NowcastError.KEY)
+    // The caller's, when there is one: whoever cuts this from outside still knows what it was waiting on.
+    val exchange = currentCoroutineContext()[ProviderHttp.Exchange] ?: ProviderHttp.Exchange()
     val url = "%s/%.3f/%.3f".format(Locale.ROOT, ENDPOINT, point.longitude, point.latitude)
     val response = try {
-      ProviderHttp.bounded("GET", url, mapOf(KEY_HEADER to secret, "Accept" to "application/json"), null, LIMITS, MAX_BYTES,
-        transport, retainErrorStatus = true)
+      withContext(exchange) {
+        ProviderHttp.bounded("GET", url, mapOf(KEY_HEADER to secret, "Accept" to "application/json"), null, limits(budgetMillis), MAX_BYTES,
+          transport, retainErrorStatus = true)
+      }
     } catch (error: CancellationException) {
       throw error
-    } catch (_: ProviderHttp.ResponseTooLarge) {
-      return NowcastReply.Failed(NowcastError.MALFORMED)
-    } catch (_: Exception) {
-      return NowcastReply.Failed(NowcastError.NETWORK)
+    } catch (error: ProviderHttp.ResponseTooLarge) {
+      return NowcastReply.Failed(NowcastError.MALFORMED).because(NowcastFault.of(error, exchange))
+    } catch (error: Exception) {
+      return NowcastReply.Failed(NowcastError.NETWORK).because(NowcastFault.of(error, exchange))
     }
+    val refused = NowcastFault(NowcastCause.HTTP, response.code)
     return when (response.code) {
-      200 -> parse(String(response.body, Charsets.UTF_8))?.let(NowcastReply::Forecast) ?: NowcastReply.Failed(NowcastError.MALFORMED)
-      401, 403 -> NowcastReply.Failed(NowcastError.KEY)
-      404 -> NowcastReply.Failed(NowcastError.NO_COVERAGE)
+      200 -> parse(String(response.body, Charsets.UTF_8))?.let(NowcastReply::Forecast) ?: NowcastReply.Failed(NowcastError.MALFORMED).because(NowcastFault(NowcastCause.INVALID))
+      401, 403 -> NowcastReply.Failed(NowcastError.KEY).because(refused)
+      404 -> NowcastReply.Failed(NowcastError.NO_COVERAGE).because(refused)
       429 -> NowcastReply.Failed(NowcastError.QUOTA,
-        ProviderHttp.retryAfterMillis(429, response.headers["retry-after"], maximum = MAX_WAIT_MILLIS))
-      else -> NowcastReply.Failed(NowcastError.SERVER)
+        ProviderHttp.retryAfterMillis(429, response.headers["retry-after"], maximum = MAX_WAIT_MILLIS)).because(refused)
+      else -> NowcastReply.Failed(NowcastError.SERVER).because(refused)
     }
   }
 
@@ -63,8 +74,12 @@ class RainbowNowcast(private val key: () -> String?, private val transport: Inte
     const val MAX_BYTES = 128 * 1024
     /** The longest wait a 429 may ask for: a monthly quota. */
     private const val MAX_WAIT_MILLIS = 31 * 24 * 60 * 60_000L
-    private val LIMITS = ProviderHttp.Limits(connectMillis = 5_000, writeMillis = 5_000, readMillis = 8_000, callMillis = 8_000)
-    private val SNAPSHOT_LIMITS = ProviderHttp.Limits(connectMillis = 2_000, writeMillis = 2_000, readMillis = 2_000, callMillis = SNAPSHOT_MILLIS)
+    /** For a caller that does not say how long it waits: what an alarm does. */
+    private const val BUDGET_MILLIS = 7_000L
+    /** The whole call never had more than this, and has no more now. */
+    private const val CALL_MILLIS = 8_000L
+    internal fun limits(budgetMillis: Long) = ProviderHttp.Limits.json(budgetMillis).let { it.copy(callMillis = minOf(it.callMillis, CALL_MILLIS)) }
+    private val SNAPSHOT_LIMITS = ProviderHttp.Limits.json(SNAPSHOT_MILLIS).copy(callMillis = SNAPSHOT_MILLIS)
 
     /**
      * Pure parser of `forecast[]`: `timestampBegin` and `timestampEnd` in epoch seconds, `precipRate` in mm/h and

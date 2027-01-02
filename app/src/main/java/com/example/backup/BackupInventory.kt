@@ -50,6 +50,9 @@ object BackupInventory {
     // 1.118.0: lo que se graba para medir la regla.
     Item("rain-recordings", Kind.DIRECTORY, Class.HISTORY, null,
       "lluvia inminente: consultas de las últimas 3 horas y hasta 60 episodios, sin coordenadas, en noBackupFilesDir; nunca salen del teléfono"),
+    // 1.125.0: cómo fue cada ejecución, para saber por qué falla.
+    Item("rain-nowcast-runs", Kind.DIRECTORY, Class.HISTORY, null,
+      "lluvia inminente: tiempos, fuentes, errores y estado del teléfono en cada ejecución de los últimos 7 días, sin lugares ni claves, en noBackupFilesDir; no sale del teléfono salvo que lo exportes"),
     // 1.113.0: «Últimos dictados», docs/DICTADO-Y-CUENTAS.md.
     f("dictations.json", Class.HISTORY, null,
       "dictados: hasta 20 de los últimos 30 días, con su texto, en noBackupFilesDir; nunca salen del teléfono"),

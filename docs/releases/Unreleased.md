@@ -1,3 +1,17 @@
+# Insto 1.125.0
+
+Versión Android 165.
+
+- **«Lluvia inminente» dice por qué falla.** Cada error guarda su causa real: sin Internet, DNS, conexión, TLS, conexión reutilizada que no respondió, falta de tiempo, error HTTP con
+  su código, respuesta inválida o datos vencidos. Las reglas y el ritmo de las consultas no cambian.
+- **Siete días de mediciones.** Cada ejecución guarda cuándo estaba prevista, cuándo llegó la alarma, cuánto esperó, qué hizo cada fuente y cómo estaba el teléfono. No guarda lugares ni claves.
+- **Exportar diagnóstico, siempre.** El botón aparece aunque no haya lluvias grabadas o todo falle. El informe del Centro de salud suma un resumen de la lluvia.
+- **Con el teléfono en reposo,** Rainbow, el radar y el guardado entran en los 10 segundos que da Android. La estación y las señales secundarias ya no los demoran.
+- **Cuando vuelve Internet,** la próxima consulta se adelanta al primer momento permitido, 10 minutos después de la anterior, y se hace una sola vez. Rainbow y el radar se recuperan por separado.
+- **Conexiones muertas.** La lectura de Rainbow vence antes que la espera de Insto, así la conexión que no responde se descarta. Ningún tiempo de espera aumentó.
+- **Sin espacio para guardar,** la próxima alarma queda puesta igual. Antes la cadena de consultas se cortaba hasta volver a abrir Insto.
+- En el Centro de salud, «Demora de Android» pasa a llamarse «Demora desde la hora prevista», y cada fuente muestra su último intento, su último fallo y cuántas veces respondió.
+
 # Insto 1.124.0
 
 Versión Android 164.

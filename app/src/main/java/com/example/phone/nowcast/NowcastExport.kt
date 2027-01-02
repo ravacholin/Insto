@@ -13,21 +13,34 @@ import org.json.JSONObject
  * each episode instead of dates.
  */
 object NowcastExport {
-  /** 3 (1.124.0): how each radar has been publishing and answering, and how late Android ran the checks. 2 (1.123.0): who says when a rain began goes apart from who says that it rained, and the minutes between two notices. */
-  const val FORMAT = 3
+  /** 4 (1.125.0): each run with its times, its sources and how the phone was; `androidDelays` is now `delays`, because the phone is not always who delays. 3 (1.124.0): how each radar has been publishing and answering, and how late the checks ran. 2 (1.123.0): who says when a rain began goes apart from who says that it rained, and the minutes between two notices. */
+  const val FORMAT = 4
 
-  fun json(recording: NowcastRecording, episodes: List<NowcastEpisode>, app: String, state: NowcastState = NowcastState(), now: Long = 0L): JSONObject {
+  fun json(recording: NowcastRecording, episodes: List<NowcastEpisode>, app: String, state: NowcastState = NowcastState(), now: Long = 0L,
+    runs: List<NowcastRun> = emptyList(), status: JSONObject? = null, damaged: Int = 0, unread: List<String> = emptyList()): JSONObject {
     val letters = LinkedHashMap<String, String>()
     fun letter(radar: String) = letters.getOrPut(radar) { ('A' + letters.size % 26).toString() }
     return JSONObject().put("format", FORMAT).put("app", app).put("rule", NowcastRules.VERSION).put("shadowRule", NowcastRule.VERSION)
       .put("dryHours", recording.dryMillis / (60 * MINUTE))
       .put("radars", JSONArray(state.radars.map { health(it, now, ::letter) }))
-      // In seconds, the oldest first: how late each run was, which is Android's doing.
-      .put("androidDelays", JSONArray(state.runs.filter { it.plannedAt > 0 }.map { (it.startedAt - it.plannedAt).coerceAtLeast(0) / 1_000 }))
+      // What could not be read, which is not the same as there being nothing.
+      .put("unread", JSONArray(unread)).put("damagedRecordings", damaged).put("status", status)
+      .put("runs", JSONArray(runs.map { run(it, now) }))
+      // In seconds, the oldest first: from when each run was due to when it began, whatever the reason.
+      .put("delays", JSONArray(state.runs.filter { it.plannedAt > 0 }.map { (it.startedAt - it.plannedAt).coerceAtLeast(0) / 1_000 }))
       .put("measured", JSONObject().also { all -> recording.versus.forEach { (rule, versus) ->
         all.put(rule.name, JSONObject().put("current", versus.current.json()).put("own", versus.own.json()).put("sooner", JSONArray(versus.sooner))) } })
       .put("episodes", JSONArray(NowcastReplay.apart(episodes).filter { it.frames.isNotEmpty() }.map { episode(it, ::letter) }))
   }
+
+  /** One run: how long ago it was in seconds, and the rest in milliseconds from its beginning. Never a date. */
+  private fun run(run: NowcastRun, now: Long): JSONObject = JSONObject().put("ago", (now - run.startedAt) / 1_000).put("trigger", run.trigger.name).put("armedBy", run.armed?.name).put("exact", run.exact)
+    .put("late", run.late).put("rearmed", run.rearmed).put("firing", run.firing).put("waited", run.waited).put("bootAge", run.bootAge).put("processAge", run.processAge)
+    .put("place", run.place?.name).put("placeTook", run.placeTook).put("windowed", run.windowed)
+    .put("sources", JSONArray(run.sources.map { source -> JSONObject().put("source", source.kind.name).put("from", source.from).put("took", source.took).put("outcome", source.outcome?.name)
+      .put("fault", source.fault?.json()).put("why", source.why).put("dataAge", source.dataAt?.let { (run.startedAt + source.from - it) / 1_000 }).put("insideWindow", run.inside(source)) }))
+    .put("saved", run.saved).put("savedInside", run.savedInside).put("ended", run.ended).put("end", run.end?.name ?: "INTERRUPTED".takeIf { now - run.startedAt > RainNowcastReceiver.WORK_MILLIS })
+    .put("fault", run.fault?.json()).put("device", run.device?.let(NowcastMeasure::device))
 
   /** With ages in seconds and the days counted from the last one, never dates. */
   private fun health(radar: RadarHealth, now: Long, letter: (String) -> String): JSONObject {

@@ -38,6 +38,10 @@ No consulta ni notifica, y la misma secuencia da siempre el mismo resultado.
 - **Borrar las grabaciones** elimina todo lo grabado y el último archivo exportado.
 - **Formato 3 del diagnóstico exportado** (1.124.0): suma `radars` (por radar, con letra: antigüedad del último cuadro, demoras de publicación, disponibilidad, fallas, códigos HTTP,
   bytes y omisiones, en días contados desde el último) y `androidDelays` (segundos de demora de cada ejecución). Los episodios no cambian.
+- **Formato 4 del diagnóstico exportado** (1.125.0): el botón está siempre, también sin episodios, sin lluvias, con todo fallido o con archivos dañados. Suma
+  `runs` (cada ejecución de 7 días: hace cuánto, quién puso la alarma, demoras, lugar usado como «teléfono» o «habitual», cada fuente con su duración, resultado y causa, guardado, fin y estado del teléfono),
+  `status` (el resumen del Centro de salud), `unread` y `damagedRecordings` (lo que no se pudo leer). `androidDelays` pasa a llamarse `delays`, porque la demora no siempre es de Android.
+  En `runs`, `ago`, `dataAge` y las claves con «delays» van en segundos; el resto, en milisegundos.
 
 ## Captura
 

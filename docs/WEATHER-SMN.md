@@ -516,7 +516,8 @@ Desde la 1.118.0: `NowcastStep.kt` (el paso «estado + datos de la consulta → 
 
 **Fuente.** `GET https://api.rainbow.ai/nowcast/v1/precip-global/{lon}/{lat}`, con la clave en `Ocp-Apim-Subscription-Key`
 (guardada con `GroqKeyStore`, proveedor `rainbow`; desde la 1.122.0 viaja cifrada en la copia completa). Una consulta por ciclo, hasta 128 KB, sin
-redirecciones ni reintentos y con 8 segundos en total (7 en la alarma). De `forecast[]` se leen los tiempos, `precipRate` y `precipType`. Un valor
+redirecciones ni reintentos y con 8 segundos en total (7 en la alarma). Desde la 1.125.0 los límites salen del tiempo de quien llama (`ProviderHttp.Limits.json`): la lectura vence antes
+que la espera, y solo así OkHttp comprueba una conexión HTTP/2 que no responde. De `forecast[]` se leen los tiempos, `precipRate` y `precipType`. Un valor
 ausente o inválido es `null`, nunca cero. Un tipo desconocido con lluvia cuenta como precipitación. `summary` no se usa.
 **No verificado:** ninguna respuesta real, por falta de clave; el formato sale de la especificación del pedido.
 
@@ -694,6 +695,21 @@ Se cuentan las consultas que trajeron datos repetidos. **No verificado:** cada c
 **Tiempos.** Una ejecución tiene 15 segundos: hasta 3 para la ubicación, 7 para Rainbow y 3 para los alrededores. Open-Meteo, el
 SMN y el radar van al mismo tiempo que Rainbow, con 6. Un aviso que ya cumple la regla sale sin esperarlos, salvo que el radar sea lo
 que lo confirma; lo que digan después se agrega sin sonido. Siempre en este orden: estado, registro y notificación.
+
+**En reposo (1.125.0).** Una alarma permitida en reposo da unos 10 segundos de red y procesador desde que Android la entrega. Si el teléfono está en reposo y Insto no está exento de la
+optimización de batería, `NowcastWindow` reparte ese tiempo: la ubicación sigue con hasta 3 segundos, y Rainbow, el radar y los alrededores tienen lo que queda menos uno para guardar. Open-Meteo, el
+SMN y la estación se consultan a la vez, porque después no habría red, pero con la respuesta principal solo se los espera un segundo más; si llegan tarde, ajustan el ritmo. Sin tiempo para los
+alrededores, el aviso sale como cuando no responden y no se gasta cupo. Fuera de ese caso, los tiempos son los de siempre.
+
+**Registro de ejecuciones (1.125.0).** `NowcastRuns.kt`: `NowcastTrace` escribe cada ejecución y `NowcastRunStore` la guarda en `noBackupFilesDir/rain-nowcast-runs`, un archivo por día, 7 días y 1,5 MB como máximo, con
+escritura atómica. Se guarda al empezar, al quedar guardado lo esencial y al final: una sin final es un proceso que murió. La primera vez incorpora las ejecuciones que había en el estado, que
+quedan donde estaban. La alarma lleva en su intent para cuándo se puso (`Punctuality.tag`), cuándo correspondía y quién la puso. De ahí salen la demora por volver a ponerla tarde, la del disparo, la
+espera interna y el trabajo. No se suma a Puntualidad, así que no cambia el veredicto sobre los recordatorios. En reposo, Android puede decir que no hay red cuando solo la retiene: por eso se guarda también el estado del teléfono.
+`NowcastFault.kt` tiene la causa de cada fallo, aparte de `NowcastError`, que es lo único que miran las reglas.
+
+**Cuando vuelve Internet (1.125.0).** Con el proceso vivo, `CapabilityHealthRuntime` avisa a `RainNowcastScheduler.online`, que adelanta la alarma que ya existe: a 5 segundos, o a 10 minutos de la ejecución
+anterior si no pasaron. Nunca consulta desde ahí, así que una red que va y viene da una sola ejecución. Si vuelve en medio de una, se mira al terminar. El `JobScheduler` queda de respaldo si el
+proceso murió. Rainbow y el radar se adelantan cada uno por su propio fallo. Si no se puede guardar el estado, la próxima alarma queda a 10 minutos.
 
 **Duración y cantidad (1.116.0).** El detalle es «Fuerte · unos 40 min · 8 mm», con `RainOutlook.read` y `RainOutlook.lasts`. Fin conocido: «unos 40 min»,
 de a 5, y desde una hora «alrededor de 1 h 20», de a 10. Si la lluvia sigue donde terminan los datos: «al menos 1 h · al menos 8 mm», redondeado

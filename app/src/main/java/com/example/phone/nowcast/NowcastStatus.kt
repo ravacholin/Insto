@@ -1,6 +1,7 @@
 package com.example.phone.nowcast
 
 import com.example.phone.HealthCode
+import com.example.phone.Punctuality
 import com.example.speech.StoredKey
 import java.time.Instant
 import java.time.ZoneId
@@ -11,11 +12,11 @@ import java.time.ZoneId
  */
 internal data class NowcastStatus(val code: HealthCode, val headline: String, val lines: List<Pair<Line, String>>, val problems: List<Problem>) {
   enum class Line(val label: String) {
-    RAINBOW("Rainbow"), ANSWERED("Rainbow, última respuesta"), NEXT("Rainbow, próxima consulta"), ERROR("Rainbow, último error"),
-    RADAR("Radar"), RADAR_ANSWERED("Radar, última respuesta"), RADAR_NEXT("Radar, próxima consulta"), DOWNLOADS("Descargas del radar"),
+    RAINBOW("Rainbow"), TRIED("Rainbow, último intento"), FAILED("Rainbow, último fallo"), SHARE("Rainbow, respuestas"), ANSWERED("Rainbow, última respuesta"), NEXT("Rainbow, próxima consulta"), ERROR("Rainbow, último error"),
+    RADAR("Radar"), RADAR_TRIED("Radar, último intento"), RADAR_FAILED("Radar, último fallo"), RADAR_SHARE("Radar, respuestas"), RADAR_ANSWERED("Radar, última respuesta"), RADAR_NEXT("Radar, próxima consulta"), DOWNLOADS("Descargas del radar"),
     PUBLISHED("Radar, última imagen publicada"), TAKEN("Radar, última descarga"), LAG("Radar, demora en publicar"), AVAILABLE("Radar, disponibilidad"),
     FAULTS("Radar, fallas de hoy"), SKIPS("Radar, descargas omitidas hoy"),
-    UNDELIVERED("Avisos sin entregar"), MANUAL("Última consulta a mano"), MODE("Ritmo"), DELAY("Demora de Android"), RUNS("Ejecuciones"),
+    UNDELIVERED("Avisos sin entregar"), MANUAL("Última consulta a mano"), MODE("Ritmo"), DELAY("Demora desde la hora prevista"), TIMES("Disparo, espera y trabajo"), RUNS("Ejecuciones"),
     PLACE("Ubicación"), NOTICES("Notificaciones"), STOP("Aviso de que está por parar"), USAGE("Consultas"), DATA("Datos de Rainbow"), SHADOW("Reglas en sombra")
   }
 
@@ -40,7 +41,9 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
     /** «Avisar también solo con el radar». */
     val radarAlerts: Boolean = false, val undelivered: Map<NowcastLog.Delivery, Int> = emptyMap(),
     /** «Avisar cuando esté por parar», and whether Android would show it. */
-    val stopAlerts: Boolean = false, val stopGate: NoticeGate = NoticeGate.OPEN)
+    val stopAlerts: Boolean = false, val stopGate: NoticeGate = NoticeGate.OPEN,
+    /** What was measured of the last seven days (1.125.0). */
+    val runs: List<NowcastRun> = emptyList())
 
   companion object {
     /** An answer this old still shows that it works: three checks at the calm pace. */
@@ -122,18 +125,21 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
           state.answeredAt > 0 -> "sin respuestas recientes"
           else -> "sin respuestas todavía"
         },
+      ) + measured(NowcastRun.Kind.RAINBOW, Line.TRIED, Line.FAILED, Line.SHARE) + listOfNotNull(
         Line.ANSWERED to if (state.answeredAt > 0) moment(state.answeredAt) else "todavía ninguna",
         if (!on) null else Line.NEXT to if (state.keyRejected) "ninguna hasta que cambies la clave" else next(maxOf(state.nextCheckAt, state.pausedUntil)),
         state.error?.let { Line.ERROR to "${moment(state.errorAt)}: ${it.text}" },
         if (!on) null else Line.RADAR to radar(),
+      ) + (if (on) measured(NowcastRun.Kind.RADAR, Line.RADAR_TRIED, Line.RADAR_FAILED, Line.RADAR_SHARE) else emptyList()) + listOfNotNull(
         if (!on) null else Line.RADAR_ANSWERED to if (state.radarAnsweredAt > 0) moment(state.radarAnsweredAt) else "todavía ninguna",
         if (!on) null else Line.RADAR_NEXT to next(state.radarCheckAt),
         downloads()?.let { Line.DOWNLOADS to it },
       ) + (if (on) health() else emptyList()) + listOfNotNull(
         undelivered()?.let { Line.UNDELIVERED to it },
-        if (state.manualAt > 0) Line.MANUAL to "${moment(state.manualAt)}. No cuenta para saber si el monitoreo funciona" else null,
+        manual()?.let { Line.MANUAL to it },
         if (!on) null else Line.MODE to if (state.attentive) "atento, cada 10 minutos" else "tranquilo, cada 20 minutos",
         delay()?.let { Line.DELAY to it },
+        times()?.let { Line.TIMES to it },
         runs()?.let { Line.RUNS to it },
         place()?.let { Line.PLACE to it },
         if (!on) null else Line.NOTICES to (gate.problem ?: "habilitadas, con la categoría «${RainNoticeChannel.NAME}»"),
@@ -159,7 +165,40 @@ internal data class NowcastStatus(val code: HealthCode, val headline: String, va
         NowcastLog.Delivery.POSTED, NowcastLog.Delivery.RETRACTED -> if (n == 1) "sin detalle" else "sin detalles"
       } } }
 
-    /** From when the alarm was due to when it ran, in the last [NowcastRules.RUNS_MAX] runs. */
+    /** How [kind] answers the monitoring (1.125.0): its last try, its last failure with the real cause, and how many answered, with good data or not. */
+    private fun Input.measured(kind: NowcastRun.Kind, tried: Line, failed: Line, share: Line): List<Pair<Line, String>> {
+      val health = NowcastMeasure.of(runs, kind, now) ?: return emptyList()
+      fun moment(at: Long) = NowcastText.moment(at, now, zone)
+      fun of(share: NowcastMeasure.Share) = "${share.answered} de ${share.asked}" + if (share.current < share.answered) " (${share.current} con datos vigentes)" else ""
+      return listOfNotNull(
+        tried to "${moment(health.attemptAt)}: " + when (health.attempt?.outcome) {
+          NowcastRun.Outcome.CURRENT -> "respondió, con datos vigentes"
+          NowcastRun.Outcome.OLD -> "respondió, sin datos vigentes"
+          else -> "no respondió"
+        } + (health.dataAt?.let { ". Último dato, de hace ${age(now - it)}" } ?: ""),
+        if (health.failedAt == 0L) null else failed to "${moment(health.failedAt)}: ${health.failure?.text ?: "sin detalle"}" + if (health.inRow > 1) " · ${health.inRow} seguidos" else "",
+        share to "24 h: ${of(health.day)} · 7 días: ${of(health.week)}")
+    }
+
+    /** Apart, and without hiding what fails in the monitoring. */
+    private fun Input.manual(): String? {
+      val last = NowcastMeasure.of(runs, NowcastRun.Kind.RAINBOW, now, monitor = false)
+      val failed = last?.takeIf { it.failedAt > maxOf(state.manualAt, it.answeredAt) }
+      if (state.manualAt <= 0 && failed == null) return null
+      return if (failed != null) "${NowcastText.moment(failed.failedAt, now, zone)}: ${failed.failure?.text ?: "no respondió"}"
+        else "${NowcastText.moment(state.manualAt, now, zone)}. No cuenta para saber si el monitoreo funciona"
+    }
+
+    /** What the alarm took to arrive, to begin and to work: each has another remedy. */
+    private fun Input.times(): String? {
+      val last = runs.lastOrNull { it.trigger == NowcastRun.Trigger.ALARM && it.firing != null && it.ended != null } ?: return null
+      val times = NowcastMeasure.times(runs)
+      fun some(firing: Long?, waited: Long?, worked: Long?) = listOf(firing, waited, worked).joinToString(" · ") { millis -> Punctuality.duration(millis ?: 0L) }
+      return "la última, ${some(last.firing, last.waited, last.ended)}; las mayores en 7 días, ${some(times.firing?.max, times.waited?.max, times.worked?.max)}" +
+        (times.rearmed?.max?.takeIf { it >= NowcastRules.MINUTE }?.let { ". Alarma vuelta a poner tarde: hasta ${Punctuality.duration(it)}" } ?: "")
+    }
+
+    /** From when the work was due to when it ran, in the last [NowcastRules.RUNS_MAX] runs. */
     private fun Input.delay(): String? {
       val late = state.runs.filter { it.plannedAt > 0 }.map { (it.startedAt - it.plannedAt).coerceAtLeast(0) / NowcastRules.MINUTE }
       if (late.isEmpty()) return null

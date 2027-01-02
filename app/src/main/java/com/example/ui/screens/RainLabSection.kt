@@ -25,7 +25,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
-import com.example.phone.nowcast.NowcastExport
 import com.example.phone.nowcast.NowcastLabText
 import com.example.phone.nowcast.NowcastProposal
 import com.example.phone.nowcast.NowcastReplay
@@ -63,7 +62,7 @@ internal fun RainLabSection(onMessage: (String) -> Unit) {
   var clearing by remember { mutableIntStateOf(0) }
   var recorded by remember { mutableStateOf<RainNowcastScheduler.Recorded?>(null) }
   var exporting by remember { mutableIntStateOf(0) }
-  var exported by remember { mutableStateOf<String?>(null) }
+  var exported by remember { mutableStateOf<RainNowcastScheduler.Diagnosis?>(null) }
   var sharing by remember { mutableStateOf<String?>(null) }
   var trial by remember { mutableStateOf(RainTrial()) }
   var scores by remember { mutableStateOf<Map<NowcastRule, NowcastTally>?>(null) }
@@ -81,10 +80,8 @@ internal fun RainLabSection(onMessage: (String) -> Unit) {
   }
 
   LaunchedEffect(exporting) {
-    val source = recorded?.takeIf { exporting > 0 } ?: return@LaunchedEffect
-    exported = withContext(Dispatchers.Default) { runCatchingCancellable {
-      NowcastExport.json(source.recording, source.episodes, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-        withContext(Dispatchers.IO) { RainNowcastScheduler.state(context) }, System.currentTimeMillis()).toString() }.getOrNull() }
+    if (exporting == 0) return@LaunchedEffect
+    exported = withContext(Dispatchers.IO) { runCatchingCancellable { RainNowcastScheduler.diagnosis(context, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") }.getOrNull() }
     if (exported == null) onMessage("No se pudo armar el diagnóstico.")
   }
   LaunchedEffect(sharing) {
@@ -101,19 +98,21 @@ internal fun RainLabSection(onMessage: (String) -> Unit) {
         .also { it.clipData = ClipData.newRawUri(null, uri) }, "Compartir el diagnóstico").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }.onFailure { onMessage("No hay una app para compartir el archivo.") }
   }
-  exported?.let { text ->
+  exported?.let { diagnosis ->
     CarbonDialog(onDismissRequest = { exported = null },
       title = { Text("Exportar diagnóstico") },
       text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SettingsDescription(NowcastLabText.export(recorded?.episodes.orEmpty().size, recorded?.episodes.orEmpty().sumOf { it.frames.size }, text.length))
-        Text(text.take(PREVIEW), Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall)
+        SettingsDescription(NowcastLabText.export(diagnosis.episodes, diagnosis.checks, diagnosis.runs, diagnosis.text.length))
+        Text(diagnosis.text.take(PREVIEW), Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall)
       } },
-      confirmButton = { TextButton(onClick = { sharing = text; exported = null }) { Text("Compartir") } },
+      confirmButton = { TextButton(onClick = { sharing = diagnosis.text; exported = null }) { Text("Compartir") } },
       dismissButton = { TextButton(onClick = { exported = null }) { Text("Cancelar") } })
   }
 
   SettingsDescription("Lo que dijeron Rainbow, el radar y las demás fuentes alrededor de cada lluvia y cada aviso, para volver a decidir con otras reglas. " +
     "Se guarda en el teléfono y sin coordenadas, y no sale de ahí salvo que lo exportes. Probar acá no consulta nada ni cambia ningún aviso.")
+  // Always here (1.125.0), whatever there is recorded: it is when nothing works that it is needed.
+  OutlinedButton(modifier = Modifier.testTag("rain_lab_export"), enabled = exported == null, onClick = { exporting++ }) { Text("Exportar diagnóstico") }
   val shown = recorded ?: return
   SettingsDescription(NowcastLabText.stored(shown))
 
@@ -149,6 +148,5 @@ internal fun RainLabSection(onMessage: (String) -> Unit) {
   else for ((rule, score) in measured) SettingsDescription("${if (rule == NowcastRule.CURRENT) "Rainbow, con la regla actual" else rule.text}\n${NowcastLabText.tally(score)}")
   SettingsDescription("Si llovió lo decís vos; si no, la estación del SMN, y si no, Rainbow, que es solo una estimación y favorece a la regla actual. " +
     "La anticipación estimada se cuenta hasta la primera consulta en que Rainbow marca la lluvia. Para comparar dos reglas se usa otra cosa: cuánto antes avisó una que la otra de la misma lluvia confirmada.")
-  OutlinedButton(modifier = Modifier.testTag("rain_lab_export"), enabled = exported == null, onClick = { exporting++ }) { Text("Exportar diagnóstico") }
   TextButton(onClick = { clearing++ }) { Text("Borrar las grabaciones") }
 }

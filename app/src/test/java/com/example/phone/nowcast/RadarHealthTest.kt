@@ -76,7 +76,7 @@ class RadarHealthTest {
     val radars = JSONObject(shared).getJSONArray("radars")
     assertEquals("A" to 720, radars.getJSONObject(0).let { it.getString("radar") to it.getInt("imageAge") })
     assertEquals(676, radars.getJSONObject(0).getInt("imageLag"))
-    assertEquals(90, JSONObject(shared).getJSONArray("androidDelays").getInt(0))
+    assertEquals(90, JSONObject(shared).getJSONArray("delays").getInt(0))
   }
 
   @Test fun `on its own the radar is asked just after it publishes`() {

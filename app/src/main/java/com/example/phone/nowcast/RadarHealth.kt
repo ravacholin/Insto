@@ -19,8 +19,8 @@ class RadarReport(val radar: String, val at: Long, val arrived: List<Image> = em
   val failed: List<Failure> = emptyList(), val retries: Int = 0, val skipped: Map<RadarSkip, Int> = emptyMap()) {
   /** [publishedAt]: when the site says it was published. */
   class Image(val slot: Long, val bytes: Int, val publishedAt: Long?, val usable: Boolean)
-  /** [waitMillis]: what the site asked to wait. */
-  class Failure(val error: RadarError, val code: Int? = null, val waitMillis: Long? = null)
+  /** [waitMillis]: what the site asked to wait. [fault]: what was behind it (1.125.0), only to be told. */
+  class Failure(val error: RadarError, val code: Int? = null, val waitMillis: Long? = null, val fault: NowcastFault? = null)
   val bytes: Long get() = arrived.sumOf { it.bytes.toLong() }
 }
 
